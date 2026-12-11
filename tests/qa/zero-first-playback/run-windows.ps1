@@ -107,7 +107,8 @@ try {
     Expand-Archive -LiteralPath (Join-Path $workspace 'outer/niconeon-windows-x86_64-binaries.zip') -DestinationPath (Join-Path $workspace 'runtime')
     $bundle = Join-Path $workspace 'runtime/niconeon-windows-x86_64'
     Confirm-Manifest $bundle 'runtime-sha256.txt'
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'baseline.exe'), (Join-Path $PSScriptRoot 'candidate.exe') -Destination $bundle
+    $qaFiles = @('baseline.exe', 'candidate.exe', 'Qt6Test.dll') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    Copy-Item -LiteralPath $qaFiles -Destination $bundle
     $failures = @()
     foreach ($repeat in 1..$Repeats) {
         $arms = if ($repeat % 2) { @('baseline', 'candidate') } else { @('candidate', 'baseline') }

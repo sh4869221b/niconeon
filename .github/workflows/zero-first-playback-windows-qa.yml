@@ -110,13 +110,15 @@ jobs:
           (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > zero-playback-artifact/runtime-sha256.txt
           (cd "$runtime" && sha256sum libmpv-2.dll) >> zero-playback-artifact/runtime-sha256.txt
           (cd "$runtime" && sha256sum -c "$top/zero-playback-artifact/runtime-sha256.txt")
+          # The production runtime is not required to carry the QtTest DLL.
+          cp /ucrt64/bin/Qt6Test.dll zero-playback-artifact/
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > zero-playback-artifact/toolchain.txt
           printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE" \
             "candidate=$CANDIDATE" "candidate_tree=$CANDIDATE_TREE" "runtime_artifact=$RUNTIME_ID" \
             "runtime_sha256=$RUNTIME_SHA" "clip_archive_artifact=$CLIP_ARCHIVE_ID" "clip_sha256=$CLIP_SHA" > zero-playback-artifact/source.txt
           cp tests/qa/zero-first-playback/{run-windows.ps1,README.md} \
             LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt zero-playback-artifact/
-          (cd zero-playback-artifact && sha256sum baseline.exe candidate.exe > SHA256SUMS)
+          (cd zero-playback-artifact && sha256sum baseline.exe candidate.exe Qt6Test.dll > SHA256SUMS)
           sha256sum tests/qa/zero-first-playback/{main.cpp,draw_receipts.hpp,instrument.py,run-windows.ps1} \
             tests/support/MockHttpServer.hpp > zero-playback-artifact/harness-source.sha256
       - uses: actions/upload-artifact@v7.0.2
