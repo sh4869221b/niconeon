@@ -70,12 +70,13 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $wrapper
           Expand-Archive -LiteralPath (Join-Path $wrapper 'niconeon-windows-x86_64-binaries.zip') -DestinationPath $runtime
           $bundle = Join-Path $runtime 'niconeon-windows-x86_64'
-          foreach ($line in Get-Content native-test/sdk-runtime-sha256.txt) {
+          foreach ($line in (Get-Content native-test/sdk-runtime-sha256.txt)) {
             $hash, $name = $line -split ' +', 2
             $path = Join-Path $bundle ([IO.Path]::GetFileName($name.TrimStart([char]'*')))
             if ((Get-FileHash -LiteralPath $path).Hash -ine $hash) { throw "Qt runtime mismatch: $name" }
           }
-          Copy-Item -Path native-test/rendernode_alignment_e2e.exe,native-test/Qt6Test.dll -Destination $bundle
+          $extras = @('native-test/rendernode_alignment_e2e.exe', 'native-test/Qt6Test.dll')
+          Copy-Item -LiteralPath $extras -Destination $bundle
       - name: Run source-exact GL tests without starting the application
         id: gl
         shell: pwsh
