@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, codex/windows-update-mailbox-qa]
   workflow_call:
     inputs:
       source_ref:
@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   linux-sdk:
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa'
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -92,6 +93,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa'
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -378,10 +380,12 @@ jobs:
 
   windows-ucrt64:
     runs-on: windows-latest
+    env:
+      UPDATE_MAILBOX_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-qa' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.source_ref || github.ref }}
+          ref: ${{ inputs.source_ref || (github.ref == 'refs/heads/codex/windows-update-mailbox-qa' && github.sha || github.ref) }}
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -442,7 +446,7 @@ jobs:
         run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
       - name: Fingerprint the complete Windows media toolchain
         id: mpv-key
-        if: inputs.source_ref == '' && !inputs.package
+        if: env.UPDATE_MAILBOX_QA != 'true' && inputs.source_ref == '' && !inputs.package
         shell: msys2 {0}
         env:
           RECIPE: ${{ hashFiles('scripts/deps/build_mpv.sh', 'scripts/deps/mpv-static-libplacebo.patch', 'scripts/deps/windows_mpv_cache.py', 'scripts/deps/install_windows_qt_prebuilt.sh', 'scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
@@ -464,6 +468,7 @@ jobs:
           path: build/windows-mpv-cache.zip
           key: ${{ steps.mpv-key.outputs.key }}
       - name: Install verified Windows libmpv or build from source
+        if: env.UPDATE_MAILBOX_QA != 'true'
         shell: msys2 {0}
         env:
           MPV_KEY: ${{ steps.mpv-key.outputs.key }}
@@ -487,13 +492,26 @@ jobs:
             fi
           fi
           echo "Windows libmpv: $mode (${SECONDS}s including verification)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Test the isolated update mailbox prototype
+        if: env.UPDATE_MAILBOX_QA == 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          g++ --version
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base}
+          cmake --preset windows-release -DNICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE=ON -DNICONEON_BUILD_APP=OFF
+          cmake --build --preset windows-release --target danmaku_update_mailbox_prototype_test --parallel 4
+          ctest --preset windows-release -R '^danmaku_update_mailbox_prototype_test$' --output-junit tests.xml
+          ctest --preset windows-release -R '^danmaku_update_mailbox_prototype_test$' --repeat until-fail:30
       - name: Build and test single C++23 application
+        if: env.UPDATE_MAILBOX_QA != 'true'
         shell: msys2 {0}
         run: |
           cmake --preset windows-release
           cmake --build --preset windows-release --parallel 4
           ctest --preset windows-release --output-junit tests.xml
       - name: Package Windows application and native dependencies
+        if: env.UPDATE_MAILBOX_QA != 'true'
         shell: msys2 {0}
         env:
           NICONEON_RELEASE_BASENAME: niconeon-windows-x86_64
@@ -505,6 +523,7 @@ jobs:
           unzip -Z1 dist/niconeon-windows-x86_64-binaries.zip | grep -E '/qt\.conf$'
           unzip -Z1 dist/niconeon-windows-x86_64-binaries.zip | grep -E '/sqldrivers/qsqlite\.dll$'
       - name: Diagnose clean Windows bundle startup
+        if: env.UPDATE_MAILBOX_QA != 'true'
         shell: pwsh
         run: scripts/release/verify_windows_startup.ps1 -Archive dist/niconeon-windows-x86_64-binaries.zip
       - name: Save verified Windows libmpv SDK (main only)

@@ -19,6 +19,14 @@ function(niconeon_test name source)
   endif()
 endfunction()
 
+option(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE "Build the isolated simulation mailbox contract test" OFF)
+if(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE)
+  niconeon_test(danmaku_update_mailbox_prototype_test tests/unit/danmaku_update_mailbox_prototype_test.cpp Qt6::Core)
+  target_sources(danmaku_update_mailbox_prototype_test PRIVATE
+    src/danmaku/DanmakuUpdateWorker.cpp src/danmaku/DanmakuSimdUpdater.cpp)
+  target_include_directories(danmaku_update_mailbox_prototype_test PRIVATE src)
+endif()
+
 niconeon_test(spatial_grid_incremental_test tests/unit/spatial_grid_incremental_test.cpp niconeon_render)
 niconeon_test(danmaku_text_width_test tests/unit/danmaku_text_width_test.cpp niconeon_render)
 niconeon_test(danmaku_ng_drop_test tests/unit/danmaku_ng_drop_test.cpp niconeon_render)
