@@ -1578,8 +1578,11 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
     m_diagnostics->tryJointRepack = tryJointRepack;
 }
 
-DanmakuAtlasResidencyTrace::Result DanmakuRenderNodeItem::finishAtlasResidencyTrace() {
+DanmakuAtlasResidencyTrace::Result
+DanmakuRenderNodeItem::finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch) {
     QMutexLocker locker(&m_diagnostics->residencyMutex);
+    if (batch)
+        *batch = takeRenderDiagnostics();
     return m_diagnostics->residency->finish();
 }
 

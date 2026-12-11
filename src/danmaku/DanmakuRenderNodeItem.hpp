@@ -102,7 +102,7 @@ class DanmakuRenderNodeItem : public QQuickItem {
     DanmakuRenderDiagnosticsBatch takeRenderDiagnostics();
     // Benchmark-only opt-in before the item can synchronize with the render thread.
     void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack);
-    DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace();
+    DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
 
   signals:
     void controllerChanged();

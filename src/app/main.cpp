@@ -20,6 +20,16 @@
 int main(int argc, char *argv[]) {
 #ifdef NICONEON_APP_PROFILE
     const bool temporaryProfile = qEnvironmentVariableIsSet("NICONEON_PERF_TEMP_PROFILE");
+    const bool atlasResidencyTrace = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_RESIDENCY_TRACE");
+    if (atlasResidencyTrace &&
+        (!temporaryProfile || qEnvironmentVariable("NICONEON_APP_ATLAS_RESIDENCY_TRACE") != QStringLiteral("1") ||
+         qEnvironmentVariableIntValue("NICONEON_RENDER_DIAGNOSTICS") != 1 ||
+         qEnvironmentVariable("NICONEON_DANMAKU_RENDERER")
+                 .trimmed()
+                 .compare(QStringLiteral("frame_image"), Qt::CaseInsensitive) == 0)) {
+        qCritical("Application atlas diagnostics require an isolated profile, atlas renderer, and render observer");
+        return 2;
+    }
     if (temporaryProfile) {
         const QFileInfo video(qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"));
         if (qEnvironmentVariable("NICONEON_PERF_TEMP_PROFILE") != QStringLiteral("1") ||
@@ -99,7 +109,7 @@ int main(int argc, char *argv[]) {
         QTimer::singleShot(exitMs, &controller, &niconeon::ApplicationController::shutdown);
     const bool loadFailed = engine.rootObjects().isEmpty();
 #ifdef NICONEON_APP_PROFILE
-    niconeon::perf::AppProfile profile(engine.rootObjects());
+    niconeon::perf::AppProfile profile(engine.rootObjects(), atlasResidencyTrace);
 #endif
     const int exitCode = app.exec();
 #ifdef NICONEON_APP_PROFILE

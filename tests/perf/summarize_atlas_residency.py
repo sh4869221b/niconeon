@@ -91,10 +91,55 @@ def peak_pressure(peak):
     return result
 
 
+def admission_outcomes(raw):
+    admitted = set(raw["admitted_ids"])
+    submitted = {row["comment_id"] for row in raw["submission_samples"]}
+    timings_by_id = {row["comment_id"]: row for row in raw["comment_timings"]["records"]}
+    missing = admitted - submitted
+    summary = raw["summary"]
+    complete_ids = (not raw.get("admission_observer_overflow") and not summary.get("diagnostics_overflow") and
+                    len(admitted) == len(raw["admitted_ids"]) == summary["admitted"] and
+                    len(submitted) == len(raw["submission_samples"]) == summary["submitted_unique"])
+    result = {"admission_observation_complete": complete_ids,
+              "observed_admitted_unique": len(admitted), "observed_submitted_unique": len(submitted),
+              "admitted_without_submission": len(missing) if complete_ids else None,
+              "submitted_without_admission": len(submitted - admitted) if complete_ids else None,
+              "activated_without_submission":
+                  sum(timings_by_id.get(comment_id, {}).get("outcome") == "activated" for comment_id in missing)
+                  if complete_ids and not raw["comment_timings"].get("overflow") else None}
+    trace = raw.get("atlas_residency_trace")
+    if trace is None:
+        return result
+    comments_by_id = {row["comment_id"]: row for row in trace["comments"]}
+    complete_trace = (complete_ids and bool(trace["frames"]) and not trace["dropped_observations"] and
+                      not any(error.startswith("Atlas trace does not partition") for error in raw["errors"]))
+    if not complete_trace:
+        result["atlas_trace_observations_for_admitted_without_submission"] = None
+        return result
+    reason_counts = {
+        "unresident_then_left_active": 0,
+        "last_unresident_still_active_at_cut": 0,
+        "unresident_history_other_last_observation": 0,
+        "no_unresident_observation": 0,
+    }
+    for comment_id in sorted(missing):
+        row = comments_by_id.get(comment_id)
+        if row is None:
+            reason_counts["no_unresident_observation"] += 1
+        elif row["episode_open_at_trace_end"]:
+            reason_counts["last_unresident_still_active_at_cut"] += 1
+        elif row["last_observation_was_unresident"] and row["episodes_ended_by_active_exit"]:
+            reason_counts["unresident_then_left_active"] += 1
+        else:
+            reason_counts["unresident_history_other_last_observation"] += 1
+    result["atlas_trace_observations_for_admitted_without_submission"] = reason_counts
+    return result
+
+
 def summarize(raw):
     frames = raw["render_samples"]
     unresident = [frame for frame in frames if frame["unresident_unique"] > 0]
-    meta = raw["metadata"]
+    meta = raw.get("metadata", {})
     start = meta.get("measurement_start_elapsed_ns")
     feed_end = meta.get("feed_end_elapsed_ns")
     result = {
@@ -103,9 +148,11 @@ def summarize(raw):
         "video_sha256": meta.get("video_sha256"),
         "gl_renderer": meta.get("gl_renderer"),
         "unresident_render_samples": len(unresident),
-        "unresident_snapshot_sequences": len({frame["frame_sequence"] for frame in unresident}),
+        "unresident_snapshot_sequences": len({frame["frame_sequence"] for frame in unresident})
+        if all("frame_sequence" in frame for frame in unresident) else None,
         "unresident_observations_distinct_sprite_per_render": sum(frame["unresident_unique"] for frame in unresident),
-        "unresident_samples_at_eight_pages": sum(f["atlas_page_count"] == 8 for f in unresident),
+        "unresident_samples_at_eight_pages": sum(f["atlas_page_count"] == 8 for f in unresident)
+        if all("atlas_page_count" in frame for frame in unresident) else None,
         "peak_unresident_unique_sprites": max((frame["unresident_unique"] for frame in unresident), default=0),
         "repack_attempts": sum(frame["repack_attempts"] for frame in frames),
         "first_unresident_from_start_ms": (unresident[0]["elapsed_ns"] - start) / 1e6 if unresident and start else None,
@@ -125,9 +172,13 @@ def summarize(raw):
             "comments_with_post_draw_unresident": sum(c["unresident_passes_after_first_draw"] > 0 for c in comments),
             "unresident_comments_never_drawn_by_trace_end": sum(not c["submitted_by_trace_end"] for c in comments),
             "fallback_draws_while_atlas_unresident": sum(f["fallback_draws_while_unresident"] for f in rows),
+            "joint_repack_attempts": sum(f.get("joint_repack_attempts", 0) for f in rows),
+            "joint_repack_successes": sum(f.get("joint_repack_successes", 0) for f in rows),
             "sampled_syncs_over_area_limit": sum(f["active_image_tile_pixels"] > trace["atlas_capacity_pixels"] for f in rows),
             "peak_pressure": peak_pressure(trace["peak_pressure"]) if trace["peak_pressure"]["snapshot_sequence"] else None,
         }
+    if raw.get("exact_admission_ids"):
+        result["application_admission_outcomes"] = admission_outcomes(raw)
     return result
 
 

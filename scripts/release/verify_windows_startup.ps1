@@ -5,6 +5,7 @@ param(
     [switch]$RasterPerf,
     [string]$RasterFixture,
     [string]$ProfilerOverride,
+    [string]$AppResidencyOverride,
     [switch]$AtlasResidencyTrace
 )
 $ErrorActionPreference = "Stop"
@@ -19,6 +20,10 @@ $executables = @(Get-ChildItem -Path $extraction -Filter niconeon.exe -Recurse)
 if ($executables.Count -ne 1) { throw "Expected one packaged niconeon.exe" }
 $executable = $executables[0].FullName
 $appDirectory = Split-Path -Parent $executable
+if ($AppResidencyOverride) {
+    if (-not $RasterPerf) { throw "Application atlas diagnostics require RasterPerf" }
+    Copy-Item -LiteralPath $AppResidencyOverride -Destination $executable -Force
+}
 foreach ($name in @("opengl32sw.dll", "libgallium_wgl.dll", "licenses/software-opengl/inventory.tsv")) {
     if (-not (Test-Path -LiteralPath (Join-Path $appDirectory $name))) {
         throw "Required OpenGL fallback artifact is missing: $name"
@@ -61,7 +66,7 @@ try {
                          "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
                          "NICONEON_AUTO_VIDEO_PATH",
                          "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_AUTO_PERF_LOG", "NICONICO_COOKIE",
-                         "NICONEON_NICONICO_COOKIE")) {
+                         "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -81,6 +86,10 @@ try {
         $start.Environment["NICONEON_RENDER_GPU_TIMING"] = "0"
         $profileResult = Join-Path $smokeDirectory "app-profile.json"
         $start.Environment["NICONEON_APP_PROFILE_OUTPUT"] = $profileResult
+        if ($AppResidencyOverride) {
+            $start.Environment["NICONEON_APP_ATLAS_RESIDENCY_TRACE"] = "1"
+            $start.Environment["NICONEON_DANMAKU_RENDERER"] = "atlas"
+        }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
         $start.Environment["NICONEON_SYNTHETIC_COMMENTS"] = "ramp"
@@ -129,6 +138,15 @@ try {
         $profile = Get-Content -LiteralPath $profileResult -Raw | ConvertFrom-Json
         if (-not $profile.success -or -not $profile.exact_admission_ids -or $profile.summary.admitted -ne 15) {
             throw "Packaged application did not complete the isolated 15-comment smoke test"
+        }
+        if ($AppResidencyOverride) {
+            $trace = $profile.atlas_residency_trace
+            $atlasSubmissions = @($profile.submission_samples | Where-Object { $_.atlas_page_mask -ne 0 })
+            if (-not $profile.summary.isolated_atlas_residency_trace -or -not $trace -or
+                $trace.frames.Count -eq 0 -or $trace.dropped_observations -ne 0 -or $atlasSubmissions.Count -ne 15) {
+                throw "Packaged application did not capture a complete residency trace"
+            }
+            Write-Host "RASTER_APP_TRACE admitted=$($profile.summary.admitted) submitted=$($profile.summary.submitted_unique) atlas_submitted=$($atlasSubmissions.Count) frames=$($trace.frames.Count) dropped=$($trace.dropped_observations)"
         }
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
         if ($ProfilerOverride) {

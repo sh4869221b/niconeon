@@ -20,6 +20,29 @@ raw JSON too. In those runs it can place aggregate sprite observations on the
 timeline and join GUI-ready timestamps to first GL submission. It cannot
 recover pre/post first-draw residency attribution without the new trace.
 
+## Normal application with adaptive QoS
+
+The `niconeon-atlas-diagnostic.exe` helper has the existing application's
+adaptive QoS, lifetime, and admission logic. Copy it into a separate copy of
+the same candidate bundle alongside its DLLs. Keep that trial's original
+synthetic workload, media, viewport, and child-only `TEMP`/`TMP`. Use a new
+JSON output path, `NICONEON_PERF_TEMP_PROFILE=1`, and
+`NICONEON_RENDER_DIAGNOSTICS=1`. Add `NICONEON_APP_ATLAS_RESIDENCY_TRACE=1`
+to that child's environment and launch the diagnostic executable. The opt-in
+is rejected unless the isolated synthetic profile and render observer are
+enabled. Use the same actual hardware/driver context as the control run.
+
+Run `python .\summarize_atlas_residency.py app-profile.json` even if the app
+exits with code 3. The offline summary joins admitted IDs to first GL draws and
+counts missing IDs last observed unresident before leaving the active set,
+still unresident at the trace cutoff, subsequently observed in another state,
+or never observed unresident. An active-set exit alone does not identify
+whether lifetime, viewport, or another controller transition removed it.
+The trace and first GL submissions use the same renderer cutoff. QoS drops
+before admission are separate from after-admission misses. Keep the existing
+normal-app exact-ID criterion and do not combine this run with the profiler's
+equal-work gate or use its timing for acceptance.
+
 ## Reading the evidence
 
 - A legacy unresident observation is one distinct CPU-image-ready sprite that

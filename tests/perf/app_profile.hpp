@@ -2,6 +2,7 @@
 // Explicit opt-in observer for normal application/QoS trials. No timings or I/O
 // are collected without NICONEON_APP_PROFILE_OUTPUT. All JSON/I/O is after exit.
 #include "app/ApplicationController.hpp"
+#include "atlas_residency_json.hpp"
 #include "comment_timing_json.hpp"
 #include "danmaku/DanmakuRenderNodeItem.hpp"
 #include "frame_phases.hpp"
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 namespace niconeon::perf {
 inline qint64 steadyNs() {
@@ -23,7 +25,8 @@ inline qint64 steadyNs() {
 }
 class AppProfile final {
   public:
-    explicit AppProfile(const QList<QObject *> &roots) : m_output(qEnvironmentVariable("NICONEON_APP_PROFILE_OUTPUT")) {
+    explicit AppProfile(const QList<QObject *> &roots, bool traceResidency)
+        : m_output(qEnvironmentVariable("NICONEON_APP_PROFILE_OUTPUT")), m_traceResidency(traceResidency) {
         if (m_output.isEmpty())
             return;
         m_state->frames.reserve(capacity);
@@ -34,6 +37,8 @@ class AppProfile final {
                 m_window = window;
                 m_phases = std::make_unique<FramePhases>(window);
                 m_overlay = window->findChild<DanmakuRenderNodeItem *>();
+                if (m_overlay && m_traceResidency)
+                    m_overlay->configureAtlasDiagnostics(true, false);
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
                     window, &QQuickWindow::frameSwapped, window,
@@ -68,7 +73,12 @@ class AppProfile final {
             return true;
         m_timer.stop();
         QObject::disconnect(m_connection);
-        const auto diagnostics = m_overlay ? m_overlay->takeRenderDiagnostics() : DanmakuRenderDiagnosticsBatch{};
+        DanmakuRenderDiagnosticsBatch diagnostics;
+        std::optional<DanmakuAtlasResidencyTrace::Result> residencyTrace;
+        if (m_overlay && m_traceResidency)
+            residencyTrace = m_overlay->finishAtlasResidencyTrace(&diagnostics);
+        else if (m_overlay)
+            diagnostics = m_overlay->takeRenderDiagnostics();
         const auto totals = controller.performanceTotals();
         QJsonArray frames, heartbeat, renders, submissions;
         {
@@ -89,6 +99,8 @@ class AppProfile final {
         }
         for (const auto &f : diagnostics.frames)
             renders.append(QJsonObject{{"elapsed_ns", f.capturedAtNs - m_state->epoch},
+                                       {"frame_sequence", qint64(f.frameSequence)},
+                                       {"atlas_page_count", f.atlasPageCount},
                                        {"set_frame_ns", f.setFrameNs},
                                        {"residency_ns", f.residencyNs},
                                        {"repack_ns", f.repackNs},
@@ -120,7 +132,8 @@ class AppProfile final {
         for (const auto &event : diagnostics.submissions)
             submissions.append(QJsonObject{{"elapsed_ns", event.capturedAtNs - m_state->epoch},
                                            {"comment_id", event.commentId},
-                                           {"sprite_id", qint64(event.spriteId)}});
+                                           {"sprite_id", qint64(event.spriteId)},
+                                           {"atlas_page_mask", qint64(event.atlasPageMask)}});
         const QJsonObject summary{
             {"offered", qint64(controller.totalComments())},
             {"source_emitted", qint64(totals.sourceEmitted)},
@@ -140,6 +153,7 @@ class AppProfile final {
             {"media_position_ms", m_player ? m_player->positionMs() : -1},
             {"final_profile", controller.perfProfile()},
             {"final_cap", controller.maxEmitPerTick()},
+            {"isolated_atlas_residency_trace", m_traceResidency},
             {"diagnostics_enabled", diagnostics.enabled},
             {"diagnostics_overflow", qint64(diagnostics.droppedFrames + diagnostics.droppedSubmissionObservations)},
             {"sample_overflow", qint64(m_state->overflow.load())}};
@@ -148,6 +162,9 @@ class AppProfile final {
             errors.append(QStringLiteral("Application observer could not resolve window, overlay, or player"));
         if (!diagnostics.enabled || diagnostics.frames.size() < 10 || frames.size() < 10)
             errors.append(QStringLiteral("Missing actual renderer/frameSwapped samples"));
+        if (m_traceResidency && std::none_of(diagnostics.submissions.cbegin(), diagnostics.submissions.cend(),
+                                             [](const auto &event) { return event.atlasPageMask != 0; }))
+            errors.append(QStringLiteral("Application observer did not capture any actual atlas GL submissions"));
         if (m_state->overflow.load() || diagnostics.droppedFrames || diagnostics.droppedSubmissionObservations)
             errors.append(QStringLiteral("Bounded observer capacity exceeded"));
         if (!m_player || m_player->positionMs() < 1000)
@@ -198,25 +215,30 @@ class AppProfile final {
         const auto phases = m_phases ? m_phases->finish(m_state->epoch) : QJsonObject{};
         if (!phases.value("enabled").toBool() || phases.value("overflow").toInteger())
             errors.append(QStringLiteral("Frame phase observer missing or overflowed"));
+        QJsonObject residency;
+        if (residencyTrace)
+            residency = atlasResidencyJson(diagnostics.frames, *residencyTrace, m_state->epoch, errors);
         QSaveFile file(m_output);
-        const QJsonDocument document(
-            QJsonObject{{"schema_version", 1},
-                        {"success", errors.isEmpty()},
-                        {"errors", QJsonArray::fromStringList(errors)},
-                        {"mode", "normal_adaptive_qos"},
-                        {"timing", "steady-clock frameSwapped intervals; not physical scanout"},
-                        {"summary", summary},
-                        {"frame_samples", frames},
-                        {"heartbeat_samples", heartbeat},
-                        {"render_samples", renders},
-                        {"window_phases", phases},
-                        {"mpv_samples", mpvSamples},
-                        {"comment_timings", commentTimings},
-                        {"mpv_overflow", qint64(mpvTrace.overflow)},
-                        {"exact_admission_ids", exactAdmissionIds},
-                        {"admitted_ids", QJsonArray::fromStringList(admittedIds)},
-                        {"admission_observer_overflow", qint64(admissionOverflow)},
-                        {"submission_samples", submissions}});
+        QJsonObject profile{{"schema_version", 1},
+                            {"success", errors.isEmpty()},
+                            {"errors", QJsonArray::fromStringList(errors)},
+                            {"mode", "normal_adaptive_qos"},
+                            {"timing", "steady-clock frameSwapped intervals; not physical scanout"},
+                            {"summary", summary},
+                            {"frame_samples", frames},
+                            {"heartbeat_samples", heartbeat},
+                            {"render_samples", renders},
+                            {"window_phases", phases},
+                            {"mpv_samples", mpvSamples},
+                            {"comment_timings", commentTimings},
+                            {"mpv_overflow", qint64(mpvTrace.overflow)},
+                            {"exact_admission_ids", exactAdmissionIds},
+                            {"admitted_ids", QJsonArray::fromStringList(admittedIds)},
+                            {"admission_observer_overflow", qint64(admissionOverflow)},
+                            {"submission_samples", submissions}};
+        if (residencyTrace)
+            profile["atlas_residency_trace"] = residency;
+        const QJsonDocument document(profile);
         const bool written = file.open(QIODevice::WriteOnly) && file.write(document.toJson()) >= 0 && file.commit();
         return written && errors.isEmpty();
     }
@@ -224,6 +246,7 @@ class AppProfile final {
   private:
     static constexpr qsizetype capacity = 32768;
     QString m_output;
+    bool m_traceResidency;
     QPointer<QQuickWindow> m_window;
     QPointer<DanmakuRenderNodeItem> m_overlay;
     QPointer<MpvItem> m_player;

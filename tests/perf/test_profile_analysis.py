@@ -31,6 +31,7 @@ def load_module(name: str, path: Path):
 analysis = load_module("analyze_real_render", HERE / "analyze_real_render.py")
 gpu_probe = load_module("summarize_gpu_probe", HERE / "summarize_gpu_probe.py")
 runner = load_module("run_real_render_comparison", HERE / "run_real_render_comparison.py")
+residency = load_module("summarize_atlas_residency", HERE / "summarize_atlas_residency.py")
 
 # A process-level fixture tests the CLI/manifest contract without exercising GL.
 FAKE_HARNESS = '''#!/usr/bin/env python3
@@ -91,6 +92,34 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual(analysis.nearest_rank([9, 2, 6], 0.50), 6)
         with self.assertRaises(ValueError):
             analysis.nearest_rank([], 0.95)
+
+    def test_application_missing_draws_keep_distinct_atlas_outcomes(self):
+        raw = {
+            "admitted_ids": ["submitted", "left", "open", "other", "unobserved"],
+            "submission_samples": [{"comment_id": name} for name in ("submitted", "extra")],
+            "summary": {"admitted": 5, "submitted_unique": 2, "diagnostics_overflow": 0},
+            "errors": ["Admitted IDs differ from first GL draw IDs"],
+            "comment_timings": {"records": [{"comment_id": name, "outcome": "activated"}
+                                            for name in ("left", "open", "other")]},
+        }
+        comments = [dict(comment_id=name, episode_open_at_trace_end=is_open,
+                         last_observation_was_unresident=last_unresident, episodes_ended_by_active_exit=1)
+                    for name, is_open, last_unresident in (("left", False, True), ("open", True, True),
+                                                          ("other", False, False), ("submitted", False, False))]
+        trace = {"comments": comments, "frames": [{}], "dropped_observations": 0}
+        raw["atlas_residency_trace"] = trace
+        outcomes = residency.admission_outcomes(raw)
+        self.assertEqual(outcomes["admitted_without_submission"], 4)
+        self.assertEqual(outcomes["submitted_without_admission"], 1)
+        self.assertEqual(outcomes["activated_without_submission"], 3)
+        self.assertEqual(outcomes["atlas_trace_observations_for_admitted_without_submission"],
+                         {"unresident_then_left_active": 1, "last_unresident_still_active_at_cut": 1,
+                          "unresident_history_other_last_observation": 1, "no_unresident_observation": 1})
+        trace["dropped_observations"] = 1
+        self.assertEqual(residency.admission_outcomes(raw)["admitted_without_submission"], 4)
+        self.assertIsNone(residency.admission_outcomes(raw)["atlas_trace_observations_for_admitted_without_submission"])
+        raw["admission_observer_overflow"] = 1
+        self.assertIsNone(residency.admission_outcomes(raw)["admitted_without_submission"])
 
     def test_bootstrap_pairs_and_reproducibility(self):
         result = analysis.paired_bootstrap([1, 10], [2, 20], 1000, 42)
