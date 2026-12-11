@@ -94,6 +94,17 @@ qualification across retained renderer paths remains #78.
 
 ## Explicit follow-ups / non-claims
 
+The GUI raster cache distinguishes a registered key, a pending request, a baked image
+awaiting transfer, and a raster delivered to the renderer's CPU cache. A single pending
+transfer holds at most one raster batch. The pre-existing first-image allowance permits
+an individually oversized raster. Pending live sprites near the visible exit take
+precedence over other visible sprites, offscreen live sprites, and expired work; ties
+are FIFO. An unreceived batch can yield to live work when none of its sprite IDs are
+still active. Its keys can be requested again if restored. The frame timer observes
+receipts and resumes draining during pause as
+well as playback. Seek and visibility reset suspend ungenerated requests and can restart
+them with the same IDs. Source and DPR changes clear requests, uploads, and receipts.
+
 - #65: move retained GUI text raster to bounded workers; no GUI/render worker waits
 - #78: all retained raster/update/upload/cache queues, cancellation and shutdown qualification
 - #68/#73: high precision media clock and cursor scheduling optimization; a C++ 50ms polling timer remains for compatibility, with no IPC batch transport
