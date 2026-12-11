@@ -38,8 +38,10 @@ def triangle_tone(frame, gap):
     return 6144 * (4 * min(phase, period - phase) - period) // period
 
 
-def write_clip(path, gap):
+def write_clip(path, gap, pcm_samples=None):
     frame_count = FPS * SECONDS
+    if pcm_samples is not None and len(pcm_samples) != RATE * SECONDS * PCM_FRAME_BYTES:
+        raise ValueError("PCM input must cover the complete fixed clip")
     frame_bytes = WIDTH * HEIGHT * 3
     per_video_frame = RATE // FPS
     max_buffer = max(frame_bytes, per_video_frame * PCM_FRAME_BYTES)
@@ -65,10 +67,11 @@ def write_clip(path, gap):
             top = seconds * 5
             video_bytes = row * top + stripe * 5 + row * (HEIGHT - top - 5)
             start = seq * per_video_frame
-            pcm = b"".join(
-                struct.pack("<hh", value, value)
-                for value in (triangle_tone(f, gap) for f in range(start, start + per_video_frame))
-            )
+            pcm = (pcm_samples[start * PCM_FRAME_BYTES:(start + per_video_frame) * PCM_FRAME_BYTES]
+                   if pcm_samples is not None else b"".join(
+                       struct.pack("<hh", value, value)
+                       for value in (triangle_tone(f, gap) for f in range(start, start + per_video_frame))
+                   ))
             for tag, data in ((b"00db", video_bytes), (b"01wb", pcm)):
                 index.extend(struct.pack("<4sIII", tag, 0x10, out.tell() - movie - 8, len(data)))
                 out.write(chunk(tag, data))

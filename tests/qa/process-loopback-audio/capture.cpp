@@ -19,8 +19,11 @@
 #include <string>
 #include <vector>
 
-#ifdef NICONEON_AUDIO_REFERENCE
+#if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)
 #include "../process-loopback-reference/job_trace.hpp"
+#endif
+#ifdef NICONEON_AUDIO_NUMBERED
+#include "../process-loopback-app-sequence/numbered_signal.hpp"
 #endif
 
 using Microsoft::WRL::ComPtr;
@@ -125,6 +128,10 @@ class AudioSummary {
         const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
         if (!silent && !data)
             return false;
+#ifdef NICONEON_AUDIO_NUMBERED
+        if (!numbered.add(data, frames, silent))
+            return false;
+#endif
         packets.push_back({m_total, device, qpc, frames, flags});
         const auto *pcm = reinterpret_cast<const std::int16_t *>(data);
         for (auto i = 0u; i < frames; ++i) {
@@ -147,6 +154,9 @@ class AudioSummary {
 
     std::vector<Packet> packets;
     std::vector<Bin> bins;
+#ifdef NICONEON_AUDIO_NUMBERED
+    NumberedSignal numbered{sampleRate * (captureLimitMs + 1000) / 1000};
+#endif
 
   private:
     Channel channelSummary(unsigned index) const {
@@ -241,6 +251,10 @@ void capture() {
             "isolated synthetic fixture guard failed");
     constexpr auto executable = L"niconeon-audio-qa.exe";
 #endif
+#ifdef NICONEON_AUDIO_NUMBERED
+    for (auto name : {"numbered-signal.json", "job-events.csv", "job-events-summary.json"})
+        require(!fs::exists(root / name), "numbered evidence paths must be fresh");
+#endif
     for (auto name : {"capture.json", "packets.csv", "bins.csv", "playback.log", "audio-init.log"})
         require(!fs::exists(root / name), "evidence paths must be fresh");
 
@@ -257,7 +271,7 @@ void capture() {
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     require(SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)),
             "SetInformationJobObject");
-#ifdef NICONEON_AUDIO_REFERENCE
+#if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)
     JobTrace jobTrace(job.get());
 #endif
 
@@ -335,8 +349,11 @@ void capture() {
             "query child process containment");
     writeReport(root, summary, child.dwProcessId, exit, accounting.TotalProcesses, accounting.ActiveProcesses,
                 !failure, resume.QuadPart, frequency.QuadPart);
-#ifdef NICONEON_AUDIO_REFERENCE
+#if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)
     jobTrace.write(root, child.dwProcessId, accounting.TotalProcesses, accounting.ActiveProcesses);
+#endif
+#ifdef NICONEON_AUDIO_NUMBERED
+    summary.numbered.write(root);
 #endif
     if (failure)
         std::rethrow_exception(failure);
