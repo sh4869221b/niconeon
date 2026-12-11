@@ -387,7 +387,7 @@ jobs:
           ref: ${{ inputs.source_ref || (github.ref == 'refs/heads/codex/windows-raster-comparison' && github.sha || github.ref) }}
           fetch-depth: ${{ github.ref == 'refs/heads/codex/windows-raster-comparison' && '0' || '1' }}
       - uses: msys2/setup-msys2@v2.33.0
-        with:
+        with: &windows_ucrt64_setup
           msystem: UCRT64
           update: true
           cache: true
@@ -630,13 +630,15 @@ jobs:
             throw "Hosted desktop has insufficient work area for a decorated 1280x720 window"
           }
       - uses: msys2/setup-msys2@v2.33.0
-        with:
-          msystem: UCRT64
-          update: true
-          install: mingw-w64-ucrt-x86_64-ffmpeg
+        with: *windows_ucrt64_setup
+      - name: Install the same Windows media dependencies as the build
+        shell: msys2 {0}
+        run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
       - name: Recreate the same seekable smoke fixture
         shell: msys2 {0}
         run: |
+          pacman -Q mingw-w64-ucrt-x86_64-ffmpeg
+          /ucrt64/bin/ffmpeg.exe -version
           /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
             -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
       - name: Recheck the published packages with the strict native smoke
