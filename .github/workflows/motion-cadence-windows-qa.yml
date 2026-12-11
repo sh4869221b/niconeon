@@ -1,4 +1,4 @@
-name: Motion cadence Windows QA
+name: Overlay pacing Windows QA
 on:
   push:
     branches: [codex/windows-motion-cadence-qa]
@@ -6,14 +6,13 @@ permissions:
   actions: read
   contents: read
 jobs:
-  motion-cadence-windows:
+  overlay-pacing-windows:
     runs-on: windows-latest
     timeout-minutes: 29
     env:
       BASELINE: bd8df4470a8efd6e95aabb95c1787a53313031d1
       BASELINE_TREE: dd4f93644c3316069916bb21b237f962d375feb3
-      CANDIDATE: 6f0856876b7442737d24e691492e228308127d27
-      CANDIDATE_TREE: ac4fd353b71c0a2f2ba9fbae5828885bad72bbcb
+      QA_BASE: c08f45e9de00ab8aae0d9b1b675333bed9dac4a2
       RUNTIME_ID: '16543439574'
       RUNTIME_SHA: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
       CLIP_ARCHIVE_ID: '16532041491'
@@ -45,8 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
-          test "$(git rev-parse "${CANDIDATE}^{tree}")" = "$CANDIDATE_TREE"
-          git diff --exit-code "$CANDIDATE" HEAD -- src cmake CMakeLists.txt scripts/deps
+          git diff --exit-code "$QA_BASE" HEAD -- src cmake CMakeLists.txt scripts/deps
           scripts/deps/install_windows_qt_prebuilt.sh
           test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
       - name: Verify the existing Windows runtime and synthetic media
@@ -69,7 +67,7 @@ jobs:
           Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/runtime"
           Expand-Archive -LiteralPath "$media/clip.zip" -DestinationPath "$media/clip"
           if ((Get-FileHash -LiteralPath "$media/clip/sm90001.mp4").Hash -ine $env:CLIP_SHA) { throw 'Clip hash mismatch' }
-      - name: Build actual QML playback app from both instrumented source trees
+      - name: Build one instrumented baseline executable
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -81,55 +79,53 @@ jobs:
           printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
           tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
           mkdir -p motion-artifact
-          for arm in baseline candidate; do
-            if [[ "$arm" == baseline ]]; then rev="$BASELINE"; else rev="$CANDIDATE"; fi
-            src="$temp/motion-playback-$arm"
-            git worktree add --detach "$src" "$rev"
-            python tests/qa/motion-playback/instrument.py "$src" "$arm"
-            test "$(git -C "$src" diff --name-only | tr '\n' ' ')" =               'CMakeLists.txt src/app/ApplicationController.cpp src/app/main.cpp src/comments/SyntheticComments.cpp src/danmaku/DanmakuController.cpp src/danmaku/DanmakuRenderFrame.hpp src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp src/ui/qml/Main.qml '
-            (cd "$src" && sha256sum CMakeLists.txt src/app/{ApplicationController,main,MotionPlaybackQa}.cpp               src/app/MotionPlaybackQa.hpp src/comments/SyntheticComments.cpp src/danmaku/Danmaku{Controller,RenderNodeItem}.cpp src/danmaku/DanmakuRenderFrame.hpp               src/playback/MpvItem.cpp src/ui/qml/Main.qml) > "motion-artifact/source-$arm.sha256"
-            cmake -S "$src" -B "build/motion-$arm" -G Ninja -DCMAKE_BUILD_TYPE=Release               -DBUILD_TESTING=OFF -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF               -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")"               -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
-            cmake --build "build/motion-$arm" --parallel 4 --target niconeon
-            cp "build/motion-$arm/niconeon.exe" "motion-artifact/$arm.exe"
-          done
+          src="$temp/motion-pacing-baseline"
+          git worktree add --detach "$src" "$BASELINE"
+          python tests/qa/motion-playback/instrument.py "$src" baseline
+          test "$(git -C "$src" diff --name-only | tr '\n' ' ')" = \
+            'CMakeLists.txt src/app/ApplicationController.cpp src/app/main.cpp src/comments/SyntheticComments.cpp src/danmaku/DanmakuController.cpp src/danmaku/DanmakuRenderFrame.hpp src/danmaku/DanmakuRenderNodeItem.cpp src/danmaku/DanmakuRenderNodeItem.hpp src/playback/MpvItem.cpp src/ui/qml/Main.qml '
+          (cd "$src" && sha256sum CMakeLists.txt src/app/{ApplicationController,main,MotionPlaybackQa}.cpp \
+            src/app/MotionPlaybackQa.hpp src/comments/SyntheticComments.cpp src/danmaku/Danmaku{Controller,RenderNodeItem}.cpp \
+            src/danmaku/Danmaku{RenderFrame,RenderNodeItem}.hpp src/playback/MpvItem.cpp src/ui/qml/Main.qml) \
+            > motion-artifact/source-baseline.sha256
+          cmake -S "$src" -B build/motion-pacing -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF \
+            -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
+            -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          cmake --build build/motion-pacing --parallel 4 --target niconeon
+          cp build/motion-pacing/niconeon.exe motion-artifact/baseline.exe
           (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > motion-artifact/runtime-sha256.txt
           (cd "$runtime" && sha256sum libmpv-2.dll) >> motion-artifact/runtime-sha256.txt
           (cd "$runtime" && sha256sum -c "$top/motion-artifact/runtime-sha256.txt")
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > motion-artifact/toolchain.txt
-          printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE"             "candidate=$CANDIDATE" "candidate_tree=$CANDIDATE_TREE" "runtime_artifact=$RUNTIME_ID"             "runtime_sha256=$RUNTIME_SHA" "clip_archive_artifact=$CLIP_ARCHIVE_ID" "clip_sha256=$CLIP_SHA" > motion-artifact/source.txt
-          cp scripts/qa/run_windows_motion_ab.ps1 tests/qa/motion-playback/{summarize.py,cadence.py,README.md}             LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt motion-artifact/
-          (cd motion-artifact && sha256sum baseline.exe candidate.exe > SHA256SUMS)
+          printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE"              "runtime_artifact=$RUNTIME_ID"             "runtime_sha256=$RUNTIME_SHA" "clip_archive_artifact=$CLIP_ARCHIVE_ID" "clip_sha256=$CLIP_SHA" > motion-artifact/source.txt
+          cp scripts/qa/run_windows_motion_ab.ps1 tests/qa/motion-playback/{summarize.py,cadence.py,overlay_pacing.py,README.md}             LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt motion-artifact/
+          (cd motion-artifact && sha256sum baseline.exe > SHA256SUMS)
       - uses: actions/upload-artifact@v7.0.2
         id: package
         with:
-          name: motion-cadence-windows-qa
+          name: overlay-pacing-windows-qa
           path: motion-artifact/
           if-no-files-found: error
           retention-days: 14
-      - name: Run same-input worker-on and worker-off cadence controls
+      - name: Run the worker-on same-executable pacing pair
         shell: pwsh
         run: |
-          motion-artifact/run_windows_motion_ab.ps1 -Smoke -Cadence `
+          motion-artifact/run_windows_motion_ab.ps1 -Smoke -Cadence -OverlayPacing `
             -RuntimeArchive "$env:RUNNER_TEMP/motion-playback-media/runtime.zip" `
-            -Clip "$env:RUNNER_TEMP/motion-playback-media/clip/sm90001.mp4" -OutputDirectory ./motion-cadence-on
-          motion-artifact/run_windows_motion_ab.ps1 -Smoke -Cadence -WorkerOff `
-            -RuntimeArchive "$env:RUNNER_TEMP/motion-playback-media/runtime.zip" `
-            -Clip "$env:RUNNER_TEMP/motion-playback-media/clip/sm90001.mp4" -OutputDirectory ./motion-cadence-off
-      - name: Verify exact IDs and reconstruct swap samples with per-frame timing
-        if: always() && hashFiles('motion-cadence-on/*.json') != ''
+            -Clip "$env:RUNNER_TEMP/motion-playback-media/clip/sm90001.mp4" -OutputDirectory ./overlay-pacing
+      - name: Verify exact IDs, dispatch timing and Qt swap joins
+        if: always() && hashFiles('overlay-pacing/*.json') != ''
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          python tests/qa/motion-playback/cadence.py motion-cadence-on | tee motion-cadence-on.jsonl
-          python tests/qa/motion-playback/cadence.py --worker off motion-cadence-off | tee motion-cadence-off.jsonl
+          python tests/qa/motion-playback/overlay_pacing.py overlay-pacing | tee overlay-pacing.jsonl
       - uses: actions/upload-artifact@v7.0.2
-        if: always() && hashFiles('motion-cadence-on/*', 'motion-cadence-off/*') != ''
+        if: always() && hashFiles('overlay-pacing/*') != ''
         with:
-          name: motion-cadence-windows-results
+          name: overlay-pacing-windows-results
           path: |
-            motion-cadence-on/
-            motion-cadence-on.jsonl
-            motion-cadence-off/
-            motion-cadence-off.jsonl
+            overlay-pacing/
+            overlay-pacing.jsonl
           if-no-files-found: error
           retention-days: 14

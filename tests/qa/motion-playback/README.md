@@ -85,3 +85,24 @@ snapshot, sampled worker request/ack timestamps, GUI overlay/video update counte
 new frame. These counts describe application scheduling. They do not establish DWM presentation, GPU execution time,
 scanout or displayed FPS. To distinguish the compositor, a separate PID/swapchain-filtered presentation trace with a
 correlated clock is needed on the test device. Do not compare worker-off timing to the earlier uninstrumented files.
+
+## Overlay update pacing control
+
+The pacing kit contains only `baseline.exe`. Both arms use that exact executable with the worker enabled. The
+immediate arm calls the usual overlay item update as soon as the GUI receives a snapshot notification. The delayed
+arm schedules that call through one 4 ms precise Qt timer. Additional notifications while it is pending are counted
+and can share the same update. mpv update requests and motion computation keep their original scheduling.
+
+Run one pair, using the same clip, runtime and 1264×661 overlay at DPR 1:
+
+```powershell
+./run_windows_motion_ab.ps1 -Cadence -OverlayPacing -Rate 400 -Order AB -RuntimeArchive ./runtime.zip -Clip ./sm90001.mp4 -OutputDirectory ./pacing-ab
+python overlay_pacing.py ./pacing-ab
+```
+
+The analyzer checks the original exact admission and GL ID gate, executable hash, actual dispatch delay, consecutive Qt
+swap intervals, and whether overlay and video update requests were observed between consecutive render-frame starts.
+Those observations do not identify which request triggered a frame. A second order is useful
+only if the first pair passes these checks and its result merits confirmation. Sensitivity to the delay can motivate a
+scheduling investigation. This control does not identify the cause of the prior worker A/B result, inspect DWM, or measure
+physical display timing.

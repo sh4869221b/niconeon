@@ -241,12 +241,37 @@ def main():
         motionqa::video(infoResult >= 0 ? info.flags : 0, status, QOpenGLContext::currentContext());'''),
     ])
     overlay = [
+        ('#include "danmaku/DanmakuRenderNodeItem.hpp"',
+         '#include "danmaku/DanmakuRenderNodeItem.hpp"\n#include <QTimer>'),
         ('        snapshot = m_controller->renderSnapshot();',
          '''        snapshot = m_controller->renderSnapshot();
         motionqa::synchronizedSnapshot(snapshot ? snapshot->qaSequence : 0, snapshot ? snapshot->qaPublishedUs : 0);'''),
-        ('void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {',
+        ('void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {\n    update();\n}',
          '''void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {
-    motionqa::overlayUpdate();'''),
+    const int delayMs = motionqa::overlayDelayMs();
+    if (delayMs < 0) {
+        motionqa::overlayUpdate();
+        update();
+        return;
+    }
+    if (m_qaOverlayUpdatePending) {
+        motionqa::overlayCoalesced();
+        return;
+    }
+    const auto receivedAtUs = motionqa::now();
+    const auto dispatch = [this, receivedAtUs] {
+        m_qaOverlayUpdatePending = false;
+        motionqa::overlayDispatched(receivedAtUs);
+        motionqa::overlayUpdate();
+        update();
+    };
+    if (!delayMs) {
+        dispatch();
+        return;
+    }
+    m_qaOverlayUpdatePending = true;
+    QTimer::singleShot(delayMs, Qt::PreciseTimer, this, dispatch);
+}'''),
         ('        const QVector<DanmakuRenderInstance> &instances = currentInstances();\n        ++m_frameSequence;',
          '        const QVector<DanmakuRenderInstance> &instances = currentInstances();\n'
          '        motionqa::geometry(instances, itemSize.width(), itemSize.height(), m_devicePixelRatio);\n'
@@ -277,6 +302,10 @@ def main():
              f"    QVector<QVector<{entry}>> m_page{plural};\n    QVector<QStringList> {qa};"),
         ])
     change(root, "src/danmaku/DanmakuRenderNodeItem.cpp", overlay)
+    change(root, "src/danmaku/DanmakuRenderNodeItem.hpp", [
+        ("    QPointer<DanmakuController> m_controller;",
+         "    bool m_qaOverlayUpdatePending = false;\n    QPointer<DanmakuController> m_controller;"),
+    ], include=False)
 
 
 if __name__ == "__main__":

@@ -50,6 +50,8 @@ struct Census {
 struct Gui {
     Census attempts, activations;
     Samples frames;
+    Samples overlayDispatch;
+    int overlayCoalesced = 0;
     int offered = 0;
     int targetFps = 0;
     qsizetype emitCap = -1;
@@ -142,6 +144,7 @@ bool capReplay = false;
 bool hostWindow = false;
 bool positiveMediaObserved = false;
 bool cadenceEnabled = false; // Set before creating the app window, then immutable.
+int pacingDelayMs = -1;
 qint64 firstFeedClock = 0;
 quint64 publicationSequence = 0;
 std::atomic<quint64> overlayRequests{0}, videoRequests{0};
@@ -207,6 +210,17 @@ bool motionqa::configure() {
     inputRate = qEnvironmentVariableIntValue("NICONEON_MOTION_AB_RATE");
     inputSeconds = qEnvironmentVariableIntValue("NICONEON_MOTION_AB_SECONDS");
     cadenceEnabled = qEnvironmentVariableIntValue("NICONEON_MOTION_CADENCE") == 1;
+    const auto pacing = qEnvironmentVariable("NICONEON_MOTION_OVERLAY_PACING");
+    if (!pacing.isEmpty()) {
+        if (!cadenceEnabled || capReplay || qEnvironmentVariable("NICONEON_DANMAKU_WORKER") != "on")
+            return false;
+        if (pacing == "immediate")
+            pacingDelayMs = 0;
+        else if (pacing == "delay-4ms")
+            pacingDelayMs = 4;
+        else
+            return false;
+    }
     if (cadenceEnabled)
         render.cadenceFrames.reserve(sampleLimit);
     if (qEnvironmentVariable("NICONEON_MOTION_AB_GUARD") != "memory-profile-v1" ||
@@ -411,6 +425,16 @@ void motionqa::overlayUpdate() {
         overlayRequests.fetch_add(1, std::memory_order_relaxed);
 }
 
+int motionqa::overlayDelayMs() { return pacingDelayMs; }
+void motionqa::overlayCoalesced() {
+    if (timingWindow())
+        ++gui.overlayCoalesced;
+}
+void motionqa::overlayDispatched(qint64 receivedAtUs) {
+    if (timingWindow())
+        gui.overlayDispatch.append(now() - receivedAtUs);
+}
+
 void motionqa::videoUpdate() {
     if (cadenceEnabled)
         videoRequests.fetch_add(1, std::memory_order_relaxed);
@@ -548,6 +572,12 @@ int motionqa::writeReport(int applicationStatus) {
                                    "media_end", "snapshot", "snapshot_published", "overlay_synchronized",
                                    "overlay_requests", "video_requests", "worker_request", "worker_ack", "new_video"}},
             {"frames", frames},
+        });
+    }
+    if (pacingDelayMs >= 0) {
+        report.insert("overlay_pacing", QJsonObject{
+            {"delay_ms", pacingDelayMs}, {"delay_observed", samples(gui.overlayDispatch)},
+            {"coalesced_while_pending", gui.overlayCoalesced},
         });
     }
     QSaveFile output(resultPath);

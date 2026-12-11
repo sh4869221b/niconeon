@@ -7,9 +7,13 @@ param(
     [switch] $Smoke,
     [switch] $CapReplay,
     [switch] $Cadence,
-    [switch] $WorkerOff
+    [switch] $WorkerOff,
+    [switch] $OverlayPacing
 )
 $ErrorActionPreference = 'Stop'
+if ($OverlayPacing -and (-not $Cadence -or $WorkerOff -or $CapReplay -or (-not $Smoke -and ($Rate.Count -ne 1 -or $Rate[0] -ne 400)))) {
+    throw 'Overlay pacing requires worker-on cadence at 400/s (or the hosted smoke)'
+}
 if ($WorkerOff -and (-not $Cadence -or $CapReplay)) {
     throw 'Worker-off is an isolated cadence control and cannot test worker-cap recovery'
 }
@@ -32,7 +36,7 @@ function Confirm-Manifest([string] $Directory, [string] $Manifest) {
     }
 }
 
-function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds, [string] $Mode) {
+function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds, [string] $Mode, [string] $Pacing = '') {
     $private = Join-Path $work $Name
     New-Item -ItemType Directory -Path $private | Out-Null
     $video = Join-Path $private 'sm90001.mp4'
@@ -63,6 +67,7 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
     $start.Environment['NICONEON_AUTO_EXIT_MS'] = if ($Smoke -and -not $CapReplay) {'30000'} else {'68000'}
     $start.Environment['NICONEON_DANMAKU_WORKER'] = if ($WorkerOff) { 'off' } else { 'on' }
     if ($Cadence) { $start.Environment['NICONEON_MOTION_CADENCE'] = '1' }
+    if ($Pacing) { $start.Environment['NICONEON_MOTION_OVERLAY_PACING'] = $Pacing }
     $start.Environment['NICONEON_MPV_AO'] = 'null'
     $start.Environment['QT_DISABLE_SHADER_DISK_CACHE'] = '1'
     $start.Environment['QML_DISK_CACHE'] = 'aot'
@@ -90,6 +95,10 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
             outer_timeout = (-not $finished); process_exit = $child.ExitCode
             private_ini_count = @(Get-ChildItem -LiteralPath $private -Recurse -Filter '*.ini').Count
             private_db_count = @(Get-ChildItem -LiteralPath $private -Recurse -Filter '*.db').Count
+        }
+        if ($Pacing) {
+            $launch.pacing_mode = $Pacing
+            $launch.executable_sha256 = $baselineHash
         }
         $launch | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $OutputDirectory "$Name.launch.json")
         if (-not $finished -or $child.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $json)) {
@@ -121,16 +130,31 @@ try {
     Expand-Archive -LiteralPath (Join-Path $work 'outer/niconeon-windows-x86_64-binaries.zip') -DestinationPath (Join-Path $work 'runtime')
     $bundle = Join-Path $work 'runtime/niconeon-windows-x86_64'
     Confirm-Manifest $bundle 'runtime-sha256.txt'
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'baseline.exe'), (Join-Path $PSScriptRoot 'candidate.exe') -Destination $bundle
+    $executables = @('baseline.exe')
+    if (-not $OverlayPacing) { $executables += 'candidate.exe' }
+    foreach ($executable in $executables) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $executable) -Destination $bundle
+    }
+    if ($OverlayPacing) {
+        $baselineHash = (Get-FileHash -LiteralPath (Join-Path $bundle 'baseline.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     $arms = if ($Order -eq 'AB') { @('baseline','candidate') } else { @('candidate','baseline') }
     $rates = if ($CapReplay) { @(0) } elseif ($Smoke) { @(100) } else { $Rate }
     $mode = if ($CapReplay -and $Smoke) { 'cap-replay-hosted' } elseif ($CapReplay) { 'cap-replay' } elseif ($Smoke) { 'hosted' } else { 'physical' }
     $failed = @()
     foreach ($cps in $rates) {
         $seconds = if ($CapReplay) { 0 } elseif ($Smoke) { 1 } elseif ($cps -eq 600) { 9 } else { 30 }
-        foreach ($arm in $arms) {
-            try { Invoke-Trial "$Order-$cps-$arm" $arm $cps $seconds $mode }
-            catch { $failed += $_.Exception.Message }
+        if ($OverlayPacing) {
+            $policies = if ($Order -eq 'AB') { @('immediate','delay-4ms') } else { @('delay-4ms','immediate') }
+            foreach ($pacing in $policies) {
+                try { Invoke-Trial "$Order-$cps-$pacing" baseline $cps $seconds $mode $pacing }
+                catch { $failed += $_.Exception.Message }
+            }
+        } else {
+            foreach ($arm in $arms) {
+                try { Invoke-Trial "$Order-$cps-$arm" $arm $cps $seconds $mode }
+                catch { $failed += $_.Exception.Message }
+            }
         }
     }
     if ($failed.Count) { throw ($failed -join "`n") }
