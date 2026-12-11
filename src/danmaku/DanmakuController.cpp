@@ -62,7 +62,13 @@ bool isTrackableGlyphCodepoint(char32_t codepoint) {
 }
 } // namespace
 
-DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
+DanmakuController::DanmakuController(QObject *parent) : DanmakuController(parent, {}) {}
+
+DanmakuController::DanmakuController(QObject *parent, DanmakuRasterWorker::BeforePaint beforePaint)
+    : QObject(parent), m_rasterWorker(std::move(beforePaint)) {
+    connect(&m_rasterWorker, &DanmakuRasterWorker::resultReady, this, &DanmakuController::finishSpriteRaster,
+            Qt::QueuedConnection);
+    connect(&m_rasterWorker, &QThread::finished, this, &DanmakuController::rasterWorkerFinished, Qt::QueuedConnection);
     qRegisterMetaType<DanmakuWorkerFramePtr>("DanmakuWorkerFramePtr");
     qRegisterMetaType<DanmakuWorkerSyncBatchPtr>("DanmakuWorkerSyncBatchPtr");
 
@@ -105,6 +111,7 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
 }
 
 DanmakuController::~DanmakuController() {
+    stopRasterWorker();
     m_workerBusy = false;
     if (m_updateThread.isRunning()) {
         m_updateThread.quit();
@@ -268,7 +275,7 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
         queueSpatialUpsertRows(appendedRows);
         queueSnapshotUpsertRows(appendedRows);
         flushPendingDiffs(true);
-        rasterizePendingSpritesWithinBudget();
+        schedulePendingSpriteRaster();
         syncWorkerRows(appendedRows);
     }
 }
@@ -516,6 +523,7 @@ void DanmakuController::resetForSeek() {
         }
     }
     releaseRowsDescending(activeRows);
+    cancelSpriteRaster();
     m_textSpriteCache.suspendPendingRasters();
     maybeCompactRows();
     resetLaneStates();
@@ -643,7 +651,7 @@ void DanmakuController::onFrame() {
     }
     updateOverlayMetrics(now);
     dispatchGlyphWarmupIfDue(now);
-    rasterizePendingSpritesWithinBudget();
+    schedulePendingSpriteRaster();
 
     if (activeItemCount() == 0) {
         maybeWritePerfLog(now);
@@ -988,6 +996,7 @@ void DanmakuController::releaseRow(int row) {
 }
 
 void DanmakuController::clearSpriteRasterState() {
+    cancelSpriteRaster();
     m_textSpriteCache.clear();
     m_activeSpriteReferences.clear();
     QVector<DanmakuSpriteUpload> retired;
@@ -1017,7 +1026,7 @@ void DanmakuController::refreshActiveSpriteIds() {
         queueSpatialUpsertRows(changedRows);
         queueSnapshotUpsertRows(changedRows);
         flushPendingDiffs(true);
-        rasterizePendingSpritesWithinBudget();
+        schedulePendingSpriteRaster();
     }
 }
 
@@ -1306,34 +1315,92 @@ bool DanmakuController::promotePendingExitRaster(const DanmakuTextSpriteCache::R
                 return false;
             }
         }
-        // A Qt Quick scene graph sync waits for this GUI callback, not the other way around.
-        held.swap(m_pendingSpriteUploads);
+        // The renderer can keep consuming the undisplaced images during paint.
+        if (victim < m_pendingSpriteUploads.size()) {
+            held.append(std::move(m_pendingSpriteUploads[victim]));
+            m_pendingSpriteUploads.removeAt(victim);
+        }
     }
 
-    if (victim < held.size()) {
-        const auto demoted = held[victim].spriteId;
-        held.removeAt(victim); // Release those pixels before constructing the replacement.
+    if (!held.isEmpty()) {
+        const auto demoted = held.front().spriteId;
+        held.clear(); // Release the displaced pixels before reserving their bytes.
         if (m_activeSpriteReferences.contains(demoted)) {
             m_textSpriteCache.deferBakedRaster(demoted);
         } else {
             m_textSpriteCache.discardBakedRaster(demoted);
         }
     }
-    auto promoted = m_textSpriteCache.rasterizePendingSprites(1, availableBytes, {{urgent, priorities.value(urgent)}});
-    if (promoted.isEmpty()) {
-        m_textSpriteCache.requestRaster(urgent);
-    } else {
-        held.insert(victim, std::move(promoted.front()));
-    }
-    {
-        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-        m_pendingSpriteUploads.swap(held);
-    }
-    emit renderSnapshotChanged();
-    return !promoted.isEmpty();
+    return submitSpriteRaster(
+        m_textSpriteCache.takePaintRecipes(1, availableBytes, {{urgent, priorities.value(urgent)}}), victim);
 }
 
-bool DanmakuController::rasterizePendingSpritesWithinBudget() {
+void DanmakuController::stopRasterWorker() {
+    if (m_stoppingRaster)
+        return;
+    m_stoppingRaster = true;
+    cancelSpriteRaster();
+    m_rasterWorker.stop();
+}
+
+bool DanmakuController::rasterWorkerStopped() const {
+    return !m_rasterWorker.isRunning();
+}
+
+void DanmakuController::cancelSpriteRaster() {
+    m_rasterWorker.cancelBefore(++m_rasterGeneration);
+    for (const auto id : std::as_const(m_paintingSpriteIds))
+        m_textSpriteCache.cancelPaint(id);
+    // Keep the occupied slot until the original batch acknowledges cancellation.
+}
+
+bool DanmakuController::submitSpriteRaster(QVector<DanmakuTextSpriteCache::PaintRecipe> recipes,
+                                           qsizetype insertionIndex) {
+    if (recipes.isEmpty())
+        return false;
+
+    Q_ASSERT(m_paintingSpriteIds.isEmpty());
+    for (const auto &recipe : std::as_const(recipes))
+        m_paintingSpriteIds.append(recipe.id);
+    m_rasterInsertionIndex = insertionIndex;
+    if (!m_rasterWorker.isRunning())
+        m_rasterWorker.start();
+    m_rasterWorker.submit(m_rasterGeneration, std::move(recipes));
+    return true;
+}
+
+void DanmakuController::finishSpriteRaster() {
+    if (m_stoppingRaster)
+        return;
+    auto result = m_rasterWorker.takeResult();
+    m_paintingSpriteIds.clear();
+    if (result.generation != m_rasterGeneration) {
+        result.uploads.clear();
+        schedulePendingSpriteRaster();
+        return;
+    }
+
+    result.uploads.removeIf([this](const auto &upload) { return !m_textSpriteCache.finishPaint(upload); });
+    if (result.uploads.isEmpty())
+        return;
+
+    QVector<DanmakuSpriteId> received;
+    {
+        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+        received.swap(m_receivedSpriteUploads);
+        auto index = std::min(m_rasterInsertionIndex, m_pendingSpriteUploads.size());
+        for (auto &upload : result.uploads)
+            m_pendingSpriteUploads.insert(index++, std::move(upload));
+    }
+    for (const auto id : std::as_const(received))
+        m_textSpriteCache.markDelivered(id);
+    emit renderSnapshotChanged();
+}
+
+bool DanmakuController::schedulePendingSpriteRaster() {
+    if (m_stoppingRaster || !m_paintingSpriteIds.isEmpty())
+        return false;
+
     QVector<DanmakuSpriteId> received;
     bool waitingForActiveUpload = false;
     bool hasUndelivered = false;
@@ -1377,17 +1444,9 @@ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
         }
     }
 
-    auto uploads = m_textSpriteCache.rasterizePendingSprites(kSpriteRasterBudgetPerFrame,
-                                                             kSpriteUploadBudgetBytesPerFrame, priorities);
-    if (uploads.isEmpty()) {
-        return false;
-    }
-    {
-        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-        m_pendingSpriteUploads.swap(uploads);
-    }
-    emit renderSnapshotChanged();
-    return true;
+    return submitSpriteRaster(
+        m_textSpriteCache.takePaintRecipes(kSpriteRasterBudgetPerFrame, kSpriteUploadBudgetBytesPerFrame, priorities),
+        0);
 }
 
 DanmakuWorkerRowState DanmakuController::buildWorkerRowState(int row) const {

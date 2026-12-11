@@ -119,3 +119,37 @@ A near-exit raster uses spare capacity in a GUI-owned batch first. It can otherw
 replace a lower-priority image if its pixel dimensions fit after freeing that image. Active displaced
 keys retain their FIFO position and sprite ID. Baked near-exit images keep their
 place through a stall; the consumer never waits for raster generation.
+
+### Off-GUI raster slice
+
+The controller still measures text width synchronously on a cache miss. The lane,
+hit-test rectangle and motion position need that exact width at admission. It
+captures a QFont and a preflighted size, DPR and text for each selected raster.
+One CPU worker owns shaping for paint and a QPainter on a private QImage. The
+worker cannot change controller rows, image keys, renderer state or GL resources.
+
+The GUI selects one batch at a time. The single in-flight slot covers queued
+recipes, painting and unclaimed results. There is at most one queued completion
+notification, and it carries no images. No new batch can be sent until that
+notification takes its result. Render takes ready images without waiting. A
+replacement reserves only the displaced image's available bytes (and remaining
+room), so the selected work and remaining handoff share the existing eight-image
+and 512 KiB target, with the original one-leading-image oversize allowance.
+These are image bounds, and the selected recipes have at most eight shared text
+values. The GUI's registered/pending key metadata and the render-owned CPU cache
+still require separate lifetime budgets.
+
+Seek cancels unreceived work in the worker slot, lets the same key requeue and
+retains the ready handoff. Source and DPR resets remove the old index and handoff
+as before. A cancelled job holds the slot until acknowledgement; a stale result
+cannot update the new generation. Normal close stops further raster admission and
+keeps the GUI event loop running until the comment and raster threads report
+stopped. Direct destruction joins the already-cancelled raster thread before Qt
+font teardown. It never needs a GUI or render callback, but Qt does not guarantee
+a time limit for the one current drawText call. The existing simulation thread
+shutdown is separate.
+
+A recovery sync may now take the ready part of a batch before the new urgent
+raster is available. The renderer can see the updated batch only after the
+queued completion runs on the GUI. The prior synchronous first-opportunity
+deadline is therefore still an acceptance gate for this slice.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "danmaku/DanmakuRasterWorker.hpp"
 #include "danmaku/DanmakuRenderFrame.hpp"
 #include "danmaku/DanmakuSoAState.hpp"
 #include "danmaku/DanmakuSpatialGrid.hpp"
@@ -69,9 +70,12 @@ class DanmakuController : public QObject {
     int activeCommentCountMetric() const;
     qint64 overlayMetricsUpdatedAtMs() const;
     void recordPresentedCommentFrame(qint64 presentedAtMs = 0);
+    void stopRasterWorker();
+    bool rasterWorkerStopped() const;
     int widthMeasurementCountForTesting() const;
 
   signals:
+    void rasterWorkerFinished();
     void ngDropZoneVisibleChanged();
     void playbackPausedChanged();
     void playbackRateChanged();
@@ -86,6 +90,9 @@ class DanmakuController : public QObject {
     void renderSnapshotChanged();
 
   private:
+    friend class DanmakuRasterSliceTest;
+    DanmakuController(QObject *parent, DanmakuRasterWorker::BeforePaint beforePaint);
+
     struct LaneState {
         qint64 nextAvailableAtMs = 0;
         int lastAssignedRow = -1;
@@ -177,7 +184,10 @@ class DanmakuController : public QObject {
     void clearSpriteRasterState();
     DanmakuTextSpriteCache::RasterPriorities pendingRasterPriorities() const;
     bool promotePendingExitRaster(const DanmakuTextSpriteCache::RasterPriorities &priorities);
-    bool rasterizePendingSpritesWithinBudget();
+    bool schedulePendingSpriteRaster();
+    bool submitSpriteRaster(QVector<DanmakuTextSpriteCache::PaintRecipe> recipes, qsizetype insertionIndex);
+    void finishSpriteRaster();
+    void cancelSpriteRaster();
 
     QVector<Item> m_items;
     QVector<LaneState> m_laneStates;
@@ -243,6 +253,11 @@ class DanmakuController : public QObject {
     QHash<DanmakuSpriteId, qsizetype> m_activeSpriteReferences;
     DanmakuRenderFrameConstPtr m_renderSnapshot;
     DanmakuTextSpriteCache m_textSpriteCache;
+    DanmakuRasterWorker m_rasterWorker;
+    QVector<DanmakuSpriteId> m_paintingSpriteIds;
+    quint64 m_rasterGeneration = 0;
+    qsizetype m_rasterInsertionIndex = 0;
+    bool m_stoppingRaster = false;
     qreal m_renderDevicePixelRatio = 1.0;
     bool m_workerEnabled = true;
     bool m_workerBusy = false;
