@@ -46,7 +46,7 @@ class AppProfile final {
                                                          m_placementPageLimit);
 #ifdef NICONEON_ATLAS_REASON_QA
                 if (m_overlay && m_traceRejections)
-                    m_overlay->enableAtlasRejectionDiagnostics();
+                    m_overlay->enableAtlasRejectionDiagnostics(m_freeRectangles);
 #endif
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
@@ -159,19 +159,20 @@ class AppProfile final {
                                                                    : allocationFailed;
             ids.insert(event.commentId);
             QJsonObject placement{{"comment_id", event.commentId},
-                            {"instance", qint64(event.instance)},
-                            {"sprite_id", qint64(event.sprite)},
-                            {"source_tick", qint64(event.sourceTick)},
-                            {"snapshot_sequence", qint64(event.snapshotSequence)},
-                            {"pressured", event.pressured},
-                            {"reuse_priority", event.reusePriority},
-                            {"outcome", event.outcome == Placement::Adopted        ? "adopted"
-                                        : event.outcome == Placement::CapacitySkip ? "capacity_skip"
-                                        : event.outcome == Placement::DuplicateId  ? "duplicate_id"
-                                                                                   : "allocation_failure"}};
+                                  {"instance", qint64(event.instance)},
+                                  {"sprite_id", qint64(event.sprite)},
+                                  {"source_tick", qint64(event.sourceTick)},
+                                  {"snapshot_sequence", qint64(event.snapshotSequence)},
+                                  {"pressured", event.pressured},
+                                  {"reuse_priority", event.reusePriority},
+                                  {"outcome", event.outcome == Placement::Adopted        ? "adopted"
+                                              : event.outcome == Placement::CapacitySkip ? "capacity_skip"
+                                              : event.outcome == Placement::DuplicateId  ? "duplicate_id"
+                                                                                         : "allocation_failure"}};
 #ifdef NICONEON_ATLAS_REASON_QA
             if (m_traceRejections && event.outcome == Placement::CapacitySkip) {
-                if (!event.rejection || event.rejection->reason == DanmakuAtlasPlacementPolicy::RejectReason::InvalidTiles) {
+                if (!event.rejection ||
+                    event.rejection->reason == DanmakuAtlasPlacementPolicy::RejectReason::InvalidTiles) {
                     invalidRejection = true;
                 } else {
                     const auto &reason = *event.rejection;
@@ -184,7 +185,10 @@ class AppProfile final {
                         {"first_failed_tile_height", reason.firstFailedTile.height()},
                         {"max_candidate_tile_width", reason.maxCandidateTile.width()},
                         {"max_candidate_tile_height", reason.maxCandidateTile.height()},
-                        {"tested_recovery_pages", reason.testedRecoveryPages}};
+                        {"tested_recovery_pages", reason.testedRecoveryPages},
+                        {"search_limit", reason.searchLimit == DanmakuAtlasFreeRects::Limit::Work         ? "work"
+                                         : reason.searchLimit == DanmakuAtlasFreeRects::Limit::Rectangles ? "rectangles"
+                                                                                                          : "none"}};
                 }
             }
 #endif
@@ -217,6 +221,9 @@ class AppProfile final {
             {"isolated_atlas_residency_trace", m_traceResidency},
             {"atlas_placement_policy", bool(m_placementController)},
             {"policy_atlas_page_budget", m_placementPageLimit},
+            {"overlay_width", m_overlay ? m_overlay->width() : 0},
+            {"overlay_height", m_overlay ? m_overlay->height() : 0},
+            {"device_pixel_ratio", m_window ? m_window->effectiveDevicePixelRatio() : 0},
             {"placement_pressure_tick_cohorts", placementPressureTicks},
             {"display_adopted", displayAdopted.size()},
             {"atlas_capacity_skipped", capacitySkipped.size()},
@@ -330,6 +337,24 @@ class AppProfile final {
 #ifdef NICONEON_ATLAS_REASON_QA
         if (m_traceRejections)
             profile["atlas_rejection_reasons_schema"] = 1;
+        if (m_freeRectangles) {
+            profile["atlas_allocator"] = "free_rectangles";
+            QJsonArray samples;
+            QSet<quint64> writtenSyncs;
+            for (const auto &frame : diagnostics.frames) {
+                if (writtenSyncs.contains(frame.frameSequence) ||
+                    (!frame.freeRectTests && !frame.freeRectWorkStops && !frame.freeRectRectangleStops))
+                    continue;
+                writtenSyncs.insert(frame.frameSequence);
+                samples.append(QJsonObject{{"frame_sequence", qint64(frame.frameSequence)},
+                                           {"work_tests", frame.freeRectTests},
+                                           {"scratch_rectangles_peak", frame.freeRectPeak},
+                                           {"rectangle_limit_stops", frame.freeRectRectangleStops},
+                                           {"work_limit_stops", frame.freeRectWorkStops},
+                                           {"inactive_mappings_cleared", frame.inactiveMappingsCleared}});
+            }
+            profile["free_rectangle_sync_samples"] = samples;
+        }
 #endif
         const QJsonDocument document(profile);
         const bool written = file.open(QIODevice::WriteOnly) && file.write(document.toJson()) >= 0 && file.commit();
@@ -344,14 +369,26 @@ class AppProfile final {
     int m_placementPageLimit;
 #ifdef NICONEON_ATLAS_REASON_QA
     const bool m_traceRejections = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_REJECTION_REASONS") == 1;
+    const bool m_freeRectangles = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_FREE_RECTS") == 1;
     static QString rejectionName(DanmakuAtlasPlacementPolicy::RejectReason reason) {
         using Reason = DanmakuAtlasPlacementPolicy::RejectReason;
         switch (reason) {
-        case Reason::OversizeTile: return QStringLiteral("oversize_tile");
-        case Reason::AreaLimit: return QStringLiteral("area_limit");
-        case Reason::ShelfGeometry: return QStringLiteral("shelf_geometry");
-        case Reason::RecoveryExhausted: return QStringLiteral("recovery_exhausted");
-        case Reason::InvalidTiles: return QStringLiteral("invalid_tiles");
+        case Reason::OversizeTile:
+            return QStringLiteral("oversize_tile");
+        case Reason::AreaLimit:
+            return QStringLiteral("area_limit");
+        case Reason::ShelfGeometry:
+            return QStringLiteral("shelf_geometry");
+        case Reason::RecoveryExhausted:
+            return QStringLiteral("recovery_exhausted");
+        case Reason::FreeGeometry:
+            return QStringLiteral("free_geometry");
+        case Reason::RectangleLimit:
+            return QStringLiteral("rectangle_limit");
+        case Reason::WorkLimit:
+            return QStringLiteral("work_limit");
+        case Reason::InvalidTiles:
+            return QStringLiteral("invalid_tiles");
         }
         Q_UNREACHABLE_RETURN(QString{});
     }

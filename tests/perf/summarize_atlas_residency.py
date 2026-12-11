@@ -143,6 +143,9 @@ def placement_rejection_reasons(raw):
     assert 1 <= pages <= 8
     budget = pages * 2048 * 2048
     counts = Counter({"oversize_tile": 0, "area_limit": 0, "shelf_geometry": 0, "recovery_exhausted": 0})
+    free = raw.get("atlas_allocator") == "free_rectangles"
+    if free:
+        counts.update({"free_geometry": 0, "rectangle_limit": 0, "work_limit": 0})
     max_required = 0
     skips = set()
     errors = []
@@ -171,8 +174,15 @@ def placement_rejection_reasons(raw):
             errors.append(f"Invalid dimensions/budget/recovery count: {ident}")
             continue
         required = protected + additional
+        limit = evidence.get("search_limit", "none")
+        if limit not in ("none", "rectangles", "work") or (limit != "none" and not free) or (recoveries and free):
+            errors.append(f"Invalid search metadata: {ident}")
+            continue
         expected = ("oversize_tile" if max(max_w, max_h) > 2048 else
+                    "rectangle_limit" if limit == "rectangles" else
+                    "work_limit" if limit == "work" else
                     "area_limit" if required > budget else
+                    "free_geometry" if free else
                     "recovery_exhausted" if recoveries else "shelf_geometry")
         if evidence.get("reason") != expected:
             errors.append(f"Reason does not match evidence: {ident}")
@@ -270,7 +280,47 @@ def summarize(raw):
             policy["first_contested_tick_in_attempt_order"] = witnesses[0] if witnesses else None
         if raw.get("atlas_rejection_reasons_schema") == 1:
             result["placement_rejection_reasons"] = placement_rejection_reasons(raw)
+        if raw.get("atlas_allocator") == "free_rectangles":
+            samples = raw.get("free_rectangle_sync_samples", [])
+            result["free_rectangle_search"] = {
+                "sync_samples": len(samples),
+                "max_work_tests_per_sync": max((r["work_tests"] for r in samples), default=0),
+                "peak_scratch_rectangles_per_page_update": max((r["scratch_rectangles_peak"] for r in samples), default=0),
+                "rectangle_limit_stops": sum(r["rectangle_limit_stops"] for r in samples),
+                "work_limit_stops": sum(r["work_limit_stops"] for r in samples),
+                "inactive_mappings_cleared": sum(r["inactive_mappings_cleared"] for r in samples),
+            }
+        # A snapshot can be rendered repeatedly. set_frame is a sync cost,
+        # whereas render and upload counters belong to render observations.
+        syncs = {f["frame_sequence"]: f for f in frames}
+        result["placement_observer_timing"] = {
+            "unique_snapshot_set_frame_p95_ms": p95_ms([f["set_frame_ns"] for f in syncs.values() if "set_frame_ns" in f]),
+            "render_cpu_p95_ms": p95_ms([f["render_cpu_ns"] for f in frames if "render_cpu_ns" in f]),
+            "observed_gl_upload_bytes": sum(f.get("gl_upload_bytes", 0) for f in frames),
+        }
     return result
+
+
+def compare_allocators(control, candidate):
+    a, b = (raw["summary"] for raw in (control, candidate))
+    fields = ("offered", "policy_atlas_page_budget", "overlay_width", "overlay_height", "device_pixel_ratio")
+    compatible = (
+        control["success"] and candidate["success"] and control.get("exact_admission_ids") and
+        candidate.get("exact_admission_ids") and control.get("atlas_allocator", "shelves") == "shelves" and
+        candidate.get("atlas_allocator") == "free_rectangles" and
+        all(field in a and field in b and a[field] == b[field] for field in fields)
+    )
+    same_admitted = set(control["admitted_ids"]) == set(candidate["admitted_ids"])
+    same_submitted = ({f["comment_id"] for f in control["submission_samples"]} ==
+                      {f["comment_id"] for f in candidate["submission_samples"]})
+    return {
+        "compatible_observations": bool(compatible),
+        "same_admitted_ids": same_admitted, "same_submitted_ids": same_submitted,
+        "matching_observed_work": bool(compatible and same_admitted and same_submitted),
+        "control_submitted": a["submitted_unique"], "candidate_submitted": b["submitted_unique"],
+        "control_admitted": a["admitted"], "candidate_admitted": b["admitted"],
+        "control_skipped": a["atlas_capacity_skipped"], "candidate_skipped": b["atlas_capacity_skipped"],
+    }
 
 
 def main():
@@ -279,11 +329,21 @@ def main():
                         help="fail unless exact accounting passed and reuse won a saturated source-tick cohort")
     parser.add_argument("--require-rejection-reasons", action="store_true",
                         help="fail unless the isolated reason observer closes all capacity skips")
+    parser.add_argument("--require-free-rectangles", action="store_true",
+                        help="fail unless the alternative recorded bounded search activity and exact reasons")
+    parser.add_argument("--compare-allocators", action="store_true",
+                        help="compare exactly two raws, shelves first and free rectangles second")
     parser.add_argument("raw", nargs="+", type=Path)
     args = parser.parse_args()
-    results = [{"input": str(path), **summarize(json.loads(path.read_text(encoding="utf-8-sig")))}
-               for path in args.raw]
-    print(json.dumps(results, indent=2))
+    records = [json.loads(path.read_text(encoding="utf-8-sig")) for path in args.raw]
+    results = [{"input": str(path), **summarize(raw)} for path, raw in zip(args.raw, records)]
+    if args.compare_allocators and len(records) != 2:
+        parser.error("--compare-allocators requires exactly two input files")
+    comparison = compare_allocators(*records) if args.compare_allocators else None
+    print(json.dumps({"runs": results, "comparison": comparison} if comparison else results, indent=2))
+    if comparison and (not comparison["compatible_observations"] or
+                       any(r.get("placement_rejection_reasons", {}).get("error_count", 1) for r in results)):
+        raise SystemExit(3)
     if args.require_placement_pressure and any(not result["strict_success"] or
            not result.get("placement_policy", {}).get("reordered_contested_ticks") or
            result.get("placement_policy", {}).get("pressure_order_violations") for result in results):
@@ -291,6 +351,12 @@ def main():
     if args.require_rejection_reasons and any(not result["strict_success"] or
           "placement_rejection_reasons" not in result or
           result["placement_rejection_reasons"]["error_count"] for result in results):
+        raise SystemExit(3)
+    if args.require_free_rectangles and any(not result["strict_success"] or
+          not result.get("free_rectangle_search", {}).get("sync_samples") or
+          result["free_rectangle_search"]["max_work_tests_per_sync"] > 1_500_000 or
+          result["free_rectangle_search"]["peak_scratch_rectangles_per_page_update"] > 2048 or
+          result.get("placement_rejection_reasons", {}).get("error_count", 1) for result in results):
         raise SystemExit(3)
 
 

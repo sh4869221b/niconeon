@@ -85,6 +85,37 @@ pathlib.Path(args.output).write_text(json.dumps(raw), encoding='utf-8')
 
 
 class StatisticsTests(unittest.TestCase):
+    def test_allocator_comparison_keeps_equal_offered_and_equal_completed_work_separate(self):
+        common = dict(offered=2, policy_atlas_page_budget=8, overlay_width=1280,
+                      overlay_height=720, device_pixel_ratio=1, admitted=2)
+        control = dict(success=True, exact_admission_ids=True, admitted_ids=["first", "second"],
+                       submission_samples=[{"comment_id": "first"}],
+                       summary=dict(common, submitted_unique=1, atlas_capacity_skipped=1))
+        candidate = dict(success=True, exact_admission_ids=True, admitted_ids=["first", "second"],
+                         submission_samples=[{"comment_id": name} for name in ("first", "second")],
+                         summary=dict(common, submitted_unique=2, atlas_capacity_skipped=0),
+                         atlas_allocator="free_rectangles")
+        comparison = residency.compare_allocators(control, candidate)
+        self.assertTrue(comparison["compatible_observations"])
+        self.assertTrue(comparison["same_admitted_ids"])
+        self.assertFalse(comparison["matching_observed_work"])
+        candidate["summary"]["device_pixel_ratio"] = 2
+        self.assertFalse(residency.compare_allocators(control, candidate)["compatible_observations"])
+
+    def test_free_allocator_counts_its_work_limit_separately(self):
+        budget = 2048 ** 2
+        evidence = dict(reason="work_limit", search_limit="work", protected_pixels=1,
+                        additional_pixels=512, budget_pixels=budget, first_failed_tile_width=16,
+                        first_failed_tile_height=32, max_candidate_tile_width=16,
+                        max_candidate_tile_height=32, tested_recovery_pages=0)
+        raw = dict(atlas_allocator="free_rectangles", summary=dict(policy_atlas_page_budget=1, atlas_capacity_skipped=1),
+                   atlas_placement_events=[dict(comment_id="one", outcome="capacity_skip", rejection=evidence)])
+        result = residency.placement_rejection_reasons(raw)
+        self.assertEqual(result["error_count"], 0)
+        self.assertEqual(result["counts"]["work_limit"], 1)
+        evidence["search_limit"] = "none"
+        self.assertGreater(residency.placement_rejection_reasons(raw)["error_count"], 0)
+
     def test_terminal_atlas_reason_evidence_checks_bounds_and_closure(self):
         budget = 2048 ** 2
         rows = []

@@ -123,3 +123,44 @@ duplicate and backing-allocation outcomes keep their existing meanings.
 Reason collection is compiled only with `NICONEON_BUILD_ATLAS_REASON_QA=ON`
 and activated only by the isolated profile above. You can use the new binary
 with the reason variable absent as an additional overhead control.
+
+## Free-rectangle comparison candidate
+
+Use the new free-rectangle QA helper on a fresh extraction of the same
+Windows runtime, with the checksum-verified original clip and the same
+1280×720/DPR 1 overlay, seeds, source rate, fonts, renderer and 48-second
+deadline. Use the same EXE for the shelf and free-rectangle measurements.
+For shelves leave `NICONEON_APP_ATLAS_FREE_RECTS` unset. For the candidate
+set it to `1` along with the existing placement policy and rejection
+reason variables. Preserve both raw JSONs and the launch provenance.
+
+```powershell
+python .\summarize_atlas_residency.py --require-free-rectangles free.json
+python .\summarize_atlas_residency.py --compare-allocators shelves.json free.json
+```
+
+The comparison checks observed offer count, geometry, policy budget and
+actual admission/submission ID sets. Verify the clip, EXE, source modes,
+runtime and driver digests independently. Same ID sets alone do not qualify
+a timing claim or the original full-work gate.
+
+The candidate keeps every protected texture rectangle fixed and rebuilds
+free geometry from those physical rectangles at a placement sync. The
+deterministic ranking uses short-side slack, long-side slack, page, y, x.
+All overlapping free rectangles are updated when an area is occupied.
+A successful placement batch retires obsolete atlas mappings on touched
+pages. The sprite CPU cache remains available. Painting replaces the old
+pixels, including transparency, inside each newly occupied rectangle.
+Whole-sprite trials commit together; rejection leaves the prior atlas
+untouched. Already displayed sprites retain their source order and
+protection. The same-raster priority policy and deadlines still apply.
+
+The eight-page cap, 512 free rectangles per page, 2,048 scratch rectangles
+per update and 1,500,000 geometry tests per sync bound the trial. Speculative
+placement reserves half the remaining tests for the real priority pass.
+A search cap is reported separately from dimensions, area proof and a
+completed geometry search. The predicate budget is separate from cost
+of metadata reconstruction/sort, raw diagnostics, CPU painting and GPU
+upload. Review observer timings, copied/invalidated mappings and upload
+bytes along with exact dispositions. Pixel and physical workload checks
+remain part of the native comparison.

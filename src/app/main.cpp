@@ -24,8 +24,15 @@ int main(int argc, char *argv[]) {
     const bool atlasPlacementPolicy = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_PLACEMENT_POLICY");
 #ifdef NICONEON_ATLAS_REASON_QA
     if (qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_REJECTION_REASONS") &&
-        (!atlasPlacementPolicy || qEnvironmentVariable("NICONEON_APP_ATLAS_REJECTION_REASONS") != QStringLiteral("1"))) {
+        (!atlasPlacementPolicy ||
+         qEnvironmentVariable("NICONEON_APP_ATLAS_REJECTION_REASONS") != QStringLiteral("1"))) {
         qCritical("Placement reasons require the isolated atlas placement policy");
+        return 2;
+    }
+    if (qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_FREE_RECTS") &&
+        (qEnvironmentVariable("NICONEON_APP_ATLAS_FREE_RECTS") != QStringLiteral("1") ||
+         qEnvironmentVariable("NICONEON_APP_ATLAS_REJECTION_REASONS") != QStringLiteral("1"))) {
+        qCritical("The free-rectangle trial requires the isolated placement policy and reason observer");
         return 2;
     }
 #endif

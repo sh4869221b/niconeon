@@ -107,14 +107,19 @@ class RenderNodeAlignmentE2E : public QObject {
 void RenderNodeAlignmentE2E::renderNodeRespectsItemTranslation_data() {
     QTest::addColumn<bool>("gpuTiming");
     QTest::addColumn<bool>("placementPolicy");
-    QTest::newRow("ordinary-render") << false << false;
-    QTest::newRow("bounded-gpu-observer") << true << false;
-    QTest::newRow("capacity-policy-seek-and-raster-replacement") << false << true;
+    QTest::addColumn<bool>("freeRects");
+    QTest::newRow("ordinary-render") << false << false << false;
+    QTest::newRow("bounded-gpu-observer") << true << false << false;
+    QTest::newRow("capacity-policy-seek-and-raster-replacement") << false << true << false;
+#ifdef NICONEON_ATLAS_REASON_QA
+    QTest::newRow("free-rectangle-allocator") << false << true << true;
+#endif
 }
 
 void RenderNodeAlignmentE2E::renderNodeRespectsItemTranslation() {
     QFETCH(bool, gpuTiming);
     QFETCH(bool, placementPolicy);
+    QFETCH(bool, freeRects);
     qputenv("NICONEON_RENDER_DIAGNOSTICS", "1");
     qputenv("NICONEON_RENDER_GPU_TIMING", gpuTiming ? "1" : "0");
     qputenv("NICONEON_DANMAKU_WORKER", "off");
@@ -183,6 +188,12 @@ Item {
     QVERIFY(renderNode);
     if (placementPolicy) {
         renderNode->configureAtlasDiagnostics(false, false, true);
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (freeRects)
+            renderNode->enableAtlasRejectionDiagnostics(true);
+#else
+        Q_UNUSED(freeRects)
+#endif
         renderNode->controller()->enableAtlasPlacementInteraction();
     }
 

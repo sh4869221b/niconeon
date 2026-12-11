@@ -8,6 +8,7 @@ param(
     [string]$AppResidencyOverride,
     [switch]$AtlasPlacementPolicy,
     [switch]$AtlasRejectionReasons,
+    [switch]$AtlasFreeRectangles,
     [switch]$AtlasResidencyTrace
 )
 $ErrorActionPreference = "Stop"
@@ -70,7 +71,8 @@ try {
                          "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_AUTO_PERF_LOG", "NICONICO_COOKIE",
                          "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE",
                          "NICONEON_APP_ATLAS_PLACEMENT_POLICY", "NICONEON_APP_ATLAS_MIXED_FIXTURE",
-                         "NICONEON_APP_ATLAS_POLICY_TEST_PAGES", "NICONEON_APP_ATLAS_REJECTION_REASONS")) {
+                         "NICONEON_APP_ATLAS_POLICY_TEST_PAGES", "NICONEON_APP_ATLAS_REJECTION_REASONS",
+                         "NICONEON_APP_ATLAS_FREE_RECTS")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -102,6 +104,10 @@ try {
         if ($AtlasRejectionReasons) {
             if (-not $AtlasPlacementPolicy) { throw "Placement reason smoke requires the isolated placement policy" }
             $start.Environment["NICONEON_APP_ATLAS_REJECTION_REASONS"] = "1"
+        }
+        if ($AtlasFreeRectangles) {
+            if (-not $AtlasRejectionReasons) { throw "The free-rectangle smoke requires rejection diagnostics" }
+            $start.Environment["NICONEON_APP_ATLAS_FREE_RECTS"] = "1"
         }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -172,6 +178,13 @@ try {
                 throw "Placement reason schema missing or produced evidence without skips"
             }
         }
+        if ($AtlasFreeRectangles) {
+            if ($profile.atlas_allocator -ne "free_rectangles" -or $profile.free_rectangle_sync_samples.Count -lt 1 -or
+                @($profile.free_rectangle_sync_samples | Where-Object { $_.work_tests -gt 1500000 }).Count -gt 0) {
+                throw "Free-rectangle smoke did not observe bounded placement work"
+            }
+            Write-Host "RASTER_APP_FREE_RECTANGLES syncs=$($profile.free_rectangle_sync_samples.Count)"
+        }
         if ($AppResidencyOverride) {
             $trace = $profile.atlas_residency_trace
             $atlasSubmissions = @($profile.submission_samples | Where-Object { $_.atlas_page_mask -ne 0 })
@@ -183,6 +196,7 @@ try {
         }
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_PLACEMENT_POLICY")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_REJECTION_REASONS")
+        $null = $start.Environment.Remove("NICONEON_APP_ATLAS_FREE_RECTS")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_MIXED_FIXTURE")
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
         if ($ProfilerOverride) {

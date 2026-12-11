@@ -60,6 +60,7 @@ struct DanmakuRenderDiagnosticsState {
     bool placementPolicy = false;
 #ifdef NICONEON_ATLAS_REASON_QA
     bool traceRejections = false;
+    bool freeRectanglePlacement = false;
 #endif
     int placementPageLimit = 8;
     QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
@@ -1056,6 +1057,29 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         for (int index = 0; index < plans.size(); ++index) {
             auto &page = m_atlasPages[index];
             const auto &plan = plans.at(index);
+#ifdef NICONEON_ATLAS_REASON_QA
+            if (m_diagnostics->freeRectanglePlacement) {
+                const bool changesPixels = std::any_of(plan.placed.cbegin(), plan.placed.cend(), [&](const auto &p) {
+                    const auto *part = tile(p.spriteId);
+                    return part->pageIndex != index || part->pixelRect != p.rect;
+                });
+                if (changesPixels) {
+                    // Free shelves ignore unprotected occupancy. Retire old
+                    // allocations on changed pages before their pixels can
+                    // be reused. The CPU image cache is kept.
+                    page.residents.removeIf([&](quint64 key) {
+                        if (plannedTiles.contains(key))
+                            return false;
+                        if (auto *part = tile(key)) {
+                            part->pageIndex = -1;
+                            part->pixelRect = {};
+                        }
+                        ++m_frameDiagnostics.inactiveMappingsCleared;
+                        return true;
+                    });
+                }
+            }
+#endif
             if (plan.rebuild) {
                 for (const auto key : std::as_const(page.residents))
                     if (auto *part = tile(key)) {
@@ -1164,6 +1188,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 #ifdef NICONEON_ATLAS_REASON_QA
         if (m_diagnostics->traceRejections)
             plan.enableRejectionDiagnostics();
+        if (m_diagnostics->freeRectanglePlacement)
+            plan.enableFreeRectanglePlacement();
 #endif
         QHash<quint64, DanmakuSpriteId> replacements;
         for (const auto &instance : source) {
@@ -1205,9 +1231,14 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             m_frameDiagnostics.placementPressureTicks += result.pressured;
             for (const qsizetype index : result.attemptOrder) {
                 const auto &instance = *eligible.at(index);
-                Batch::PlacementEvent event{instance.commentId, instance.placementInstance, instance.spriteId, tick,
+                Batch::PlacementEvent event{instance.commentId,
+                                            instance.placementInstance,
+                                            instance.spriteId,
+                                            tick,
                                             result.accepted.at(index) ? Outcome::Adopted : Outcome::CapacitySkip,
-                                            result.pressured, result.reusePriority.at(index), m_frameSequence};
+                                            result.pressured,
+                                            result.reusePriority.at(index),
+                                            m_frameSequence};
 #ifdef NICONEON_ATLAS_REASON_QA
                 const auto rejection = result.rejections.constFind(index);
                 if (rejection != result.rejections.cend())
@@ -1219,6 +1250,15 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
 
         const bool committed = commitPlacement(plan.pages());
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_diagnostics->freeRectanglePlacement) {
+            const auto &meter = plan.freeRectangleMeter();
+            m_frameDiagnostics.freeRectTests = meter.tests;
+            m_frameDiagnostics.freeRectPeak = meter.peakRectangles;
+            m_frameDiagnostics.freeRectRectangleStops = meter.rectangleLimitHits;
+            m_frameDiagnostics.freeRectWorkStops = meter.workLimitHits;
+        }
+#endif
         if (committed) {
             for (auto it = replacements.cbegin(); it != replacements.cend(); ++it)
                 known.insert(it.key(), it.value());
@@ -1371,6 +1411,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         const auto started = m_diagnostics ? DiagnosticClock::now() : DiagnosticClock::time_point{};
         {
             QPainter painter(&page.image);
+#ifdef NICONEON_ATLAS_REASON_QA
+            if (m_diagnostics && m_diagnostics->freeRectanglePlacement)
+                painter.setCompositionMode(QPainter::CompositionMode_Source);
+#endif
             painter.drawImage(rect, owner->image, part->region.source);
         }
         part->pageIndex = pageIndex;
@@ -1857,9 +1901,10 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
 }
 
 #ifdef NICONEON_ATLAS_REASON_QA
-void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics() {
+void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics(bool freeRectangles) {
     Q_ASSERT(m_diagnostics && m_diagnostics->placementPolicy);
     m_diagnostics->traceRejections = true;
+    m_diagnostics->freeRectanglePlacement = freeRectangles;
 }
 #endif
 

@@ -137,6 +137,84 @@ class DanmakuAtlasRepackTest : public QObject {
         QCOMPARE(trial.rejections.value(0).additionalPixels, quint64(7000));
         QCOMPARE(policy.pages().first().placed.size(), 1);
     }
+
+    void freeRectanglesFillAShelfHoleAndPreserveEveryPinnedCoordinate() {
+        using Policy = DanmakuAtlasPlacementPolicy;
+        const QSize size(100, 100);
+        DanmakuAtlasPacker shelves(size);
+        const auto tall = shelves.insert({40, 70});
+        const auto shortTile = shelves.insert({60, 20});
+        const QVector<Policy::Page> pinned{{shelves, {{10, tall}, {20, shortTile}}, 0, false}};
+        const Policy::Sprite fitsHole{3, false, {{31, {60, 80}}}};
+        Policy baseline(size, 1, pinned);
+        QVERIFY(!baseline.place(fitsHole));
+
+        Policy candidate(size, 1, pinned);
+        candidate.enableRejectionDiagnostics();
+        candidate.enableFreeRectanglePlacement();
+        const auto aborted = candidate.placeTick({{4, false, {{41, {60, 80}}, {42, {100, 21}}}}});
+        QVERIFY(!aborted.accepted.first());
+        QCOMPARE(candidate.pages().first().placed.size(), 2);
+        QCOMPARE(candidate.pages().first().placed.at(0).rect, tall);
+        QCOMPARE(candidate.pages().first().placed.at(1).rect, shortTile);
+        QVERIFY(candidate.place(fitsHole));
+        const QRect hole(40, 20, 60, 80);
+        QCOMPARE(candidate.pages().first().placed.at(2).rect, hole);
+        QVERIFY(!candidate.place({5, false, {{51, {60, 80}}}}));
+
+        // On a new sync the solver derives geometry from persisted physical
+        // rectangles, including the newly occupied hole.
+        Policy nextSync(size, 1, candidate.pages());
+        nextSync.enableFreeRectanglePlacement();
+        QVERIFY(!nextSync.place({6, false, {{61, {60, 80}}}}));
+        QCOMPARE(nextSync.pages().first().placed.at(2).rect, hole);
+    }
+
+    void boundedFreeSearchLeavesPinnedTilesAndReportsItsOwnLimit() {
+        using Policy = DanmakuAtlasPlacementPolicy;
+        using Reason = Policy::RejectReason;
+        const QSize size(100, 100);
+        DanmakuAtlasPacker shelves(size);
+        const auto pinnedTile = shelves.insert({30, 30});
+        Policy trial(size, 1, {{shelves, {{10, pinnedTile}}, 0, false}});
+        trial.enableRejectionDiagnostics();
+        trial.enableFreeRectanglePlacement(1);
+        const auto result = trial.placeTick({{2, false, {{21, {40, 40}}}}});
+        QVERIFY(!result.accepted.first());
+        QCOMPARE(result.rejections.value(0).reason, Reason::WorkLimit);
+        QCOMPARE(trial.freeRectangleMeter().tests, 1);
+        QCOMPARE(trial.pages().first().placed.size(), 1);
+        QCOMPARE(trial.pages().first().placed.first().rect, pinnedTile);
+    }
+
+    void overlappingFreeRectanglesAreAllCutWhenPlacing() {
+        DanmakuAtlasFreeRects spaces;
+        spaces.reset({100, 100});
+        DanmakuAtlasFreeRects::Meter meter;
+        const QRect center(40, 40, 20, 20);
+        const QRect corner(0, 0, 40, 40);
+        QCOMPARE(spaces.occupy(center, meter), DanmakuAtlasFreeRects::Limit::None);
+        QCOMPARE(spaces.rectangles().size(), 4);
+        QCOMPARE(spaces.occupy(corner, meter), DanmakuAtlasFreeRects::Limit::None);
+        for (const auto &free : spaces.rectangles()) {
+            QVERIFY(!free.intersects(center));
+            QVERIFY(!free.intersects(corner));
+        }
+    }
+
+    void speculativeFreeSearchLeavesBudgetForSameRasterPriority() {
+        using Policy = DanmakuAtlasPlacementPolicy;
+        Policy policy({100, 100}, 1, {});
+        policy.enableRejectionDiagnostics();
+        policy.enableFreeRectanglePlacement(3);
+        const Policy::Sprite first{1, false, {{11, {100, 70}}}};
+        const Policy::Sprite shared{2, false, {{21, {100, 40}}}};
+        const auto trial = policy.placeTick({first, shared, shared});
+        QCOMPARE(trial.attemptOrder, (QVector<qsizetype>{1, 2, 0}));
+        QCOMPARE(trial.accepted, (QVector<bool>{false, true, true}));
+        QCOMPARE(policy.pages().first().placed.first().spriteId, quint64(21));
+        QVERIFY(policy.freeRectangleMeter().tests <= 3);
+    }
 #endif
 
     void jointOrderRescuesShapeIncompatibleProtectedFirstShelves() {

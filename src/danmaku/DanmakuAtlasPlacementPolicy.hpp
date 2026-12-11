@@ -6,6 +6,10 @@
 #include <QSet>
 #include <QSize>
 #include <QVector>
+#ifdef NICONEON_ATLAS_REASON_QA
+#include "danmaku/DanmakuAtlasFreeRects.hpp"
+#include <memory>
+#endif
 
 // A trial owns shelf and placement metadata only. Pixels, textures, and
 // committed sprite records stay on the render owner until a plan succeeds.
@@ -16,6 +20,10 @@ class DanmakuAtlasPlacementPolicy {
         QVector<DanmakuAtlasPlacement> placed;
         quint64 inactivePixels = 0;
         bool rebuild = false;
+#ifdef NICONEON_ATLAS_REASON_QA
+        DanmakuAtlasFreeRects freeRects{};
+        DanmakuAtlasFreeRects::Limit freeLimit = DanmakuAtlasFreeRects::Limit::None;
+#endif
     };
     struct Sprite {
         quint32 key = 0; // Existing raster cache identity, never text equality.
@@ -23,7 +31,16 @@ class DanmakuAtlasPlacementPolicy {
         QVector<DanmakuAtlasRepackCandidate> tiles;
     };
 #ifdef NICONEON_ATLAS_REASON_QA
-    enum class RejectReason { InvalidTiles, OversizeTile, AreaLimit, ShelfGeometry, RecoveryExhausted };
+    enum class RejectReason {
+        InvalidTiles,
+        OversizeTile,
+        AreaLimit,
+        ShelfGeometry,
+        RecoveryExhausted,
+        FreeGeometry,
+        RectangleLimit,
+        WorkLimit
+    };
     struct Rejection {
         RejectReason reason = RejectReason::InvalidTiles;
         quint64 protectedPixels = 0;
@@ -32,8 +49,15 @@ class DanmakuAtlasPlacementPolicy {
         QSize firstFailedTile;
         QSize maxCandidateTile = {0, 0};
         int testedRecoveryPages = 0;
+        DanmakuAtlasFreeRects::Limit searchLimit = DanmakuAtlasFreeRects::Limit::None;
     };
-    void enableRejectionDiagnostics() { m_traceRejections = true; }
+    void enableRejectionDiagnostics() {
+        m_traceRejections = true;
+    }
+    void enableFreeRectanglePlacement(qsizetype workBudget = 1'500'000);
+    const DanmakuAtlasFreeRects::Meter &freeRectangleMeter() const {
+        return *m_freeMeter;
+    }
 #endif
     struct Selection {
         QVector<bool> accepted;
@@ -61,6 +85,9 @@ class DanmakuAtlasPlacementPolicy {
     struct FailedTile {
         QSize size;
         int recoveryPages = 0;
+#ifdef NICONEON_ATLAS_REASON_QA
+        DanmakuAtlasFreeRects::Limit searchLimit = DanmakuAtlasFreeRects::Limit::None;
+#endif
     };
     // Mutates only a trial. The caller discards it if any tile fails to fit.
     bool stageSprite(const Sprite &sprite, FailedTile *failure = nullptr);
@@ -68,6 +95,9 @@ class DanmakuAtlasPlacementPolicy {
     bool tryPlace(const Sprite &sprite, FailedTile *failure);
 #ifdef NICONEON_ATLAS_REASON_QA
     Rejection classifyRejection(const Sprite &sprite, const FailedTile &failure) const;
+    bool placeFreeTile(QVector<Page> &pages, const DanmakuAtlasRepackCandidate &tile, FailedTile *failure) const;
+    void noteFreeLimit(DanmakuAtlasFreeRects::Limit limit) const;
+    std::shared_ptr<DanmakuAtlasFreeRects::Meter> m_freeMeter;
     bool m_traceRejections = false;
 #endif
     QSize m_pageSize;
