@@ -107,6 +107,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     void setMailboxPhaseTimings(const QSharedPointer<MailboxPhaseTimings> &timings) {
         m_phaseTimings = timings;
     }
+    void setMailboxSyncParts(MailboxPhaseTimings::SyncParts *parts) {
+        m_syncParts = parts;
+    }
 #endif
 
     void setFrame(const DanmakuRenderFrameConstPtr &frame, const QVector<DanmakuSpriteUpload> &uploads,
@@ -145,18 +148,27 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
 
         bool hasPendingResidency = false;
-        for (const DanmakuRenderInstance &instance : instances) {
-            auto spriteIt = m_sprites.find(instance.spriteId);
-            if (spriteIt != m_sprites.end()) {
-                spriteIt->lastUsedFrame = m_frameSequence;
-                if (spriteIt->pageIndex < 0 && !spriteIt->image.isNull()) {
-                    hasPendingResidency = true;
+        {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            MailboxPhaseTimings::Scope placement(m_syncParts && m_runtimeBackend == DanmakuRendererBackend::Atlas
+                                                     ? &m_syncParts->residencyNs : nullptr);
+#endif
+            for (const DanmakuRenderInstance &instance : instances) {
+                auto spriteIt = m_sprites.find(instance.spriteId);
+                if (spriteIt != m_sprites.end()) {
+                    spriteIt->lastUsedFrame = m_frameSequence;
+                    if (spriteIt->pageIndex < 0 && !spriteIt->image.isNull()) {
+                        hasPendingResidency = true;
+                    }
                 }
             }
         }
 
         if (m_runtimeBackend == DanmakuRendererBackend::Atlas) {
             if (hasPendingResidency) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+                MailboxPhaseTimings::Scope placement(m_syncParts ? &m_syncParts->residencyNs : nullptr);
+#endif
                 QSet<DanmakuSpriteId> activeSpriteIds;
                 activeSpriteIds.reserve(instances.size());
                 for (const DanmakuRenderInstance &instance : instances) {
@@ -850,8 +862,18 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
         AtlasPage &page = m_atlasPages[pageIndex];
         SpriteRecord &record = spriteIt.value();
-        QPainter painter(&page.image);
-        painter.drawImage(rect, record.image);
+        {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            MailboxPhaseTimings::Scope paint(m_syncParts ? &(m_syncParts->repacking ? m_syncParts->repackCopyNs
+                                                                                 : m_syncParts->normalCopyNs) : nullptr);
+#endif
+            QPainter painter(&page.image);
+            painter.drawImage(rect, record.image);
+        }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (m_syncParts)
+            m_syncParts->copyBytes += quint64(rect.width()) * rect.height() * 4;
+#endif
         record.pageIndex = pageIndex;
         record.pixelRect = rect;
         page.residents.insert(spriteId);
@@ -874,6 +896,14 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
     bool repackPageForSprite(int pageIndex, DanmakuSpriteId requestedSpriteId,
                              const QSet<DanmakuSpriteId> &activeSpriteIds) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        MailboxPhaseTimings::Scope repack(m_syncParts ? &m_syncParts->repackNs : nullptr);
+        if (m_syncParts) {
+            ++m_syncParts->repackAttempts;
+            m_syncParts->repacking = true;
+        }
+        auto repackGuard = qScopeGuard([&] { if (m_syncParts) m_syncParts->repacking = false; });
+#endif
         if (pageIndex < 0 || pageIndex >= m_atlasPages.size()) {
             return false;
         }
@@ -945,7 +975,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             }
 
             page.packer = packer;
-            page.image.fill(Qt::transparent);
+            clearAtlasPageImage(page);
             for (const DanmakuSpriteId spriteId : std::as_const(residents)) {
                 SpriteRecord &record = m_sprites[spriteId];
                 record.pageIndex = -1;
@@ -957,6 +987,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                 const QRect rect = rects.value(candidate.spriteId);
                 placeSpriteOnPage(pageIndex, candidate.spriteId, rect);
             }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            if (m_syncParts)
+                ++m_syncParts->repackSuccesses;
+#endif
             return true;
         }
 
@@ -967,9 +1001,19 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         AtlasPage page;
         page.packer.reset(QSize(kAtlasPagePixelSize, kAtlasPagePixelSize));
         page.image = QImage(QSize(kAtlasPagePixelSize, kAtlasPagePixelSize), QImage::Format_RGBA8888_Premultiplied);
-        page.image.fill(Qt::transparent);
+        clearAtlasPageImage(page);
         page.textureDirty = true;
         m_atlasPages.push_back(std::move(page));
+    }
+
+    void clearAtlasPageImage(AtlasPage &page) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        MailboxPhaseTimings::Scope fill(m_syncParts ? &(m_syncParts->repacking ? m_syncParts->repackFillNs
+                                                                             : m_syncParts->normalFillNs) : nullptr);
+        if (m_syncParts)
+            m_syncParts->clearBytes += quint64(page.image.sizeInBytes());
+#endif
+        page.image.fill(Qt::transparent);
     }
 
     void buildAtlasInstances() {
@@ -1177,6 +1221,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     quint64 m_frameSequence = 0;
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     QSharedPointer<MailboxPhaseTimings> m_phaseTimings;
+    MailboxPhaseTimings::SyncParts *m_syncParts = nullptr;
     qint64 m_uploadNs = 0;
     quint64 m_uploadBytes = 0;
 #endif
@@ -1250,9 +1295,10 @@ QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     const auto started = m_phaseTimings ? MailboxPhaseTimings::Clock::now() : MailboxPhaseTimings::Clock::time_point{};
     const auto phase = m_phaseTimings ? m_phaseTimings->phase.load(std::memory_order_relaxed) : MailboxPhaseTimings::Startup;
+    MailboxPhaseTimings::SyncParts parts;
     auto phaseGuard = qScopeGuard([&] {
         if (m_phaseTimings)
-            m_phaseTimings->add(MailboxPhaseTimings::OverlaySync, phase, started);
+            m_phaseTimings->recordSync(phase, started, parts);
     });
 #endif
 
@@ -1263,6 +1309,8 @@ QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     if (m_phaseTimings)
         node->setMailboxPhaseTimings(m_phaseTimings);
+    node->setMailboxSyncParts(m_phaseTimings ? &parts : nullptr);
+    auto clearParts = qScopeGuard([&] { node->setMailboxSyncParts(nullptr); });
 #endif
 
     const int itemWidth = static_cast<int>(std::ceil(width()));
@@ -1288,6 +1336,9 @@ QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
     QVector<DanmakuSpriteUpload> uploads;
     DanmakuRenderFrameConstPtr snapshot;
     if (m_controller) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        MailboxPhaseTimings::Scope take(m_phaseTimings ? &parts.snapshotNs : nullptr);
+#endif
         snapshot = m_controller->renderSnapshot();
         uploads = m_controller->takePendingSpriteUploads();
     }

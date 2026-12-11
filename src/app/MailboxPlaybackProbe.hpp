@@ -316,6 +316,9 @@ class MailboxPlaybackProbe {
 
     bool phaseTimingsComplete() const {
         using T = MailboxPhaseTimings;
+        for (const auto &invalid : m_phaseTimings->invalidSyncParts)
+            if (invalid.load(std::memory_order_relaxed))
+                return false;
         for (const auto metric : {T::GuiAppend, T::GuiFrame, T::QtSync, T::OverlaySync, T::QtRender, T::OverlayRender})
             if (!m_phaseTimings->stats[T::Feed][metric].maxNs.load(std::memory_order_relaxed))
                 return false;
@@ -325,8 +328,11 @@ class MailboxPlaybackProbe {
     QJsonObject renderPhasesJson() const {
         using T = MailboxPhaseTimings;
         constexpr std::array names{"gui_append", "gui_frame", "gui_fallback", "gui_reply_apply", "qt_sync", "overlay_sync",
-                                   "qt_render", "overlay_render", "atlas_upload_cpu", "overlay_other_cpu"};
+                                   "qt_render", "overlay_render", "atlas_upload_cpu", "overlay_other_cpu",
+                                   "snapshot_take", "atlas_placement", "atlas_repack", "atlas_clear", "atlas_copy",
+                                   "overlay_sync_other"};
         constexpr std::array phases{"startup", "feed_after_1s", "drain"};
+        static_assert(names.size() == T::Count && phases.size() == T::PhaseCount);
         QJsonObject result;
         for (qsizetype phase = 0; phase < T::PhaseCount; ++phase) {
             QJsonObject series;
@@ -354,8 +360,25 @@ class MailboxPlaybackProbe {
                     {"sum_ns", qint64(data.sumNs.load(std::memory_order_relaxed))}, {"overflow", qint64(counts.back())}});
             }
             series.insert("atlas_upload_bytes", qint64(m_phaseTimings->atlasUploadBytes[phase].load(std::memory_order_relaxed)));
+            series.insert("atlas_sync_clear_bytes", qint64(m_phaseTimings->atlasSyncClearBytes[phase].load(std::memory_order_relaxed)));
+            series.insert("atlas_sync_copy_bytes", qint64(m_phaseTimings->atlasSyncCopyBytes[phase].load(std::memory_order_relaxed)));
+            series.insert("atlas_sync_repack_attempts", qint64(m_phaseTimings->atlasSyncRepackAttempts[phase].load(std::memory_order_relaxed)));
+            series.insert("atlas_sync_repack_successes", qint64(m_phaseTimings->atlasSyncRepackSuccesses[phase].load(std::memory_order_relaxed)));
+            series.insert("invalid_sync_parts", qint64(m_phaseTimings->invalidSyncParts[phase].load(std::memory_order_relaxed)));
             result.insert(QString::fromLatin1(phases[phase]), series);
         }
+        QJsonArray slow;
+        const auto count = m_phaseTimings->slowSyncCount.load(std::memory_order_acquire);
+        for (qsizetype index = 0; index < count; ++index) {
+            const auto &point = m_phaseTimings->slowSyncs[index];
+            slow.append(QJsonObject{{"total_ns", point.totalNs}, {"snapshot_ns", point.snapshotNs},
+                                    {"placement_ns", point.placementNs}, {"repack_ns", point.repackNs},
+                                    {"clear_ns", point.clearNs}, {"copy_ns", point.copyNs}, {"other_ns", point.otherNs},
+                                    {"repack_attempts", qint64(point.repackAttempts)},
+                                    {"repack_successes", qint64(point.repackSuccesses)}});
+        }
+        result.insert("slow_feed_sync_samples", slow);
+        result.insert("slow_feed_sync_overflow", qint64(m_phaseTimings->slowSyncOverflow.load(std::memory_order_relaxed)));
         return result;
     }
 

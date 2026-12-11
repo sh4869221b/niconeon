@@ -716,6 +716,26 @@ jobs:
             } catch { $failures += "${mode} envelope: $($_.Exception.Message)" }
           }
           if ($env:UPDATE_MAILBOX_PHASE_QA -eq 'true') {
+            try {
+              foreach ($arm in @('original', 'wider')) {
+                $trace = (Get-Content -LiteralPath "dist/mailbox-serial-$arm.json" -Raw | ConvertFrom-Json).phase_timings
+                $feed = $trace.feed_after_1s
+                if (-not $feed.overlay_sync.samples -or $feed.invalid_sync_parts -ne 0) {
+                  throw "Missing or invalid phase partition in $arm"
+                }
+                foreach ($metric in @('snapshot_take', 'atlas_placement', 'atlas_repack', 'atlas_clear', 'atlas_copy',
+                    'overlay_sync_other')) {
+                  if ($feed.$metric.samples -ne $feed.overlay_sync.samples) {
+                    throw "Phase sample count mismatch for $metric in $arm"
+                  }
+                }
+                foreach ($slow in $trace.slow_feed_sync_samples) {
+                  if ($slow.total_ns -ne ($slow.snapshot_ns + $slow.placement_ns + $slow.repack_ns + $slow.clear_ns +
+                      $slow.copy_ns + $slow.other_ns)) { throw "Invalid individual sync accounting in $arm" }
+                }
+                Write-Host "Exclusive sync samples ($arm): $($feed.overlay_sync.samples)"
+              }
+            } catch { $failures += "Phase trace: $($_.Exception.Message)" }
             $clockResult = 'dist/mailbox-fixed-mpv-clock.json'
             try {
               try {

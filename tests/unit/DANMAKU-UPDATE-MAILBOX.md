@@ -351,3 +351,12 @@ with byte counts. The remaining overlay CPU covers draw submission and
 other render work. Individual histograms cannot associate stalls across
 threads on the same frame. GL call durations can include driver waits and
 do not measure GPU execution or scanout.
+
+Within `overlay_sync`, six mutually exclusive series cover snapshot and
+upload-queue acquisition, atlas placement outside repack, repack search and
+metadata commit, atlas page clear, tile painting, and the remaining work.
+Image normalization and vertex or instance assembly remain in the last
+series. Atlas bytes and repack attempts/successes are reported alongside.
+Up to 512 feed syncs of at least 40 ms keep their six timings together and
+report overflow separately. This makes it possible to inspect what occupied
+a slow callback without adding unrelated per-series percentiles.
