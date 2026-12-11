@@ -346,15 +346,15 @@ and the [new header requirements](https://github.com/FFmpeg/nv-codec-headers/blo
 
 ### Windows Qt security rebuild
 
-MSYS2's [QtBase 6.12.0-2 recipe](https://github.com/msys2/MINGW-packages/commit/e5b096b17adaae570fe4ea69894a86866b0717e0)
-bumps the package revision for the OpenSSL 4.1.0 rebuild. It still uses the
-Qt 6.12.0 source archive and does not include the official Qt security fixes.
-`scripts/deps/build_windows_qt.sh` rebuilds that pinned UCRT64 recipe with all its
-platform patches and the same three official Qt security patches used on Linux.
-The script checks the exact package versions independently: QtBase 6.12.0-2 and
-QtDeclarative 6.12.0-1. QtDeclarative and QtTools stay on the same Qt 6.12.0
-release; the Windows application, packaging and clean-startup gates validate
-the resulting SDK.
+MSYS2's [pinned QtBase recipe](https://github.com/msys2/MINGW-packages/tree/60a2509982147c5313e53e9f5899fd8ace2fd0a1/mingw-w64-qt6-base)
+builds QtBase 6.12.1-2. [Qt 6.12.1](https://www.qt.io/blog/qt-6.12.1-released)
+includes the fixes for CVE-2026-105924 and CVE-2026-116337; the Windows
+source rebuild uses the verified upstream UCRT64 recipe and platform patches
+without reapplying the old 6.12.0 backports. Linux retains its existing pinned
+Qt source and backports. The Windows script independently checks QtBase
+6.12.1-2, QtDeclarative 6.12.1-1 and QtTools 6.12.1-1, verifies the Windows source archive and
+recipe manifests, and packages evidence from that same build. The Windows
+application, packaging and clean-startup gates validate the resulting SDK.
 
 The build cache contains verified binary packages and corresponding source, and
 is keyed by the recipe/scripts and complete installed package inventory. Cached

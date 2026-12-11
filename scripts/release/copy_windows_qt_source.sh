@@ -39,8 +39,7 @@ actual = {'./' + p.relative_to(source).as_posix() for p in source.rglob('*')
 if evidence != actual:
     raise SystemExit('incomplete Qt evidence manifest')
 verify(deps / 'windows-qt-recipe.sha256', source / 'recipe')
-expected = '\n'.join(x for x in (deps / 'qt-sources.sha256').read_text().splitlines()
-                     if '  qtbase-everywhere' in x or '  CVE-' in x) + '\n'
+expected = '\n'.join((deps / 'windows-qt-sources.sha256').read_text().splitlines()) + '\n'
 if (source / 'qt-sources.sha256').read_text() != expected:
     raise SystemExit('Qt source pins mismatch')
 verify(source / 'qt-sources.sha256', source)

@@ -29,14 +29,14 @@ class WindowsQtSourceTests(unittest.TestCase):
         for name in ("PKGBUILD", "PKGBUILD.upstream", "README.txt", "build_windows_qt.sh",
                      "build.log", "CMakeCache.txt", "package-inventory.txt", "packages.sha256",
                      "LICENSES/LGPL-3.0.txt", "recipe/PKGBUILD", "recipe/platform.patch",
-                     "qtbase-everywhere-src-6.12.0.tar.xz", "CVE-fixture.diff"):
+                     "qtbase-everywhere-src-6.12.1.tar.xz"):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("synthetic fixture: " + name)
         recipe = self.manifest(self.source / "recipe", ["PKGBUILD", "platform.patch"])
-        qt = self.manifest(self.source, ["qtbase-everywhere-src-6.12.0.tar.xz", "CVE-fixture.diff"])
+        qt = self.manifest(self.source, ["qtbase-everywhere-src-6.12.1.tar.xz"])
         for name, content in (("windows-qt-recipe.sha256", recipe), ("qt-sources.sha256", qt)):
-            (self.deps / name).write_text(content)
+            (self.deps / ("windows-qt-sources.sha256" if name == "qt-sources.sha256" else name)).write_text(content)
             (self.source / name).write_text(content)
         (self.prefix / "bin").mkdir()
         for name in ("Qt6Core.dll", "Qt6Network.dll"):
@@ -65,7 +65,7 @@ class WindowsQtSourceTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse((self.destination / "windows-qt-source").exists())
 
-    def run_builder_fixture(self, base_version="6.12.0-2", declarative_version="6.12.0-1"):
+    def run_builder_fixture(self, base_version="6.12.1-2", declarative_version="6.12.1-1", tools_version="6.12.1-1"):
         builder = self.deps / "build_windows_qt.sh"
         shutil.copyfile(ROOT / "scripts/deps/build_windows_qt.sh", builder)
         mock = self.root / "mock-bin"
@@ -75,14 +75,15 @@ class WindowsQtSourceTests(unittest.TestCase):
             'case "${2:-}" in\n'
             '  mingw-w64-ucrt-x86_64-qt6-base) printf "%s %s\\n" "$2" "$QTBASE_VERSION" ;;\n'
             '  mingw-w64-ucrt-x86_64-qt6-declarative) printf "%s %s\\n" "$2" "$QTDECL_VERSION" ;;\n'
+            '  mingw-w64-ucrt-x86_64-qt6-tools) printf "%s %s\\n" "$2" "$QTTOOLS_VERSION" ;;\n'
             '  "") echo "fixture 1" ;;\n'
             '  *) exit 91 ;;\nesac\n')
         payload = b"synthetic upstream recipe\n"
         digest = hashlib.sha256(payload).hexdigest()
         (self.deps / "windows-qt-recipe.sha256").write_bytes(
             (digest + "  PKGBUILD\r\n").encode())
-        (self.deps / "qt-sources.sha256").write_bytes(
-            ("0" * 64 + "  qtbase-everywhere-src-6.12.0.tar.xz\r\n").encode())
+        (self.deps / "windows-qt-sources.sha256").write_bytes(
+            ("0" * 64 + "  qtbase-everywhere-src-6.12.1.tar.xz\r\n").encode())
         log = self.root / "curl-urls"
         (mock / "curl").write_text(
             '#!/usr/bin/env bash\n'
@@ -94,6 +95,7 @@ class WindowsQtSourceTests(unittest.TestCase):
             executable.chmod(0o755)
         environment = dict(os.environ, MSYSTEM="UCRT64", MINGW_PREFIX="/ucrt64",
                            QTBASE_VERSION=base_version, QTDECL_VERSION=declarative_version,
+                           QTTOOLS_VERSION=tools_version,
                            NICONEON_WINDOWS_QT_WORK_DIR=str(self.root / "build-cache"),
                            CURL_TEST_LOG=str(log), PATH=str(mock) + os.pathsep + os.environ["PATH"])
         result = subprocess.run(["bash", str(builder)], env=environment,
@@ -106,27 +108,33 @@ class WindowsQtSourceTests(unittest.TestCase):
         result, log = self.run_builder_fixture()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PKGBUILD: OK", result.stdout)
-        self.assertIn("qtbase-everywhere-src-6.12.0.tar.xz: FAILED", result.stdout)
+        self.assertIn("qtbase-everywhere-src-6.12.1.tar.xz: FAILED", result.stdout)
         urls = log.read_bytes().splitlines()
         self.assertEqual(len(urls), 2)
         self.assertNotIn(b"\r", log.read_bytes())
         self.assertTrue(urls[0].endswith(b"/PKGBUILD"))
-        self.assertTrue(urls[1].endswith(b"/qtbase-everywhere-src-6.12.0.tar.xz"))
+        self.assertTrue(urls[1].endswith(b"/qtbase-everywhere-src-6.12.1.tar.xz"))
 
     def test_builder_rejects_newer_qtbase_before_download(self):
-        result, log = self.run_builder_fixture(base_version="6.12.0-3")
+        result, log = self.run_builder_fixture(base_version="6.12.1-3")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("qt6-base (expected 6.12.0-2;", result.stderr)
+        self.assertIn("qt6-base (expected 6.12.1-2;", result.stderr)
         self.assertFalse(log.exists())
 
     def test_builder_rejects_unreviewed_qtdeclarative_before_download(self):
-        result, log = self.run_builder_fixture(declarative_version="6.12.0-2")
+        result, log = self.run_builder_fixture(declarative_version="6.12.1-2")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("qt6-declarative (expected 6.12.0-1;", result.stderr)
+        self.assertIn("qt6-declarative (expected 6.12.1-1;", result.stderr)
         self.assertFalse(log.exists())
 
-    def run_postinstall_fixture(self, include_core=True, archive_version="6.12.0-2",
-                                installed_version="6.12.0-2"):
+    def test_builder_rejects_unreviewed_qttools_before_download(self):
+        result, log = self.run_builder_fixture(tools_version="6.12.1-2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("qt6-tools (expected 6.12.1-1;", result.stderr)
+        self.assertFalse(log.exists())
+
+    def run_postinstall_fixture(self, include_core=True, archive_version="6.12.1-2",
+                                installed_version="6.12.1-2"):
         builder = (ROOT / "scripts/deps/build_windows_qt.sh").read_text()
         # Execute the real postinstall block, redirecting its fixed MSYS prefix
         # into this isolated fixture. Package installation alone is mocked.
@@ -176,13 +184,13 @@ class WindowsQtSourceTests(unittest.TestCase):
         self.assertFalse((work / 'complete').exists())
 
     def test_postinstall_rejects_old_package_archive(self):
-        result, work = self.run_postinstall_fixture(archive_version="6.12.0-1")
+        result, work = self.run_postinstall_fixture(archive_version="6.12.1-1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("expected exactly one QtBase binary package", result.stderr)
         self.assertFalse((work / "complete").exists())
 
     def test_postinstall_rejects_wrong_installed_version(self):
-        result, work = self.run_postinstall_fixture(installed_version="6.12.0-1")
+        result, work = self.run_postinstall_fixture(installed_version="6.12.1-1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Unexpected installed QtBase package after reinstall:", result.stderr)
         self.assertFalse((work / "complete").exists())
@@ -215,7 +223,7 @@ class WindowsQtSourceTests(unittest.TestCase):
         self.run_copier()
 
     def test_source_hash_even_with_refreshed_evidence(self):
-        (self.source / "qtbase-everywhere-src-6.12.0.tar.xz").write_text("corrupt")
+        (self.source / "qtbase-everywhere-src-6.12.1.tar.xz").write_text("corrupt")
         self.refresh()
         self.run_copier()
 
