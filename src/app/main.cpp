@@ -10,8 +10,33 @@
 #include <QSGRendererInterface>
 #include <QTimer>
 #include <clocale>
+#ifdef NICONEON_APP_PROFILE
+#include "app_profile.hpp"
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <optional>
+#endif
 
 int main(int argc, char *argv[]) {
+#ifdef NICONEON_APP_PROFILE
+    const bool temporaryProfile = qEnvironmentVariableIsSet("NICONEON_PERF_TEMP_PROFILE");
+    if (temporaryProfile) {
+        const QFileInfo video(qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"));
+        if (qEnvironmentVariable("NICONEON_PERF_TEMP_PROFILE") != QStringLiteral("1") ||
+            qEnvironmentVariableIsEmpty("NICONEON_APP_PROFILE_OUTPUT") ||
+            qEnvironmentVariable("NICONEON_SYNTHETIC_COMMENTS") != QStringLiteral("ramp") || !video.isAbsolute() ||
+            !video.isFile() || !niconeon::extractVideoId(video.fileName())) {
+            qCritical("Temporary perf profile requires an output path and a local synthetic video fixture");
+            return 2;
+        }
+        qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
+        qputenv("QSG_RHI_DISABLE_SHADER_DISK_CACHE", "1");
+        qputenv("QML_DISABLE_DISK_CACHE", "1");
+        qunsetenv("QML_FORCE_DISK_CACHE");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_LOAD");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_SAVE");
+    }
+#endif
     niconeon::configureGraphicsEnvironment();
     setlocale(LC_NUMERIC, "C");
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
@@ -27,10 +52,37 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<DanmakuRenderNodeItem>("Niconeon", 1, 0, "DanmakuRenderNodeItem");
     qmlRegisterType<LicenseProvider>("Niconeon", 1, 0, "LicenseProvider");
     niconeon::ServiceOptions options;
-    options.fetch.cookie = qgetenv("NICONICO_COOKIE");
-    if (options.fetch.cookie.isEmpty())
-        options.fetch.cookie = qgetenv("NICONEON_NICONICO_COOKIE");
-    niconeon::ApplicationController controller(options);
+    QString settingsFile;
+#ifdef NICONEON_APP_PROFILE
+    std::optional<QTemporaryDir> perfProfile;
+    if (temporaryProfile) {
+        QCoreApplication::setOrganizationName(QStringLiteral("Niconeon-Perf"));
+        QCoreApplication::setOrganizationDomain(QStringLiteral("niconeon-perf.invalid"));
+        perfProfile.emplace();
+        if (!perfProfile->isValid()) {
+            qCritical("Could not create a temporary performance profile");
+            return 2;
+        }
+        settingsFile = perfProfile->filePath(QStringLiteral("settings.ini"));
+        QSettings profileSettings(settingsFile, QSettings::IniFormat);
+        profileSettings.setValue("ui/perfProfile", "high");
+        profileSettings.setValue("ui/perfLogEnabled", true);
+        profileSettings.sync();
+        if (profileSettings.status() != QSettings::NoError) {
+            qCritical("Could not seed the temporary performance profile");
+            return 2;
+        }
+        options.storePaths = niconeon::StorePaths{perfProfile->filePath(QStringLiteral("data.db")),
+                                                  perfProfile->filePath(QStringLiteral("comment-cache.db"))};
+        qInfo("Niconeon perf profile: temporary");
+    } else
+#endif
+    {
+        options.fetch.cookie = qgetenv("NICONICO_COOKIE");
+        if (options.fetch.cookie.isEmpty())
+            options.fetch.cookie = qgetenv("NICONEON_NICONICO_COOKIE");
+    }
+    niconeon::ApplicationController controller(options, nullptr, settingsFile);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("application"), &controller);
     // Main.qml vetoes the initial close while the worker drains. quit() would
@@ -46,6 +98,13 @@ int main(int argc, char *argv[]) {
     if (exitOk && exitMs > 0)
         QTimer::singleShot(exitMs, &controller, &niconeon::ApplicationController::shutdown);
     const bool loadFailed = engine.rootObjects().isEmpty();
+#ifdef NICONEON_APP_PROFILE
+    niconeon::perf::AppProfile profile(engine.rootObjects());
+#endif
     const int exitCode = app.exec();
+#ifdef NICONEON_APP_PROFILE
+    if (!profile.finish(controller))
+        return 3;
+#endif
     return loadFailed ? 1 : exitCode;
 }

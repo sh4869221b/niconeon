@@ -143,3 +143,13 @@ if(CLANG_FORMAT_EXECUTABLE)
   add_custom_target(format-check COMMAND "${CMAKE_COMMAND}" -DCLANG_FORMAT=${CLANG_FORMAT_EXECUTABLE}
     -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/cmake/FormatCheck.cmake VERBATIM)
 endif()
+
+# Opt-in profiler overlay for the current baseline.
+option(NICONEON_BUILD_PERF_TOOLS "Build deterministic raster and real-render profilers" OFF)
+if(NICONEON_BUILD_PERF_TOOLS AND NICONEON_BUILD_APP)
+  target_compile_definitions(niconeon PRIVATE NICONEON_APP_PROFILE=1)
+  target_include_directories(niconeon PRIVATE tests/perf)
+  qt_add_executable(real_render_profile tests/perf/real_render_profile.cpp)
+  target_link_libraries(real_render_profile PRIVATE niconeon_render niconeon_playback Qt6::Qml)
+  set_target_properties(real_render_profile PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+endif()

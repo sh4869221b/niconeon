@@ -9,8 +9,9 @@
 #include <cmath>
 
 namespace niconeon {
-ApplicationController::ApplicationController(ServiceOptions options, QObject *parent)
-    : QObject(parent), m_service(std::move(options), this), m_danmaku(this) {
+ApplicationController::ApplicationController(ServiceOptions options, QObject *parent, const QString &settingsFile)
+    : QObject(parent), m_settings(settingsFile.isEmpty() ? QSettings{} : QSettings{settingsFile, QSettings::IniFormat}),
+      m_service(std::move(options), this), m_danmaku(this) {
     QVector<double> values;
     const auto savedPresets =
         QJsonDocument::fromJson(m_settings.value("playback/ratePresetsJson", "[1.0,1.5,2.0]").toByteArray());
@@ -45,6 +46,10 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
     });
     connect(&m_service, &CommentService::commentsReady, this, [this](const PlaybackBatchResult &result) {
         m_results += static_cast<int>(result.processedTicks);
+        m_performanceTotals.sourceEmitted += result.emitComments.size();
+        m_performanceTotals.sourceQosDropped += result.droppedComments;
+        m_performanceTotals.sourceCoalesced += result.coalescedComments;
+        m_performanceTotals.sourcePositionMs = result.lastPositionMs;
         m_dropped += result.droppedComments;
         m_coalesced += result.coalescedComments;
         if (result.emitOverBudget)
@@ -58,6 +63,7 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         if (result.emitComments.isEmpty())
             return;
         if (m_renderQueue.size() >= 2) {
+            m_performanceTotals.sourceQueueDropped += result.emitComments.size();
             m_dropped += result.emitComments.size();
             ++m_overBudget;
             return;
@@ -421,8 +427,19 @@ void ApplicationController::drainRenderBatch() {
     // Use the worker's position: the player clock can change while the batch
     // waits, and restored entries must be laid out against their own timestamp.
     m_danmaku.appendComments(comments, batch.positionMs);
+    m_performanceTotals.admitted += comments.size();
+    recordProfileAdmissions(comments, comments.size());
     if (batch.offset == batch.comments.size())
         m_renderQueue.dequeue();
+}
+void ApplicationController::recordProfileAdmissions(const QVariantList &comments, qsizetype accepted) {
+    if (!m_recordProfileAdmissions)
+        return;
+    constexpr qsizetype capacity = 32768;
+    const auto recorded = std::min(accepted, capacity - m_profileAdmittedIds.size());
+    for (qsizetype index = 0; index < recorded; ++index)
+        m_profileAdmittedIds.push_back(comments.at(index).toMap().value("comment_id").toString());
+    m_performanceTotals.admissionObserverOverflow += accepted - recorded;
 }
 bool ApplicationController::degradeQos() {
     auto next = m_profile;
@@ -512,6 +529,8 @@ void ApplicationController::shutdown() {
     m_tickTimer.stop();
     m_renderTimer.stop();
     m_perfTimer.stop();
+    for (const auto &batch : std::as_const(m_renderQueue))
+        m_performanceTotals.discardedAtShutdown += batch.comments.size() - batch.offset;
     m_renderQueue.clear();
     m_service.shutdown();
     if (m_service.isStopped())
