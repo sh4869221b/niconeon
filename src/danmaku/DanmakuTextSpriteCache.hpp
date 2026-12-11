@@ -44,6 +44,8 @@ class DanmakuTextSpriteCache {
     int pendingRasterCountForTesting() const;
 
   private:
+    friend class DanmakuSpriteCacheTest;
+
     struct PendingRaster {
         SpriteKey key;
         DanmakuSpriteId spriteId = 0;
@@ -51,7 +53,10 @@ class DanmakuTextSpriteCache {
     };
 
     int ensureWidthEstimate(const QString &text, int fontPixelSize);
-    QImage rasterizeSprite(const QString &text, int fontPixelSize, int widthEstimate, qreal devicePixelRatio) const;
+    static QSize rasterPixelSize(int widthEstimate, qreal dpr);
+    static bool fitsUploadBudget(const QSize &pixelSize, qint64 remainingBytes);
+    QImage rasterizeSprite(const QString &text, int fontPixelSize, int widthEstimate, const QSize &pixelSize,
+                           qreal dpr) const;
 
     QHash<WidthKey, int> m_widthCache;
     QHash<SpriteKey, DanmakuSpriteId> m_spriteIds;
