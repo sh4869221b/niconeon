@@ -15,6 +15,9 @@ class DanmakuUpdateWorker : public QObject {
     explicit DanmakuUpdateWorker(QObject *parent = nullptr);
 
     void setSimdMode(DanmakuSimdMode mode);
+    void processBoundedFrame(DanmakuWorkerSyncBatchPtr batch, DanmakuWorkerFramePtr frame,
+                             const DanmakuWorkerControl &control);
+    static constexpr int PositionBlockRows = 128;
 
   public slots:
     void syncState(DanmakuWorkerSyncBatchPtr batch);
@@ -23,7 +26,12 @@ class DanmakuUpdateWorker : public QObject {
   signals:
     void frameProcessed(DanmakuWorkerFramePtr frame);
 
+  protected:
+    virtual void positionBlockFinished(int processedRows, int totalRows);
+
   private:
+    void calculateFrame(const DanmakuWorkerFramePtr &frame, const DanmakuWorkerControl *control);
+    bool cancelIfObsolete(const DanmakuWorkerFramePtr &frame, const DanmakuWorkerControl *control) const;
     void clearState();
     void upsertRows(const QVector<DanmakuWorkerRowState> &rows);
     void removeRows(const QVector<int> &rows);

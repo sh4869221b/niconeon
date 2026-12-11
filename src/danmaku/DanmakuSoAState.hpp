@@ -4,6 +4,7 @@
 #include <QSharedPointer>
 #include <QVector>
 #include <QtGlobal>
+#include <atomic>
 
 enum DanmakuSoAFlag : quint8 {
     DanmakuSoAFlagFrozen = 1 << 0,
@@ -76,8 +77,15 @@ struct DanmakuWorkerSyncBatch {
     QVector<int> removeRows;
 };
 
+struct DanmakuWorkerControl {
+    std::atomic<quint64> epoch{1};
+    std::atomic<bool> stopping{false};
+};
+
 struct DanmakuWorkerFrame {
     qint64 seq = 0;
+    quint64 epoch = 0;
+    bool cancelled = false;
     bool playbackPaused = false;
     qreal playbackRate = 1.0;
     int elapsedMs = 0;

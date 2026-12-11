@@ -49,6 +49,7 @@ if(WIN32)
   target_link_libraries(niconeon_domain PRIVATE shell32 ole32 uuid)
 endif()
 
+option(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE "Build isolated simulation mailbox QA" OFF)
 add_library(niconeon_render STATIC
   src/danmaku/DanmakuAtlasPacker.cpp
   src/danmaku/DanmakuController.cpp
@@ -61,6 +62,9 @@ add_library(niconeon_render STATIC
 target_include_directories(niconeon_render PUBLIC src)
 target_link_libraries(niconeon_render PUBLIC Qt6::Core Qt6::Gui Qt6::OpenGL Qt6::Quick Qt6::Qml niconeon_options)
 target_link_libraries(niconeon_render PRIVATE Qt6::GuiPrivate)
+if(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE)
+  target_compile_definitions(niconeon_render PRIVATE NICONEON_UPDATE_MAILBOX_QA=1)
+endif()
 
 function(niconeon_license_resources target)
   foreach(name LICENSE COPYING THIRD_PARTY_NOTICES.txt)

@@ -19,12 +19,12 @@ function(niconeon_test name source)
   endif()
 endfunction()
 
-option(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE "Build the isolated simulation mailbox contract test" OFF)
 if(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE)
   niconeon_test(danmaku_update_mailbox_prototype_test tests/unit/danmaku_update_mailbox_prototype_test.cpp Qt6::Core)
   target_sources(danmaku_update_mailbox_prototype_test PRIVATE
     src/danmaku/DanmakuUpdateWorker.cpp src/danmaku/DanmakuSimdUpdater.cpp)
   target_include_directories(danmaku_update_mailbox_prototype_test PRIVATE src)
+  niconeon_test(danmaku_update_mailbox_controller_test tests/unit/danmaku_update_mailbox_controller_test.cpp niconeon_render)
 endif()
 
 niconeon_test(spatial_grid_incremental_test tests/unit/spatial_grid_incremental_test.cpp niconeon_render)
@@ -45,6 +45,12 @@ if(NICONEON_BUILD_APP)
   niconeon_test(service_regression_test tests/unit/service_regression_test.cpp niconeon_services)
   niconeon_test(niconico_fetcher_test tests/unit/niconico_fetcher_test.cpp niconeon_services)
   niconeon_test(application_controller_test tests/unit/application_controller_test.cpp niconeon_services)
+  if(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE)
+    add_test(NAME application_controller_bounded_worker_test COMMAND application_controller_test)
+    set_tests_properties(application_controller_bounded_worker_test PROPERTIES TIMEOUT 60 LABELS unit
+      ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;NICONEON_DANMAKU_WORKER=bounded")
+  endif()
 
   qt_add_executable(qml_views_test tests/qml/quicktest.cpp src/ui/qml/niconeon_qml.qrc src/ui/LicenseProvider.cpp)
   target_link_libraries(qml_views_test PRIVATE niconeon_services niconeon_playback Qt6::QuickTest Qt6::QuickControls2)

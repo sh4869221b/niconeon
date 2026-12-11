@@ -49,7 +49,7 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         m_coalesced += result.coalescedComments;
         if (result.emitOverBudget)
             ++m_overBudget;
-        if (!m_commentsVisible || m_waitingSeek)
+        if (m_closing || !m_commentsVisible || m_waitingSeek)
             return;
         if (result.replacesOverlay) {
             m_renderQueue.clear();
@@ -108,7 +108,8 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         qWarning().noquote() << message;
         toast(message);
     });
-    connect(&m_service, &CommentService::stopped, this, &ApplicationController::readyToQuit);
+    connect(&m_service, &CommentService::stopped, this, &ApplicationController::maybeFinishShutdown);
+    connect(&m_danmaku, &DanmakuController::boundedWorkerFinished, this, &ApplicationController::maybeFinishShutdown);
     m_seekTimer.setParent(this);
     m_seekTimer.setObjectName(QStringLiteral("seekReconciliationTimer"));
     m_seekTimer.setSingleShot(true);
@@ -513,8 +514,15 @@ void ApplicationController::shutdown() {
     m_renderTimer.stop();
     m_perfTimer.stop();
     m_renderQueue.clear();
+    m_danmaku.stopBoundedWorker();
     m_service.shutdown();
-    if (m_service.isStopped())
-        emit readyToQuit();
+    maybeFinishShutdown();
+}
+
+void ApplicationController::maybeFinishShutdown() {
+    if (!m_closing || m_quitNotified || !m_service.isStopped() || !m_danmaku.boundedWorkerStopped())
+        return;
+    m_quitNotified = true;
+    emit readyToQuit();
 }
 } // namespace niconeon

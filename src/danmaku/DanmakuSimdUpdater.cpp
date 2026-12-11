@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 #if defined(__GNUC__) || defined(__clang__)
 #if defined(__x86_64__) || defined(__i386__)
@@ -15,8 +16,8 @@ DanmakuSimdMode normalizeMode(DanmakuSimdMode mode) {
     return DanmakuSimdUpdater::resolveMode(mode);
 }
 
-void updateScalar(QVector<qreal> &x, const QVector<qreal> &speed, const QVector<quint8> &movableMask,
-                  qreal movementFactor, QVector<quint8> &changedMask) {
+void updateScalar(std::span<qreal> x, std::span<const qreal> speed, std::span<const quint8> movableMask,
+                  qreal movementFactor, std::span<quint8> changedMask) {
     const int count = std::min({x.size(), speed.size(), movableMask.size(), changedMask.size()});
     for (int i = 0; i < count; ++i) {
         if (!movableMask[i]) {
@@ -28,9 +29,9 @@ void updateScalar(QVector<qreal> &x, const QVector<qreal> &speed, const QVector<
 }
 
 #if defined(NICONEON_HAS_AVX2_IMPL)
-__attribute__((target("avx2"))) void updateAvx2Doubles(QVector<qreal> &x, const QVector<qreal> &speed,
-                                                       const QVector<quint8> &movableMask, qreal movementFactor,
-                                                       QVector<quint8> &changedMask) {
+__attribute__((target("avx2"))) void updateAvx2Doubles(std::span<qreal> x, std::span<const qreal> speed,
+                                                       std::span<const quint8> movableMask, qreal movementFactor,
+                                                       std::span<quint8> changedMask) {
     const int count = std::min({x.size(), speed.size(), movableMask.size(), changedMask.size()});
     if (count <= 0) {
         return;
@@ -99,24 +100,33 @@ DanmakuSimdMode DanmakuSimdUpdater::resolveMode(DanmakuSimdMode requested) {
 void DanmakuSimdUpdater::updatePositions(QVector<qreal> &x, const QVector<qreal> &speed,
                                          const QVector<quint8> &movableMask, qreal movementFactor,
                                          QVector<quint8> &changedMask, DanmakuSimdMode mode) {
-    if (x.isEmpty()) {
-        return;
-    }
+    updatePositionRange(x, speed, movableMask, movementFactor, changedMask, mode, 0, x.size());
+}
 
+void DanmakuSimdUpdater::updatePositionRange(QVector<qreal> &x, const QVector<qreal> &speed,
+                                             const QVector<quint8> &movableMask, qreal movementFactor,
+                                             QVector<quint8> &changedMask, DanmakuSimdMode mode, qsizetype first,
+                                             qsizetype count) {
+    const auto size = std::min({x.size(), speed.size(), movableMask.size(), changedMask.size()});
+    if (first < 0 || first >= size || count <= 0)
+        return;
+    const auto length = size_t(std::min(count, size - first));
+    const std::span positions(x.data() + first, length);
+    const std::span speeds(speed.constData() + first, length);
+    const std::span movable(movableMask.constData() + first, length);
+    const std::span changed(changedMask.data() + first, length);
     const DanmakuSimdMode resolved = normalizeMode(mode);
     if (resolved == DanmakuSimdMode::Scalar || movementFactor == 0.0) {
-        updateScalar(x, speed, movableMask, movementFactor, changedMask);
+        updateScalar(positions, speeds, movable, movementFactor, changed);
         return;
     }
-
 #if defined(NICONEON_HAS_AVX2_IMPL)
     if constexpr (sizeof(qreal) == sizeof(double)) {
-        updateAvx2Doubles(x, speed, movableMask, movementFactor, changedMask);
+        updateAvx2Doubles(positions, speeds, movable, movementFactor, changed);
         return;
     }
 #endif
-
-    updateScalar(x, speed, movableMask, movementFactor, changedMask);
+    updateScalar(positions, speeds, movable, movementFactor, changed);
 }
 
 bool DanmakuSimdUpdater::hasAvx2Runtime() {

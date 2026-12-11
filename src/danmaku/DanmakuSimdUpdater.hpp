@@ -19,6 +19,10 @@ class DanmakuSimdUpdater {
     static void updatePositions(QVector<qreal> &x, const QVector<qreal> &speed, const QVector<quint8> &movableMask,
                                 qreal movementFactor, QVector<quint8> &changedMask, DanmakuSimdMode mode);
 
+    static void updatePositionRange(QVector<qreal> &x, const QVector<qreal> &speed, const QVector<quint8> &movableMask,
+                                    qreal movementFactor, QVector<quint8> &changedMask, DanmakuSimdMode mode,
+                                    qsizetype first, qsizetype count);
+
   private:
     static bool hasAvx2Runtime();
 };

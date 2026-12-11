@@ -39,6 +39,72 @@ struct WorkerAudit {
     std::atomic<bool> destroyedOnOwner = false;
 };
 
+class MidpassWorker final : public DanmakuUpdateWorker {
+  public:
+    MidpassWorker(Barrier &barrier, std::atomic<int> &rowsVisited) : m_barrier(barrier), m_rowsVisited(rowsVisited) {}
+
+  protected:
+    void positionBlockFinished(int processedRows, int totalRows) override {
+        if (totalRows <= PositionBlockRows)
+            return;
+        m_rowsVisited = processedRows;
+        if (processedRows == PositionBlockRows)
+            m_barrier.hold();
+    }
+
+  private:
+    Barrier &m_barrier;
+    std::atomic<int> &m_rowsVisited;
+};
+
+struct MidpassHarness {
+    explicit MidpassHarness(DanmakuSimdMode mode) {
+        worker = new MidpassWorker(barrier, rowsVisited);
+        worker->setSimdMode(mode);
+        worker->moveToThread(&thread);
+        QObject::connect(&thread, &QThread::finished, worker, &QObject::deleteLater);
+        QObject::connect(
+            worker, &QObject::destroyed, &thread, [this] { destroyedOnOwner = QThread::currentThread() == &thread; },
+            Qt::DirectConnection);
+        thread.start();
+    }
+
+    ~MidpassHarness() {
+        stop();
+        barrier.proceed.release();
+        if (!thread.wait(barrierTimeoutMs * 2))
+            qFatal("Midpass simulation test worker failed to stop");
+    }
+
+    bool submit(DanmakuWorkerSyncBatchPtr batch, qint64 seq) {
+        auto frame = DanmakuWorkerFramePtr::create();
+        frame->seq = seq;
+        frame->epoch = control->epoch.load();
+        frame->elapsedMs = 100;
+        frame->viewportHeight = 100;
+        frame->itemHeight = 10;
+        return QMetaObject::invokeMethod(
+            worker,
+            [worker = worker, control = control, batch = std::move(batch), frame = std::move(frame)]() mutable {
+                worker->processBoundedFrame(std::move(batch), std::move(frame), *control);
+            },
+            Qt::QueuedConnection);
+    }
+
+    void stop() {
+        control->stopping = true;
+        thread.requestInterruption();
+        thread.quit();
+    }
+
+    Barrier barrier;
+    std::atomic<int> rowsVisited = 0;
+    std::atomic<bool> destroyedOnOwner = false;
+    std::shared_ptr<DanmakuWorkerControl> control = std::make_shared<DanmakuWorkerControl>();
+    QThread thread;
+    MidpassWorker *worker = nullptr;
+};
+
 // Uses the existing simulation and culling code in its actual QThread. The
 // barrier stops publication after computation, including real worker-side culls.
 class PrototypeWorker final : public DanmakuUpdateWorker {
@@ -297,6 +363,66 @@ class UpdateMailboxPrototypeTest : public QObject {
     Q_OBJECT
 
   private slots:
+    void cancelsInsideRealPositionComputation_data() {
+        QTest::addColumn<bool>("avx2");
+        QTest::addColumn<bool>("stop");
+        QTest::newRow("scalar-epoch-reset") << false << false;
+        QTest::newRow("scalar-shutdown") << false << true;
+        QTest::newRow("avx2-epoch-reset") << true << false;
+        QTest::newRow("avx2-shutdown") << true << true;
+    }
+
+    void cancelsInsideRealPositionComputation() {
+        QFETCH(bool, avx2);
+        QFETCH(bool, stop);
+        const auto mode = avx2 ? DanmakuSimdMode::Avx2 : DanmakuSimdMode::Scalar;
+        if (DanmakuSimdUpdater::resolveMode(mode) != mode)
+            QSKIP("The execution host does not support AVX2");
+        MidpassHarness harness(mode);
+        QSignalSpy replies(harness.worker, &DanmakuUpdateWorker::frameProcessed);
+        QSignalSpy finished(&harness.thread, &QThread::finished);
+        auto original = DanmakuWorkerSyncBatchPtr::create();
+        original->fullReset = true;
+        constexpr int rows = 3 * DanmakuUpdateWorker::PositionBlockRows;
+        for (int row = 0; row < rows; ++row)
+            original->upsertRows.push_back(item(row, -5));
+        QVERIFY(harness.submit(std::move(original), 1));
+        QVERIFY(harness.barrier.arrived.tryAcquire(1, barrierTimeoutMs));
+        QCOMPARE(harness.rowsVisited.load(), DanmakuUpdateWorker::PositionBlockRows);
+        QCOMPARE(replies.size(), 0);
+        if (stop)
+            harness.stop();
+        else
+            ++harness.control->epoch;
+        harness.barrier.proceed.release();
+        QTRY_COMPARE(replies.size(), 1);
+        const auto stale = replies.front().front().value<DanmakuWorkerFramePtr>();
+        QVERIFY(stale && stale->cancelled);
+        QCOMPARE(stale->seq, 1);
+        QVERIFY(stale->changedRows.isEmpty());
+        QVERIFY(stale->removeRows.isEmpty());
+        QCOMPARE(harness.rowsVisited.load(), DanmakuUpdateWorker::PositionBlockRows);
+        if (!stop) {
+            auto latest = DanmakuWorkerSyncBatchPtr::create();
+            latest->fullReset = true;
+            latest->upsertRows.push_back(item(0, 300));
+            QVERIFY(harness.submit(std::move(latest), 2));
+            QTRY_COMPARE(replies.size(), 2);
+            const auto current = replies.back().front().value<DanmakuWorkerFramePtr>();
+            QVERIFY(current && !current->cancelled);
+            QCOMPARE(current->seq, 2);
+            QCOMPARE(current->epoch, quint64(2));
+            QVERIFY(current->removeRows.isEmpty());
+            QCOMPARE(current->changedRows.size(), 1);
+            QCOMPARE(current->changedRows.front().row, 0);
+            QCOMPARE(current->changedRows.front().x, qreal(290));
+            harness.stop();
+        }
+        QTRY_COMPARE(finished.size(), 1);
+        QTRY_VERIFY(harness.destroyedOnOwner);
+        QVERIFY(!harness.barrier.timedOut);
+    }
+
     void stalledQueueCoalescesAtFixedCapacity() {
         Mailbox mailbox;
         auto barrier = std::make_shared<Barrier>();

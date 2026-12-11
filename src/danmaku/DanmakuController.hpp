@@ -5,6 +5,7 @@
 #include "danmaku/DanmakuSpatialGrid.hpp"
 #include "danmaku/DanmakuTextSpriteCache.hpp"
 
+#include <QHash>
 #include <QMutex>
 #include <QObject>
 #include <QQueue>
@@ -14,6 +15,7 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QVector>
+#include <memory>
 
 class DanmakuUpdateWorker;
 
@@ -34,6 +36,27 @@ class DanmakuController : public QObject {
   public:
     explicit DanmakuController(QObject *parent = nullptr);
     ~DanmakuController() override;
+    void stopBoundedWorker();
+    bool boundedWorkerStopped() const;
+    bool boundedWorkerEnabled() const {
+        return bool(m_workerControl);
+    }
+    struct BoundedWorkerStats {
+        qsizetype pendingRowsHighWater = 0;
+        qsizetype requestBytesHighWater = 0;
+        qsizetype replyBytesHighWater = 0;
+        quint64 dispatched = 0;
+        quint64 acknowledged = 0;
+        quint64 stale = 0;
+        quint64 fullSyncs = 0;
+        quint64 pendingOverflows = 0;
+        quint64 guiFallbacks = 0;
+    };
+    BoundedWorkerStats boundedWorkerStats() const {
+        return m_boundedWorkerStats;
+    }
+    static constexpr qsizetype BoundedEditLimit = 512;
+    static constexpr qsizetype BoundedRowLimit = 4096;
 
     Q_INVOKABLE void setViewportSize(qreal width, qreal height);
     Q_INVOKABLE void setLaneMetrics(int fontPx, int laneGap);
@@ -72,6 +95,7 @@ class DanmakuController : public QObject {
     int widthMeasurementCountForTesting() const;
 
   signals:
+    void boundedWorkerFinished();
     void ngDropZoneVisibleChanged();
     void playbackPausedChanged();
     void playbackRateChanged();
@@ -86,6 +110,7 @@ class DanmakuController : public QObject {
     void renderSnapshotChanged();
 
   private:
+    friend class UpdateMailboxControllerTest;
     struct LaneState {
         qint64 nextAvailableAtMs = 0;
         int lastAssignedRow = -1;
@@ -124,7 +149,7 @@ class DanmakuController : public QObject {
     int findItemIndexAt(qreal x, qreal y);
     int acquireRow();
     void releaseRow(int row);
-    void releaseRowsDescending(const QVector<int> &rowsDescending);
+    void releaseRowsDescending(const QVector<int> &rowsDescending, bool synchronize = true);
     bool maybeCompactRows();
     int activeItemCount() const;
     bool hasDragging() const;
@@ -167,6 +192,9 @@ class DanmakuController : public QObject {
     void syncWorkerRows(const QVector<int> &rows);
     void syncWorkerRemoveRows(const QVector<int> &rows);
     void syncWorkerFullState();
+    void queueBoundedWorkerEdits(const QVector<int> &rows, bool remove);
+    DanmakuWorkerSyncBatchPtr boundedWorkerSyncBatch() const;
+    bool workerRowEdited(int row) const;
     void markWorkerRowsDirty(const QVector<int> &rows);
     void markWorkerRowsRemoved(const QVector<int> &rows);
     void updateFrameTimerInterval();
@@ -247,6 +275,13 @@ class DanmakuController : public QObject {
     DanmakuWorkerFramePtr m_workerReusableFrame;
     DanmakuUpdateWorker *m_updateWorker = nullptr;
     QThread m_updateThread;
+    std::shared_ptr<DanmakuWorkerControl> m_workerControl;
+    QHash<int, bool> m_boundedWorkerEdits; // Value retains remove-before-upsert across edits.
+    BoundedWorkerStats m_boundedWorkerStats;
+    bool m_boundedWorkerReset = false;
+    bool m_boundedWorkerGuiFallback = false;
+    bool m_boundedWorkerFinished = false;
+    qint64 m_boundedWorkerInFlightSeq = 0;
     QString m_simdModeName = QStringLiteral("auto");
     QSet<int> m_workerPendingDirtyRows;
     QSet<int> m_workerPendingRemovedRows;

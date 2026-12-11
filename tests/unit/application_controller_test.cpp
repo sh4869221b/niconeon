@@ -37,7 +37,8 @@ class ControllerTest : public QObject {
         QCoreApplication::setApplicationName("ControllerTest");
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
-        qputenv("NICONEON_DANMAKU_WORKER", "off");
+        if (qEnvironmentVariable("NICONEON_DANMAKU_WORKER") != QStringLiteral("bounded"))
+            qputenv("NICONEON_DANMAKU_WORKER", "off");
     }
     void ratesAndFileUrls() {
         QCOMPARE(
@@ -383,7 +384,79 @@ class ControllerTest : public QObject {
         controller.cycleRuntimeProfile();
         QVERIFY(controller.perfProfile() != oldProfile);
         controller.shutdown();
+        controller.shutdown();
         QTRY_COMPARE(stopped.size(), 1);
+        QVERIFY(controller.danmaku()->boundedWorkerStopped());
+    }
+
+    void boundedWorkerRespectsSourceSwitchAndVisibilityDuringSeek() {
+        if (qEnvironmentVariable("NICONEON_DANMAKU_WORKER") != QStringLiteral("bounded"))
+            QSKIP("Run with the isolated bounded update worker");
+        MockHttpServer server;
+        QVERIFY(server.start());
+        bool secondSource = false;
+        server.handler = [&](const QByteArray &request) {
+            static const QByteArray first = R"({"meta":{"status":200},"data":{"threads":[{"comments":[
+                {"id":"old-1","vposMs":7200,"body":"same text","userId":"u"},
+                {"id":"old-2","vposMs":7220,"body":"same text","userId":"u"}]}]}})";
+            static const QByteArray second = R"({"meta":{"status":200},"data":{"threads":[{"comments":[
+                {"id":"new-1","vposMs":7200,"body":"same text","userId":"u"},
+                {"id":"new-2","vposMs":7220,"body":"same text","userId":"u"}]}]}})";
+            return MockHttpServer::Reply{request.startsWith("GET") ? server.watch() : (secondSource ? second : first)};
+        };
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile first(dir.filePath("sm91001.mp4"));
+        QFile second(dir.filePath("sm91002.mp4"));
+        QVERIFY(first.open(QIODevice::WriteOnly));
+        QVERIFY(second.open(QIODevice::WriteOnly));
+        first.close();
+        second.close();
+        ServiceOptions options;
+        options.memoryStore = true;
+        options.fetch.watchBaseUrl = server.baseUrl().resolved(QUrl(QStringLiteral("watch/")));
+        options.fetch.allowLoopbackHttp = true;
+        SeekTestPlayer player;
+        player.clock = 7250;
+        player.setPaused(true);
+        ApplicationController controller(options);
+        controller.attachPlayer(&player);
+        auto *danmaku = controller.danmaku();
+        QVERIFY(danmaku->boundedWorkerEnabled());
+        auto *service = controller.findChild<CommentService *>();
+        QVERIFY(service);
+        QSignalSpy opened(service, &CommentService::opened);
+        QSignalSpy stopped(&controller, &ApplicationController::readyToQuit);
+        const auto ids = [&] {
+            QSet<QString> result;
+            for (const auto &instance : danmaku->renderSnapshot()->instances)
+                result.insert(instance.commentId);
+            return result;
+        };
+        controller.openVideo(first.fileName());
+        player.setPaused(true);
+        QTRY_COMPARE(opened.size(), 1);
+        QTRY_COMPARE(ids(), (QSet<QString>{"old-1", "old-2"}));
+        QTRY_VERIFY(danmaku->boundedWorkerStats().acknowledged > 0);
+
+        controller.seek(7400);
+        const auto previousSeek = player.latestRequest;
+        QVERIFY(controller.seekPending());
+        controller.setCommentsVisible(false);
+        secondSource = true;
+        controller.openVideo(second.fileName());
+        player.setPaused(true);
+        emit player.seekLanded(previousSeek, 7400);
+        QVERIFY(!controller.seekPending());
+        QTRY_COMPARE(opened.size(), 2);
+        QVERIFY(ids().isEmpty());
+        controller.setCommentsVisible(true);
+        QTRY_COMPARE(ids(), (QSet<QString>{"new-1", "new-2"}));
+        QCOMPARE(danmaku->renderSnapshot()->instances.size(), qsizetype(2));
+        controller.shutdown();
+        controller.shutdown();
+        QTRY_COMPARE(stopped.size(), 1);
+        QVERIFY(danmaku->boundedWorkerStopped());
     }
 };
 QTEST_MAIN(ControllerTest)

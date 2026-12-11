@@ -1,5 +1,6 @@
 #include "danmaku/DanmakuUpdateWorker.hpp"
 
+#include <QThread>
 #include <algorithm>
 
 DanmakuUpdateWorker::DanmakuUpdateWorker(QObject *parent) : QObject(parent) {}
@@ -25,10 +26,48 @@ void DanmakuUpdateWorker::syncState(DanmakuWorkerSyncBatchPtr batch) {
 }
 
 void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
-    if (frame.isNull()) {
-        emit frameProcessed({});
-        return;
+    calculateFrame(frame, nullptr);
+    emit frameProcessed(std::move(frame));
+}
+
+void DanmakuUpdateWorker::processBoundedFrame(DanmakuWorkerSyncBatchPtr batch, DanmakuWorkerFramePtr frame,
+                                              const DanmakuWorkerControl &control) {
+    if (frame && !cancelIfObsolete(frame, &control)) {
+        if (batch) {
+            if (batch->fullReset)
+                clearState();
+            // The transmitter supplies a bounded batch. Keep each upsert segment
+            // bounded too so stale work does not finish populating the old epoch.
+            removeRows(batch->removeRows);
+            for (qsizetype first = 0; first < batch->upsertRows.size(); first += PositionBlockRows) {
+                if (cancelIfObsolete(frame, &control))
+                    break;
+                upsertRows(batch->upsertRows.mid(first, PositionBlockRows));
+            }
+        }
+        if (!cancelIfObsolete(frame, &control))
+            calculateFrame(frame, &control);
     }
+    // A cancelled packet returns the acknowledgement, without numerical data.
+    emit frameProcessed(std::move(frame));
+}
+
+bool DanmakuUpdateWorker::cancelIfObsolete(const DanmakuWorkerFramePtr &frame,
+                                           const DanmakuWorkerControl *control) const {
+    if (!control || (frame->epoch == control->epoch.load(std::memory_order_acquire) &&
+                     !control->stopping.load(std::memory_order_acquire) && !thread()->isInterruptionRequested()))
+        return false;
+    frame->cancelled = true;
+    frame->changedRows.clear();
+    frame->removeRows.clear();
+    return true;
+}
+
+void DanmakuUpdateWorker::positionBlockFinished(int, int) {}
+
+void DanmakuUpdateWorker::calculateFrame(const DanmakuWorkerFramePtr &frame, const DanmakuWorkerControl *control) {
+    if (!frame)
+        return;
 
     QVector<int> &rows = m_state.rows;
     QVector<qreal> &x = m_state.x;
@@ -46,7 +85,6 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
     const int count = rows.size();
     if (count <= 0 || x.size() != count || y.size() != count || speed.size() != count || alpha.size() != count ||
         widthEstimate.size() != count || fadeRemainingMs.size() != count || flags.size() != count) {
-        emit frameProcessed(frame);
         return;
     }
 
@@ -56,18 +94,32 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
     if (m_changedMask.size() != count) {
         m_changedMask.resize(count);
     }
-    std::fill(m_changedMask.begin(), m_changedMask.end(), 0);
     for (int i = 0; i < count; ++i) {
+        if (control && i % PositionBlockRows == 0 && cancelIfObsolete(frame, control))
+            return;
+        m_changedMask[i] = 0;
         const bool frozen = (flags[i] & DanmakuSoAFlagFrozen) != 0;
         m_movableMask[i] = (!frame->playbackPaused && !frozen) ? 1 : 0;
     }
 
     const qreal movementFactor = (frame->elapsedMs / 1000.0) * frame->playbackRate;
-    DanmakuSimdUpdater::updatePositions(x, speed, m_movableMask, movementFactor, m_changedMask, m_simdMode);
+    if (control) {
+        for (int first = 0; first < count; first += PositionBlockRows) {
+            if (cancelIfObsolete(frame, control))
+                return;
+            DanmakuSimdUpdater::updatePositionRange(x, speed, m_movableMask, movementFactor, m_changedMask, m_simdMode,
+                                                    first, PositionBlockRows);
+            positionBlockFinished(std::min(count, first + PositionBlockRows), count);
+        }
+    } else {
+        DanmakuSimdUpdater::updatePositions(x, speed, m_movableMask, movementFactor, m_changedMask, m_simdMode);
+    }
     changedRows.reserve(count);
     removeRowsOut.reserve(count / 4);
 
     for (int i = 0; i < count; ++i) {
+        if (control && i % PositionBlockRows == 0 && cancelIfObsolete(frame, control))
+            return;
         const bool fading = (flags[i] & DanmakuSoAFlagFading) != 0;
         const bool dragging = (flags[i] & DanmakuSoAFlagDragging) != 0;
 
@@ -94,11 +146,11 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
         }
     }
 
-    if (!removeRowsOut.isEmpty()) {
+    if (cancelIfObsolete(frame, control))
+        return;
+    if (!removeRowsOut.isEmpty())
         removeRows(removeRowsOut);
-    }
-
-    emit frameProcessed(frame);
+    cancelIfObsolete(frame, control);
 }
 
 void DanmakuUpdateWorker::clearState() {
