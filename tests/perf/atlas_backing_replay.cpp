@@ -51,15 +51,15 @@ class BackgroundItem final : public QQuickItem {
     }
 };
 
-QImage makeSprite(const QColor &color) {
-    QImage image(1800, 400, QImage::Format_RGBA8888_Premultiplied);
+QImage makeSprite(const QColor &color, int width) {
+    QImage image(width, 400, QImage::Format_RGBA8888_Premultiplied);
     image.fill(Qt::transparent);
     QPainter painter(&image);
     painter.fillRect(0, 0, 28, 24, color);
     auto translucent = color;
     translucent.setAlpha(128);
     painter.fillRect(44, 0, 25, 24, translucent);
-    painter.fillRect(1799, 399, 1, 1, color);
+    painter.fillRect(width - 1, 399, 1, 1, color);
     return image;
 }
 
@@ -136,9 +136,12 @@ int replay(const QString &mode, bool pixels, const QString &output) {
     item->configureAtlasDiagnostics(false, false, true, Pages);
     const bool delta = mode != QStringLiteral("full");
     const bool rows = mode == QStringLiteral("delta-rows");
-    item->enableAtlasRejectionDiagnostics(false, delta, rows);
+    const bool footprint = mode == QStringLiteral("delta-footprint");
+    item->enableAtlasRejectionDiagnostics(false, delta, rows, footprint);
+    if (pixels)
+        item->enableBackingReplayPageReadback();
 
-    const std::array<QImage, 3> sprites{makeSprite(Stable), makeSprite(Green), makeSprite(Violet)};
+    const std::array<QImage, 3> sprites{makeSprite(Stable, 1800), makeSprite(Green, 1860), makeSprite(Violet, 1740)};
     KeyGrid active{};
     DanmakuSpriteId nextId = 0;
     QJsonArray frames;
@@ -225,7 +228,9 @@ int replay(const QString &mode, bool pixels, const QString &output) {
                                  f.backingDeltaFallbacks == 0 && f.backingDeltaRebuilds == (step && delta) &&
                                  (!step || !delta || f.backingTilesPreserved) && !f.backingRowCopyFallbacks &&
                                  f.backingRowCopies == (step && rows ? Slots - 1 : 0) &&
-                                 (!(step && rows) || f.backingRowCopyBytes == f.spriteCopyBytes);
+                                 (!(step && rows) || f.backingRowCopyBytes == f.spriteCopyBytes) &&
+                                 !f.backingFootprintFallbacks && f.backingFootprintRebuilds == (step && footprint) &&
+                                 (!(step && pixels) || !f.replayRebuiltPageSha256.isEmpty());
         if (!workMatches) {
             error = QStringLiteral("Exact shelf, draw or preserved tile work mismatch at step %1").arg(step);
             qWarning() << f.frameSequence << f.atlasPageCount << f.submittedInstances << f.submittedQuads
@@ -251,6 +256,11 @@ int replay(const QString &mode, bool pixels, const QString &output) {
                            {"row_copy_tiles", f.backingRowCopies},
                            {"row_copy_bytes", qint64(f.backingRowCopyBytes)},
                            {"row_copy_fallbacks", f.backingRowCopyFallbacks},
+                           {"footprint_rebuilds", f.backingFootprintRebuilds},
+                           {"footprint_fallbacks", f.backingFootprintFallbacks},
+                           {"footprint_write_ns", f.backingFootprintWriteNs},
+                           {"footprint_clear_bytes", qint64(f.backingFootprintClearBytes)},
+                           {"footprint_rects_peak", f.backingFootprintRectsPeak},
                            {"backing_plan_ns", f.backingPlanNs},
                            {"gl_upload_ns", f.glUploadNs},
                            {"gl_upload_bytes", qint64(f.glUploadBytes)},
@@ -268,6 +278,7 @@ int replay(const QString &mode, bool pixels, const QString &output) {
             ++gpuResults;
         }
         if (pixels) {
+            record.insert("rebuilt_page_sha256", f.replayRebuiltPageSha256);
             const auto image = target.toImage().convertToFormat(QImage::Format_RGBA8888);
             if (image.size() != Viewport || !checkPixels(image, colorIndex == 1 ? Green : Violet, step == 0)) {
                 error = QStringLiteral("Opaque, transparent or blended pixel witness failed at step %1").arg(step);
@@ -310,9 +321,10 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     const auto args = app.arguments();
-    if (args.size() != 4 || (args[1] != "full" && args[1] != "delta" && args[1] != "delta-rows") ||
+    if (args.size() != 4 ||
+        (args[1] != "full" && args[1] != "delta" && args[1] != "delta-rows" && args[1] != "delta-footprint") ||
         (args[2] != "pixels" && args[2] != "timing")) {
-        qCritical("Usage: atlas_backing_replay full|delta|delta-rows pixels|timing output.json");
+        qCritical("Usage: atlas_backing_replay full|delta|delta-rows|delta-footprint pixels|timing output.json");
         return 1;
     }
     return replay(args[1], args[2] == "pixels", args[3]);

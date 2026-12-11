@@ -83,6 +83,56 @@ class DanmakuAtlasRepackTest : public QObject {
     }
 
 #ifdef NICONEON_ATLAS_REASON_QA
+    void writtenAtlasFootprintRetainsOrphanPixelsThroughRebuild() {
+        const QRect bounds(0, 0, 120, 80);
+        const QRect retained(0, 0, 25, 25);
+        const QRect retired(30, 5, 80, 40);
+        const QRect replacement(30, 5, 40, 40);
+        QImage image(bounds.size(), QImage::Format_RGBA8888_Premultiplied);
+        image.fill(Qt::transparent);
+        {
+            QPainter paint(&image);
+            paint.fillRect(retained, Qt::blue);
+            paint.fillRect(retired, Qt::red);
+        }
+        std::optional<QRegion> known = QRegion{};
+        danmakuMarkAtlasWrite(known, retained);
+        danmakuMarkAtlasWrite(known, retired);
+        QVERIFY(known);
+        const auto current = danmakuAtlasOccupiedRegion(bounds, {{1, retained}, {3, replacement}});
+        QVERIFY(current);
+        const auto clears = danmakuAtlasSubtractRegion(*known, *current);
+        QVERIFY(clears);
+        QCOMPARE(danmakuClearAtlasHoles(image, *clears), quint64(40 * 40 * 4));
+        {
+            QPainter paint(&image);
+            paint.setCompositionMode(QPainter::CompositionMode_Source);
+            paint.fillRect(replacement, Qt::transparent);
+            paint.fillRect(QRect(31, 6, 5, 5), QColor(0, 200, 0, 128));
+        }
+        QImage expected(bounds.size(), image.format());
+        expected.fill(Qt::transparent);
+        {
+            QPainter paint(&expected);
+            paint.fillRect(retained, Qt::blue);
+            paint.fillRect(QRect(31, 6, 5, 5), QColor(0, 200, 0, 128));
+        }
+        QCOMPARE(image, expected);
+
+        for (int y = 0; y < 33; ++y)
+            for (int x = 0; x < 33; ++x)
+                danmakuMarkAtlasWrite(known, QRect(150 + 2 * x, 150 + 2 * y, 1, 1));
+        QVERIFY(!known);
+        danmakuMarkAtlasWrite(known, retained);
+        QVERIFY(!known);
+        const auto fullComplement = danmakuAtlasRebuildHoles(bounds, {{1, retained}, {3, replacement}});
+        QVERIFY(fullComplement);
+        danmakuClearAtlasHoles(image, *fullComplement);
+        known = current;
+        QCOMPARE(*known, QRegion(retained).united(replacement));
+        QCOMPARE(image, expected);
+    }
+
     void sourceRowCopyMatchesPainterWithPaddedAndUnalignedCrops() {
         const auto format = QImage::Format_RGBA8888_Premultiplied;
         alignas(4) std::array<uchar, 80> sourcePixels{};

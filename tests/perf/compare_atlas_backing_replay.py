@@ -20,7 +20,7 @@ def require_same(full, delta, phase):
             raise ValueError(f"Different {field} in {phase} replay")
     identity = ("step", "new_ids", "shelf", "submitted", "draw_ids", "draw_calls", "quads", "rebuilds", "gl_upload_bytes")
     if phase == "pixels":
-        identity += ("pixels_sha256",)
+        identity += ("pixels_sha256", "rebuilt_page_sha256")
     count = 17 if phase == "pixels" else 129
     if len(full["frames"]) != count or len(delta["frames"]) != count:
         raise ValueError(f"Incorrect number of {phase} frames")
@@ -45,7 +45,8 @@ def timing(result):
     frames = result["frames"][warmup + 1:]
     keys = ("start_interval_ns", "render_control_ns", "sync_ns", "clear_ns", "clear_bytes", "copy_ns", "copy_bytes",
             "row_copy_tiles", "row_copy_bytes", "row_copy_fallbacks", "backing_plan_ns", "gl_upload_ns",
-            "gl_upload_bytes", "render_cpu_ns")
+            "gl_upload_bytes", "render_cpu_ns", "footprint_rebuilds", "footprint_fallbacks", "footprint_write_ns",
+            "footprint_clear_bytes", "footprint_rects_peak")
     summary = {key: stats([frame[key] for frame in frames]) for key in keys}
     gpu = {}
     for frame in result["frames"]:
@@ -62,16 +63,21 @@ def timing(result):
 
 
 def compare(directory):
-    modes = ("full", "delta", "delta-rows")
+    modes = ("full", "delta", "delta-footprint")
     results = {phase: {mode: load(directory / f"{mode}-{phase}.json", mode, phase) for mode in modes}
                for phase in ("pixels", "timing")}
     for phase, arms in results.items():
-        for candidate in ("delta", "delta-rows"):
+        for candidate in ("delta", "delta-footprint"):
             require_same(arms["full"], arms[candidate], phase)
-        for a, b in zip(arms["delta"]["frames"], arms["delta-rows"]["frames"], strict=True):
-            if a["copy_bytes"] != b["copy_bytes"] or a["clear_bytes"] != b["clear_bytes"] or (a["step"] and
-                    (b["row_copy_tiles"] != 4 or b["row_copy_bytes"] != b["copy_bytes"] or b["row_copy_fallbacks"])):
-                raise ValueError(f"Row copies changed backing work at step {a['step']}")
+        exact_clear_bytes = 0
+        for a, b in zip(arms["delta"]["frames"], arms["delta-footprint"]["frames"], strict=True):
+            if a["copy_bytes"] != b["copy_bytes"] or (a["step"] and
+                    (b["footprint_rebuilds"] != 1 or b["footprint_fallbacks"] or
+                     b["footprint_clear_bytes"] != b["clear_bytes"] or b["clear_bytes"] > a["clear_bytes"])):
+                raise ValueError(f"Footprint clearing changed copy work or exceeded its bound at step {a['step']}")
+            exact_clear_bytes += b["footprint_clear_bytes"]
+        if not exact_clear_bytes:
+            raise ValueError(f"Missing stale-pixel clearance witness in {phase}")
     for mode in modes:
         pixel_run, timing_run = results["pixels"][mode], results["timing"][mode]
         for a, b in zip(pixel_run["frames"], timing_run["frames"]):

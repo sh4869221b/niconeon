@@ -8,12 +8,11 @@
 #include <cstring>
 #include <optional>
 
-// The final placements are shelf rectangles in physical pixels. Clear every
-// hole, including retired areas no longer discoverable in the resident map.
-inline std::optional<QRegion> danmakuAtlasRebuildHoles(const QRect &page,
-                                                       const QVector<DanmakuAtlasPlacement> &placements) {
+inline constexpr int DanmakuAtlasRegionLimit = 1024;
+
+inline std::optional<QRegion> danmakuAtlasOccupiedRegion(const QRect &page,
+                                                         const QVector<DanmakuAtlasPlacement> &placements) {
     constexpr qsizetype MaxTiles = 512;
-    constexpr int MaxRegions = 1024;
     if (page.isEmpty() || placements.size() > MaxTiles)
         return std::nullopt;
     QRegion occupied;
@@ -21,13 +20,34 @@ inline std::optional<QRegion> danmakuAtlasRebuildHoles(const QRect &page,
         if (tile.rect.isEmpty() || !page.contains(tile.rect) || occupied.intersects(tile.rect))
             return std::nullopt;
         occupied += tile.rect;
-        if (occupied.rectCount() > MaxRegions)
+        if (occupied.rectCount() > DanmakuAtlasRegionLimit)
             return std::nullopt;
     }
-    auto holes = QRegion(page).subtracted(occupied);
-    if (holes.rectCount() > MaxRegions)
+    return occupied;
+}
+
+inline std::optional<QRegion> danmakuAtlasSubtractRegion(const QRegion &oldRegion, const QRegion &newRegion) {
+    auto holes = oldRegion.subtracted(newRegion);
+    if (holes.rectCount() > DanmakuAtlasRegionLimit)
         return std::nullopt;
     return holes;
+}
+
+// The final placements are shelf rectangles in physical pixels. Clear every
+// hole, including retired areas no longer discoverable in the resident map.
+inline std::optional<QRegion> danmakuAtlasRebuildHoles(const QRect &page,
+                                                       const QVector<DanmakuAtlasPlacement> &placements) {
+    const auto occupied = danmakuAtlasOccupiedRegion(page, placements);
+    return occupied ? danmakuAtlasSubtractRegion(QRegion(page), *occupied) : std::nullopt;
+}
+
+// Mapping retirement never subtracts this history: the texels still exist.
+inline void danmakuMarkAtlasWrite(std::optional<QRegion> &written, const QRect &rect) {
+    if (!written)
+        return;
+    *written += rect;
+    if (written->rectCount() > DanmakuAtlasRegionLimit)
+        written.reset();
 }
 
 // The caller verifies RGBA8888_Premultiplied, DPR 1 and page bounds before

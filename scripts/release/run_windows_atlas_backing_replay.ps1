@@ -30,7 +30,7 @@ try {
         delta_first = $DeltaFirst.IsPresent
     } | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $result 'launch.json')
     foreach ($phase in @('pixels', 'timing')) {
-        $order = if ($DeltaFirst) { @('delta-rows', 'delta', 'full') } else { @('full', 'delta', 'delta-rows') }
+        $order = if ($DeltaFirst) { @('delta-footprint', 'delta', 'full') } else { @('full', 'delta', 'delta-footprint') }
         foreach ($mode in $order) {
             $name = "$mode-$phase"
             $start = [System.Diagnostics.ProcessStartInfo]::new()

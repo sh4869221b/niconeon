@@ -1,6 +1,7 @@
 #include "danmaku/DanmakuRenderNodeItem.hpp"
 #ifdef NICONEON_ATLAS_REASON_QA
 #include "danmaku/DanmakuAtlasBackingDelta.hpp"
+#include <QCryptographicHash>
 #endif
 
 #include "danmaku/DanmakuAtlasPacker.hpp"
@@ -66,7 +67,9 @@ struct DanmakuRenderDiagnosticsState {
     bool freeRectanglePlacement = false;
     bool backingDelta = false;
     bool backingRowCopy = false;
+    bool backingFootprint = false;
     bool backingReplay = false;
+    bool backingReplayPageReadback = false;
 #endif
     int placementPageLimit = 8;
     QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
@@ -683,6 +686,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         QOpenGLTexture *texture = nullptr;
         bool textureDirty = true;
         QSet<quint64> residents;
+#ifdef NICONEON_ATLAS_REASON_QA
+        std::optional<QRegion> writtenBacking = QRegion{};
+#endif
     };
 
     static quint64 tileKey(DanmakuSpriteId spriteId, qsizetype index) {
@@ -1134,6 +1140,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     page.residents.clear();
                     const auto clearStarted = DiagnosticClock::now();
                     page.image.fill(Qt::transparent);
+#ifdef NICONEON_ATLAS_REASON_QA
+                    if (m_diagnostics->backingFootprint)
+                        page.writtenBacking = QRegion{};
+#endif
                     m_frameDiagnostics.pageClearNs += diagnosticElapsedNs(clearStarted);
                     m_frameDiagnostics.pageClearBytes += page.image.sizeInBytes();
                 }
@@ -1146,6 +1156,15 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                 if (part && (part->pageIndex != index || part->pixelRect != placement.rect))
                     placeSpriteOnPage(index, placement.spriteId, placement.rect, overwrite);
             }
+#ifdef NICONEON_ATLAS_REASON_QA
+            if (plan.rebuild && m_diagnostics->backingReplayPageReadback) {
+                const QByteArrayView bytes(reinterpret_cast<const char *>(page.image.constBits()),
+                                           page.image.sizeInBytes());
+                m_frameDiagnostics.replayRebuiltPageSha256 +=
+                    QString::number(index) + QLatin1Char(':') +
+                    QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+            }
+#endif
         }
         return true;
     }
@@ -1154,10 +1173,18 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     bool preserveBackingForPlan(int index, const QVector<DanmakuAtlasPlacement> &placements, const QRect &pageBounds) {
         auto &page = m_atlasPages[index];
         const auto started = DiagnosticClock::now();
-        const auto holes = page.image.format() == QImage::Format_RGBA8888_Premultiplied &&
-                                   page.image.devicePixelRatio() == 1.0 && page.image.rect() == pageBounds
-                               ? danmakuAtlasRebuildHoles(pageBounds, placements)
-                               : std::nullopt;
+        const auto occupied = page.image.format() == QImage::Format_RGBA8888_Premultiplied &&
+                                      page.image.devicePixelRatio() == 1.0 && page.image.rect() == pageBounds
+                                  ? danmakuAtlasOccupiedRegion(pageBounds, placements)
+                                  : std::nullopt;
+        std::optional<QRegion> holes;
+        if (occupied && m_diagnostics->backingFootprint && page.writtenBacking)
+            holes = danmakuAtlasSubtractRegion(*page.writtenBacking, *occupied);
+        const bool usedFootprint = holes.has_value();
+        if (m_diagnostics->backingFootprint && !usedFootprint)
+            ++m_frameDiagnostics.backingFootprintFallbacks;
+        if (occupied && !holes)
+            holes = danmakuAtlasSubtractRegion(QRegion(pageBounds), *occupied);
         if (!holes) {
             m_frameDiagnostics.backingPlanNs += diagnosticElapsedNs(started);
             ++m_frameDiagnostics.backingDeltaFallbacks;
@@ -1183,8 +1210,16 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         });
         m_frameDiagnostics.backingPlanNs += diagnosticElapsedNs(started);
         const auto clearStarted = DiagnosticClock::now();
-        m_frameDiagnostics.pageClearBytes += danmakuClearAtlasHoles(page.image, *holes);
+        const auto cleared = danmakuClearAtlasHoles(page.image, *holes);
+        m_frameDiagnostics.pageClearBytes += cleared;
         m_frameDiagnostics.pageClearNs += diagnosticElapsedNs(clearStarted);
+        if (m_diagnostics->backingFootprint) {
+            if (usedFootprint) {
+                ++m_frameDiagnostics.backingFootprintRebuilds;
+                m_frameDiagnostics.backingFootprintClearBytes += cleared;
+            }
+            page.writtenBacking = *occupied;
+        }
         m_frameDiagnostics.backingTilesPreserved += preserved.size();
         ++m_frameDiagnostics.backingDeltaRebuilds;
         return true;
@@ -1518,14 +1553,24 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 #endif
             painter.drawImage(rect, owner->image, part->region.source);
         }
-        part->pageIndex = pageIndex;
-        part->pixelRect = rect;
-        page.residents.insert(key);
-        page.textureDirty = true;
         if (m_diagnostics) {
             m_frameDiagnostics.spriteCopyNs += diagnosticElapsedNs(started);
             m_frameDiagnostics.spriteCopyBytes += quint64(rect.width()) * rect.height() * 4;
         }
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_diagnostics && m_diagnostics->backingFootprint && !overwrite && page.writtenBacking) {
+            const auto bookkeeping = DiagnosticClock::now();
+            danmakuMarkAtlasWrite(page.writtenBacking, rect);
+            if (page.writtenBacking)
+                m_frameDiagnostics.backingFootprintRectsPeak =
+                    std::max(m_frameDiagnostics.backingFootprintRectsPeak, qsizetype(page.writtenBacking->rectCount()));
+            m_frameDiagnostics.backingFootprintWriteNs += diagnosticElapsedNs(bookkeeping);
+        }
+#endif
+        part->pageIndex = pageIndex;
+        part->pixelRect = rect;
+        page.residents.insert(key);
+        page.textureDirty = true;
     }
 
     void removeSpriteFromPage(quint64 spriteId, int pageIndex) {
@@ -1623,6 +1668,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
         page.packer = std::move(plan.packer);
         page.image = std::move(rebuilt);
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_diagnostics && m_diagnostics->backingFootprint)
+            page.writtenBacking = danmakuAtlasOccupiedRegion(page.image.rect(), plan.placements);
+#endif
         page.residents.clear();
         for (const auto &placement : std::as_const(plan.placements)) {
             auto *part = tile(placement.spriteId);
@@ -2063,12 +2112,18 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
 
 #ifdef NICONEON_ATLAS_REASON_QA
 void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics(bool freeRectangles, bool backingDelta,
-                                                           bool backingRowCopy) {
+                                                           bool backingRowCopy, bool backingFootprint) {
     Q_ASSERT(m_diagnostics && m_diagnostics->placementPolicy);
     m_diagnostics->traceRejections = true;
     m_diagnostics->freeRectanglePlacement = freeRectangles;
     m_diagnostics->backingDelta = backingDelta;
     m_diagnostics->backingRowCopy = backingDelta && backingRowCopy;
+    m_diagnostics->backingFootprint = backingDelta && backingFootprint;
+}
+
+void DanmakuRenderNodeItem::enableBackingReplayPageReadback() {
+    Q_ASSERT(m_diagnostics);
+    m_diagnostics->backingReplayPageReadback = true;
 }
 
 void DanmakuRenderNodeItem::setAtlasBackingReplayFrame(DanmakuRenderFrameConstPtr frame,

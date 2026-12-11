@@ -593,12 +593,12 @@ jobs:
           $runtime = Join-Path $env:RUNNER_TEMP 'atlas-backing-replay'
           Expand-Archive -LiteralPath 'dist/niconeon-raster-candidate-binaries.zip' -DestinationPath $runtime
           New-Item -ItemType Directory -Path 'dist/atlas-backing-replay-results' | Out-Null
-          foreach ($order in @('full-first', 'rows-first')) {
+          foreach ($order in @('full-first', 'footprint-first')) {
             $result = "dist/atlas-backing-replay-results/$order"
             & scripts/release/run_windows_atlas_backing_replay.ps1 `
               -RuntimeDirectory (Join-Path $runtime 'niconeon-raster-candidate') `
               -Replay 'dist/atlas-backing-replay/atlas_backing_replay.exe' -ResultDirectory $result `
-              -DeltaFirst:($order -eq 'rows-first')
+              -DeltaFirst:($order -eq 'footprint-first')
             $comparison = & python tests/perf/compare_atlas_backing_replay.py $result
             if ($LASTEXITCODE -ne 0) { throw "Fixed backing replay comparison failed for $order" }
             $comparison | Set-Content -Encoding utf8 -LiteralPath (Join-Path $result 'comparison.json')
