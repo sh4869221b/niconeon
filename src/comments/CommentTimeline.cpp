@@ -81,6 +81,10 @@ Result<PlaybackBatchResult> CommentTimeline::process(const QVector<PlaybackTick>
         };
 
         if (tick.isSeek || tick.positionMs < lastPosition) {
+            // Multi-tick callers receive a combined history. The live worker
+            // always requests one tick, so a rewind replaces, rather than
+            // appends to, the overlay even when no comments are restored.
+            result.replacesOverlay = ticks.size() == 1;
             const auto start = cursorAt(subtractSaturated(tick.positionMs, 15000));
             const auto end = cursorAt(tick.positionMs);
             for (auto index = start; index < end; ++index) {

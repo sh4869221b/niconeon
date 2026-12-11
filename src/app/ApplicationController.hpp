@@ -106,7 +106,8 @@ class ApplicationController : public QObject {
     void toast(const QString &text, const QString &action = {});
     void applyProfile(RuntimeProfileConfig profile, bool persist);
     void resetComments();
-    void reconcileSeek();
+    void reconcileSeek(qint64 positionMs);
+    void restoreCommentsAt(qint64 positionMs);
     void playbackTick();
     void drainRenderBatch();
     void performanceWindow();
@@ -136,7 +137,7 @@ class ApplicationController : public QObject {
     bool m_closing = false;
     bool m_waitingSeek = false;
     quint64 m_seekRequest = 0;
-    qint64 m_seekTarget = 0;
+    qint64 m_seekFallbackPosition = 0;
     qsizetype m_totalComments = 0;
     int m_fontLevel = 1;
     int m_sent = 0;

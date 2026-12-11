@@ -202,6 +202,7 @@ bool MpvItem::openFile(const QString &path) {
         return false;
     }
 
+    m_seekTracker.cancel();
     m_pendingPath = fileInfo.absoluteFilePath();
     m_positionMs = 0;
     m_durationMs = 0;
@@ -230,6 +231,7 @@ void MpvItem::setPaused(bool paused) {
 }
 
 quint64 MpvItem::seek(qint64 ms) {
+    m_seekTracker.cancel();
     if (!m_mpv) {
         return 0;
     }
@@ -239,6 +241,7 @@ quint64 MpvItem::seek(qint64 ms) {
     const auto requestId = ++m_seekSerial;
     if (mpv_command_async(m_mpv, requestId, cmd) < 0)
         return 0;
+    m_seekTracker.start(requestId);
     return requestId;
 }
 
@@ -295,16 +298,40 @@ void MpvItem::pollProperties() {
         return;
     }
 
+    quint64 failedRequest = 0;
+    bool eventsDrained = false;
     for (int count = 0; count < 128; ++count) {
         const auto *event = mpv_wait_event(m_mpv, 0);
-        if (!event || event->event_id == MPV_EVENT_NONE)
+        if (!event || event->event_id == MPV_EVENT_NONE) {
+            eventsDrained = true;
             break;
+        }
         if ((event->event_id == MPV_EVENT_COMMAND_REPLY || event->event_id == MPV_EVENT_SET_PROPERTY_REPLY) &&
             event->error < 0)
             emit errorOccurred(
                 QStringLiteral("再生操作に失敗しました: %1").arg(QString::fromUtf8(mpv_error_string(event->error))));
-        if (event->event_id == MPV_EVENT_COMMAND_REPLY && event->error < 0 && event->reply_userdata != 0)
-            emit seekFailed(event->reply_userdata);
+        switch (event->event_id) {
+        case MPV_EVENT_COMMAND_REPLY:
+            if (m_seekTracker.reply(event->reply_userdata, event->error >= 0))
+                failedRequest = event->reply_userdata;
+            break;
+        case MPV_EVENT_SEEK:
+            m_seekTracker.seeking();
+            break;
+        case MPV_EVENT_PLAYBACK_RESTART:
+            m_seekTracker.restarted();
+            break;
+        case MPV_EVENT_START_FILE:
+        case MPV_EVENT_END_FILE:
+            m_seekTracker.fileBoundary();
+            break;
+        case MPV_EVENT_QUEUE_OVERFLOW:
+        case MPV_EVENT_SHUTDOWN:
+            m_seekTracker.cancel();
+            break;
+        default:
+            break;
+        }
         if (event->event_id == MPV_EVENT_END_FILE && event->data) {
             const auto *end = static_cast<const mpv_event_end_file *>(event->data);
             if (end->reason == MPV_END_FILE_REASON_ERROR)
@@ -313,13 +340,19 @@ void MpvItem::pollProperties() {
         }
     }
     double posSec = 0.0;
-    if (mpv_get_property(m_mpv, "time-pos", MPV_FORMAT_DOUBLE, &posSec) >= 0) {
+    if (mpv_get_property(m_mpv, "time-pos", MPV_FORMAT_DOUBLE, &posSec) >= 0 && std::isfinite(posSec)) {
         const qint64 newPos = static_cast<qint64>(posSec * 1000.0);
+        // A full event batch may still have a file change or overflow waiting.
+        const auto landedRequest = eventsDrained ? m_seekTracker.takeLandedRequest() : 0;
         if (newPos != m_positionMs) {
             m_positionMs = newPos;
             emit positionMsChanged();
         }
+        if (landedRequest != 0)
+            emit seekLanded(landedRequest, newPos);
     }
+    if (failedRequest != 0)
+        emit seekFailed(failedRequest);
 
     double durSec = 0.0;
     if (mpv_get_property(m_mpv, "duration", MPV_FORMAT_DOUBLE, &durSec) >= 0) {
