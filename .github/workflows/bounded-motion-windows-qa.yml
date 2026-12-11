@@ -1,0 +1,101 @@
+name: Bounded motion Windows QA
+on:
+  push:
+    branches: [codex/windows-bounded-motion-cleanup-qa]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  windows-motion:
+    runs-on: windows-latest
+    timeout-minutes: 24
+    env:
+      MOTION_SOURCE: 6f0856876b7442737d24e691492e228308127d27
+      MOTION_TREE: ac4fd353b71c0a2f2ba9fbae5828885bad72bbcb
+      RUNTIME_ID: '16543439574'
+      RUNTIME_SHA: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify exact candidate and signed Qt
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$MOTION_SOURCE"
+          test "$(git rev-parse "${MOTION_SOURCE}^{tree}")" = "$MOTION_TREE"
+          git diff --exit-code "$MOTION_SOURCE" HEAD -- src tests cmake CMakeLists.txt scripts/deps
+          scripts/deps/install_windows_qt_prebuilt.sh
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+      - name: Verify pinned Windows runtime
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $media = Join-Path $env:RUNNER_TEMP 'motion-runtime'
+          New-Item -ItemType Directory -Path $media | Out-Null
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ID/zip" -Headers $headers -OutFile "$media/runtime.zip"
+          if ((Get-FileHash -LiteralPath "$media/runtime.zip").Hash -ine $env:RUNTIME_SHA) { throw 'Runtime SHA-256 mismatch' }
+          Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
+          Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/bin"
+      - name: Compile motion, application shutdown and NG region tests
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          media="$temp/motion-runtime"
+          runtime="$media/bin/niconeon-windows-x86_64"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120             https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$media/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
+          cmake -S . -B build/windows-motion -G Ninja -DCMAKE_BUILD_TYPE=Release             -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF             -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")"             -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          cmake --build build/windows-motion --parallel 4 --target danmaku_motion_queue_test application_controller_test danmaku_ng_drop_test
+          mkdir -p motion-qa
+          cp build/windows-motion/{danmaku_motion_queue_test,application_controller_test,danmaku_ng_drop_test}.exe motion-qa/
+          cp /ucrt64/bin/Qt6Test.dll scripts/qa/run_windows_bounded_motion.ps1 LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt motion-qa/
+          offscreen="$(pacman -Ql mingw-w64-ucrt-x86_64-qt6-base | awk '$2 ~ /\/qoffscreen\.dll$/ {print $2}')"
+          test -f "$offscreen"
+          cp "$offscreen" motion-qa/qoffscreen.dll
+          (cd motion-qa && sha256sum ./*.exe Qt6Test.dll qoffscreen.dll > SHA256SUMS)
+          (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > motion-qa/runtime-sha256.txt
+          top="$(pwd)"
+          (cd "$runtime" && sha256sum libmpv-2.dll) >> motion-qa/runtime-sha256.txt
+          (cd "$runtime" && sha256sum -c "$top/motion-qa/runtime-sha256.txt")
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > motion-qa/toolchain.txt
+          printf '%s\n' "workflow=$GITHUB_SHA" "candidate=$MOTION_SOURCE" "candidate_tree=$MOTION_TREE"             "runtime_artifact=$RUNTIME_ID" "runtime_sha256=$RUNTIME_SHA" > motion-qa/source.txt
+      - name: Run isolated Windows tests from the packaged executables
+        shell: pwsh
+        run: |
+          motion-qa/run_windows_bounded_motion.ps1 -RuntimeArchive "$env:RUNNER_TEMP/motion-runtime/runtime.zip" -OutputDirectory ./motion-results
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('motion-results/*') != ''
+        with:
+          name: bounded-motion-windows-results
+          path: motion-results/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: bounded-motion-windows-qa
+          path: motion-qa/
+          if-no-files-found: error
+          retention-days: 14
