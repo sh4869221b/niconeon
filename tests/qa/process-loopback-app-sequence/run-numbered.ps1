@@ -70,7 +70,8 @@ function Invoke-Fixture([string] $Kind) {
         }
         [IO.File]::WriteAllText((Join-Path $result 'capture.stdout.log'), $stdout.GetAwaiter().GetResult())
         [IO.File]::WriteAllText((Join-Path $result 'capture.stderr.log'), $stderr.GetAwaiter().GetResult())
-        foreach ($file in @('capture.json', 'packets.csv', 'playback.log', 'audio-init.log', 'numbered-signal.json', 'job-events.csv', 'job-events-summary.json')) {
+        foreach ($file in @('capture.json', 'packets.csv', 'playback.log', 'audio-init.log', 'numbered-signal.json',
+                            'numbered-calibration.json', 'session-evidence.json', 'job-events.csv', 'job-events-summary.json')) {
             $receipt = Join-Path $private $file
             if (Test-Path -LiteralPath $receipt) { Copy-Item -LiteralPath $receipt -Destination $result }
         }
@@ -80,6 +81,12 @@ function Invoke-Fixture([string] $Kind) {
             capture_exit = $capture.ExitCode; watchdog = (-not $finished); private_ini_count = $iniCount
             private_db_count = $dbCount; fixture_sha256 = $fixtureHash; stimulus = $Kind; app_fixture_name = $appFixture
         } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $result 'launch.json')
+        $calibration = & $Python (Join-Path $PSScriptRoot 'inspect_calibration.py') $result
+        if ($LASTEXITCODE -eq 0) {
+            $calibration | Set-Content -LiteralPath (Join-Path $result 'calibration-summary.json')
+        } else {
+            Write-Warning "Optional calibration summary could not be produced for $Kind"
+        }
         $json = & $Python (Join-Path $PSScriptRoot 'inspect_app_sequence.py') $Kind $result
         if ($LASTEXITCODE -ne 0) { throw "$Kind analyzer failed" }
         $json | Set-Content -LiteralPath (Join-Path $result 'summary.json')

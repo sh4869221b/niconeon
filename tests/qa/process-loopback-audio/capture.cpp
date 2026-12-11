@@ -24,6 +24,7 @@
 #endif
 #ifdef NICONEON_AUDIO_NUMBERED
 #include "../process-loopback-app-sequence/numbered_signal.hpp"
+#include "../process-loopback-app-sequence/session_evidence.hpp"
 #endif
 
 using Microsoft::WRL::ComPtr;
@@ -252,7 +253,8 @@ void capture() {
     constexpr auto executable = L"niconeon-audio-qa.exe";
 #endif
 #ifdef NICONEON_AUDIO_NUMBERED
-    for (auto name : {"numbered-signal.json", "job-events.csv", "job-events-summary.json"})
+    for (auto name : {"numbered-signal.json", "numbered-calibration.json", "session-evidence.json",
+                      "job-events.csv", "job-events-summary.json"})
         require(!fs::exists(root / name), "numbered evidence paths must be fresh");
 #endif
     for (auto name : {"capture.json", "packets.csv", "bins.csv", "playback.log", "audio-init.log"})
@@ -322,6 +324,9 @@ void capture() {
     RunningCapture running{audio.Get()};
     require(QueryPerformanceCounter(&resume) && ResumeThread(thread.get()) != DWORD(-1), "resume test child");
     std::cout << "CAPTURE_STARTED pid=" << child.dwProcessId << '\n' << std::flush;
+#ifdef NICONEON_AUDIO_NUMBERED
+    SessionEvidence sessionEvidence(process.get(), child.dwProcessId);
+#endif
 
     const auto deadline = GetTickCount64() + captureLimitMs;
     const HANDLE waits[]{process.get(), samples.get()};
@@ -353,7 +358,8 @@ void capture() {
     jobTrace.write(root, child.dwProcessId, accounting.TotalProcesses, accounting.ActiveProcesses);
 #endif
 #ifdef NICONEON_AUDIO_NUMBERED
-    summary.numbered.write(root);
+    sessionEvidence.write(root);
+    summary.numbered.write(root, clip.filename() == L"fixture-gap.avi");
 #endif
     if (failure)
         std::rethrow_exception(failure);

@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 class NumberedSignal {
@@ -26,15 +28,16 @@ class NumberedSignal {
         return true;
     }
 
-    void write(const std::filesystem::path &root) const {
+    void write(const std::filesystem::path &root, bool fault = false) const {
         std::ofstream out(root / "numbered-signal.json");
         out << "{\"version\":1,\"captured_frames\":" << m_frames.size() << ",\"channels\":[";
         const auto deadline = GetTickCount64() + 2000;
+        std::array<Pilot, 2> pilots{};
         try {
             for (unsigned channel = 0; channel < 2; ++channel) {
                 if (channel)
                     out << ',';
-                writeChannel(out, channel, deadline);
+                pilots[channel] = writeChannel(out, channel, deadline);
             }
             out << "],\"analysis_complete\":true}\n";
         } catch (...) {
@@ -45,6 +48,7 @@ class NumberedSignal {
         out.close();
         if (!out)
             throw std::runtime_error("could not save numbered-signal observations");
+        writeCalibration(root, pilots, fault);
     }
 
   private:
@@ -54,6 +58,15 @@ class NumberedSignal {
     static constexpr unsigned slot = 20 * ms;
     using Frame = std::array<std::int16_t, 2>;
     using Basis = std::array<std::array<double, window>, 2>;
+    static constexpr std::array bandBase{500u, 1800u, 3100u};
+    struct Pilot {
+        unsigned origin = 0;
+        unsigned firstWindow = 0;
+        unsigned windows = 0;
+        double peak = 0;
+        double threshold = 0;
+        bool ambiguous = false;
+    };
 
     static Basis coefficients(unsigned frequency) {
         Basis basis{};
@@ -68,10 +81,9 @@ class NumberedSignal {
     static const std::array<std::array<Basis, 10>, 3> &table() {
         static const auto result = [] {
             std::array<std::array<Basis, 10>, 3> bands{};
-            constexpr std::array base{500u, 1800u, 3100u};
             for (unsigned band = 0; band < bands.size(); ++band) {
                 for (unsigned digit = 0; digit < bands[band].size(); ++digit)
-                    bands[band][digit] = coefficients(base[band] + 100 * digit);
+                    bands[band][digit] = coefficients(bandBase[band] + 100 * digit);
             }
             return bands;
         }();
@@ -123,7 +135,7 @@ class NumberedSignal {
             throw std::runtime_error("numbered content analysis deadline expired");
     }
 
-    void writeChannel(std::ostream &out, unsigned channel, ULONGLONG deadline) const {
+    Pilot writeChannel(std::ostream &out, unsigned channel, ULONGLONG deadline) const {
         const auto pilot = coefficients(400);
         std::array<double, 7000> levels{};
         unsigned count = 0;
@@ -131,7 +143,8 @@ class NumberedSignal {
             checkDeadline(deadline);
             levels[count++] = strength(first, channel, pilot);
         }
-        const auto threshold = (std::max)(0.035, *std::max_element(levels.begin(), levels.end()) * 0.5);
+        const auto peak = *std::max_element(levels.begin(), levels.end());
+        const auto threshold = (std::max)(0.035, peak * 0.5);
         unsigned start = 0;
         unsigned hits = 0;
         bool ended = false;
@@ -161,6 +174,113 @@ class NumberedSignal {
             }
         }
         out << "]}";
+        return {origin, start, hits, peak, threshold, ambiguous};
+    }
+
+    double rms(unsigned first, unsigned channel) const {
+        double squares = 0;
+        for (unsigned i = 0; i < window; ++i) {
+            const double sample = m_frames[first + i][channel] / 32768.0;
+            squares += sample * sample;
+        }
+        return std::sqrt(squares / window);
+    }
+
+    static unsigned expectedSymbol(unsigned index, bool fault) {
+        constexpr std::array trailer{943u, 879u, 965u, 827u};
+        if (index >= 180)
+            return trailer[index - 180];
+        return fault && index >= 99 && index <= 140 ? index + 1 : index;
+    }
+
+    void writeSlot(std::ostream &out, unsigned channel, unsigned origin, unsigned index, bool fault) const {
+        constexpr std::array offsets{-10, -6, -4, -2, 0, 2, 4, 6, 10};
+        const auto symbol = expectedSymbol(index, fault);
+        const std::array digits{symbol / 100, symbol / 10 % 10, symbol % 10};
+        out << "{\"slot\":" << index << ",\"expected_symbol\":" << symbol << ",\"offsets\":[";
+        bool firstOffset = true;
+        for (const auto offset : offsets) {
+            if (!std::exchange(firstOffset, false))
+                out << ',';
+            const auto start = static_cast<std::int64_t>(origin) + index * slot + (slot - window) / 2 +
+                               offset * static_cast<int>(ms);
+            out << "{\"offset_ms\":" << offset;
+            if (!origin || start < 0 || static_cast<std::size_t>(start) + window > m_frames.size()) {
+                out << ",\"available\":false}";
+                continue;
+            }
+            const auto first = static_cast<unsigned>(start);
+            out << ",\"available\":true,\"rms\":" << rms(first, channel) << ",\"bands\":[";
+            for (unsigned band = 0; band < bandBase.size(); ++band) {
+                if (band)
+                    out << ',';
+                std::array<double, 10> magnitudes{};
+                std::array<unsigned, 10> order{};
+                for (unsigned digit = 0; digit < order.size(); ++digit) {
+                    order[digit] = digit;
+                    magnitudes[digit] = strength(first, channel, table()[band][digit]);
+                }
+                std::stable_sort(order.begin(), order.end(),
+                                 [&](unsigned a, unsigned b) { return magnitudes[a] > magnitudes[b]; });
+                const auto hz = [&](unsigned digit) { return bandBase[band] + 100 * digit; };
+                const auto peak = magnitudes[order[0]];
+                const auto next = magnitudes[order[1]];
+                out << "{\"peak_hz\":" << hz(order[0]) << ",\"peak\":" << peak
+                    << ",\"runner_up_hz\":" << hz(order[1]) << ",\"runner_up\":" << next
+                    << ",\"expected_hz\":" << hz(digits[band]) << ",\"expected_magnitude\":" << magnitudes[digits[band]]
+                    << ",\"peak_to_runner_up\":";
+                if (next > 0)
+                    out << peak / next;
+                else
+                    out << "null";
+                out << '}';
+            }
+            out << "]}";
+        }
+        out << "]}";
+    }
+
+    void writeCalibration(const std::filesystem::path &root, const std::array<Pilot, 2> &pilots,
+                          bool fault) const {
+        constexpr std::array calibration{0u, 1u, 9u, 55u, 98u, 99u, 100u, 140u, 141u, 142u, 179u, 180u, 181u, 182u, 183u};
+        constexpr std::array holdout{17u, 72u, 101u, 143u, 157u, 172u};
+        std::ofstream out(root / "numbered-calibration.json");
+        out << std::setprecision(9) << "{\"version\":1,\"stimulus\":\"" << (fault ? "fault" : "clean")
+            << "\",\"window_frames\":" << window << ",\"channels\":[";
+        for (unsigned channel = 0; channel < pilots.size(); ++channel) {
+            if (channel)
+                out << ',';
+            const auto &pilot = pilots[channel];
+            out << "{\"channel\":" << channel << ",\"pilot\":{\"origin_frame\":" << pilot.origin
+                << ",\"first_window_frame\":" << pilot.firstWindow * ms << ",\"windows\":" << pilot.windows
+                << ",\"ambiguous\":" << (pilot.ambiguous ? "true" : "false")
+                << ",\"peak_400hz\":" << pilot.peak << ",\"scan_threshold\":" << pilot.threshold
+                << ",\"center_rms\":";
+            if (pilot.origin) {
+                const auto first = (pilot.firstWindow + pilot.windows / 2) * ms;
+                out << rms(first, channel);
+            } else {
+                out << "null";
+            }
+            out << '}';
+            const auto writeGroup = [&](const char *name, const auto &indices) {
+                out << ",\"" << name << "\":[";
+                bool first = true;
+                for (const auto index : indices) {
+                    if (!std::exchange(first, false))
+                        out << ',';
+                    writeSlot(out, channel, pilot.origin, index, fault);
+                }
+                out << ']';
+            };
+            writeGroup("calibration", calibration);
+            writeGroup("holdout", holdout);
+            out << '}';
+        }
+        out << "]}\n";
+        out.close();
+        // This optional diagnostic never upgrades or invalidates the original
+        // numbered-signal receipt.
     }
 
     unsigned m_limit;

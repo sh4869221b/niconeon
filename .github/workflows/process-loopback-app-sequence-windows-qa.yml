@@ -46,9 +46,12 @@ jobs:
           $code = $LASTEXITCODE
           Get-Content -LiteralPath "$output/toolchain.txt"
           if ($code) { throw 'Windows SDK observer build error' }
-          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/coded_fixture.py","$source/README.md","$capture/fixture.py","$reference/sequence.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
-          @("workflow=$env:GITHUB_SHA", 'app_artifact=16573945511', 'runtime_artifact=16543439574') | Set-Content -LiteralPath "$output/source.txt"
-          Get-ChildItem $output -File | Where-Object Extension -in '.exe','.avi','.py','.ps1' | Sort-Object Name | ForEach-Object {
+          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/inspect_calibration.py","$source/coded_fixture.py","$source/README.md","$capture/fixture.py","$reference/sequence.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE) { throw 'Cannot resolve the checked-out QA source tree' }
+          @("workflow=$env:GITHUB_SHA", "tree=$tree", 'stimulus_base=e4990f26bf24338423a3d605c6d60bac93a9eb78',
+            'app_artifact=16573945511', 'runtime_artifact=16543439574') | Set-Content -LiteralPath "$output/source.txt"
+          Get-ChildItem $output -File | Where-Object { $_.Extension -in '.exe','.avi','.py','.ps1' -or $_.Name -in 'source.txt','README.md' } | Sort-Object Name | ForEach-Object {
             '{0} *{1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           } | Set-Content -LiteralPath "$output/SHA256SUMS"
       - uses: actions/upload-artifact@v7.0.2
