@@ -39,9 +39,18 @@ class ControlledClockPlayer : public MpvItem {
         ++reads;
         return clock;
     }
+    quint64 seek(qint64 target) override {
+        if (!controllerOnly)
+            return MpvItem::seek(target);
+        const auto request = ++seekRequest;
+        QTimer::singleShot(0, this, [this, request, target] { emit seekLanded(request, target); });
+        return request;
+    }
 
+    bool controllerOnly = false;
     qint64 clock = 0;
     mutable int reads = 0;
+    quint64 seekRequest = 0;
 };
 
 QStringList sorted(const QSet<QString> &ids) {
@@ -124,12 +133,14 @@ class ZeroFirstPlayback : public QObject {
         options.fetch.allowLoopbackHttp = true;
 
         clearDraws();
+        const bool controllerOnly = qEnvironmentVariableIntValue("NICONEON_ZERO_QA_CONTROLLER_ONLY") == 1;
         int swaps = 0;
         QQuickWindow window;
         connect(&window, &QQuickWindow::frameSwapped, &window, [&swaps] { ++swaps; }, Qt::QueuedConnection);
         window.setFlags(Qt::Window | Qt::FramelessWindowHint);
         window.resize(640, 480);
         ControlledClockPlayer player(window.contentItem());
+        player.controllerOnly = controllerOnly;
         player.setSize(window.size());
         player.setPaused(true);
         QVector<PlaybackBatchResult> receipts;
@@ -155,9 +166,15 @@ class ZeroFirstPlayback : public QObject {
             });
         }
         controller.openVideo(qEnvironmentVariable("NICONEON_ZERO_QA_CLIP"));
+        const auto beginPlayback = [&] {
+            if (controllerOnly)
+                player.setPaused(false);
+            else
+                window.show();
+        };
 
         if (late) {
-            window.show();
+            beginPlayback();
             QTRY_VERIFY_WITH_TIMEOUT(!player.paused(), 5000);
             QTRY_VERIFY_WITH_TIMEOUT(server.hasHeldReplies(), 5000);
             const int readsBeforeRelease = player.reads;
@@ -177,14 +194,16 @@ class ZeroFirstPlayback : public QObject {
             for (const auto &receipt : std::as_const(receipts))
                 QVERIFY(receipt.emitComments.isEmpty());
             QVERIFY(activeIds(*controller.danmaku()).isEmpty());
-            window.show();
+            beginPlayback();
         }
 
         QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, 5000);
         QCOMPARE(opened.first().at(1).value<CommentSource>(), CommentSource::Network);
         QCOMPARE(opened.first().at(2).toLongLong(), zeroCount + 1);
-        QTRY_VERIFY_WITH_TIMEOUT(player.MpvItem::positionMs() > 0 && swaps > 0, 5000);
-        QCOMPARE(window.rendererInterface()->graphicsApi(), QSGRendererInterface::OpenGL);
+        if (!controllerOnly) {
+            QTRY_VERIFY_WITH_TIMEOUT(player.MpvItem::positionMs() > 0 && swaps > 0, 5000);
+            QCOMPARE(window.rendererInterface()->graphicsApi(), QSGRendererInterface::OpenGL);
+        }
         QVERIFY2(playerErrors.isEmpty(), qPrintable(playerErrors.isEmpty() ? QString{} : playerErrors.first().at(0).toString()));
         const auto emittedIds = [&receipts] {
             QStringList ids;
@@ -201,7 +220,8 @@ class ZeroFirstPlayback : public QObject {
         QCOMPARE(firstRestore.lastPositionMs, late ? 0 : -1);
         QCOMPARE(firstRestore.emitComments.size(), late ? zeroCount : 0);
         QTRY_COMPARE_WITH_TIMEOUT(activeIds(*controller.danmaku()), emittedIds(), 4000);
-        QTRY_COMPARE_WITH_TIMEOUT(sorted(drawn()), emittedIds(), 4000);
+        if (!controllerOnly)
+            QTRY_COMPARE_WITH_TIMEOUT(sorted(drawn()), emittedIds(), 4000);
         for (const auto &receipt : std::as_const(receipts)) {
             QCOMPARE(receipt.droppedComments, 0);
             QCOMPARE(receipt.coalescedComments, 0);
@@ -209,7 +229,8 @@ class ZeroFirstPlayback : public QObject {
         const auto emittedAtStartup = emittedIds();
         qInfo() << "startup stage" << (late ? "held-after-0-poll" : "preloaded-paused-0")
                 << "source" << emittedIds() << "active" << activeIds(*controller.danmaku())
-                << "atlas-GL" << sorted(drawn()) << "actual-video-ms" << player.MpvItem::positionMs();
+                << (controllerOnly ? "controller-only" : "atlas-GL") << sorted(drawn())
+                << "actual-video-ms" << player.MpvItem::positionMs();
 
         // A real paused zero seek must still clear the overlay, even when the
         // natural opening case lost its zero IDs.
@@ -226,19 +247,24 @@ class ZeroFirstPlayback : public QObject {
         for (const auto &receipt : std::as_const(receipts))
             QVERIFY(receipt.emitComments.isEmpty());
         QVERIFY(activeIds(*controller.danmaku()).isEmpty());
-        const int swapsBeforeSettling = swaps;
-        window.requestUpdate();
-        QTRY_VERIFY_WITH_TIMEOUT(swaps > swapsBeforeSettling, 3000);
-        clearDraws();
-        const int swapsBeforePausedCheck = swaps;
-        window.requestUpdate();
-        QTRY_VERIFY_WITH_TIMEOUT(swaps > swapsBeforePausedCheck, 3000);
-        QVERIFY(drawn().isEmpty());
-        qInfo() << "paused zero seek: empty source, snapshot and atlas GL";
+        if (controllerOnly) {
+            qInfo() << "synthetic zero seek landing: empty source and snapshot";
+        } else {
+            const int swapsBeforeSettling = swaps;
+            window.requestUpdate();
+            QTRY_VERIFY_WITH_TIMEOUT(swaps > swapsBeforeSettling, 3000);
+            clearDraws();
+            const int swapsBeforePausedCheck = swaps;
+            window.requestUpdate();
+            QTRY_VERIFY_WITH_TIMEOUT(swaps > swapsBeforePausedCheck, 3000);
+            QVERIFY(drawn().isEmpty());
+            qInfo() << "paused zero seek: empty source, snapshot and atlas GL";
+        }
 
         // Record startup separately before the explicit seek cleared its state.
         QVERIFY2(emittedAtStartup == sorted(expected),
-                 "opening IDs did not reach delivery, activation and GL submission");
+                 controllerOnly ? "opening IDs did not reach delivery and activation"
+                                : "opening IDs did not reach delivery, activation and GL submission");
     }
 };
 
