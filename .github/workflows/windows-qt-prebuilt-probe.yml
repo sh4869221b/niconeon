@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   probe:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/windows-msys2-qt-prebuilt' || github.head_ref == 'codex/niconeon-isolated-qa')
     uses: ./.github/workflows/ci.yml
     with:
       source_ref: ${{ github.event.pull_request.head.sha }}

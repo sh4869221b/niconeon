@@ -25,7 +25,8 @@ class ApplicationController : public QObject {
     Q_PROPERTY(QVariantList regexFilters READ regexFilters NOTIFY changed)
     Q_PROPERTY(DanmakuController *danmaku READ danmaku CONSTANT)
   public:
-    explicit ApplicationController(ServiceOptions options = {}, QObject *parent = nullptr);
+    explicit ApplicationController(ServiceOptions options = {}, QObject *parent = nullptr,
+                                   const QString &settingsFile = {});
     ~ApplicationController() override;
     QString selectedVideoPath() const {
         return m_selectedPath;

@@ -3,13 +3,16 @@
 #include "playback/GraphicsEnvironment.hpp"
 #include "playback/MpvItem.hpp"
 #include "ui/LicenseProvider.hpp"
+#include <QDebug>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <clocale>
+#include <optional>
 
 int main(int argc, char *argv[]) {
     niconeon::configureGraphicsEnvironment();
@@ -27,10 +30,30 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<DanmakuRenderNodeItem>("Niconeon", 1, 0, "DanmakuRenderNodeItem");
     qmlRegisterType<LicenseProvider>("Niconeon", 1, 0, "LicenseProvider");
     niconeon::ServiceOptions options;
-    options.fetch.cookie = qgetenv("NICONICO_COOKIE");
-    if (options.fetch.cookie.isEmpty())
-        options.fetch.cookie = qgetenv("NICONEON_NICONICO_COOKIE");
-    niconeon::ApplicationController controller(options);
+    // Keep a diagnostic run out of the ordinary registry and data/cache
+    // directories. The temporary directory outlives the controller and SQLite.
+    std::optional<QTemporaryDir> qaProfile;
+    QString settingsFile;
+    if (qEnvironmentVariableIsSet("NICONEON_QA_PROFILE")) {
+        if (qEnvironmentVariable("NICONEON_QA_PROFILE") != QStringLiteral("temporary")) {
+            qCritical("NICONEON_QA_PROFILE must be unset or set to temporary");
+            return 2;
+        }
+        qaProfile.emplace();
+        if (!qaProfile->isValid()) {
+            qCritical("Could not create the temporary Niconeon QA profile");
+            return 2;
+        }
+        settingsFile = qaProfile->filePath(QStringLiteral("settings.ini"));
+        options.storePaths = niconeon::StorePaths{qaProfile->filePath(QStringLiteral("data.db")),
+                                                 qaProfile->filePath(QStringLiteral("comment-cache.db"))};
+        qInfo("Niconeon QA profile: temporary");
+    } else {
+        options.fetch.cookie = qgetenv("NICONICO_COOKIE");
+        if (options.fetch.cookie.isEmpty())
+            options.fetch.cookie = qgetenv("NICONEON_NICONICO_COOKIE");
+    }
+    niconeon::ApplicationController controller(options, nullptr, settingsFile);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("application"), &controller);
     // Main.qml vetoes the initial close while the worker drains. quit() would

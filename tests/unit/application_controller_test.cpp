@@ -16,6 +16,35 @@ class ControllerTest : public QObject {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
         qputenv("NICONEON_DANMAKU_WORKER", "off");
     }
+    void explicitSettingsDoNotReadOrChangeTheDefaultProfile() {
+        QTemporaryDir isolated;
+        QVERIFY(isolated.isValid());
+        const auto path = isolated.filePath(QStringLiteral("settings.ini"));
+        QSettings regular;
+        regular.setValue("ui/commentsVisible", true);
+        regular.setValue("ui/fontSizeLevel", 1);
+        regular.sync();
+        {
+            QSettings qa(path, QSettings::IniFormat);
+            qa.setValue("ui/commentsVisible", false);
+            qa.setValue("ui/fontSizeLevel", 0);
+        }
+        ServiceOptions options;
+        options.memoryStore = true;
+        {
+            ApplicationController controller(options, nullptr, path);
+            QVERIFY(!controller.commentsVisible());
+            controller.setFontSizeLevel(2);
+            controller.setCommentsVisible(false);
+            controller.shutdown();
+        }
+        const QSettings qa(path, QSettings::IniFormat);
+        QCOMPARE(qa.value("ui/fontSizeLevel").toInt(), 2);
+        QCOMPARE(qa.value("ui/commentsVisible").toBool(), false);
+        regular.sync();
+        QCOMPARE(regular.value("ui/commentsVisible").toBool(), true);
+        QCOMPARE(regular.value("ui/fontSizeLevel").toInt(), 1);
+    }
     void ratesAndFileUrls() {
         QCOMPARE(
             ApplicationController::normalizedPresets({3.5, 1.5, 1.5, 0.1, std::numeric_limits<double>::quiet_NaN()}),

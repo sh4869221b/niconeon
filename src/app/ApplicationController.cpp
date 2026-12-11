@@ -9,8 +9,9 @@
 #include <cmath>
 
 namespace niconeon {
-ApplicationController::ApplicationController(ServiceOptions options, QObject *parent)
-    : QObject(parent), m_service(std::move(options), this), m_danmaku(this) {
+ApplicationController::ApplicationController(ServiceOptions options, QObject *parent, const QString &settingsFile)
+    : QObject(parent), m_settings(settingsFile.isEmpty() ? QSettings{} : QSettings{settingsFile, QSettings::IniFormat}),
+      m_service(std::move(options), this), m_danmaku(this) {
     QVector<double> values;
     const auto savedPresets =
         QJsonDocument::fromJson(m_settings.value("playback/ratePresetsJson", "[1.0,1.5,2.0]").toByteArray());

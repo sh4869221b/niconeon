@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Archive,
     [string]$Destination = "dist/windows-runtime-smoke",
-    [string]$LogPath = "dist/windows-runtime-smoke.log"
+    [string]$LogPath = "dist/windows-runtime-smoke.log",
+    [switch]$IsolatedQa
 )
 $ErrorActionPreference = "Stop"
 # A fresh child directory prevents an earlier extraction from satisfying missing
@@ -48,10 +49,11 @@ try {
                          "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
                          "NICONEON_AUTO_VIDEO_PATH",
                          "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_AUTO_PERF_LOG", "NICONICO_COOKIE",
-                         "NICONEON_NICONICO_COOKIE")) {
+                         "NICONEON_NICONICO_COOKIE", "NICONEON_QA_PROFILE")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
+    if ($IsolatedQa) { $start.Environment["NICONEON_QA_PROFILE"] = "temporary" }
     # Exercise the actual native Windows platform with Qt's normal hardware-first
     # OpenGL selection. Mesa is available through the standard automatic fallback.
     $start.Environment["QT_QPA_PLATFORM"] = "windows"
@@ -83,6 +85,9 @@ try {
         if ($hex -eq "0xC0000135") { throw "Windows loader could not resolve a required DLL ($hex)" }
         if ($hex -eq "0xC000007B") { throw "Windows loader rejected a DLL image/architecture ($hex)" }
         throw "Packaged application failed with exit code $exitCode ($hex)"
+    }
+    if ($IsolatedQa -and $text -notmatch "Niconeon QA profile: temporary") {
+        throw "Packaged application did not confirm temporary QA profile isolation"
     }
     if ($text -match "Failed to create (?:RHI|QRhi)|Failed to initialize graphics backend|Failed to load opengl32sw") {
         throw "Packaged application reported graphics initialization failure"

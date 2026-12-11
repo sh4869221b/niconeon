@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   linux-sdk:
-    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
+    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/windows-msys2-qt-prebuilt' || github.head_ref == 'codex/niconeon-isolated-qa')) }}
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -98,7 +98,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
-    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
+    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/windows-msys2-qt-prebuilt' || github.head_ref == 'codex/niconeon-isolated-qa')) }}
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -384,7 +384,7 @@ jobs:
         run: cmake --build --preset tidy --parallel 3
 
   windows-ucrt64:
-    if: ${{ inputs.windows_qt_prebuilt_probe || !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
+    if: ${{ inputs.windows_qt_prebuilt_probe || !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/windows-msys2-qt-prebuilt' || github.head_ref == 'codex/niconeon-isolated-qa')) }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -565,6 +565,10 @@ jobs:
       - name: Diagnose clean Windows bundle startup
         shell: pwsh
         run: scripts/release/verify_windows_startup.ps1 -Archive dist/niconeon-windows-x86_64-binaries.zip
+      - name: Diagnose packaged Windows startup in a temporary QA profile
+        if: inputs.windows_qt_prebuilt_probe && github.head_ref == 'codex/niconeon-isolated-qa'
+        shell: pwsh
+        run: scripts/release/verify_windows_startup.ps1 -Archive dist/niconeon-windows-x86_64-binaries.zip -LogPath dist/windows-runtime-qa.log -IsolatedQa
       - name: Save verified Windows libmpv SDK (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mpv-key.outputs.key != '' && steps.windows-mpv-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
@@ -579,6 +583,7 @@ jobs:
             build/windows-release/tests.xml
             build/windows-release/Testing/Temporary/
             dist/windows-runtime-smoke.log
+            dist/windows-runtime-qa.log
             dist/niconeon-windows-x86_64-dependency-report.txt
       - uses: actions/upload-artifact@v7.0.2
         if: always() && !inputs.windows_qt_prebuilt_probe && hashFiles('dist/niconeon-windows-x86_64-binaries.zip') != ''
@@ -591,7 +596,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: inputs.windows_qt_prebuilt_probe && success()
         with:
-          name: probe-windows-msys2-qt-binaries
+          name: ${{ github.head_ref == 'codex/niconeon-isolated-qa' && 'qa-windows-msys2-qt-binaries' || 'probe-windows-msys2-qt-binaries' }}
           path: dist/niconeon-windows-x86_64-binaries.zip
           if-no-files-found: error
           compression-level: 0
