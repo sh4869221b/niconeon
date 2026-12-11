@@ -16,8 +16,11 @@ def synthetic(kind):
         ms = i * 5
         marker = 1000 <= ms < 1200 or 11000 <= ms < 11200
         quiet = kind == "gap" and 6000 <= ms < 6080
-        bins.append(dict(ordinal=i*bin_frames, rms=0 if quiet else 0.10,
-                         tone_1k=0 if quiet or marker else 0.13, tone_2k=0.13 if marker else 0))
+        signal = dict(rms=0 if quiet else 0.10, tone_1k=0 if quiet or marker else 0.13,
+                      tone_2k=0.13 if marker else 0)
+        bins.append(dict(ordinal=i*bin_frames,
+                         **{f"{key}_{channel}": value for key, value in signal.items()
+                            for channel in ("left", "right")}))
     playback = [(pid, ms, "wasapi") for ms in range(100, 12000, 100)]
     return capture, packets, bins, playback
 
@@ -50,6 +53,17 @@ class Analysis(unittest.TestCase):
             inspect("continuous", *values[:2], values[2][:2000], values[3])
         values[0]["total_processes"] = 2
         with self.assertRaisesRegex(ValueError, "single-process"):
+            inspect("continuous", *values)
+
+    def test_rejects_channel_loss_and_missing_backend_observations(self):
+        values = synthetic("continuous")
+        pid = values[0]["pid"]
+        with self.assertRaisesRegex(ValueError, "WASAPI receipts did not cover"):
+            inspect("continuous", *values[:3], [(pid, 0, "wasapi"), (pid, 11200, "wasapi")])
+        for i in range(6000 // 5, 6080 // 5):
+            values[2][i]["rms_left"] = 0
+            values[2][i]["tone_1k_left"] = 0
+        with self.assertRaisesRegex(ValueError, "active stereo fixture tone missing"):
             inspect("continuous", *values)
 
 

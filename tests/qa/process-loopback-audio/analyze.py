@@ -33,8 +33,8 @@ def runs(values):
         yield start, len(values)
 
 
-def tonal(row):
-    rms, main, marker = (row[k] for k in ("rms", "tone_1k", "tone_2k"))
+def tonal(row, channel):
+    rms, main, marker = (row[f"{k}_{channel}"] for k in ("rms", "tone_1k", "tone_2k"))
     gate(all(math.isfinite(v) and 0 <= v <= 2 for v in (rms, main, marker)), "invalid audio statistic")
     if rms <= FLOOR:
         return "quiet"
@@ -84,7 +84,10 @@ def inspect(kind, capture, packets, bins, playback):
          "unexpected capture clock or format")
     gate(0 < len(bins) <= 5000 and 1 < len(packets) <= 50000, "missing or unbounded evidence")
     gate(all(row["ordinal"] == index * BIN for index, row in enumerate(bins)), "bin ledger has gaps")
-    labels = [tonal(row) for row in bins]
+    labels = []
+    for row in bins:
+        left, right = (tonal(row, channel) for channel in ("left", "right"))
+        labels.append(left if left == right else "channel_mismatch")
     markers = [(a, b) for a, b in runs([label == "marker" for label in labels]) if b - a >= 4]
     gate(len(markers) == 2 and all(28 <= b - a <= 50 for a, b in markers),
          "did not resolve the two synthetic media timecode markers")
@@ -106,8 +109,13 @@ def inspect(kind, capture, packets, bins, playback):
     gate(all(pid == capture["pid"] for pid, _, _ in playback) and positions and min(positions) <= CHECK_MS[0]
          and max(positions) >= MARKERS_MS[1][1], "test app did not corroborate real WASAPI playback over the fixture")
     gate(all(left < right for left, right in zip(positions, positions[1:])), "media position restarted")
-    gate(all(backend == "wasapi" for _, ms, backend in playback if CHECK_MS[0] <= ms < CHECK_MS[1]),
-         "mpv did not report WASAPI throughout the analysis window")
+    in_window = [(ms, backend) for _, ms, backend in playback if CHECK_MS[0] <= ms <= CHECK_MS[1]]
+    before = max(ms for ms in positions if ms <= CHECK_MS[0])
+    after = min(ms for ms in positions if ms >= CHECK_MS[1])
+    boundaries = [before, *(ms for ms, _ in in_window), after]
+    gate(in_window and all(backend == "wasapi" for _, backend in in_window) and
+         all(right - left <= 500 for left, right in zip(boundaries, boundaries[1:])),
+         "mpv WASAPI receipts did not cover the analysis window")
 
     quiet = [(CHECK_MS[0] + a * BIN_MS, CHECK_MS[0] + b * BIN_MS)
              for a, b in runs([label == "quiet" for label in labels[start:end]]) if (b - a) * BIN_MS >= MIN_GAP_MS]
@@ -122,14 +130,15 @@ def inspect(kind, capture, packets, bins, playback):
         media_ms = (index - origin) * BIN_MS
         if kind == "gap" and GAP_MS[0] - 15 <= media_ms < GAP_MS[1] + 15:
             continue
-        gate(labels[index] == "main", f"active fixture tone missing at {media_ms} ms")
+        gate(labels[index] == "main", f"active stereo fixture tone missing at {media_ms} ms")
     return {
         "mode": capture["mode"], "fixture": kind, "app_pid": capture["pid"], "backend": "wasapi",
         "assessment_ms": list(CHECK_MS), "bin_ms": BIN_MS, "quiet_threshold_rms": FLOOR,
         "minimum_reported_quiet_interval_ms": MIN_GAP_MS, "quiet_intervals_ms": quiet,
         "marker_spacing_qpc_ms": round(marker_qpc_ms, 3), "max_packet_qpc_error_us": round(qpc_error_us, 3),
         "packets_in_verified_timeline": len(packets_used),
-        "signal": "application process-tree render stream; no PCM retained",
+        "wasapi_observations_in_assessment": len(in_window),
+        "signal": "both channels of application process-tree render stream; no PCM retained",
     }
 
 

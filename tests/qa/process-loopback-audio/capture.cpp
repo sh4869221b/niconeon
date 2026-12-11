@@ -92,9 +92,12 @@ struct Packet {
     UINT32 frames;
     DWORD flags;
 };
+struct Channel {
+    double rms, tone1k, tone2k;
+};
 struct Bin {
     std::uint64_t ordinal;
-    double rms, tone1k, tone2k;
+    std::array<Channel, 2> channels;
 };
 
 class AudioSummary {
@@ -122,16 +125,15 @@ class AudioSummary {
         for (auto i = 0u; i < frames; ++i) {
             for (auto channel = 0u; channel < 2; ++channel) {
                 const double value = silent ? 0.0 : pcm[i * 2 + channel] / 32768.0;
-                m_squares += value * value;
+                m_squares[channel] += value * value;
                 for (auto term = 0u; term < m_basis.size(); ++term)
                     m_projection[channel][term] += value * m_basis[term][m_binUsed];
             }
             ++m_total;
             if (++m_binUsed == binFrames) {
-                bins.push_back({m_total - binFrames, std::sqrt(m_squares / (2 * binFrames)), amplitude(0),
-                                amplitude(2)});
+                bins.push_back({m_total - binFrames, {channelSummary(0), channelSummary(1)}});
                 m_binUsed = 0;
-                m_squares = 0;
+                m_squares = {};
                 m_projection = {};
             }
         }
@@ -142,14 +144,14 @@ class AudioSummary {
     std::vector<Bin> bins;
 
   private:
-    double amplitude(unsigned part) const {
-        const double left = std::hypot(m_projection[0][part], m_projection[0][part + 1]);
-        const double right = std::hypot(m_projection[1][part], m_projection[1][part + 1]);
-        return (left + right) / binFrames;
+    Channel channelSummary(unsigned index) const {
+        const auto &tone = m_projection[index];
+        return {std::sqrt(m_squares[index] / binFrames), 2 * std::hypot(tone[0], tone[1]) / binFrames,
+                2 * std::hypot(tone[2], tone[3]) / binFrames};
     }
     std::array<std::array<double, binFrames>, 4> m_basis{};
     std::array<std::array<double, 4>, 2> m_projection{};
-    double m_squares = 0;
+    std::array<double, 2> m_squares{};
     unsigned m_binUsed = 0;
     std::uint64_t m_total = 0;
 };
@@ -193,9 +195,14 @@ void writeReport(const fs::path &root, const AudioSummary &summary, DWORD pid, D
         packets << packet.ordinal << ',' << packet.deviceFrame << ',' << packet.qpc100ns << ',' << packet.frames
                 << ',' << packet.flags << '\n';
     std::ofstream bins(root / "bins.csv");
-    bins << "ordinal,rms,tone_1k,tone_2k\n" << std::setprecision(9);
-    for (const auto &bin : summary.bins)
-        bins << bin.ordinal << ',' << bin.rms << ',' << bin.tone1k << ',' << bin.tone2k << '\n';
+    bins << "ordinal,rms_left,tone_1k_left,tone_2k_left,rms_right,tone_1k_right,tone_2k_right\n"
+         << std::setprecision(9);
+    for (const auto &bin : summary.bins) {
+        bins << bin.ordinal;
+        for (const auto &channel : bin.channels)
+            bins << ',' << channel.rms << ',' << channel.tone1k << ',' << channel.tone2k;
+        bins << '\n';
+    }
     std::ofstream capture(root / "capture.json");
     capture << "{\"mode\":\"PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE\",\"pid\":" << pid
             << ",\"exit_code\":" << exit << ",\"total_processes\":" << totalProcesses

@@ -20,7 +20,8 @@ Unpack the QA artifact. Supply the verified outer runtime archive and use a fres
 The continuous fixture has a 1 kHz tone and two 2 kHz markers one and eleven seconds into the clip. The second
 fixture inserts 80 ms of digital silence at 6.000 s. The analysis uses the two captured markers to align the media
 timeline, and verifies device positions, QPC spacing, timestamp validity and the app's `current-ao=wasapi` receipts.
-It examines 2–10 s in each fixture, requires the intended active tone, and rejects an unexpected quiet run.
+It examines 2–10 s in each fixture, requires the intended active tone in both stereo channels, and rejects
+an unexpected quiet run.
 Quiet intervals are reported at 5 ms resolution with a 20 ms minimum. Missing or invalid packets do not count as
 intentional silence. Artifacts include the exact constraints and evidence for both fixtures separately.
 
