@@ -1,6 +1,8 @@
 #pragma once
 
+#include "danmaku/DanmakuAtlasStageTrace.hpp"
 #include <QHash>
+#include <optional>
 #include <QRect>
 #include <QSize>
 #include <QString>
@@ -67,12 +69,16 @@ class DanmakuAtlasResidencyTrace {
         QHash<QString, Comment> comments;
         quint64 renderPasses = 0;
         quint64 droppedObservations = 0;
+        DanmakuAtlasStageTrace::Result stages;
     };
 
     static constexpr qsizetype CommentCapacity = 65536;
     static constexpr qsizetype PressureTileCapacity = 16384;
 
     explicit DanmakuAtlasResidencyTrace(qsizetype capacity = CommentCapacity) : m_capacity(capacity) {}
+
+    void enableStages() { m_stages.emplace(); }
+    auto *stages() { return m_stages ? &*m_stages : nullptr; }
 
     quint64 beginPass() {
         return m_finished ? 0 : ++m_result.renderPasses;
@@ -147,6 +153,8 @@ class DanmakuAtlasResidencyTrace {
                 comment.episodeOpen = false;
             }
         }
+        if (m_stages)
+            m_result.stages = m_stages->finish();
         return std::move(m_result);
     }
 
@@ -154,4 +162,5 @@ class DanmakuAtlasResidencyTrace {
     qsizetype m_capacity;
     Result m_result;
     bool m_finished = false;
+    std::optional<DanmakuAtlasStageTrace> m_stages;
 };

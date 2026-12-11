@@ -69,6 +69,10 @@ constexpr int kAtlasPagePixelSize = 2048;
 constexpr int kMaxAtlasPages = 8;
 constexpr qint64 kPerfLogWindowMs = 2000;
 using DiagnosticClock = std::chrono::steady_clock;
+qint64 diagnosticNowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               DiagnosticClock::now().time_since_epoch()).count();
+}
 qint64 diagnosticElapsedNs(DiagnosticClock::time_point started) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(DiagnosticClock::now() - started).count();
 }
@@ -133,7 +137,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     }
 
     void setFrame(const DanmakuRenderFrameConstPtr &frame, const QVector<DanmakuSpriteUpload> &uploads,
-                  const QSize &itemSize, qreal devicePixelRatio, DanmakuRendererBackend backend) {
+                  const QSize &itemSize, qreal devicePixelRatio, DanmakuRendererBackend backend,
+                  qint64 handedAt = 0) {
         const auto syncStarted = m_diagnostics ? DiagnosticClock::now() : DiagnosticClock::time_point{};
         if (m_diagnostics)
             m_frameDiagnostics = {};
@@ -164,6 +169,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             record.logicalSize = upload.logicalSize;
             const auto normalizeStarted = m_diagnostics ? DiagnosticClock::now() : DiagnosticClock::time_point{};
             record.image = normalizedImageForAtlas(upload.image);
+            if (handedAt && !record.image.isNull()) {
+                record.mailboxAt = upload.diagnosticMailboxAtNs;
+                record.handedAt = handedAt;
+                record.receivedAt = diagnosticNowNs();
+            }
             if (m_diagnostics)
                 m_frameDiagnostics.normalizeNs += diagnosticElapsedNs(normalizeStarted);
             record.hoverImage = {};
@@ -195,6 +205,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                 if (m_diagnostics)
                     m_frameDiagnostics.residencyNs += diagnosticElapsedNs(residencyStarted);
             }
+            observeStageSync(instances, true);
             if (m_atlasInstancingUnsupported) {
                 buildAtlasVertices();
                 clearPageInstanceBuffers();
@@ -203,6 +214,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                 clearPageVertexBuffers();
             }
         } else {
+            observeStageSync(instances, false);
             composeFrameImage();
         }
         if (m_diagnostics) {
@@ -246,9 +258,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         if (m_diagnostics)
             submittedPages.fill(false, m_atlasPages.size());
         bool submittedFrameImage = false;
+        std::array<qint64, kMaxAtlasPages> stageDrawTimes{};
         const auto diagnosticsGuard = qScopeGuard([&] {
             if (m_diagnostics)
-                publishDiagnostics(renderStarted, submittedPages, submittedFrameImage);
+                publishDiagnostics(renderStarted, submittedPages, submittedFrameImage, stageDrawTimes);
         });
         if (m_itemSize.width() <= 0 || m_itemSize.height() <= 0) {
             return;
@@ -342,6 +355,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                         m_instanceVbo.allocate(instances.constData(),
                                                instances.size() * static_cast<int>(sizeof(InstanceData)));
                         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, instances.size());
+                        if (stageTrace())
+                            stageDrawTimes[pageIndex] = diagnosticNowNs();
                         if (m_diagnostics) {
                             submittedPages[pageIndex] = true;
                             m_frameDiagnostics.submittedQuads += instances.size();
@@ -396,6 +411,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                         page.texture->bind(0);
                         m_frameVbo.allocate(vertices.constData(), vertices.size() * static_cast<int>(sizeof(Vertex)));
                         glDrawArrays(GL_TRIANGLES, 0, vertices.size());
+                        if (stageTrace())
+                            stageDrawTimes[pageIndex] = diagnosticNowNs();
                         if (m_diagnostics) {
                             submittedPages[pageIndex] = true;
                             m_frameDiagnostics.submittedQuads += vertices.size() / 6;
@@ -633,6 +650,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         QImage hoverImage;
         quint64 lastUsedFrame = 0;
         QVector<SpriteTile> tiles;
+        qint64 mailboxAt = 0;
+        qint64 handedAt = 0;
+        qint64 receivedAt = 0;
     };
 
     struct AtlasPage {
@@ -1238,7 +1258,33 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         m_atlasPages.push_back(std::move(page));
     }
 
+    DanmakuAtlasStageTrace *stageTrace() const {
+        return m_diagnostics && m_diagnostics->residency ? m_diagnostics->residency->stages() : nullptr;
+    }
+
+    void observeStageSync(const QVector<DanmakuRenderInstance> &instances, bool atlas) {
+        auto *trace = stageTrace();
+        if (!trace)
+            return;
+        QMutexLocker locker(&m_diagnostics->residencyMutex);
+        const auto sync = trace->beginSync(m_stageNode, diagnosticNowNs());
+        for (const auto &instance : instances) {
+            const auto sprite = m_sprites.constFind(instance.spriteId);
+            using Stage = DanmakuAtlasStageTrace::Stage;
+            const bool image = sprite != m_sprites.cend() && !sprite->image.isNull();
+            const auto stage = !atlas ? Stage::OtherBackend : !image ? Stage::ImageAbsent :
+                               fullyResident(*sprite) ? Stage::Placed : Stage::WaitingForPlacement;
+            trace->observe(sync, m_stageNode, instance.commentId, instance.spriteId, stage,
+                           image ? sprite->mailboxAt : 0, image ? sprite->handedAt : 0, image ? sprite->receivedAt : 0);
+        }
+    }
+
     template <class Consumer> void forEachAtlasInstance(Consumer consume) {
+        const bool trace = stageTrace();
+        if (trace) {
+            m_stageBatches.clear();
+            m_stageBatchOverflow = false;
+        }
         for (const auto &instance : currentInstances()) {
             const auto sprite = m_sprites.constFind(instance.spriteId);
             if (sprite == m_sprites.constEnd() || !fullyResident(*sprite))
@@ -1254,6 +1300,17 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                                                                 sprite->logicalSize, {instance.x, instance.y});
                 const QRect pixels(part.pixelRect.topLeft() + part.region.core.topLeft() - part.region.source.topLeft(),
                                    part.region.core.size());
+                if (trace) {
+                    auto batch = m_stageBatches.find(instance.commentId);
+                    if (batch == m_stageBatches.end() && m_stageBatches.size() < DanmakuAtlasStageTrace::Capacity)
+                        batch = m_stageBatches.insert(instance.commentId, {});
+                    if (batch == m_stageBatches.end()) {
+                        m_stageBatchOverflow = true;
+                    } else {
+                        batch->pageMask |= quint32(1) << part.pageIndex;
+                        ++batch->tiles;
+                    }
+                }
                 consume(part.pageIndex,
                         InstanceData{static_cast<float>(target.x()), static_cast<float>(target.y()),
                                      static_cast<float>(target.width()), static_cast<float>(target.height()),
@@ -1327,7 +1384,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     }
 
     void publishDiagnostics(DiagnosticClock::time_point renderStarted, const QVector<bool> &submittedPages,
-                            bool submittedFrameImage) {
+                            bool submittedFrameImage, const std::array<qint64, kMaxAtlasPages> &stageDrawTimes) {
         m_frameDiagnostics.capturedAtNs =
             std::chrono::duration_cast<std::chrono::nanoseconds>(DiagnosticClock::now().time_since_epoch()).count();
         m_frameDiagnostics.renderCpuNs = diagnosticElapsedNs(renderStarted);
@@ -1339,6 +1396,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             residencyLock.emplace(&m_diagnostics->residencyMutex);
             trace.renderSequence = m_diagnostics->residency->beginPass();
         }
+        auto *stageObserver = stageTrace();
+        if (stageObserver && submittedFrameImage)
+            stageObserver->fallbackPass();
+        if (stageObserver && m_stageBatchOverflow)
+            stageObserver->overflowedBatch();
         QHash<DanmakuSpriteId, unsigned> unresidentPhases;
         for (const auto &instance : currentInstances()) {
             const auto sprite = m_sprites.constFind(instance.spriteId);
@@ -1373,6 +1435,24 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                 }
                 m_diagnostics->residency->observe(instance.commentId, observation, drewBefore,
                                                   m_frameDiagnostics.capturedAtNs);
+            }
+            if (stageObserver && !submittedFrameImage && placed) {
+                const auto batch = m_stageBatches.value(instance.commentId);
+                if (batch.pageMask && batch.tiles == sprite->tiles.size()) {
+                    qint64 lastDraw = 0;
+                    bool complete = true;
+                    for (unsigned page = 0; page < stageDrawTimes.size(); ++page) {
+                        if (!(batch.pageMask & (quint32(1) << page)))
+                            continue;
+                        if (stageDrawTimes[page] <= 0) {
+                            complete = false;
+                            break;
+                        }
+                        lastDraw = std::max(lastDraw, stageDrawTimes[page]);
+                    }
+                    if (complete)
+                        stageObserver->submit(instance.commentId, instance.spriteId, lastDraw);
+                }
             }
             if (!submitted)
                 continue;
@@ -1493,6 +1573,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     DanmakuRendererBackend m_requestedBackend = DanmakuRendererBackend::Atlas;
     DanmakuRendererBackend m_runtimeBackend = DanmakuRendererBackend::Atlas;
     DanmakuRenderFrameConstPtr m_frameSnapshot;
+    struct StageBatch { quint32 pageMask = 0; qsizetype tiles = 0; };
+    QHash<QString, StageBatch> m_stageBatches;
+    quint64 m_stageNode = 0;
+    bool m_stageBatchOverflow = false;
     QHash<DanmakuSpriteId, SpriteRecord> m_sprites;
     QVector<AtlasPage> m_atlasPages;
     QVector<QVector<InstanceData>> m_pageInstances;
@@ -1573,8 +1657,11 @@ DanmakuRenderDiagnosticsBatch DanmakuRenderNodeItem::takeRenderDiagnostics() {
 
 void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack) {
     Q_ASSERT(m_diagnostics && !m_diagnostics->residency);
-    if (traceResidency)
+    if (traceResidency) {
         m_diagnostics->residency = std::make_unique<DanmakuAtlasResidencyTrace>();
+        if (qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") == 1)
+            m_diagnostics->residency->enableStages();
+    }
     m_diagnostics->tryJointRepack = tryJointRepack;
 }
 
@@ -1652,7 +1739,9 @@ QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         uploads = m_controller->takePendingSpriteUploads();
     }
     m_pendingPresentedFrame.store(snapshot && !snapshot->instances.isEmpty(), std::memory_order_release);
-    node->setFrame(snapshot, uploads, QSize(itemWidth, itemHeight), devicePixelRatio, rendererBackendFromEnv());
+    const qint64 handedAt = !uploads.isEmpty() && m_diagnostics && m_diagnostics->residency &&
+                                   m_diagnostics->residency->stages() ? diagnosticNowNs() : 0;
+    node->setFrame(snapshot, uploads, QSize(itemWidth, itemHeight), devicePixelRatio, rendererBackendFromEnv(), handedAt);
     return node;
 }
 

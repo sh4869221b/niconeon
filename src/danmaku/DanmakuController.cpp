@@ -1443,6 +1443,12 @@ int DanmakuController::drainRasterResults() {
         if (ready.empty())
             return 0;
         committed = ready.size();
+        static const bool traceAtlasStages = qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") == 1;
+        if (traceAtlasStages) {
+            const auto at = diagnosticNowNs();
+            for (auto &upload : ready)
+                upload.diagnosticMailboxAtNs = at;
+        }
         m_pendingSpriteUploads.append(std::move(ready));
         qint64 bytes = 0;
         for (const auto &upload : m_pendingSpriteUploads)

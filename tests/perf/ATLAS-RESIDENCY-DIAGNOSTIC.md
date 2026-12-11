@@ -79,3 +79,34 @@ with a viable alternative. Use the same command with a new output filename
 and `--atlas-joint-repack`. Keep this comparison diagnostic. For quality
 checks on the alternate packing path, use the usual pixel-suite invocation
 with `--atlas-joint-repack` and without `--atlas-residency-trace`.
+
+## Same-ID stage receipts
+
+Set child-only `NICONEON_ATLAS_STAGE_TRACE=1` in addition to the existing
+residency trace to record the high-unique, no-seek workload. The app still
+requires the disposable profile and the dedicated profiler still requires
+the regular atlas path, unique text and timing mode. Leave joint repacking
+disabled. This observer is local to the diagnostic checkout at base 643e685.
+
+Run `python summarize_atlas_stages.py app-profile.json` (or point it at the
+dedicated JSON). The script joins admission and CPU raster/GUI timing to the
+same comment and sprite in a single node. It records the GUI upload mailbox
+enqueue and take, the node's accepted normalized image, and the first sync
+in which all tiles are allocated. It separately joins the ID's contributions
+to actual GL buffers and the calls that submitted every contributed tile in
+one pass. The first actual submit is timestamped after the last such call.
+Physical visibility, GPU execution and scanout remain outside its scope.
+
+An ID can leave the synchronized active set while its last state is image
+absent, unplaced, or placed. Those are observed last states, not a controller
+expiry reason. The time between the last present and first absent sync is the
+exit bracket. An ID still present on the final sync is censored at that
+boundary. A raster completion can precede the controller's admission receipt.
+Admission and worker preparation are therefore kept as separate clock events.
+
+The trace rejects changed sprite keys, re-entry, more than one node, ambiguous
+or missing observations, fallback submissions and capacity overflow. The
+original dedicated and normal-app gates remain in the raw reports and are
+unmodified. Stage granularity and observer overhead restrict this trace to
+diagnosis. Compare actual ID populations before interpreting a paired timing
+result.

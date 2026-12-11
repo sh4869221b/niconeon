@@ -1051,6 +1051,9 @@ int main(int argc, char **argv) {
         (textMode != "unique" && textMode != "warm") || (sampleMode != "timing" && sampleMode != "pixels") ||
         (worker != "on" && worker != "off") || (renderer != "atlas" && renderer != "frame_image") ||
         (traceResidency && (sampleMode != "timing" || renderer != "atlas")) ||
+        (qEnvironmentVariableIsSet("NICONEON_ATLAS_STAGE_TRACE") &&
+         (qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") != 1 || !traceResidency ||
+          textMode != "unique" || tryJointRepack)) ||
         (tryJointRepack && (renderer != "atlas" || (sampleMode == "timing" && !traceResidency))) || !dprOk ||
         !std::isfinite(expectedDpr) || expectedDpr < 0 || expectedDpr > 4 ||
         !QStringList{"basic", "wide", "atlas-pressure", "active-capacity", "appearance", "all"}.contains(pixelSuite)) {

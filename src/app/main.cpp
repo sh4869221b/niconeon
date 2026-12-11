@@ -21,6 +21,11 @@ int main(int argc, char *argv[]) {
 #ifdef NICONEON_APP_PROFILE
     const bool temporaryProfile = qEnvironmentVariableIsSet("NICONEON_PERF_TEMP_PROFILE");
     const bool atlasResidencyTrace = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_RESIDENCY_TRACE");
+    if (qEnvironmentVariableIsSet("NICONEON_ATLAS_STAGE_TRACE") &&
+        (!atlasResidencyTrace || qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") != 1)) {
+        qCritical("Atlas stage trace requires the isolated residency observer");
+        return 2;
+    }
     if (atlasResidencyTrace &&
         (!temporaryProfile || qEnvironmentVariable("NICONEON_APP_ATLAS_RESIDENCY_TRACE") != QStringLiteral("1") ||
          qEnvironmentVariableIntValue("NICONEON_RENDER_DIAGNOSTICS") != 1 ||

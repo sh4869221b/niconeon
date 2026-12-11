@@ -153,6 +153,7 @@ if(NICONEON_BUILD_PERF_TOOLS)
   set_target_properties(raster_profile PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
   if(BUILD_TESTING)
     find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+    niconeon_test(atlas_stage_trace_test tests/perf/atlas_stage_trace_test.cpp niconeon_render)
     add_test(NAME real_render_profile_analysis_test COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/perf/test_profile_analysis.py")
     set_tests_properties(real_render_profile_analysis_test PROPERTIES TIMEOUT 30 LABELS "unit;perf")

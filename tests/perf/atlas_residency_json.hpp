@@ -1,6 +1,7 @@
 #pragma once
 
 #include "danmaku/DanmakuRenderNodeItem.hpp"
+#include "comment_timing_json.hpp"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
@@ -73,7 +74,7 @@ inline QJsonObject atlasResidencyJson(const QVector<DanmakuRenderFrameDiagnostic
                                      {"page", tile.page},
                                      {"x", tile.pixels.x()},
                                      {"y", tile.pixels.y()}});
-    return {{"render_passes_including_warmup", qint64(trace.renderPasses)},
+    QJsonObject result{{"render_passes_including_warmup", qint64(trace.renderPasses)},
             {"dropped_observations", qint64(trace.droppedObservations)},
             {"atlas_capacity_pixels", qint64(8) * 2048 * 2048},
             {"peak_pressure", QJsonObject{{"snapshot_sequence", qint64(trace.peakPressure.snapshotSequence)},
@@ -81,5 +82,45 @@ inline QJsonObject atlasResidencyJson(const QVector<DanmakuRenderFrameDiagnostic
                                           {"active_tiles", peakTiles}}},
             {"frames", frames},
             {"comments", comments}};
+    const auto &stages = trace.stages;
+    if (stages.enabled) {
+        QJsonArray receipts;
+        auto stageIds = stages.rows.keys();
+        std::sort(stageIds.begin(), stageIds.end());
+        for (const auto &id : std::as_const(stageIds)) {
+            const auto &row = *stages.rows.constFind(id);
+            const auto time = [&](qint64 at) { return relativeTimestamp(at, epoch); };
+            using Stage = DanmakuAtlasStageTrace::Stage;
+            const auto stage = row.lastStage == Stage::ImageAbsent ? "image_absent" :
+                               row.lastStage == Stage::WaitingForPlacement ? "unplaced" :
+                               row.lastStage == Stage::Placed ? "placed" : "other_backend";
+            const qint64 departure = row.lastSync < stages.syncTimes.size() ? stages.syncTimes[row.lastSync] : 0;
+            receipts.append(QJsonObject{{"comment_id", id},
+                                        {"sprite_id", qint64(row.sprite)},
+                                        {"node", qint64(row.node)},
+                                        {"first_sync_ns", time(row.activeAt)},
+                                        {"mailbox_queued_ns", time(row.queuedAt)},
+                                        {"mailbox_taken_ns", time(row.handedAt)},
+                                        {"node_received_ns", time(row.receivedAt)},
+                                        {"first_resident_ns", time(row.residentAt)},
+                                        {"first_unplaced_ns", time(row.firstUnplacedAt)},
+                                        {"last_unplaced_ns", time(row.lastUnplacedAt)},
+                                        {"first_gl_ns", time(row.submittedAt)},
+                                        {"last_present_sync_ns", time(stages.syncTimes[row.lastSync - 1])},
+                                        {"first_absent_sync_ns", time(departure)},
+                                        {"last_sync_stage", QString::fromLatin1(stage)}});
+        }
+        if (stages.nodes != 1 || stages.invalid || stages.dropped || stages.fallbackPasses)
+            errors.append(QStringLiteral("Atlas stage trace is incomplete or outside the one-node atlas workload"));
+        result["stages"] = QJsonObject{{"schema", 1},
+                                       {"base", "643e685faede592f2db38f6d8d00cedd0f63deeb"},
+                                       {"nodes", qint64(stages.nodes)},
+                                       {"invalid", qint64(stages.invalid)},
+                                       {"dropped", qint64(stages.dropped)},
+                                       {"fallback_passes", qint64(stages.fallbackPasses)},
+                                       {"sync_count", stages.syncTimes.size()},
+                                       {"receipts", receipts}};
+    }
+    return result;
 }
 } // namespace niconeon::perf

@@ -1,0 +1,170 @@
+"""Join one fixed synthetic run by admitted comment and sprite ID."""
+
+import argparse
+from collections import Counter, defaultdict
+import json
+from math import ceil
+from pathlib import Path
+
+BASE = "643e685faede592f2db38f6d8d00cedd0f63deeb"
+
+
+def indexed(records, label):
+    rows = {}
+    for row in records:
+        key = row["comment_id"]
+        if not key or key in rows:
+            raise ValueError(f"missing or duplicate {label} identity: {key!r}")
+        rows[key] = row
+    return rows
+
+
+def distribution(values):
+    values = sorted(values)
+    if not values:
+        return {"count": 0}
+    return {"count": len(values), "p50_ms": values[ceil(len(values) * .5) - 1] / 1e6,
+            "p95_ms": values[ceil(len(values) * .95) - 1] / 1e6,
+            "p99_ms": values[ceil(len(values) * .99) - 1] / 1e6, "max_ms": values[-1] / 1e6}
+
+
+def inspect(profile):
+    trace = profile["atlas_residency_trace"]["stages"]
+    if (trace["schema"], trace["base"], trace["nodes"]) != (1, BASE, 1):
+        raise ValueError("not the fixed one-node baseline")
+    if trace["invalid"] or trace["dropped"] or trace["fallback_passes"] or profile["atlas_residency_trace"]["dropped_observations"]:
+        raise ValueError("observations incomplete, changed identity, or used fallback")
+    summary = profile["summary"]
+    if summary["diagnostics_overflow"] or summary["sample_overflow"]:
+        raise ValueError("legacy renderer observer overflow")
+    timed = profile["comment_timings"]
+    if not timed["enabled"] or timed["overflow"]:
+        raise ValueError("comment observer incomplete")
+    timing = indexed(timed["records"] + timed.get("pending", []), "timing")
+    stages = indexed(trace["receipts"], "stage")
+    legacy = indexed(profile["submission_samples"], "legacy GL")
+    exact = profile.get("exact_admission_ids", False)
+    admitted = set(profile["admitted_ids"]) if exact else set(timing)
+    if exact and (profile["admission_observer_overflow"] or
+                  len(admitted) != len(profile["admitted_ids"]) or len(admitted) != summary["admitted"]):
+        raise ValueError("source admission ledger is incomplete")
+    if set(timing) != admitted or set(stages) - admitted or set(legacy) - admitted:
+        raise ValueError("stage, admission or legacy GL ledgers disagree")
+    activated = {name: row for name, row in timing.items() if row["outcome"] == "activated"}
+    if set(stages) - activated.keys():
+        raise ValueError("render observed a non-activated comment")
+    sprite_keys = [row["sprite_id"] for row in activated.values()]
+    if len(set(sprite_keys)) != len(sprite_keys) or not all(sprite_keys):
+        raise ValueError("synthetic unique-sprite invariant violated")
+    actual = {key for key, row in stages.items() if row["first_gl_ns"] is not None}
+    if actual != set(legacy):
+        raise ValueError("actual-batch and legacy page-derived GL identity sets differ")
+
+    totals = Counter()
+    transitions = defaultdict(list)
+    missing = []
+    raster_preceded_admission = 0
+    ever_unplaced = 0
+    placement_cohorts = defaultdict(list)
+    for cid, meta in timing.items():
+        row = stages.get(cid, {})
+        outcome = meta["outcome"]
+        if row and meta["sprite_id"] != row["sprite_id"]:
+            raise ValueError(f"sprite changed for {cid}")
+        # A stage can precede the first synced active snapshot. Report a
+        # censored bound rather than requiring snapshot/preparation order.
+        times = dict(admitted=meta["admitted_elapsed_ns"], raster=meta["raster_completed_elapsed_ns"],
+                     gui_ready=meta["gui_ready_elapsed_ns"], mailbox=row.get("mailbox_queued_ns"),
+                     taken=row.get("mailbox_taken_ns"), node=row.get("node_received_ns"),
+                     atlas=row.get("first_resident_ns"), gl=row.get("first_gl_ns"))
+        observed = [at for stage, at in times.items() if stage != "admitted" and at is not None]
+        if observed != sorted(observed):
+            raise ValueError(f"clock or ownership inversion for {cid}")
+        if times["admitted"] is not None and times["raster"] is not None and times["raster"] < times["admitted"]:
+            raster_preceded_admission += 1
+        if row.get("first_unplaced_ns") is not None:
+            ever_unplaced += 1
+        if cid in actual and (legacy[cid]["sprite_id"] != row["sprite_id"] or
+                              not legacy[cid]["atlas_page_mask"] or legacy[cid]["elapsed_ns"] < times["gl"]):
+            raise ValueError(f"mismatched GL receipt for {cid}")
+        keys = tuple(times)
+        ranges = list(zip(keys[1:], keys[2:])) + [("gui_ready", "gl"), ("node", "gl"), ("admitted", "gl")]
+        for before, after in ranges:
+            if times[before] is not None and times[after] is not None:
+                population = "submitted" if cid in actual else "not_submitted"
+                transitions[(population, f"{before}_to_{after}")].append(times[after] - times[before])
+        if cid in actual:
+            totals["submitted"] += 1
+            cohort = "observed_unplaced" if row["first_unplaced_ns"] is not None else "never_observed_unplaced"
+            if times["node"] is not None and times["atlas"] is not None:
+                placement_cohorts[(cohort, "node_to_atlas")].append(times["atlas"] - times["node"])
+            if times["gui_ready"] is not None:
+                placement_cohorts[(cohort, "gui_ready_to_gl")].append(times["gl"] - times["gui_ready"])
+            continue
+
+        first = row.get("first_unplaced_ns")
+        last = row.get("last_unplaced_ns")
+        absent = row.get("first_absent_sync_ns")
+        last_sync = row.get("last_present_sync_ns")
+        if outcome != "activated":
+            reason = f"{outcome}:{meta['expiry_origin']}:{meta['cancellation_reason']}"
+        elif not row:
+            reason = "activated_never_observed_in_sync"
+        else:
+            boundary = "departed" if absent is not None else "at_cutoff"
+            reason = f"{boundary}:{row['last_sync_stage']}"
+        lower = (last - first) if first is not None and last is not None else None
+        tail = (last_sync - times["node"]) if last_sync is not None and times["node"] is not None else None
+        totals[reason] += 1
+        missing.append({"id": cid, "sprite_id": meta["sprite_id"], "reason": reason, "times_ns": times,
+                        "last_present_sync_ns": last_sync, "first_absent_sync_ns": absent,
+                        "unplaced_observation_span_ns": lower, "node_to_last_sync_ns": tail})
+    if sum(totals.values()) != len(admitted):
+        raise ValueError("terminal accounting does not close")
+    return {
+        "scope": "same-run synthetic IDs, no GPU execution or scanout timing",
+        "source": trace["base"],
+        "mode": profile.get("mode", "dedicated"),
+        "offered": summary.get("offered"),
+        "source_qos_dropped": summary.get("source_qos_dropped"),
+        "source_queue_dropped": summary.get("source_queue_dropped"),
+        "admitted": len(admitted),
+        "activated": len(activated),
+        "observed_in_sync": len(stages),
+        "actual_gl": len(actual),
+        "raster_completion_preceded_admission": raster_preceded_admission,
+        "ever_observed_unplaced_at_sync": ever_unplaced,
+        "strict_quality_gate": profile["success"],
+        "strict_errors": profile["errors"],
+        "terminal_counts": dict(sorted(totals.items())),
+        "transition_statistics": {
+            group: {name: distribution(values) for (population, name), values in sorted(transitions.items())
+                    if population == group}
+            for group in ("submitted", "not_submitted")
+        },
+        "submitted_placement_cohorts": {
+            cohort: {stage: distribution(values) for (group, stage), values in sorted(placement_cohorts.items())
+                     if group == cohort}
+            for cohort in ("observed_unplaced", "never_observed_unplaced")
+        },
+        "miss_unplaced_observation_span": distribution(
+            row["unplaced_observation_span_ns"] for row in missing if row["unplaced_observation_span_ns"] is not None),
+        "miss_node_to_last_sync": distribution(
+            row["node_to_last_sync_ns"] for row in missing if row["node_to_last_sync_ns"] is not None),
+        "missed": missing,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", type=Path)
+    args = parser.parse_args()
+    try:
+        result = inspect(json.loads(args.profile.read_text(encoding="utf-8-sig")))
+    except (KeyError, TypeError, ValueError) as error:
+        parser.exit(2, f"atlas stage trace not qualified: {error}\n")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -49,6 +49,7 @@ struct DanmakuSpriteUpload {
     DanmakuSpriteId spriteId = 0;
     QSize logicalSize;
     QImage image;
+    qint64 diagnosticMailboxAtNs = 0;
 };
 
 struct DanmakuRenderInstance {
