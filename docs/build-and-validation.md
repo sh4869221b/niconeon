@@ -379,3 +379,15 @@ record before touching the SDK. A miss or invalid payload rebuilds from source;
 an immutable invalid entry is not overwritten. Release Rebuild always builds
 libmpv from the selected tag. Application tests, package validation and clean
 startup remain mandatory on a hit.
+
+### Windows MSYS2 QtBase prebuilt comparison
+
+The `Windows Qt prebuilt probe` workflow is restricted to the
+`codex/windows-msys2-qt-prebuilt` comparison pull request. It verifies the archived
+MSYS2 package and detached signature; pacman must accept the package under
+`Required TrustedOnly`. The signed package's PKGBUILD checksum must match
+the exact source-rebuild recipe. It still runs the application tests,
+license/PE closure checks, and clean-start smoke test from normal CI.
+The published artifact is named `probe-windows-msys2-qt-binaries`, not the
+release build. Do not adopt the path without reviewing the output and comparing
+its Windows behavior to the source-built baseline.

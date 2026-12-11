@@ -56,14 +56,81 @@ class WindowsQtSourceTests(unittest.TestCase):
                        if p.is_file() and p.name != "evidence.sha256")
         (self.source / "evidence.sha256").write_text(self.manifest(self.source, names))
 
-    def run_copier(self, success=False):
+    def run_copier(self, success=False, mode=""):
         result = subprocess.run(["bash", str(self.script), str(self.destination), str(self.prefix)],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True,
+                                env=dict(os.environ, NICONEON_WINDOWS_QT_EVIDENCE_MODE=mode))
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse((self.destination / "windows-qt-source").exists())
+
+    def prebuilt_fixture(self):
+        for name in ("build_windows_qt.sh", "build.log", "CMakeCache.txt", "packages.sha256"):
+            (self.source / name).unlink()
+        recipe = (self.source / "recipe/PKGBUILD").read_bytes()
+        for name in ("PKGBUILD", "PKGBUILD.upstream"):
+            (self.source / name).write_bytes(recipe)
+        self.sig = self.source / "mingw-w64-ucrt-x86_64-qt6-base-6.12.1-2-any.pkg.tar.zst.sig"
+        self.sig.write_bytes(b"synthetic detached signature")
+        pin = ("0" * 64 + " *" + self.sig.name.removesuffix(".sig") + "\n"
+               + self.manifest(self.source, [self.sig.name]))
+        (self.deps / "windows-qt-prebuilt-probe.sha256").write_text(pin)
+        (self.source / "published-package.sha256").write_text(pin)
+        (self.source / "published.BUILDINFO").write_text(
+            "pkgname = mingw-w64-ucrt-x86_64-qt6-base\n"
+            "pkgver = 6.12.1-2\n"
+            "pkgbuild_sha256sum = " + hashlib.sha256(recipe).hexdigest() + "\n")
+        (self.source / "signature-policy.txt").write_text("PackageRequired PackageTrustedOnly\n")
+        (self.source / "install.log").write_text("synthetic verification record")
+        self.refresh()
+
+    def test_published_probe_accepts_matching_recipe_and_signature(self):
+        self.prebuilt_fixture()
+        self.run_copier(success=True, mode="msys2-prebuilt-probe")
+
+    def test_default_does_not_accept_probe_evidence(self):
+        self.prebuilt_fixture()
+        self.run_copier()
+
+    def test_probe_does_not_accept_source_build_evidence(self):
+        self.run_copier(mode="msys2-prebuilt-probe")
+
+    def test_unknown_evidence_mode_fails(self):
+        self.run_copier(mode="misspelled")
+
+    def test_probe_rejects_replaced_signature_even_if_manifest_is_regenerated(self):
+        self.prebuilt_fixture()
+        self.sig.write_bytes(b"not the pinned signature")
+        self.refresh()
+        self.run_copier(mode="msys2-prebuilt-probe")
+
+    def test_probe_rejects_relabelled_package_pin(self):
+        self.prebuilt_fixture()
+        (self.source / "published-package.sha256").write_text("wrong archive")
+        self.refresh()
+        self.run_copier(mode="msys2-prebuilt-probe")
+
+    def test_probe_rejects_wrong_recipe_in_buildinfo(self):
+        self.prebuilt_fixture()
+        path = self.source / "published.BUILDINFO"
+        path.write_text(path.read_text().split("pkgbuild_sha256sum = ")[0]
+                        + "pkgbuild_sha256sum = " + "0" * 64 + "\n")
+        self.refresh()
+        self.run_copier(mode="msys2-prebuilt-probe")
+
+    def test_probe_rejects_nonrequired_or_untrusted_signatures(self):
+        self.prebuilt_fixture()
+        for policy in ("PackageOptional PackageTrustedOnly", "PackageRequired PackageTrustAll"):
+            (self.source / "signature-policy.txt").write_text(policy + "\n")
+            self.refresh()
+            self.run_copier(mode="msys2-prebuilt-probe")
+
+    def test_probe_rejects_changed_dll(self):
+        self.prebuilt_fixture()
+        (self.prefix / "bin/Qt6Core.dll").write_bytes(b"not the signed DLL")
+        self.run_copier(mode="msys2-prebuilt-probe")
 
     def run_builder_fixture(self, base_version="6.12.1-2", declarative_version="6.12.1-1", tools_version="6.12.1-1"):
         builder = self.deps / "build_windows_qt.sh"

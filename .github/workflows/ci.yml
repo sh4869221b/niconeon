@@ -14,6 +14,11 @@ on:
         type: boolean
         required: false
         default: false
+      windows_qt_prebuilt_probe:
+        description: Evaluate the official MSYS2 QtBase binary; do not produce release artifacts
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -23,6 +28,7 @@ permissions:
 
 jobs:
   linux-sdk:
+    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -92,6 +98,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
+    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -377,6 +384,7 @@ jobs:
         run: cmake --build --preset tidy --parallel 3
 
   windows-ucrt64:
+    if: ${{ inputs.windows_qt_prebuilt_probe || !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -424,12 +432,14 @@ jobs:
         shell: msys2 {0}
         run: /usr/bin/python3 tests/packaging/windows_qt_source_test.py
       - name: Fingerprint the Qt build environment
+        if: ${{ !inputs.windows_qt_prebuilt_probe }}
         id: qt-build-env
         shell: msys2 {0}
         run: |
           inventory=$(pacman -Q | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
           echo "inventory=$inventory" >> "$GITHUB_OUTPUT"
       - name: Restore verified Windows Qt build inputs
+        if: ${{ !inputs.windows_qt_prebuilt_probe }}
         id: windows-qt-cache
         uses: actions/cache/restore@v6.1.0
         with:
@@ -440,6 +450,7 @@ jobs:
             C:/nqt/complete
           key: windows-ucrt64-qt-v1-${{ steps.qt-build-env.outputs.inventory }}-${{ hashFiles('scripts/deps/build_windows_qt.sh', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
       - name: Build and install audited QtBase
+        if: ${{ !inputs.windows_qt_prebuilt_probe }}
         shell: msys2 {0}
         env:
           NICONEON_WINDOWS_QT_WORK_DIR: /c/nqt
@@ -452,7 +463,7 @@ jobs:
           if [[ "$QT_CACHE_HIT" == true ]]; then mode='verified cache hit'; else mode='source rebuild'; fi
           printf 'Windows QtBase: %s (%ss, including install and verification)\n' "$mode" "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain failed Qt build diagnostics
-        if: failure()
+        if: failure() && !inputs.windows_qt_prebuilt_probe
         uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-qt-build-diagnostics
@@ -465,7 +476,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Save verified Windows Qt package cache
-        if: steps.windows-qt-cache.outputs.cache-hit != 'true'
+        if: ${{ !inputs.windows_qt_prebuilt_probe && steps.windows-qt-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6.1.0
         with:
           path: |
@@ -474,6 +485,13 @@ jobs:
             C:/nqt/packages.sha256
             C:/nqt/complete
           key: windows-ucrt64-qt-v1-${{ steps.qt-build-env.outputs.inventory }}-${{ hashFiles('scripts/deps/build_windows_qt.sh', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify and install published MSYS2 QtBase
+        if: inputs.windows_qt_prebuilt_probe
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt_probe.sh
+          printf 'Windows QtBase: official MSYS2 package (%ss, including source and signature checks)\n' "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
       # Keep mpv's codec dependencies out of the actual Qt build environment.
       # Use the same synced package DB, without refreshing or upgrading Qt.
       - name: Install Windows media dependencies
@@ -481,7 +499,7 @@ jobs:
         run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
       - name: Fingerprint the complete Windows media toolchain
         id: mpv-key
-        if: inputs.source_ref == '' && !inputs.package
+        if: inputs.source_ref == '' && !inputs.package && !inputs.windows_qt_prebuilt_probe
         shell: msys2 {0}
         env:
           RECIPE: ${{ hashFiles('scripts/deps/build_mpv.sh', 'scripts/deps/mpv-static-libplacebo.patch', 'scripts/deps/windows_mpv_cache.py', 'scripts/deps/build_windows_qt.sh', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
@@ -538,6 +556,7 @@ jobs:
           NICONEON_RELEASE_BASENAME: niconeon-windows-x86_64
           NICONEON_BUILD_DIR: build/windows-release
           NICONEON_MPV_SOURCE_DIR: /ucrt64/share/niconeon/libmpv-source
+          NICONEON_WINDOWS_QT_EVIDENCE_MODE: ${{ inputs.windows_qt_prebuilt_probe && 'msys2-prebuilt-probe' || '' }}
         run: |
           scripts/release/package_windows_msys2.sh ci
           scripts/release/verify_binary_artifact_licenses.sh dist/niconeon-windows-x86_64-binaries.zip
@@ -562,10 +581,18 @@ jobs:
             dist/windows-runtime-smoke.log
             dist/niconeon-windows-x86_64-dependency-report.txt
       - uses: actions/upload-artifact@v7.0.2
-        if: always() && hashFiles('dist/niconeon-windows-x86_64-binaries.zip') != ''
+        if: always() && !inputs.windows_qt_prebuilt_probe && hashFiles('dist/niconeon-windows-x86_64-binaries.zip') != ''
         with:
           name: release-windows-binaries
           path: dist/niconeon-windows-x86_64-binaries.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: inputs.windows_qt_prebuilt_probe && success()
+        with:
+          name: probe-windows-msys2-qt-binaries
+          path: dist/niconeon-windows-x86_64-binaries.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
