@@ -7,11 +7,13 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QList>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QRegularExpression>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QSet>
 #include <QStringList>
 #include <QSGRendererInterface>
 #include <QTemporaryDir>
@@ -34,6 +36,7 @@ int main(int argc, char *argv[]) {
         return 2;
     }
     const bool switchProbeRequested = qEnvironmentVariableIsSet("NICONEON_QA_SWITCH_VIDEO");
+    const bool seekProbeRequested = qEnvironmentVariableIsSet("NICONEON_QA_SEEK_SEQUENCE");
     const QStringList switchPaths{qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"),
                                   qEnvironmentVariable("NICONEON_QA_SWITCH_VIDEO")};
     const QStringList switchIds{QStringLiteral("sm90001"), QStringLiteral("sm90002")};
@@ -50,6 +53,17 @@ int main(int argc, char *argv[]) {
                 qCritical("QA switch probe requires the two local video fixtures");
                 return 2;
             }
+        }
+    }
+    if (seekProbeRequested) {
+        const QFileInfo fixture(switchPaths.first());
+        if (switchProbeRequested || !temporaryQa ||
+            qEnvironmentVariable("NICONEON_SYNTHETIC_COMMENTS").compare(QStringLiteral("ramp"), Qt::CaseInsensitive) !=
+                0 ||
+            !fixture.isAbsolute() || !fixture.isFile() || fixture.completeBaseName() != switchIds.first() ||
+            fixture.suffix().compare(QStringLiteral("mp4"), Qt::CaseInsensitive) != 0) {
+            qCritical("QA seek probe requires only the temporary profile and the first synthetic local fixture");
+            return 2;
         }
     }
     if (qaRequested) {
@@ -197,6 +211,108 @@ int main(int argc, char *argv[]) {
         });
         switchTimer.start();
     }
+    QTimer seekTimer;
+    QElapsedTimer seekDeadline;
+    QMetaObject::Connection seekSnapshotProbe;
+    int seekPhase = -1;
+    int positiveSeekSamples = 0;
+    int uniqueSeekSnapshots = 0;
+    bool seekFailed = false;
+    bool seekPassed = false;
+    const QList<qint64> seekTargets{16875, 6974, 6974, 0, 16859};
+    const auto failSeek = [&](const char *reason) {
+        if (seekFailed)
+            return;
+        seekFailed = true;
+        seekTimer.stop();
+        qCritical("Niconeon QA seek FAIL phase=%d: %s", seekPhase, reason);
+        QTimer::singleShot(0, &controller, &niconeon::ApplicationController::shutdown);
+    };
+    if (seekProbeRequested && !engine.rootObjects().isEmpty()) {
+        auto *player = engine.rootObjects().first()->findChild<MpvItem *>(QStringLiteral("player"));
+        if (!player) {
+            failSeek("missing application playback view");
+        } else {
+            const auto inspectSeekSnapshot = [&] {
+                const auto frame = controller.danmaku()->renderSnapshot();
+                if (!frame || seekFailed)
+                    return;
+                QSet<QString> ids;
+                ++uniqueSeekSnapshots;
+                for (const auto &instance : frame->instances) {
+                    if (!instance.commentId.startsWith(QStringLiteral("sm90001-dummy-")) ||
+                        ids.contains(instance.commentId)) {
+                        failSeek("duplicate or foreign comment in render snapshot");
+                        return;
+                    }
+                    ids.insert(instance.commentId);
+                }
+            };
+            const auto requestSeekCase = [&] {
+                positiveSeekSamples = 0;
+                const auto target = seekTargets.at(seekPhase);
+                // The final case seeks while hidden and reenables the overlay
+                // in the same event turn, before the async clock can settle.
+                if (seekPhase == 4)
+                    controller.setCommentsVisible(false);
+                controller.seek(target);
+                if (seekPhase == 4)
+                    controller.setCommentsVisible(true);
+                qInfo("Niconeon QA seek requested phase=%d target=%lld", seekPhase, static_cast<long long>(target));
+            };
+            seekSnapshotProbe = QObject::connect(controller.danmaku(), &DanmakuController::renderSnapshotChanged, &app,
+                                                 inspectSeekSnapshot);
+            seekDeadline.start();
+            seekTimer.setInterval(60);
+            QObject::connect(&seekTimer, &QTimer::timeout, &app, [&, player, inspectSeekSnapshot, requestSeekCase] {
+                if (seekDeadline.elapsed() > 26000) {
+                    failSeek("timed out waiting for the paused playback or overlay state");
+                    return;
+                }
+                inspectSeekSnapshot();
+                if (seekFailed)
+                    return;
+                const auto frame = controller.danmaku()->renderSnapshot();
+                if (!frame)
+                    return;
+                if (seekPhase < 0) {
+                    if (player->durationMs() < 20000 || player->positionMs() < 2300 || frame->instances.size() < 3)
+                        return;
+                    if (!player->paused()) {
+                        controller.togglePause();
+                        return;
+                    }
+                    seekPhase = 0;
+                    requestSeekCase();
+                    return;
+                }
+                const auto actual = player->positionMs();
+                const auto target = seekTargets.at(seekPhase);
+                const bool landed = target == 0 ? actual == 0 : qAbs(actual - target) <= 150;
+                const bool expectedOverlay = target == 0 ? frame->instances.isEmpty() : frame->instances.size() >= 3;
+                if (!player->paused() || controller.seekPending() || !landed || !expectedOverlay) {
+                    positiveSeekSamples = 0;
+                    return;
+                }
+                if (++positiveSeekSamples < 4)
+                    return;
+                qInfo("Niconeon QA seek phase=%d actual=%lld active=%lld", seekPhase, static_cast<long long>(actual),
+                      static_cast<long long>(frame->instances.size()));
+                if (static_cast<qsizetype>(seekPhase + 1) == seekTargets.size()) {
+                    seekPassed = true;
+                    seekTimer.stop();
+                    QObject::disconnect(seekSnapshotProbe);
+                    qInfo("Niconeon QA seek PASS phases=%lld snapshots=%d",
+                          static_cast<long long>(seekTargets.size()), uniqueSeekSnapshots);
+                    controller.shutdown();
+                    return;
+                }
+                ++seekPhase;
+                requestSeekCase();
+            });
+            seekTimer.start();
+        }
+    }
     bool exitOk = false;
     const int exitMs = qEnvironmentVariableIntValue("NICONEON_AUTO_EXIT_MS", &exitOk);
     if (exitOk && exitMs > 0)
@@ -204,7 +320,9 @@ int main(int argc, char *argv[]) {
     const bool loadFailed = engine.rootObjects().isEmpty();
     const int exitCode = app.exec();
     QObject::disconnect(snapshotProbe);
-    if (switchProbeRequested && (!switchPassed || switchFailed))
+    QObject::disconnect(seekSnapshotProbe);
+    if ((switchProbeRequested && (!switchPassed || switchFailed)) ||
+        (seekProbeRequested && (!seekPassed || seekFailed)))
         return 3;
     return loadFailed ? 1 : exitCode;
 }

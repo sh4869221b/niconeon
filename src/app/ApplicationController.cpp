@@ -41,7 +41,7 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         emit changed();
         if (!m_selectedPath.isEmpty())
             toast(QStringLiteral("コメント取得: %1 / %2件").arg(commentSourceName(source)).arg(count));
-        if (m_player && m_commentsVisible)
+        if (m_player && m_commentsVisible && !m_waitingSeek)
             m_service.requestTick(m_player->positionMs(), m_player->paused(), true);
     });
     connect(&m_service, &CommentService::commentsReady, this, [this](const PlaybackBatchResult &result) {
@@ -50,7 +50,13 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         m_coalesced += result.coalescedComments;
         if (result.emitOverBudget)
             ++m_overBudget;
-        if (!m_commentsVisible || result.emitComments.isEmpty())
+        if (!m_commentsVisible || m_waitingSeek)
+            return;
+        if (result.replacesOverlay) {
+            m_renderQueue.clear();
+            m_danmaku.resetForSeek();
+        }
+        if (result.emitComments.isEmpty())
             return;
         if (m_renderQueue.size() >= 2) {
             m_dropped += result.emitComments.size();
@@ -220,30 +226,29 @@ void ApplicationController::seek(qint64 positionMs) {
         return;
     m_seekTarget = std::clamp(positionMs, qint64(0), std::max(m_player->durationMs(), qint64(0)));
     m_waitingSeek = true;
+    // Do not restore from the requested timestamp: libmpv can land slightly
+    // earlier, and the previous image may still be on screen.
+    m_service.invalidatePlaybackTicks();
     m_renderQueue.clear();
     m_danmaku.resetForSeek();
     m_seekRequest = m_player->seek(m_seekTarget);
     if (m_seekRequest == 0) {
-        m_waitingSeek = false;
+        reconcileSeek();
         toast(QStringLiteral("シーク要求に失敗しました"));
         return;
     }
     // One replaceable timer bounds pending reconciliation under rapid seeks.
     m_seekTimer.start(5000);
-    if (m_commentsVisible) {
-        m_service.requestTick(m_seekTarget, m_player->paused(), true);
-        ++m_sent;
-    }
 }
 void ApplicationController::reconcileSeek() {
     if (!m_player || !m_waitingSeek || m_closing)
         return;
     m_seekTimer.stop();
     m_waitingSeek = false;
-    m_renderQueue.clear();
-    m_danmaku.resetForSeek();
-    if (m_commentsVisible)
+    if (m_commentsVisible) {
         m_service.requestTick(m_player->positionMs(), m_player->paused(), true);
+        ++m_sent;
+    }
 }
 void ApplicationController::setVolume(double value) {
     if (m_player && std::isfinite(value))
@@ -309,9 +314,10 @@ void ApplicationController::setCommentsVisible(bool visible) {
         return;
     m_commentsVisible = visible;
     m_settings.setValue("ui/commentsVisible", visible);
+    m_service.invalidatePlaybackTicks();
     m_renderQueue.clear();
     m_danmaku.resetForSeek();
-    if (visible && m_player) {
+    if (visible && m_player && !m_waitingSeek) {
         m_service.requestTick(m_player->positionMs(), m_player->paused(), true);
         ++m_sent;
     }
@@ -377,14 +383,15 @@ void ApplicationController::toast(const QString &text, const QString &action) {
         emit toastRequested(text, action);
 }
 void ApplicationController::playbackTick() {
-    if (!m_player || !m_commentsVisible || m_closing)
+    if (!m_player || m_closing)
         return;
     if (m_waitingSeek) {
-        if (std::abs(m_player->positionMs() - m_seekTarget) >= 250)
-            return;
-        m_waitingSeek = false;
-        m_seekTimer.stop();
+        if (std::abs(m_player->positionMs() - m_seekTarget) < 250)
+            reconcileSeek();
+        return;
     }
+    if (!m_commentsVisible)
+        return;
     m_service.requestTick(m_player->positionMs(), m_player->paused(), false);
     ++m_sent;
 }
@@ -401,9 +408,8 @@ void ApplicationController::drainRenderBatch() {
                                        {"at_ms", comment.atMs},
                                        {"text", comment.text}});
     }
-    // The worker batch is stamped with its own media position. During a seek
-    // it can arrive before mpv publishes the new clock; using the old player
-    // position would spawn every restored comment outside the viewport.
+    // Use the worker's position: the player clock can change while the batch
+    // waits, and restored entries must be laid out against their own timestamp.
     m_danmaku.appendComments(comments, batch.positionMs);
     if (batch.offset == batch.comments.size())
         m_renderQueue.dequeue();

@@ -1,4 +1,5 @@
 #include "app/ApplicationController.hpp"
+#include "comments/CommentTimeline.hpp"
 #include "playback/MpvItem.hpp"
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -101,7 +102,7 @@ class ControllerTest : public QObject {
         QVERIFY(!timer->isActive());
     }
 
-    void pausedSeekBatchUsesItsOwnClockBeforePlayerCatchesUp() {
+    void restorationBatchUsesItsOwnClockWhilePaused() {
         ServiceOptions options;
         options.memoryStore = true;
         ApplicationController controller(options);
@@ -128,6 +129,82 @@ class ControllerTest : public QObject {
         QVERIFY(item.x > 0);
         QCOMPARE(player.positionMs(), 0);
         QVERIFY(player.paused());
+        controller.shutdown();
+    }
+
+    void aSlightlyEarlierLandingReplacesAlreadyRestoredComments() {
+        ServiceOptions options;
+        options.memoryStore = true;
+        ApplicationController controller(options);
+        MpvItem player;
+        controller.attachPlayer(&player);
+        controller.setCommentsVisible(true);
+        controller.danmaku()->setViewportSize(1280, 720);
+        controller.danmaku()->setPlaybackPaused(true);
+        auto *service = controller.findChild<CommentService *>();
+        QVERIFY(service);
+
+        CommentTimeline timeline(QStringLiteral("seek-rebase"),
+                                 {{QStringLiteral("first"), 3500, QStringLiteral("u"), QStringLiteral("same text")},
+                                  {QStringLiteral("second"), 4000, QStringLiteral("u"), QStringLiteral("same text")}});
+        const FilterEngine filters;
+        const auto profile = makeRuntimeProfile(RuntimeProfile::High);
+        const auto requested = timeline.process({{7000, true, true}}, filters, profile);
+        QVERIFY(requested);
+        QCOMPARE(requested->emitComments.size(), 2);
+        emit service->commentsReady(*requested);
+        QTRY_VERIFY(controller.danmaku()->renderSnapshot() &&
+                    controller.danmaku()->renderSnapshot()->instances.size() == 2);
+
+        // A 50 ms earlier clock observation is inside the landing tolerance but
+        // still creates a replacement batch in the timeline.
+        const auto earlier = timeline.process({{6950, true, false}}, filters, profile);
+        QVERIFY(earlier);
+        QVERIFY(earlier->replacesOverlay);
+        QCOMPARE(earlier->emitComments.size(), 2);
+        emit service->commentsReady(*earlier);
+        QTRY_VERIFY(controller.danmaku()->renderSnapshot() &&
+                    controller.danmaku()->renderSnapshot()->instances.size() == 2);
+        const auto frame = controller.danmaku()->renderSnapshot();
+        QVERIFY(frame->instances[0].commentId != frame->instances[1].commentId);
+
+        const auto zero = timeline.process({{0, true, true}}, filters, profile);
+        QVERIFY(zero);
+        QVERIFY(zero->replacesOverlay);
+        QVERIFY(zero->emitComments.isEmpty());
+        emit service->commentsReady(*zero);
+        QTRY_VERIFY(controller.danmaku()->renderSnapshot() &&
+                    controller.danmaku()->renderSnapshot()->instances.isEmpty());
+        controller.shutdown();
+    }
+
+    void doesNotDisplayAQueuedBatchBeforeSeekReconciliation() {
+        ServiceOptions options;
+        options.memoryStore = true;
+        ApplicationController controller(options);
+        MpvItem player;
+        controller.attachPlayer(&player);
+        controller.setCommentsVisible(true);
+        controller.danmaku()->setViewportSize(1280, 720);
+        controller.danmaku()->setPlaybackPaused(true);
+        auto *service = controller.findChild<CommentService *>();
+        QVERIFY(service);
+        PlaybackBatchResult old;
+        old.lastPositionMs = 7000;
+        old.processedTicks = 1;
+        old.emitComments = {{QStringLiteral("stale"), 3500, QStringLiteral("u"), QStringLiteral("old frame")}};
+        emit service->commentsReady(old);
+        QTRY_VERIFY(controller.danmaku()->renderSnapshot() &&
+                    controller.danmaku()->renderSnapshot()->instances.size() == 1);
+
+        controller.seek(0);
+        QVERIFY(controller.seekPending());
+        controller.setCommentsVisible(false);
+        controller.setCommentsVisible(true);
+        emit service->commentsReady(old);
+        // Do not turn the Qt event loop here; the real libmpv no-media reply
+        // may reconcile the artificial seek before this stale delivery check.
+        QVERIFY(controller.danmaku()->renderSnapshot()->instances.isEmpty());
         controller.shutdown();
     }
 
