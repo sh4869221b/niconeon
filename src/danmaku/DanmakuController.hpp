@@ -176,6 +176,7 @@ class DanmakuController : public QObject {
     void refreshActiveSpriteIds();
     void clearSpriteRasterState();
     DanmakuTextSpriteCache::RasterPriorities pendingRasterPriorities() const;
+    bool promotePendingExitRaster(const DanmakuTextSpriteCache::RasterPriorities &priorities);
     bool rasterizePendingSpritesWithinBudget();
 
     QVector<Item> m_items;

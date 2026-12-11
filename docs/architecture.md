@@ -114,3 +114,8 @@ them with the same IDs. Source and DPR changes clear requests, uploads, and rece
 
 The revised #75 order is: #78 design → #59 → #65 → #78 final validation.
 These gates are separate from C++ migration correctness and must not be auto-closed by it.
+
+A near-exit raster uses spare capacity in a GUI-owned batch first. It can otherwise
+replace a lower-priority image if its pixel dimensions fit after freeing that image. Active displaced
+keys retain their FIFO position and sprite ID. Baked near-exit images keep their
+place through a stall; the consumer never waits for raster generation.

@@ -53,6 +53,10 @@ class DanmakuTextSpriteCache {
     DanmakuSpriteUpload takePendingUpload(const QString &text, int fontPixelSize, qreal devicePixelRatio);
     bool requestRaster(DanmakuSpriteId id);
     bool isPending(DanmakuSpriteId id) const;
+    bool awaitsDelivery(DanmakuSpriteId id) const;
+    DanmakuSpriteId earliestPendingExit(const RasterPriorities &priorities) const;
+    bool pendingRasterFits(DanmakuSpriteId id, qint64 bytes) const;
+    void deferBakedRaster(DanmakuSpriteId id);
     bool hasPendingRasters() const;
     void suspendPendingRasters();
     void discardBakedRaster(DanmakuSpriteId id);
