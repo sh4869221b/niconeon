@@ -80,6 +80,9 @@ struct DanmakuRenderFrameDiagnostics {
     qsizetype backingDeltaRebuilds = 0;
     qsizetype backingDeltaFallbacks = 0;
     qsizetype backingTilesPreserved = 0;
+    quint64 replayShelfDigest = 0;
+    quint64 replaySubmissionDigest = 0;
+    bool replaySubmittedAtlas = false;
 #endif
     DanmakuAtlasResidencyFrameTrace residencyTrace;
 };
@@ -140,6 +143,7 @@ class DanmakuRenderNodeItem : public QQuickItem {
                                    int placementPageLimit = 8);
 #ifdef NICONEON_ATLAS_REASON_QA
     void enableAtlasRejectionDiagnostics(bool freeRectangles = false, bool backingDelta = false);
+    void setAtlasBackingReplayFrame(DanmakuRenderFrameConstPtr frame, QVector<DanmakuSpriteUpload> uploads);
 #endif
     DanmakuAtlasInteractionUpdate takeAtlasPlacementInteraction();
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
@@ -160,4 +164,8 @@ class DanmakuRenderNodeItem : public QQuickItem {
     std::atomic_bool m_pendingPresentedFrame = false;
     qreal m_lastRenderDevicePixelRatio = 0.0;
     QSharedPointer<DanmakuRenderDiagnosticsState> m_diagnostics;
+#ifdef NICONEON_ATLAS_REASON_QA
+    DanmakuRenderFrameConstPtr m_replayFrame;
+    QVector<DanmakuSpriteUpload> m_replayUploads;
+#endif
 };

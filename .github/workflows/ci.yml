@@ -535,6 +535,20 @@ jobs:
             tests/perf/ATLAS-RESIDENCY-DIAGNOSTIC.md dist/atlas-residency/
           cp build/windows-release/niconeon.exe dist/atlas-residency/niconeon-atlas-diagnostic.exe
           cp tests/perf/ATLAS-PLACEMENT-POLICY.md dist/atlas-residency/
+          if [[ "$ATLAS_BACKING_QA" == true ]]; then
+            cmake --build --preset windows-release --target atlas_backing_replay --parallel 4
+            mkdir -p dist/atlas-backing-replay
+            cp build/windows-release/atlas_backing_replay.exe tests/perf/compare_atlas_backing_replay.py \
+              scripts/release/run_windows_atlas_backing_replay.ps1 tests/perf/ATLAS-PLACEMENT-POLICY.md \
+              dist/atlas-backing-replay/
+            (
+              cd dist/atlas-backing-replay
+              git rev-parse HEAD > source-sha.txt
+              sha256sum atlas_backing_replay.exe compare_atlas_backing_replay.py run_windows_atlas_backing_replay.ps1 \
+                > SHA256SUMS
+              cat SHA256SUMS
+            )
+          fi
           (
             cd dist/atlas-residency
             git rev-parse HEAD > source-sha.txt
@@ -547,6 +561,9 @@ jobs:
               sha256sum /ucrt64/bin/Qt6Core.dll /ucrt64/bin/libmpv-2.dll
             } > windows-diagnostic-toolchain.txt
           )
+          if [[ "$ATLAS_BACKING_QA" == true ]]; then
+            cp dist/atlas-residency/windows-diagnostic-toolchain.txt dist/atlas-backing-replay/
+          fi
       - name: Configure the desktop for the diagnostic helper
         if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
         shell: powershell
@@ -569,6 +586,33 @@ jobs:
             -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
             -Archive "dist/niconeon-raster-candidate-binaries.zip" `
             -LogPath "dist/raster-diagnostic-startup.log"
+      - name: Compare exact shelf backing work and OpenGL pixels
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && env.ATLAS_BACKING_QA == 'true'
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'atlas-backing-replay'
+          Expand-Archive -LiteralPath 'dist/niconeon-raster-candidate-binaries.zip' -DestinationPath $runtime
+          $result = 'dist/atlas-backing-replay-results'
+          & scripts/release/run_windows_atlas_backing_replay.ps1 `
+            -RuntimeDirectory (Join-Path $runtime 'niconeon-raster-candidate') `
+            -Replay 'dist/atlas-backing-replay/atlas_backing_replay.exe' -ResultDirectory $result
+          $comparison = & python tests/perf/compare_atlas_backing_replay.py $result
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed backing replay comparison failed' }
+          $comparison | Set-Content -Encoding utf8 -LiteralPath (Join-Path $result 'comparison.json')
+          $comparison | Write-Host
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && env.ATLAS_BACKING_QA == 'true' && success()
+        with:
+          name: windows-atlas-backing-replay-qa
+          path: dist/atlas-backing-replay/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && env.ATLAS_BACKING_QA == 'true' && always()
+        with:
+          name: windows-atlas-backing-replay-results
+          path: dist/atlas-backing-replay-results/
+          retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
         if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && success()
         with:

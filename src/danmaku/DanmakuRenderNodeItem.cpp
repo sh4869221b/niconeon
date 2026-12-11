@@ -65,6 +65,7 @@ struct DanmakuRenderDiagnosticsState {
     bool traceRejections = false;
     bool freeRectanglePlacement = false;
     bool backingDelta = false;
+    bool backingReplay = false;
 #endif
     int placementPageLimit = 8;
     QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
@@ -87,6 +88,19 @@ using DiagnosticClock = std::chrono::steady_clock;
 qint64 diagnosticElapsedNs(DiagnosticClock::time_point started) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(DiagnosticClock::now() - started).count();
 }
+
+#ifdef NICONEON_ATLAS_REASON_QA
+void appendReplayValue(quint64 &digest, quint64 value) {
+    digest = (digest ^ value) * 1099511628211ULL;
+}
+
+void appendReplayRect(quint64 &digest, const QRect &rect) {
+    appendReplayValue(digest, rect.x());
+    appendReplayValue(digest, rect.y());
+    appendReplayValue(digest, rect.width());
+    appendReplayValue(digest, rect.height());
+}
+#endif
 
 enum class DanmakuRendererBackend {
     Atlas,
@@ -1063,6 +1077,20 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             const auto &plan = plans.at(index);
             bool overwrite = false;
 #ifdef NICONEON_ATLAS_REASON_QA
+            if (m_diagnostics->backingReplay) {
+                auto &digest = m_frameDiagnostics.replayShelfDigest;
+                auto placed = plan.placed;
+                std::sort(placed.begin(), placed.end(), [](const auto &a, const auto &b) {
+                    return a.spriteId < b.spriteId;
+                });
+                appendReplayValue(digest, index);
+                appendReplayValue(digest, plan.rebuild);
+                appendReplayValue(digest, placed.size());
+                for (const auto &entry : std::as_const(placed)) {
+                    appendReplayValue(digest, entry.spriteId);
+                    appendReplayRect(digest, entry.rect);
+                }
+            }
             if (m_diagnostics->freeRectanglePlacement) {
                 const bool changesPixels = std::any_of(plan.placed.cbegin(), plan.placed.cend(), [&](const auto &p) {
                     const auto *part = tile(p.spriteId);
@@ -1708,6 +1736,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             trace.renderSequence = m_diagnostics->residency->beginPass();
         }
         QHash<DanmakuSpriteId, unsigned> unresidentPhases;
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_diagnostics->backingReplay)
+            m_frameDiagnostics.replaySubmittedAtlas = !submittedFrameImage;
+#endif
         for (const auto &instance : currentInstances()) {
             const auto sprite = m_sprites.constFind(instance.spriteId);
             const bool imageReady = sprite != m_sprites.constEnd() && !sprite->image.isNull();
@@ -1744,6 +1776,18 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             }
             if (!submitted)
                 continue;
+#ifdef NICONEON_ATLAS_REASON_QA
+            if (m_diagnostics->backingReplay) {
+                auto &digest = m_frameDiagnostics.replaySubmissionDigest;
+                appendReplayValue(digest, instance.placementInstance);
+                appendReplayValue(digest, instance.spriteId);
+                appendReplayValue(digest, sprite->tiles.size());
+                for (const auto &part : sprite->tiles) {
+                    appendReplayValue(digest, part.pageIndex);
+                    appendReplayRect(digest, part.pixelRect);
+                }
+            }
+#endif
             ++m_frameDiagnostics.submittedInstances;
             if (m_diagnostics->submittedIds.contains(instance.commentId))
                 continue;
@@ -1961,6 +2005,15 @@ void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics(bool freeRectangles,
     m_diagnostics->freeRectanglePlacement = freeRectangles;
     m_diagnostics->backingDelta = backingDelta;
 }
+
+void DanmakuRenderNodeItem::setAtlasBackingReplayFrame(DanmakuRenderFrameConstPtr frame,
+                                                      QVector<DanmakuSpriteUpload> uploads) {
+    Q_ASSERT(!m_controller && m_diagnostics && m_diagnostics->placementPolicy);
+    m_diagnostics->backingReplay = true;
+    m_replayFrame = std::move(frame);
+    m_replayUploads = std::move(uploads);
+    update();
+}
 #endif
 
 DanmakuAtlasInteractionUpdate DanmakuRenderNodeItem::takeAtlasPlacementInteraction() {
@@ -2039,6 +2092,12 @@ QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
 
     QVector<DanmakuSpriteUpload> uploads;
     DanmakuRenderFrameConstPtr snapshot;
+#ifdef NICONEON_ATLAS_REASON_QA
+    if (m_replayFrame) {
+        snapshot = m_replayFrame;
+        uploads = std::exchange(m_replayUploads, {});
+    } else
+#endif
     if (m_controller) {
         snapshot = m_controller->renderSnapshot();
         uploads = m_controller->takePendingSpriteUploads();

@@ -196,3 +196,37 @@ duplicate positives and invalid entries separately. Compare observed IDs,
 backing work and time independently. An adaptive pair with differing
 observed IDs cannot establish an equal-work speed improvement. The
 existing original 400/s full-completion qualification is separate.
+
+## Fixed eight-page backing replay
+
+The Windows replay kit uses the candidate runtime from artifact `16504855750`
+and one QA helper for both modes. Verify its `SHA256SUMS`, unpack a fresh copy
+of the runtime, and run with PowerShell 7 and Python 3.11 or later.
+
+```powershell
+& .\run_windows_atlas_backing_replay.ps1 -RuntimeDirectory $runtime -Replay .\atlas_backing_replay.exe -ResultDirectory .\backing-replay-full-first
+python .\compare_atlas_backing_replay.py .\backing-replay-full-first
+```
+
+An additional pair can use `-DeltaFirst` and a fresh output directory to
+check order effects. The launcher checks Qt and libmpv DLL digests, stores the
+helper SHA-256 and keeps all four raw runs and their logs. It does not change
+display settings. There is no clip, font or application profile dependency.
+
+The fixed input uses 40 sprite instances and an eight-page, 2048×2048 shelf
+atlas at 1280×720/DPR 1. Each step replaces four retired IDs on one full page
+and keeps one tile at the same physical coordinates. Both modes must adopt
+the exact new IDs and submit every active instance. The comparator verifies
+physical shelf and per-frame submission fingerprints, draw counts, and GL
+upload bytes. The readback pass verifies 17 identical full RGBA images and
+known opaque, transparent, alpha blend and subpixel boundary witnesses.
+The timing pass renders without readback and repeats the same steps beyond
+the readback prefix. The first 16 rebuilds warm up both modes and 112 are
+compared at a 33 ms target schedule. Delays can overrun this schedule and
+appear in the actual start interval data.
+
+Report sync, backing clear/copy/plan, GL upload CPU, draw CPU and frame-control
+time independently. Delayed GL timestamp results include sample, skip and
+invalid counts. Offscreen pacing measures the harness on this OpenGL driver.
+It does not measure app playback frame swaps, display scanout or adaptive QoS
+admission. Keep the normal 400/s hardware run and complete-work gate separate.
