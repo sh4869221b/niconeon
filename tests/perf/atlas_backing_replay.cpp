@@ -176,7 +176,7 @@ int replay(const QString &mode, bool pixels, const QString &output) {
 
         if (!pixels && step)
             std::this_thread::sleep_until(due);
-        due += Period;
+        due = std::chrono::steady_clock::now() + Period;
         const auto started = clock.nsecsElapsed();
         if (!context.makeCurrent(&surface)) {
             error = QStringLiteral("OpenGL surface is no longer current");

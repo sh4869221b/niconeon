@@ -222,8 +222,8 @@ upload bytes. The readback pass verifies 17 identical full RGBA images and
 known opaque, transparent, alpha blend and subpixel boundary witnesses.
 The timing pass renders without readback and repeats the same steps beyond
 the readback prefix. The first 16 rebuilds warm up both modes and 112 are
-compared at a 33 ms target schedule. Delays can overrun this schedule and
-appear in the actual start interval data.
+compared at a 33 ms target interval from each actual start. Overruns appear
+in the actual start interval data and never trigger catch-up frames.
 
 Report sync, backing clear/copy/plan, GL upload CPU, draw CPU and frame-control
 time independently. Delayed GL timestamp results include sample, skip and
