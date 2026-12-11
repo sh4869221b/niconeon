@@ -10,10 +10,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace {
-int rasterDprMilli(qreal devicePixelRatio) {
-    return std::max(1, static_cast<int>(std::lround(std::max(devicePixelRatio, 1.0) * 1000.0)));
+constexpr qint64 kRgbaBytesPerPixel = 4;
+
+int rasterDprMilli(qreal dpr) {
+    constexpr auto maxInt = std::numeric_limits<int>::max();
+    if (!std::isfinite(dpr) || dpr > maxInt)
+        return 0;
+
+    const qreal rounded = std::round(std::max(dpr, qreal{1.0}) * 1000.0);
+    return rounded <= maxInt ? static_cast<int>(rounded) : 0;
 }
 } // namespace
 
@@ -28,7 +36,11 @@ void DanmakuTextSpriteCache::clear() {
 
 DanmakuTextSpriteCache::EnsureResult DanmakuTextSpriteCache::registerSprite(const QString &text, int fontPixelSize,
                                                                             qreal devicePixelRatio) {
-    const SpriteKey key{text, fontPixelSize, rasterDprMilli(devicePixelRatio)};
+    const int dprMilli = rasterDprMilli(devicePixelRatio);
+    if (!dprMilli) {
+        return {};
+    }
+    const SpriteKey key{text, fontPixelSize, dprMilli};
     const auto spriteIt = m_spriteIds.constFind(key);
     if (spriteIt != m_spriteIds.constEnd()) {
         const auto id = spriteIt.value();
@@ -90,21 +102,29 @@ void DanmakuTextSpriteCache::markDelivered(DanmakuSpriteId id) {
     }
 }
 
-DanmakuSpriteUpload DanmakuTextSpriteCache::bakeSprite(DanmakuSpriteId id, const Raster &raster,
-                                                       qreal devicePixelRatio) const {
+DanmakuSpriteUpload DanmakuTextSpriteCache::bakeSprite(DanmakuSpriteId id, const Raster &raster, const QSize &pixelSize,
+                                                       qreal dpr) const {
+    if (pixelSize.isEmpty()) {
+        return {};
+    }
     const auto &key = raster.key;
     return {id, QSize(raster.widthEstimate, DanmakuRenderStyle::kItemHeightPx),
-            rasterizeSprite(key.text, key.fontPixelSize, raster.widthEstimate, devicePixelRatio)};
+            rasterizeSprite(key.text, key.fontPixelSize, raster.widthEstimate, pixelSize, dpr)};
 }
 
 DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &text, int fontPixelSize,
                                                               qreal devicePixelRatio) {
-    const auto id = m_spriteIds.value({text, fontPixelSize, rasterDprMilli(devicePixelRatio)});
+    const int dprMilli = rasterDprMilli(devicePixelRatio);
+    if (!dprMilli) {
+        return {};
+    }
+    const auto id = m_spriteIds.value({text, fontPixelSize, dprMilli});
     if (!isPending(id)) {
         return {};
     }
     auto raster = m_rasters.find(id);
-    auto upload = bakeSprite(id, *raster, devicePixelRatio);
+    const qreal dpr = std::max(devicePixelRatio, qreal{1.0});
+    auto upload = bakeSprite(id, *raster, rasterPixelSize(raster->widthEstimate, dpr), dpr);
     m_pendingRasters.erase(raster->requestOrder);
     raster->state = upload.image.isNull() ? RasterState::Registered : RasterState::Delivered;
     return upload;
@@ -133,25 +153,29 @@ QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int
                           return m_rasters.constFind(a)->requestOrder < m_rasters.constFind(b)->requestOrder;
                       });
 
-    qint64 totalUploadBytes = 0;
+    qint64 remainingBytes = maxUploadBytes;
     for (int attempt = 0; attempt < maxSprites && !m_pendingRasters.empty(); ++attempt) {
         const auto id = attempt < preferredCount ? preferred[attempt] : m_pendingRasters.begin()->second;
         auto raster = m_rasters.find(id);
-        auto upload = bakeSprite(id, *raster, raster->key.devicePixelRatioMilli / 1000.0);
-        const qint64 bytes = upload.image.sizeInBytes();
-        if (maxUploadBytes > 0 && !uploads.isEmpty() && bytes > maxUploadBytes - totalUploadBytes) {
+        const qreal dpr = raster->key.devicePixelRatioMilli / 1000.0;
+        const auto pixelSize = rasterPixelSize(raster->widthEstimate, dpr);
+        // Keep the first-sprite allowance so a large raster can make progress.
+        if (!pixelSize.isEmpty() && maxUploadBytes > 0 && !uploads.isEmpty() &&
+            !fitsUploadBudget(pixelSize, remainingBytes)) {
             break;
         }
-
+        auto upload = bakeSprite(id, *raster, pixelSize, dpr);
         m_pendingRasters.erase(raster->requestOrder);
         if (upload.image.isNull()) {
             raster->state = RasterState::Registered;
             continue;
         }
         raster->state = RasterState::Baked;
-        totalUploadBytes += bytes;
+        if (maxUploadBytes > 0) {
+            remainingBytes -= upload.image.sizeInBytes();
+        }
         uploads.push_back(std::move(upload));
-        if (maxUploadBytes > 0 && totalUploadBytes >= maxUploadBytes) {
+        if (maxUploadBytes > 0 && remainingBytes <= 0) {
             break;
         }
     }
@@ -180,20 +204,44 @@ int DanmakuTextSpriteCache::ensureWidthEstimate(const QString &text, int fontPix
     font.setPixelSize(fontPixelSize);
     QFontMetrics metrics(font);
     const int textWidth = metrics.horizontalAdvance(text);
-    const int paddedWidth = textWidth + DanmakuRenderStyle::kHorizontalPaddingPx * 2;
-    const int widthEstimate = std::max(DanmakuRenderStyle::kMinWidthPx, paddedWidth);
+    const qint64 paddedWidth = qint64(textWidth) + DanmakuRenderStyle::kHorizontalPaddingPx * 2;
+    const int widthEstimate = static_cast<int>(
+        std::clamp(paddedWidth, qint64(DanmakuRenderStyle::kMinWidthPx), qint64(std::numeric_limits<int>::max())));
     m_widthCache.insert(key, widthEstimate);
     ++m_widthMeasurementCount;
     return widthEstimate;
 }
 
-QImage DanmakuTextSpriteCache::rasterizeSprite(const QString &text, int fontPixelSize, int widthEstimate,
-                                               qreal devicePixelRatio) const {
-    const qreal dpr = std::max(devicePixelRatio, 1.0);
-    const QSize pixelSize(std::max(1, static_cast<int>(std::ceil(widthEstimate * dpr))),
-                          std::max(1, static_cast<int>(std::ceil(DanmakuRenderStyle::kItemHeightPx * dpr))));
+QSize DanmakuTextSpriteCache::rasterPixelSize(int widthEstimate, qreal dpr) {
+    constexpr auto maxDimension = std::numeric_limits<int>::max();
+    if (widthEstimate <= 0 || !(dpr >= 1.0 && dpr <= maxDimension))
+        return {};
 
+    const qreal width = std::ceil(widthEstimate * dpr);
+    const qreal height = std::ceil(DanmakuRenderStyle::kItemHeightPx * dpr);
+    if (width > maxDimension || height > maxDimension)
+        return {};
+
+    const QSize size(static_cast<int>(width), static_cast<int>(height));
+    return fitsUploadBudget(size, std::numeric_limits<qsizetype>::max()) ? size : QSize{};
+}
+
+bool DanmakuTextSpriteCache::fitsUploadBudget(const QSize &pixelSize, qint64 remainingBytes) {
+    if (pixelSize.isEmpty() || remainingBytes <= 0)
+        return false;
+
+    // Every RGBA8888 scanline is already 32-bit aligned. Divide instead of
+    // multiplying stride and height, which may exceed a signed byte count.
+    const qint64 rowBytes = pixelSize.width() * kRgbaBytesPerPixel;
+    return pixelSize.height() <= remainingBytes / rowBytes;
+}
+
+QImage DanmakuTextSpriteCache::rasterizeSprite(const QString &text, int fontPixelSize, int widthEstimate,
+                                               const QSize &pixelSize, qreal dpr) const {
     QImage image(pixelSize, QImage::Format_RGBA8888_Premultiplied);
+    if (image.isNull())
+        return {};
+
     image.setDevicePixelRatio(dpr);
     image.fill(Qt::transparent);
 
