@@ -8,7 +8,8 @@ repo_root="$PWD"
 work="$(mktemp -d /tmp/niconeon-raster.XXXXXX)"
 baseline=73fa859bd7580af2728452961710a2a1bbaf50ee
 original_candidate=bfda3f15c5d7bde0f9005033fe6e8348c3be9727
-candidate="$(git rev-parse HEAD^)"
+candidate=acec664fa976f0bad1d456ff190b0daa91396b4b
+git merge-base --is-ancestor "$candidate" HEAD
 test "$(git rev-parse "$candidate^")" = "$baseline"
 
 git worktree add --detach "$work/baseline" "$baseline"

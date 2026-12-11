@@ -422,7 +422,7 @@ jobs:
             mingw-w64-ucrt-x86_64-firebird
             mingw-w64-ucrt-x86_64-libmariadbclient
             mingw-w64-ucrt-x86_64-postgresql
-            base-devel rsync python zip unzip patch curl
+            base-devel git rsync python zip unzip patch curl
       - name: Test Windows Qt source verification in MSYS
         shell: msys2 {0}
         run: /usr/bin/python3 tests/packaging/windows_qt_source_test.py
