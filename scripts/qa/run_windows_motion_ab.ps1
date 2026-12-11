@@ -13,6 +13,12 @@ $ErrorActionPreference = 'Stop'
 if ($WorkerOff -and (-not $Cadence -or $CapReplay)) {
     throw 'Worker-off is an isolated cadence control and cannot test worker-cap recovery'
 }
+if ($Cadence -and -not $Smoke -and -not $CapReplay -and $Rate.Count -ne 1) {
+    throw 'Choose exactly one rate for each physical cadence pair'
+}
+if ($WorkerOff -and -not $Smoke -and $Rate[0] -eq 600) {
+    throw 'The 600/s case requires worker fallback and re-entry'
+}
 
 function Confirm-Hash([string] $File, [string] $Hash) {
     if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ine $Hash) {

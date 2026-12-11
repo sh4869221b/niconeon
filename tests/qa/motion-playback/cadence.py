@@ -59,9 +59,10 @@ def inspect(row, worker):
             snapshot_ages.append(age)
         marks = (previous["swap"], current["begin"], current["sync_begin"], current["sync_end"],
                  current["render_end"], current["swap"])
-        if 0 in marks or list(marks) != sorted(marks):
+        if current["frame"] != previous["frame"] + 1 or 0 in marks or list(marks) != sorted(marks):
             # Validation reports unattributed frames instead of assigning gaps
-            # to CPU or present work when Qt omitted or reordered a signal.
+            # to CPU or present work when Qt omitted or reordered a signal,
+            # or started an intervening frame without a swap.
             continue
         phases.append((elapsed, current["new_video"], current["overlay_synchronized"],
                        [b - a for a, b in zip(marks, marks[1:])]))
