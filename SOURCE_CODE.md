@@ -58,6 +58,6 @@ patches, upstream QtBase source, license texts, package inventory and pristine
 installed DLL hashes under `windows-qt-source`. Qt 6.12.1 incorporates the fixes
 for CVE-2026-105924 and CVE-2026-116337. Normal CI rebuilds QtBase and retains
 its build configuration and log. The separate, non-release MSYS2 prebuilt probe
-retains the official package digest, detached signature, signature/install
-logs and the signed package's `.BUILDINFO` recipe hash instead.
+retains the official package digest, detached signature, effective signature
+policy, install log and the signed package's `.BUILDINFO` recipe hash instead.
 Both modes retain matching MSYS2 QtDeclarative and QtTools packages.

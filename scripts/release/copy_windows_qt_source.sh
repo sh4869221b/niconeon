@@ -36,7 +36,7 @@ if mode == '':
     specific = ('build_windows_qt.sh', 'build.log', 'CMakeCache.txt', 'packages.sha256')
 elif mode == 'msys2-prebuilt-probe':
     specific = ('published-package.sha256', 'published.BUILDINFO', 'install.log',
-                'signature-verification.log', signature)
+                'signature-policy.txt', signature)
 else:
     raise SystemExit('unrecognized Windows Qt evidence mode')
 for name in common + specific:
@@ -49,6 +49,8 @@ if evidence != actual:
     raise SystemExit('incomplete Qt evidence manifest')
 verify(deps / 'windows-qt-recipe.sha256', source / 'recipe')
 if mode == 'msys2-prebuilt-probe':
+    if (source / 'signature-policy.txt').read_text().splitlines() != ['PackageRequired PackageTrustedOnly']:
+        raise SystemExit('published Qt package signature policy mismatch')
     pin = (deps / 'windows-qt-prebuilt-probe.sha256').read_text()
     if (source / 'published-package.sha256').read_text() != pin:
         raise SystemExit('published Qt package pin mismatch')

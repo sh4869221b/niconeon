@@ -82,8 +82,8 @@ class WindowsQtSourceTests(unittest.TestCase):
             "pkgname = mingw-w64-ucrt-x86_64-qt6-base\n"
             "pkgver = 6.12.1-2\n"
             "pkgbuild_sha256sum = " + hashlib.sha256(recipe).hexdigest() + "\n")
-        for name in ("signature-verification.log", "install.log"):
-            (self.source / name).write_text("synthetic verification record")
+        (self.source / "signature-policy.txt").write_text("PackageRequired PackageTrustedOnly\n")
+        (self.source / "install.log").write_text("synthetic verification record")
         self.refresh()
 
     def test_published_probe_accepts_matching_recipe_and_signature(self):
@@ -119,6 +119,13 @@ class WindowsQtSourceTests(unittest.TestCase):
                         + "pkgbuild_sha256sum = " + "0" * 64 + "\n")
         self.refresh()
         self.run_copier(mode="msys2-prebuilt-probe")
+
+    def test_probe_rejects_nonrequired_or_untrusted_signatures(self):
+        self.prebuilt_fixture()
+        for policy in ("PackageOptional PackageTrustedOnly", "PackageRequired PackageTrustAll"):
+            (self.source / "signature-policy.txt").write_text(policy + "\n")
+            self.refresh()
+            self.run_copier(mode="msys2-prebuilt-probe")
 
     def test_probe_rejects_changed_dll(self):
         self.prebuilt_fixture()

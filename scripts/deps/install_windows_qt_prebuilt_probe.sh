@@ -32,7 +32,10 @@ effective_siglevel=$(pacman-conf --config "$work/pacman.conf" LocalFileSigLevel 
   printf 'Unexpected local package signature policy: %s\n' "$effective_siglevel" >&2
   exit 1
 }
-pacman-key --verify "$work/$binary.sig" "$work/$binary" 2>&1 | tee "$evidence/signature-verification.log"
+printf '%s\n' "$effective_siglevel" > "$evidence/signature-policy.txt"
+# The local install transaction validates the adjacent pinned .sig against the
+# runner's keyring. Do not use pacman-key's keyring-management wrapper: even
+# its --verify mode requires write access that this MSYS2 runner does not grant.
 pacman --config "$work/pacman.conf" --noconfirm -U "$work/$binary" 2>&1 | tee "$evidence/install.log"
 cp "$work/$binary.sig" "$evidence/"
 for entry in "base $qt_version-2" "declarative $qt_version-1" "tools $qt_version-1"; do
