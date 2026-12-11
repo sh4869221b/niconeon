@@ -96,8 +96,7 @@ class CommentTimelineTest : public QObject {
     void firstAdvanceAfterPausedZero() {
         QFETCH(qint64, firstPosition);
         FilterEngine filters;
-        CommentTimeline timeline(QStringLiteral("zero"),
-                                 {comment("zero", 0), comment("next", 1)});
+        CommentTimeline timeline(QStringLiteral("zero"), {comment("zero", 0), comment("next", 1)});
         auto restored = timeline.process({{0, true, true}}, filters, unlimited);
         QVERIFY(restored);
         QVERIFY(restored->replacesOverlay);
