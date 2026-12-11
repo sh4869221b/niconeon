@@ -87,6 +87,53 @@ class CommentTimelineTest : public QObject {
         QCOMPARE(exact->emitComments[0].commentId, QStringLiteral("exact"));
     }
 
+    void firstAdvanceAfterPausedZero_data() {
+        QTest::addColumn<qint64>("firstPosition");
+        QTest::newRow("still at zero") << 0LL;
+        QTest::newRow("stepped past zero") << 1LL;
+    }
+
+    void firstAdvanceAfterPausedZero() {
+        QFETCH(qint64, firstPosition);
+        FilterEngine filters;
+        CommentTimeline timeline(QStringLiteral("zero"),
+                                 {comment("zero", 0), comment("next", 1)});
+        auto restored = timeline.process({{0, true, true}}, filters, unlimited);
+        QVERIFY(restored);
+        QVERIFY(restored->replacesOverlay);
+        QVERIFY(restored->emitComments.isEmpty());
+        auto paused = timeline.process({{0, true, false}, {0, true, false}}, filters, unlimited);
+        QVERIFY(paused);
+        QCOMPARE(paused->lastPositionMs, 0);
+        QVERIFY(paused->emitComments.isEmpty());
+        auto first = timeline.process({{firstPosition, false, false}}, filters, unlimited);
+        QVERIFY(first);
+        QCOMPARE(first->emitComments.size(), firstPosition == 0 ? 1 : 2);
+        QCOMPARE(first->emitComments.first().commentId, QStringLiteral("zero"));
+        QVERIFY(timeline.process({{firstPosition, false, false}}, filters, unlimited)->emitComments.isEmpty());
+        auto second = timeline.process({{1, false, false}}, filters, unlimited);
+        QVERIFY(second);
+        if (firstPosition == 0) {
+            QCOMPARE(second->emitComments.size(), 1);
+            QCOMPARE(second->emitComments.first().commentId, QStringLiteral("next"));
+        } else {
+            QCOMPARE(first->emitComments.last().commentId, QStringLiteral("next"));
+            QVERIFY(second->emitComments.isEmpty());
+        }
+        QVERIFY(timeline.process({{1, false, false}}, filters, unlimited)->emitComments.isEmpty());
+
+        auto seek = timeline.process({{0, true, true}}, filters, unlimited);
+        QVERIFY(seek);
+        QVERIFY(seek->replacesOverlay);
+        QVERIFY(seek->emitComments.isEmpty());
+        QVERIFY(timeline.process({{0, true, false}}, filters, unlimited)->emitComments.isEmpty());
+        auto resumed = timeline.process({{1, false, false}}, filters, unlimited);
+        QVERIFY(resumed);
+        QCOMPARE(resumed->emitComments.size(), 2);
+        QCOMPARE(resumed->emitComments[0].commentId, QStringLiteral("zero"));
+        QCOMPARE(resumed->emitComments[1].commentId, QStringLiteral("next"));
+    }
+
     void backwardAndPausedSeekStillRestoreComments() {
         FilterEngine filters;
         CommentTimeline timeline(QStringLiteral("seek"), {comment("a", 100), comment("b", 200), comment("c", 300)});
