@@ -134,8 +134,9 @@ int replay(const QString &mode, bool pixels, const QString &output) {
     item->setSize(Viewport);
     item->setZ(background->z() + 1);
     item->configureAtlasDiagnostics(false, false, true, Pages);
-    const bool delta = mode == QStringLiteral("delta");
-    item->enableAtlasRejectionDiagnostics(false, delta);
+    const bool delta = mode != QStringLiteral("full");
+    const bool rows = mode == QStringLiteral("delta-rows");
+    item->enableAtlasRejectionDiagnostics(false, delta, rows);
 
     const std::array<QImage, 3> sprites{makeSprite(Stable), makeSprite(Green), makeSprite(Violet)};
     KeyGrid active{};
@@ -222,7 +223,9 @@ int replay(const QString &mode, bool pixels, const QString &output) {
                                  f.atlasPageCount == Pages && !f.unresidentUnique && !f.missingImageUnique &&
                                  !f.adoptedWithoutResidentImage && f.repackSuccesses == (step != 0) &&
                                  f.backingDeltaFallbacks == 0 && f.backingDeltaRebuilds == (step && delta) &&
-                                 (!step || !delta || f.backingTilesPreserved);
+                                 (!step || !delta || f.backingTilesPreserved) && !f.backingRowCopyFallbacks &&
+                                 f.backingRowCopies == (step && rows ? Slots - 1 : 0) &&
+                                 (!(step && rows) || f.backingRowCopyBytes == f.spriteCopyBytes);
         if (!workMatches) {
             error = QStringLiteral("Exact shelf, draw or preserved tile work mismatch at step %1").arg(step);
             qWarning() << f.frameSequence << f.atlasPageCount << f.submittedInstances << f.submittedQuads
@@ -245,6 +248,9 @@ int replay(const QString &mode, bool pixels, const QString &output) {
                            {"clear_bytes", qint64(f.pageClearBytes)},
                            {"copy_ns", f.spriteCopyNs},
                            {"copy_bytes", qint64(f.spriteCopyBytes)},
+                           {"row_copy_tiles", f.backingRowCopies},
+                           {"row_copy_bytes", qint64(f.backingRowCopyBytes)},
+                           {"row_copy_fallbacks", f.backingRowCopyFallbacks},
                            {"backing_plan_ns", f.backingPlanNs},
                            {"gl_upload_ns", f.glUploadNs},
                            {"gl_upload_bytes", qint64(f.glUploadBytes)},
@@ -304,8 +310,9 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     const auto args = app.arguments();
-    if (args.size() != 4 || (args[1] != "full" && args[1] != "delta") || (args[2] != "pixels" && args[2] != "timing")) {
-        qCritical("Usage: atlas_backing_replay full|delta pixels|timing output.json");
+    if (args.size() != 4 || (args[1] != "full" && args[1] != "delta" && args[1] != "delta-rows") ||
+        (args[2] != "pixels" && args[2] != "timing")) {
+        qCritical("Usage: atlas_backing_replay full|delta|delta-rows pixels|timing output.json");
         return 1;
     }
     return replay(args[1], args[2] == "pixels", args[3]);

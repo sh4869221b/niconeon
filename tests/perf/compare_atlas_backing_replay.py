@@ -44,7 +44,8 @@ def timing(result):
     total = len(result["frames"])
     frames = result["frames"][warmup + 1:]
     keys = ("start_interval_ns", "render_control_ns", "sync_ns", "clear_ns", "clear_bytes", "copy_ns", "copy_bytes",
-            "backing_plan_ns", "gl_upload_ns", "gl_upload_bytes", "render_cpu_ns")
+            "row_copy_tiles", "row_copy_bytes", "row_copy_fallbacks", "backing_plan_ns", "gl_upload_ns",
+            "gl_upload_bytes", "render_cpu_ns")
     summary = {key: stats([frame[key] for frame in frames]) for key in keys}
     gpu = {}
     for frame in result["frames"]:
@@ -61,19 +62,27 @@ def timing(result):
 
 
 def compare(directory):
-    full, delta = [load(directory / f"{mode}-pixels.json", mode, "pixels") for mode in ("full", "delta")]
-    require_same(full, delta, "pixels")
-    full_timing, delta_timing = [load(directory / f"{mode}-timing.json", mode, "timing") for mode in ("full", "delta")]
-    require_same(full_timing, delta_timing, "timing")
-    for pixel_run, timing_run in ((full, full_timing), (delta, delta_timing)):
+    modes = ("full", "delta", "delta-rows")
+    results = {phase: {mode: load(directory / f"{mode}-{phase}.json", mode, phase) for mode in modes}
+               for phase in ("pixels", "timing")}
+    for phase, arms in results.items():
+        for candidate in ("delta", "delta-rows"):
+            require_same(arms["full"], arms[candidate], phase)
+        for a, b in zip(arms["delta"]["frames"], arms["delta-rows"]["frames"], strict=True):
+            if a["copy_bytes"] != b["copy_bytes"] or a["clear_bytes"] != b["clear_bytes"] or (a["step"] and
+                    (b["row_copy_tiles"] != 4 or b["row_copy_bytes"] != b["copy_bytes"] or b["row_copy_fallbacks"])):
+                raise ValueError(f"Row copies changed backing work at step {a['step']}")
+    for mode in modes:
+        pixel_run, timing_run = results["pixels"][mode], results["timing"][mode]
         for a, b in zip(pixel_run["frames"], timing_run["frames"]):
             if any(a[key] != b[key] for key in ("shelf", "submitted", "new_ids", "draw_ids", "draw_calls", "quads")):
                 raise ValueError("Pixel and timing runs exercised different input or GL work")
         if pixel_run["renderer"] != timing_run["renderer"] or pixel_run["vendor"] != timing_run["vendor"]:
             raise ValueError("Renderer changed between pixels and timing")
+    full = results["pixels"]["full"]
     return {"same_work": True, "pixel_frames": len(full["frames"]), "timed_frames": 112,
-            "renderer": full["renderer"], "vendor": full["vendor"], "full": timing(full_timing),
-            "delta": timing(delta_timing)}
+            "renderer": full["renderer"], "vendor": full["vendor"],
+            **{mode: timing(results["timing"][mode]) for mode in modes}}
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QTest>
 #include <algorithm>
+#include <array>
 
 namespace {
 void verifyPlacements(const DanmakuAtlasRepackPlan &plan, const QSize &pageSize) {
@@ -82,6 +83,45 @@ class DanmakuAtlasRepackTest : public QObject {
     }
 
 #ifdef NICONEON_ATLAS_REASON_QA
+    void sourceRowCopyMatchesPainterWithPaddedAndUnalignedCrops() {
+        const auto format = QImage::Format_RGBA8888_Premultiplied;
+        alignas(4) std::array<uchar, 80> sourcePixels{};
+        alignas(4) std::array<uchar, 144> targetPixels{};
+        QImage source(sourcePixels.data(), 4, 4, 20, format);
+        QImage target(targetPixels.data(), 5, 6, 24, format);
+        target.fill(QColor(215, 145, 29));
+        source.fill(Qt::transparent);
+        source.setPixelColor(1, 1, QColor(25, 65, 210, 127));
+        source.setPixelColor(2, 2, QColor(20, 230, 47));
+        auto expected = target.copy();
+        const QRect from(1, 1, 2, 2);
+        const QRect to(3, 3, 2, 2);
+        {
+            QPainter painter(&expected);
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
+            painter.drawImage(to, source, from);
+        }
+        QVERIFY(danmakuCopyAtlasTileRows(target, to, source, from));
+        QCOMPARE(target, expected);
+        QCOMPARE(target.pixelColor(4, 3), QColor(Qt::transparent));
+        QCOMPARE(target.pixelColor(2, 3), QColor(215, 145, 29));
+
+        source.setColorSpace(QColorSpace(QColorSpace::SRgb));
+        QVERIFY(!danmakuCopyAtlasTileRows(target, to, source, from));
+        source.setColorSpace({});
+        source.setDevicePixelRatio(2.0);
+        QVERIFY(!danmakuCopyAtlasTileRows(target, to, source, from));
+        source.setDevicePixelRatio(1.0);
+        QVERIFY(!danmakuCopyAtlasTileRows(target, to, source, from.adjusted(1, 0, 0, 0)));
+        QVERIFY(!danmakuCopyAtlasTileRows(target, to.translated(1, 0), source, from));
+        QCOMPARE(target, expected);
+
+        alignas(4) std::array<uchar, 40> overlapping{};
+        const QImage first(overlapping.data(), 2, 2, 12, format);
+        QImage second(overlapping.data() + 4, 2, 2, 12, format);
+        QVERIFY(!danmakuCopyAtlasTileRows(second, second.rect(), first, first.rect()));
+    }
+
     void terminalRejectionDistinguishesAreaGeometryRecoveryAndOversize() {
         using Policy = DanmakuAtlasPlacementPolicy;
         using Reason = Policy::RejectReason;

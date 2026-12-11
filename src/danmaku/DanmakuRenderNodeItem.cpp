@@ -65,6 +65,7 @@ struct DanmakuRenderDiagnosticsState {
     bool traceRejections = false;
     bool freeRectanglePlacement = false;
     bool backingDelta = false;
+    bool backingRowCopy = false;
     bool backingReplay = false;
 #endif
     int placementPageLimit = 8;
@@ -1497,7 +1498,19 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             return;
         auto &page = m_atlasPages[pageIndex];
         const auto started = m_diagnostics ? DiagnosticClock::now() : DiagnosticClock::time_point{};
-        {
+        bool copied = false;
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (overwrite && m_diagnostics->backingRowCopy) {
+            copied = danmakuCopyAtlasTileRows(page.image, rect, owner->image, part->region.source);
+            if (copied) {
+                ++m_frameDiagnostics.backingRowCopies;
+                m_frameDiagnostics.backingRowCopyBytes += quint64(rect.width()) * rect.height() * 4;
+            } else {
+                ++m_frameDiagnostics.backingRowCopyFallbacks;
+            }
+        }
+#endif
+        if (!copied) {
             QPainter painter(&page.image);
 #ifdef NICONEON_ATLAS_REASON_QA
             if (overwrite || (m_diagnostics && m_diagnostics->freeRectanglePlacement))
@@ -2049,11 +2062,13 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
 }
 
 #ifdef NICONEON_ATLAS_REASON_QA
-void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics(bool freeRectangles, bool backingDelta) {
+void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics(bool freeRectangles, bool backingDelta,
+                                                           bool backingRowCopy) {
     Q_ASSERT(m_diagnostics && m_diagnostics->placementPolicy);
     m_diagnostics->traceRejections = true;
     m_diagnostics->freeRectanglePlacement = freeRectangles;
     m_diagnostics->backingDelta = backingDelta;
+    m_diagnostics->backingRowCopy = backingDelta && backingRowCopy;
 }
 
 void DanmakuRenderNodeItem::setAtlasBackingReplayFrame(DanmakuRenderFrameConstPtr frame,

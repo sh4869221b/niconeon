@@ -80,6 +80,9 @@ struct DanmakuRenderFrameDiagnostics {
     qsizetype backingDeltaRebuilds = 0;
     qsizetype backingDeltaFallbacks = 0;
     qsizetype backingTilesPreserved = 0;
+    qsizetype backingRowCopies = 0;
+    qsizetype backingRowCopyFallbacks = 0;
+    quint64 backingRowCopyBytes = 0;
     quint64 replayShelfDigest = 0;
     quint64 replaySubmissionDigest = 0;
     QVector<quint64> replaySubmittedIds;
@@ -144,7 +147,8 @@ class DanmakuRenderNodeItem : public QQuickItem {
     void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy = false,
                                    int placementPageLimit = 8);
 #ifdef NICONEON_ATLAS_REASON_QA
-    void enableAtlasRejectionDiagnostics(bool freeRectangles = false, bool backingDelta = false);
+    void enableAtlasRejectionDiagnostics(bool freeRectangles = false, bool backingDelta = false,
+                                        bool backingRowCopy = false);
     void setAtlasBackingReplayFrame(DanmakuRenderFrameConstPtr frame, QVector<DanmakuSpriteUpload> uploads);
 #endif
     DanmakuAtlasInteractionUpdate takeAtlasPlacementInteraction();

@@ -2,6 +2,7 @@
 
 #include "danmaku/DanmakuAtlasPacker.hpp"
 
+#include <QColorSpace>
 #include <QImage>
 #include <QRegion>
 #include <cstring>
@@ -44,4 +45,38 @@ inline quint64 danmakuClearAtlasHoles(QImage &image, const QRegion &holes) {
         clearedBytes += quint64(bytes) * quint64(rect.height());
     }
     return clearedBytes;
+}
+
+inline bool danmakuCopyAtlasTileRows(QImage &target, const QRect &targetRect, const QImage &source,
+                                     const QRect &sourceRect) {
+    constexpr auto Format = QImage::Format_RGBA8888_Premultiplied;
+    if (!target.isDetached() || target.format() != Format || source.format() != Format ||
+        target.devicePixelRatio() != 1.0 || source.devicePixelRatio() != 1.0 ||
+        target.colorSpace() != source.colorSpace() || targetRect.isEmpty() || targetRect.size() != sourceRect.size() ||
+        !target.rect().contains(targetRect) || !source.rect().contains(sourceRect))
+        return false;
+
+    auto *dstBits = target.bits();
+    if (!dstBits)
+        return false;
+    const auto srcStride = source.bytesPerLine();
+    const auto dstStride = target.bytesPerLine();
+    const auto srcColumn = qsizetype(sourceRect.x()) * 4;
+    const auto dstColumn = qsizetype(targetRect.x()) * 4;
+    const auto bytes = qsizetype(targetRect.width()) * 4;
+    if (srcColumn + bytes > srcStride || dstColumn + bytes > dstStride)
+        return false;
+
+    const auto sourceAddress = reinterpret_cast<quintptr>(source.constBits());
+    const auto targetAddress = reinterpret_cast<quintptr>(dstBits);
+    // Separately constructed QImages can wrap overlapping external memory.
+    if (sourceAddress <= targetAddress ? targetAddress - sourceAddress < quintptr(source.sizeInBytes())
+                                       : sourceAddress - targetAddress < quintptr(target.sizeInBytes()))
+        return false;
+
+    auto *dst = dstBits + qsizetype(targetRect.y()) * dstStride + dstColumn;
+    const auto *src = source.constBits() + qsizetype(sourceRect.y()) * srcStride + srcColumn;
+    for (int row = 0; row < targetRect.height(); ++row)
+        std::memcpy(dst + qsizetype(row) * dstStride, src + qsizetype(row) * srcStride, size_t(bytes));
+    return true;
 }

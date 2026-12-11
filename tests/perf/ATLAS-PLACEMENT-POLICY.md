@@ -208,14 +208,15 @@ of the runtime, and run with PowerShell 7 and Python 3.11 or later.
 python .\compare_atlas_backing_replay.py .\backing-replay-full-first
 ```
 
-An additional pair can use `-DeltaFirst` and a fresh output directory to
-check order effects. The launcher checks Qt and libmpv DLL digests, stores the
-helper SHA-256 and keeps all four raw runs and their logs. It does not change
-display settings. There is no clip, font or application profile dependency.
+Repeat with `-DeltaFirst` and a fresh output directory to reverse the
+full/delta/row-copy order. The launcher checks Qt and libmpv DLL digests,
+stores the helper SHA-256 and keeps all six raw runs and their logs. It does
+not change display settings. There is no clip, font or application profile
+dependency.
 
 The fixed input uses 40 sprite instances and an eight-page, 2048×2048 shelf
 atlas at 1280×720/DPR 1. Each step replaces four retired IDs on one full page
-and keeps one tile at the same physical coordinates. Both modes must adopt
+and keeps one tile at the same physical coordinates. All modes must adopt
 the exact new IDs and submit every active instance. The comparator verifies
 physical shelf and per-frame submission fingerprints, draw counts, and GL
 upload bytes. The readback pass verifies 17 identical full RGBA images and
@@ -224,6 +225,14 @@ The timing pass renders without readback and repeats the same steps beyond
 the readback prefix. The first 16 rebuilds warm up both modes and 112 are
 compared at a 33 ms target interval from each actual start. Overruns appear
 in the actual start interval data and never trigger catch-up frames.
+
+The row-copy arm uses the delta clearing plan and changes only pixel copy
+for rectangles the painter would overwrite with `CompositionMode_Source`.
+It requires matching color spaces, premultiplied RGBA8888, DPR 1,
+equal-size in-bounds rectangles and nonoverlapping storage. Otherwise the
+existing painter handles the copy. The comparison requires four successful
+row copies per rebuild and checks their copy and clear byte counts against
+the painter delta. The normal app and GL upload path keep their prior behavior.
 
 Report sync, backing clear/copy/plan, GL upload CPU, draw CPU and frame-control
 time independently. Delayed GL timestamp results include sample, skip and
