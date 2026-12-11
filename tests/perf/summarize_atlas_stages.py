@@ -86,6 +86,19 @@ def inspect(profile):
         "duplicate_positive_sync": duplicate_positive_sync,
     }
 
+    geometry = [row for row in profile.get("render_samples", [])
+                if window(row["elapsed_ns"]) and "geometry_upload_bytes" in row]
+    phase_timing["geometry"] = {
+        "passes": len(geometry),
+        "draw_calls_total": sum(row["draw_calls"] for row in geometry),
+        "instanced_draw_calls_total": sum(row.get("instanced_draw_calls", 0) for row in geometry),
+        "draw_calls_max": max((row["draw_calls"] for row in geometry), default=0),
+        "quads_total": sum(row["submitted_quads"] for row in geometry),
+        "geometry_upload_bytes": sum(row["geometry_upload_bytes"] for row in geometry),
+        "ordered_staging_capacity_bytes_max": max((row["ordered_geometry_capacity_bytes"] for row in geometry),
+                                                  default=0),
+    }
+
     totals = Counter()
     transitions = defaultdict(list)
     missing = []

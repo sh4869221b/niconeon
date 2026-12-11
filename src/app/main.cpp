@@ -43,6 +43,10 @@ int main(int argc, char *argv[]) {
             atlasQaMode = AtlasQaMode::Cap12;
         else if (mode == QStringLiteral("shelf-gap8"))
             atlasQaMode = AtlasQaMode::ShelfGap8;
+        else if (mode == QStringLiteral("ordered8"))
+            atlasQaMode = AtlasQaMode::Ordered8;
+        else if (mode == QStringLiteral("ordered12"))
+            atlasQaMode = AtlasQaMode::Ordered12;
         if (atlasQaMode == AtlasQaMode::Control || !atlasResidencyTrace ||
             qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") != 1) {
             qCritical("Atlas QA mode requires the isolated stage observer and a single valid mode");

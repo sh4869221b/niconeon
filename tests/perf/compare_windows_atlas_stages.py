@@ -18,8 +18,10 @@ def load(directory):
 def compare(control_dir, experiment_dir):
     control, a = load(control_dir)
     experiment, b = load(experiment_dir)
-    if control["qa_mode"] != "control" or experiment["qa_mode"] not in ("cap12", "shelf-gap8"):
-        raise ValueError("use an eight-page control and one independent experiment")
+    allowed = {"control": {"cap12", "shelf-gap8", "ordered8", "ordered12"}, "cap12": {"ordered12"},
+               "ordered8": {"ordered12"}}
+    if experiment["qa_mode"] not in allowed.get(control["qa_mode"], ()):
+        raise ValueError("use a documented QA pair")
     for name in ("source", "candidate_archive_sha256", "fixture_sha256"):
         if control[name] != experiment[name]:
             raise ValueError(f"mismatched {name}")

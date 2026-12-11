@@ -590,11 +590,11 @@ jobs:
           cmake --preset windows-release -DNICONEON_BUILD_PERF_TOOLS=ON \
             -DMPV_INCLUDE_DIR="$(cygpath -am dist/mpv-0.42.0/include)" \
             -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
-          cmake --build --preset windows-release --target niconeon real_render_profile \
+          cmake --build --preset windows-release --target niconeon real_render_profile atlas_order_replay \
             atlas_stage_trace_test danmaku_raster_pipeline_test danmaku_atlas_repack_test --parallel 4
           ctest --preset windows-release -R '^(atlas_stage_trace_test|danmaku_raster_pipeline_test|danmaku_atlas_repack_test|real_render_profile_analysis_test)$' \
             --output-on-failure --output-junit tests-diagnostic.xml
-          cp build/windows-release/real_render_profile.exe tests/perf/{summarize_atlas_stages.py,run_windows_atlas_stages.py,compare_windows_atlas_stages.py,ATLAS-RESIDENCY-DIAGNOSTIC.md} \
+          cp build/windows-release/{real_render_profile.exe,atlas_order_replay.exe} tests/perf/{summarize_atlas_stages.py,run_windows_atlas_stages.py,compare_windows_atlas_stages.py,run_windows_atlas_order.py,ATLAS-RESIDENCY-DIAGNOSTIC.md} \
             LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt dist/atlas-residency/
           cp build/windows-release/niconeon.exe dist/atlas-residency/niconeon-atlas-diagnostic.exe
           printf '{"head":"%s","tree":"%s","candidate":"acec664fa976f0bad1d456ff190b0daa91396b4b","runtime_artifact":16504855750}\n' \
@@ -627,11 +627,11 @@ jobs:
             -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
             -Archive "dist/niconeon-raster-candidate-binaries.zip" `
             -LogPath "dist/raster-stage-startup.log"
-      - name: Verify both independent atlas mode selectors
+      - name: Verify atlas order and capacity selectors
         if: env.RASTER_STAGE_ONLY == 'true'
         shell: pwsh
         run: |
-          foreach ($mode in @("cap12", "shelf-gap8")) {
+          foreach ($mode in @("cap12", "ordered8", "ordered12")) {
             pwsh -NoProfile -File scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace -AtlasStageTrace -AtlasQaMode $mode `
               -RasterFixture "dist/raster-smoke-sm90001.mp4" `
               -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
@@ -639,12 +639,31 @@ jobs:
               -LogPath "dist/raster-stage-startup.log.$mode"
             if ($LASTEXITCODE) { throw "QA arm $mode failed" }
           }
+      - name: Replay equal raster and snapshot cohorts through OpenGL
+        if: env.RASTER_STAGE_ONLY == 'true'
+        shell: pwsh
+        run: |
+          $runtime = (Resolve-Path dist/runtime/niconeon-raster-candidate).Path
+          $exe = Join-Path $runtime atlas_order_replay.exe
+          Copy-Item dist/atlas-residency/atlas_order_replay.exe $exe
+          $output = Join-Path (Resolve-Path dist).Path atlas-order-replay.json
+          $env:QT_QPA_PLATFORM = "windows"
+          $env:QT_SCALE_FACTOR = "1"
+          $env:QT_OPENGL = "software"
+          $env:QT_OPENGL_DLL = (Join-Path $runtime opengl32sw.dll)
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $process = Start-Process -FilePath $exe -ArgumentList @($output, "12") -WorkingDirectory $runtime -PassThru
+          if (-not $process.WaitForExit(90000)) { $process.Kill($true); throw "Atlas replay timed out" }
+          if ($process.ExitCode -ne 0) {
+            if (Test-Path $output) { Get-Content $output }
+            throw "Atlas replay exit $($process.ExitCode)"
+          }
       - name: Verify app and dedicated stage ledgers
         if: env.RASTER_STAGE_ONLY == 'true'
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          for mode in app profiler cap12.app shelf-gap8.app; do
+          for mode in app profiler cap12.app ordered8.app ordered12.app; do
             /usr/bin/python3 tests/perf/summarize_atlas_stages.py "dist/raster-stage-startup.log.$mode.json" \
               > "dist/stage-$mode-summary.json"
           done
@@ -662,6 +681,7 @@ jobs:
           path: |
             dist/raster-stage-startup.log*
             dist/stage-*-summary.json
+            dist/atlas-order-replay.json
             dist/runtime-checks.log
             build/windows-release/tests-diagnostic.xml
           if-no-files-found: warn

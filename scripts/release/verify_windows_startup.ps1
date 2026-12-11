@@ -8,7 +8,7 @@ param(
     [string]$AppResidencyOverride,
     [switch]$AtlasResidencyTrace,
     [switch]$AtlasStageTrace,
-    [ValidateSet("cap12", "shelf-gap8")][string]$AtlasQaMode
+    [ValidateSet("cap12", "shelf-gap8", "ordered8", "ordered12")][string]$AtlasQaMode
 )
 $ErrorActionPreference = "Stop"
 if ($AtlasQaMode -and (-not $AtlasStageTrace -or -not $RasterPerf)) { throw "Atlas QA mode requires stage smoke" }
@@ -161,10 +161,14 @@ try {
             Write-Host "RASTER_APP_TRACE admitted=$($profile.summary.admitted) submitted=$($profile.summary.submitted_unique) atlas_submitted=$($atlasSubmissions.Count) frames=$($trace.frames.Count) dropped=$($trace.dropped_observations)"
         }
         if ($AtlasQaMode) {
-            $expected = if ($AtlasQaMode -eq "cap12") { 12 } else { 8 }
+            $expected = if ($AtlasQaMode -in @("cap12", "ordered12")) { 12 } else { 8 }
             if ($profile.atlas_residency_trace.stages.atlas_page_limit -ne $expected) {
                 throw "QA app smoke did not report the requested atlas capacity"
             }
+            $ordered = $AtlasQaMode.StartsWith("ordered")
+            if (@($profile.render_samples | Where-Object {
+                $_.submitted_quads -gt 0 -and $_.atlas_order_preserved -ne $ordered
+            }).Count -ne 0) { throw "QA app smoke used the wrong atlas order" }
             return # Each QA-only arm exercises the application. The control keeps the dedicated smoke.
         }
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"

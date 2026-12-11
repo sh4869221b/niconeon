@@ -190,3 +190,60 @@ overlapping and differently colored semitransparent sprites, compare ordered
 quad IDs and captured pixels at the same media position, and verify seek/reset
 and repeated cleanup. The shelf-gap test compares all CPU page bytes outside
 the new rect/guard and verifies protected placement and reuse.
+
+### Compositing order
+
+The QA compositor treats the render snapshot vector as back-to-front, because
+the existing frame-image path applies QPainter source-over in precisely that
+order. Each sprite's nonoverlapping tile cores are emitted consecutively
+before advancing to the next instance. Equal sprite IDs may be reused by
+different comment IDs. Placement and render order are independent.
+
+`ordered8` and `ordered12` retain the original allocator and reuse one VBO
+upload for a flat, ordered stream each pass. Each run is one draw and texture
+bind. Only adjacent quads on the same physical page may be merged. The
+instanced path changes instance attribute offsets and the vertex path changes
+the draw's starting vertex. Texture initialization/upload failure is handled
+before the first atlas draw, using the existing frame-image fallback. The
+diagnostic runner requires that the ordered atlas path actually issued the
+natural loop's submitted atlas quads.
+
+For renderer-only proof and timing, use the Windows replay from the same QA
+kit and runtime. The test uses no player, source admission, raster worker or
+normal profile and writes only a synthetic JSON receipt.
+
+```powershell
+py -3 .\run_windows_atlas_order.py --candidate-archive .\candidate.zip --output .\fixed-order.json --frames 120
+```
+
+The capacity witness uses the same ordered IDs, raster bytes, geometry and
+alpha across the two layouts. It forces an 8-page repack which 12 pages can
+bypass, checks complete submissions and full-image equality across the new
+paths, checks an overlap point against the CPU frame-image reference, reverses
+the logical order as a negative control, and repeats using the vertex fallback.
+The wide cohort spans two physical pages and checks both sides of the seam.
+The probe also distinguishes separated runs on the same physical page and
+checks that the actual GL-call timestamps for the two IDs follow their run
+order. Natural ordered-mode timestamps use the final issued run that contains
+a tile of the ID. An empty snapshot and resubmission exercise retained textures. The fixed
+alternating cohort times A/B/B/A, uses the same 256 quads in every sample, and
+keeps pixel readbacks outside timed frames. The CPU renderer intervals include
+driver submission. They are neither completed GPU frame latency nor scanout.
+Texture and geometry uploads, staging heap capacity and retained atlas CPU
+backing are separately reported; these are not measured driver VRAM.
+
+For the natural workload, use the existing script with `--mode ordered8`
+and `--mode ordered12` or compare `cap12` with `ordered12` to vary only the
+submission order policy. Keep the Intel driver, overlay/DPR, verified clip
+and rate fixed; use paired AB/BA where practical. The pair script reports
+admission and actual first-GL set differences. Report the draw calls, quads,
+geometry bytes and CPU percentile diagnostics independently of the equal-work
+replay. Timing is exploratory when the adaptive admissions differ.
+
+Ordered runs are a portable reference for the existing desktop GL / GLES
+paths. A 2D array could preserve this same stream in far fewer draws, with
+layer selection in the shader. A separate proposal would need a runtime
+array-capability and GLSL probe, layer update/repack tests, bounded
+allocation/growth with no simultaneous page/array duplication in steady
+state, context-loss/cleanup tests, and full framebuffer equality against
+the ordered runs before comparing measured cost.

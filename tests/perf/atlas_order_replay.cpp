@@ -1,0 +1,366 @@
+// QA-only: use the exact private scene graph node with fixed uploads and
+// snapshots, bypassing media, admission, window timing and font availability.
+#include "danmaku/DanmakuRenderNodeItem.cpp"
+
+#include <QCryptographicHash>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QOffscreenSurface>
+#include <QOpenGLFramebufferObject>
+#include <QQuickGraphicsDevice>
+#include <QQuickRenderControl>
+#include <QQuickRenderTarget>
+#include <QSGSimpleRectNode>
+#include <QSaveFile>
+#include <QTemporaryDir>
+
+namespace {
+const QSize Viewport(256, 144);
+const QColor Background(25, 45, 80);
+using Mode = DanmakuRenderNodeItem::AtlasQaMode;
+using Backend = DanmakuRendererBackend;
+
+class ReplayItem final : public QQuickItem {
+  public:
+    ReplayItem(QQuickItem *parent, Mode mode, Backend backend, bool forceVertices)
+        : QQuickItem(parent), diagnostics(QSharedPointer<DanmakuRenderDiagnosticsState>::create()), backend(backend) {
+        diagnostics->atlasQaMode = mode;
+        diagnostics->forceAtlasVerticesForReplay = forceVertices;
+        diagnostics->residency = std::make_unique<DanmakuAtlasResidencyTrace>();
+        diagnostics->residency->enableStages();
+        setFlag(ItemHasContents);
+        setSize(Viewport);
+    }
+    QSharedPointer<DanmakuRenderDiagnosticsState> diagnostics;
+    DanmakuRenderFramePtr frame;
+    QVector<DanmakuSpriteUpload> uploads;
+
+  protected:
+    QSGNode *updatePaintNode(QSGNode *previous, UpdatePaintNodeData *) override {
+        auto *node = previous ? static_cast<DanmakuRenderNode *>(previous) : new DanmakuRenderNode(diagnostics);
+        node->setFrame(frame, uploads, Viewport, 1, backend, diagnosticNowNs());
+        return node;
+    }
+    Backend backend;
+};
+
+class BackgroundItem final : public QQuickItem {
+  public:
+    explicit BackgroundItem(QQuickItem *parent) : QQuickItem(parent) {
+        setFlag(ItemHasContents);
+        setSize(Viewport);
+    }
+
+  protected:
+    QSGNode *updatePaintNode(QSGNode *previous, UpdatePaintNodeData *) override {
+        return previous ? previous : new QSGSimpleRectNode(boundingRect(), Background);
+    }
+};
+
+DanmakuRenderInstance makeInstance(int id, int sprite, QPoint point, qreal alpha = .5, bool hover = false) {
+    return {QString::number(id), DanmakuSpriteId(sprite), qreal(point.x()), qreal(point.y()), alpha, 64, hover};
+}
+
+DanmakuSpriteUpload whiteSprite(int id, QSize imageSize, QSize logicalSize) {
+    QImage image(imageSize, QImage::Format_RGBA8888_Premultiplied);
+    image.fill(Qt::white);
+    return {DanmakuSpriteId(id), logicalSize, image, diagnosticNowNs()};
+}
+
+struct Cohort {
+    DanmakuRenderFramePtr seed = DanmakuRenderFramePtr::create();
+    QVector<DanmakuSpriteUpload> seedUploads;
+    DanmakuRenderFramePtr frame = DanmakuRenderFramePtr::create();
+    QVector<DanmakuSpriteUpload> uploads;
+};
+
+Cohort makeCohort(bool wide, bool reverse) {
+    Cohort data;
+    const int count = wide ? 2 : 8;
+    const auto dimensions = wide ? QSize(2046, 2020) : QSize(2046, 2046);
+    auto seedImage = whiteSprite(1, dimensions, {32, 32});
+    for (int id = 1; id <= count; ++id) {
+        seedImage.spriteId = DanmakuSpriteId(id);
+        data.seedUploads.push_back(seedImage);
+        data.seed->instances.push_back(makeInstance(id, id, {300, 300}));
+    }
+    data.uploads.push_back(
+        whiteSprite(99, wide ? QSize(4092, 24) : QSize(400, 400), wide ? QSize(64, 32) : QSize(32, 32)));
+    data.frame->instances.push_back(makeInstance(99, 99, {8, 8}));
+    data.frame->instances.push_back(makeInstance(2, 2, wide ? QPoint(24, 8) : QPoint(8, 8), .5, true));
+    data.frame->instances.push_back(makeInstance(100, 99, wide ? QPoint(8, 32) : QPoint(16, 16), .25));
+    for (int id = 3; id <= count; ++id)
+        data.frame->instances.push_back(makeInstance(id, id, id == count ? QPoint(96, 8) : QPoint(300, 300)));
+    if (reverse)
+        std::reverse(data.frame->instances.begin(), data.frame->instances.end());
+    return data;
+}
+
+QJsonObject describeFrame(const DanmakuRenderFrameDiagnostics &f) {
+    return {{"active", f.activeInstances},
+            {"submitted", f.submittedInstances},
+            {"quads", f.submittedQuads},
+            {"draw_calls", f.drawCalls},
+            {"instanced_draw_calls", f.atlasInstancedDrawCalls},
+            {"atlas_pages", f.atlasPageCount},
+            {"repack_successes", f.repackSuccesses},
+            {"geometry_upload_bytes", qint64(f.geometryUploadBytes)},
+            {"ordered_cpu_geometry_capacity_bytes", qint64(f.orderedGeometryCapacityBytes)},
+            {"texture_upload_bytes", qint64(f.glUploadBytes)},
+            {"sync_cpu_ns", f.setFrameNs},
+            {"render_cpu_ns", f.renderCpuNs}};
+}
+
+QJsonObject distribution(QVector<qint64> samples) {
+    if (samples.isEmpty())
+        return {};
+    std::sort(samples.begin(), samples.end());
+    const auto at = [&](int percent) { return samples[(samples.size() * percent + 99) / 100 - 1]; };
+    return {{"p50_ns", at(50)}, {"p95_ns", at(95)}, {"p99_ns", at(99)}, {"max_ns", samples.last()}};
+}
+
+struct Evidence {
+    QImage image;
+    QJsonObject report;
+    bool complete = false;
+    quint32 page99 = 0;
+    quint32 page2 = 0;
+    bool splitPageTimestampsOrdered = false;
+    DanmakuRenderFrameDiagnostics measured;
+};
+
+Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, int frames) {
+    Evidence out;
+    QOpenGLContext context;
+    if (!context.create())
+        return out;
+    QOffscreenSurface surface;
+    surface.setFormat(context.format());
+    surface.create();
+    if (!context.makeCurrent(&surface))
+        return out;
+    const auto glInfo = [&](GLenum key) {
+        return QString::fromLatin1(reinterpret_cast<const char *>(context.functions()->glGetString(key)));
+    };
+    const auto renderer = glInfo(GL_RENDERER);
+    const auto version = glInfo(GL_VERSION);
+    QOpenGLFramebufferObject target(Viewport, QOpenGLFramebufferObject::CombinedDepthStencil);
+    QQuickRenderControl control;
+    QQuickWindow window(&control);
+    window.setGeometry(0, 0, Viewport.width(), Viewport.height());
+    window.setGraphicsDevice(QQuickGraphicsDevice::fromOpenGLContext(&context));
+    auto renderTarget = QQuickRenderTarget::fromOpenGLTexture(target.texture(), Viewport);
+    renderTarget.setDevicePixelRatio(1);
+    window.setRenderTarget(renderTarget);
+    if (!target.isValid() || !control.initialize() || window.effectiveDevicePixelRatio() != 1 ||
+        window.rendererInterface()->graphicsApi() != QSGRendererInterface::OpenGL)
+        return out;
+    auto *background = new BackgroundItem(window.contentItem());
+    auto *item = new ReplayItem(window.contentItem(), mode, backend, vertices);
+    item->setZ(background->z() + 1);
+    const auto render = [&](const DanmakuRenderFramePtr &next, const QVector<DanmakuSpriteUpload> &uploads = {}) {
+        if (!context.makeCurrent(&surface))
+            return false;
+        item->frame = next;
+        item->uploads = uploads;
+        item->update();
+        control.polishItems();
+        control.beginFrame();
+        const bool synced = control.sync();
+        control.render();
+        control.endFrame();
+        return synced && !item->diagnostics->pending.frames.isEmpty();
+    };
+    const auto &pending = item->diagnostics->pending;
+    const bool seeded = render(data.seed, data.seedUploads);
+    const bool primed = render(data.frame, data.uploads);
+    if (!seeded || !primed) {
+        control.invalidate();
+        return out;
+    }
+    const auto first = pending.frames.last();
+    out.image = target.toImage().convertToFormat(QImage::Format_RGBA8888);
+    for (const auto &receipt : pending.submissions) {
+        if (receipt.commentId == QStringLiteral("99"))
+            out.page99 = receipt.atlasPageMask;
+        if (receipt.commentId == QStringLiteral("2"))
+            out.page2 = receipt.atlasPageMask;
+    }
+    const auto expected = data.frame->instances.size();
+    const bool ordered = mode == Mode::Ordered8 || mode == Mode::Ordered12;
+    const auto valid = [&](const DanmakuRenderFrameDiagnostics &f) {
+        return f.activeInstances == expected && f.submittedInstances == expected &&
+               (backend == Backend::FrameImage ||
+                (f.activeAtlasPageMask && f.submittedQuads >= expected && f.drawCalls > 0 &&
+                 f.atlasInstancedDrawCalls == (vertices ? 0 : f.drawCalls) && f.atlasOrderPreserved == ordered));
+    };
+    bool complete = !out.image.isNull() && valid(first);
+    QVector<qint64> cpuSync, cpuRender;
+    quint64 drawTotal = 0, quadTotal = 0, geometryTotal = 0, textureTotal = 0, stagingPeak = 0;
+    for (int i = 0; i < frames; ++i) {
+        if (!render(data.frame))
+            break;
+        const auto &row = pending.frames.last();
+        complete &= valid(row);
+        cpuSync.push_back(row.setFrameNs);
+        cpuRender.push_back(row.renderCpuNs);
+        drawTotal += row.drawCalls;
+        quadTotal += row.submittedQuads;
+        geometryTotal += row.geometryUploadBytes;
+        textureTotal += row.glUploadBytes;
+        stagingPeak = std::max(stagingPeak, row.orderedGeometryCapacityBytes);
+        out.measured = row;
+    }
+    complete &= cpuSync.size() == frames;
+    const bool emptied = render(DanmakuRenderFramePtr::create());
+    const auto blank = target.toImage();
+    const auto afterEmpty = pending.frames.last();
+    bool cleared = emptied && !blank.isNull() && !afterEmpty.submittedQuads && !afterEmpty.submittedInstances;
+    for (int y = 0; y < blank.height(); ++y)
+        for (int x = 0; x < blank.width(); ++x)
+            cleared &= blank.pixelColor(x, y) == Background;
+    const bool renderedAgain = render(data.frame);
+    complete &= cleared && renderedAgain && valid(pending.frames.last()) &&
+                out.image == target.toImage().convertToFormat(QImage::Format_RGBA8888);
+    const auto result = item->diagnostics->residency->finish(diagnosticNowNs()).stages;
+    // Re-entering the same fixed IDs after the deliberate blank is outside the
+    // natural-playback one-life ledger contract. Judge this replay's own frame receipts.
+    complete &= !pending.droppedFrames && !pending.droppedSubmissionObservations;
+    if (backend == Backend::Atlas)
+        complete &= !result.fallbackPasses;
+    out.complete = complete;
+    const auto firstSubmit = result.rows.value(QStringLiteral("99")).submittedAt;
+    const auto secondSubmit = result.rows.value(QStringLiteral("100")).submittedAt;
+    out.splitPageTimestampsOrdered = firstSubmit > 0 && secondSubmit > firstSubmit;
+    const auto imageBytes =
+        QByteArrayView(reinterpret_cast<const char *>(out.image.constBits()), out.image.sizeInBytes());
+    out.report = {{"complete", complete},
+                  {"renderer", renderer},
+                  {"gl_version", version},
+                  {"probe_page_mask", qint64(out.page99)},
+                  {"tint_page_mask", qint64(out.page2)},
+                  {"empty_then_restore", cleared && renderedAgain},
+                  {"split_page_timestamps_distinct_and_ordered", out.splitPageTimestampsOrdered},
+                  {"viewport_sha256",
+                   QString::fromLatin1(QCryptographicHash::hash(imageBytes, QCryptographicHash::Sha256).toHex())},
+                  {"first_frame", describeFrame(first)},
+                  {"samples", cpuSync.size()},
+                  {"sync_cpu", distribution(cpuSync)},
+                  {"render_cpu", distribution(cpuRender)},
+                  {"draw_calls_total", qint64(drawTotal)},
+                  {"quads_total", qint64(quadTotal)},
+                  {"geometry_upload_bytes", qint64(geometryTotal)},
+                  {"texture_upload_bytes", qint64(textureTotal)},
+                  {"ordered_cpu_geometry_peak_bytes", qint64(stagingPeak)},
+                  {"retained_atlas_cpu_bytes", qint64(result.peakAtlasBackingBytes)}};
+    control.invalidate();
+    return out;
+}
+
+bool closeAt(const QImage &a, const QImage &b, QPoint point) {
+    if (!a.rect().contains(point) || !b.rect().contains(point))
+        return false;
+    const auto ca = a.pixelColor(point), cb = b.pixelColor(point);
+    return std::abs(ca.red() - cb.red()) <= 2 && std::abs(ca.green() - cb.green()) <= 2 &&
+           std::abs(ca.blue() - cb.blue()) <= 2;
+}
+
+Cohort alternatingCohort() {
+    Cohort data;
+    for (int i = 1; i <= 2; ++i) {
+        data.seedUploads.push_back(whiteSprite(i, {2046, 2046}, {8, 8}));
+        data.seed->instances.push_back(makeInstance(i, i, {300, 300}));
+    }
+    for (int i = 0; i < 256; ++i)
+        data.frame->instances.push_back(makeInstance(1000 + i, i % 2 + 1, {i % 24 * 10, i / 24 * 10}));
+    return data;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
+    qputenv("QSG_RHI_DISABLE_SHADER_DISK_CACHE", "1");
+    QGuiApplication app(argc, argv);
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    if (app.arguments().size() != 3)
+        return 2;
+    bool ok = false;
+    const int frames = app.arguments().at(2).toInt(&ok);
+    if (!ok || frames < 8 || frames > 500)
+        return 2;
+
+    const auto cohort = makeCohort(false, false);
+    const auto grouped8 = replay(cohort, Mode::Control, Backend::Atlas, false, 0);
+    const auto grouped12 = replay(cohort, Mode::Cap12, Backend::Atlas, false, 0);
+    const auto ordered8 = replay(cohort, Mode::Ordered8, Backend::Atlas, false, 0);
+    const auto ordered12 = replay(cohort, Mode::Ordered12, Backend::Atlas, false, 0);
+    const auto vertices8 = replay(cohort, Mode::Ordered8, Backend::Atlas, true, 0);
+    const auto vertices12 = replay(cohort, Mode::Ordered12, Backend::Atlas, true, 0);
+    const auto reference = replay(cohort, Mode::Control, Backend::FrameImage, false, 0);
+    const auto reverse = replay(makeCohort(false, true), Mode::Ordered12, Backend::Atlas, false, 0);
+    const auto reverseReference = replay(makeCohort(false, true), Mode::Control, Backend::FrameImage, false, 0);
+    const QPoint overlap(21, 22);
+    const bool orderPassed =
+        grouped8.complete && grouped12.complete && ordered8.complete && ordered12.complete && vertices8.complete &&
+        vertices12.complete && reference.complete && reverse.complete &&
+        ordered8.report["first_frame"].toObject()["repack_successes"].toInt() == 1 &&
+        ordered12.report["first_frame"].toObject()["repack_successes"].toInt() == 0 && reverseReference.complete &&
+        grouped8.page99 == 1 && grouped12.page99 == 256 && ordered8.page99 == 1 && ordered12.page99 == 256 &&
+        ordered8.page2 == 2 && ordered12.page2 == 2 && grouped8.image != grouped12.image &&
+        ordered8.splitPageTimestampsOrdered && ordered12.splitPageTimestampsOrdered &&
+        vertices8.splitPageTimestampsOrdered && vertices12.splitPageTimestampsOrdered &&
+        !grouped8.splitPageTimestampsOrdered && !grouped12.splitPageTimestampsOrdered &&
+        ordered8.image == ordered12.image && ordered8.image == vertices8.image && ordered12.image == vertices12.image &&
+        closeAt(ordered12.image, reference.image, overlap) && closeAt(reverse.image, reverseReference.image, overlap) &&
+        ordered12.image.pixel(overlap) != reverse.image.pixel(overlap);
+
+    const auto wide = makeCohort(true, false);
+    const auto wide8 = replay(wide, Mode::Ordered8, Backend::Atlas, false, 0);
+    const auto wide12 = replay(wide, Mode::Ordered12, Backend::Atlas, false, 0);
+    const auto wideVertices = replay(wide, Mode::Ordered8, Backend::Atlas, true, 0);
+    const auto wideReference = replay(wide, Mode::Control, Backend::FrameImage, false, 0);
+    const bool widePassed = wide8.complete && wide12.complete && wideVertices.complete && wideReference.complete &&
+                            wide8.report["first_frame"].toObject()["quads"].toInt() == 5 && wide8.page99 == 3 &&
+                            wide12.page99 == 3 && wide8.image == wide12.image && wide8.image == wideVertices.image &&
+                            closeAt(wide8.image, wideReference.image, {38, 20}) &&
+                            closeAt(wide8.image, wideReference.image, {41, 20});
+
+    const auto alternating = alternatingCohort();
+    const auto costA = replay(alternating, Mode::Control, Backend::Atlas, false, frames);
+    const auto costB = replay(alternating, Mode::Ordered8, Backend::Atlas, false, frames);
+    const auto costB2 = replay(alternating, Mode::Ordered8, Backend::Atlas, false, frames);
+    const auto costA2 = replay(alternating, Mode::Control, Backend::Atlas, false, frames);
+    const bool timingPassed = costA.complete && costA2.complete && costB.complete && costB2.complete &&
+                              costA.image == costB.image && costA2.image == costB2.image &&
+                              costA.measured.drawCalls == 2 && costA2.measured.drawCalls == 2 &&
+                              costB.measured.drawCalls == 256 && costB2.measured.drawCalls == 256 &&
+                              costA.measured.geometryUploadBytes == costB.measured.geometryUploadBytes &&
+                              costA2.measured.geometryUploadBytes == costB2.measured.geometryUploadBytes;
+
+    const bool success = orderPassed && widePassed && timingPassed;
+    const QJsonObject report{
+        {"success", success},
+        {"same_cohort_cross_page", orderPassed},
+        {"same_cohort_multitile", widePassed},
+        {"same_cohort_cost_abba", timingPassed},
+        {"grouped8", grouped8.report},
+        {"grouped12", grouped12.report},
+        {"ordered8", ordered8.report},
+        {"ordered12", ordered12.report},
+        {"vertices8", vertices8.report},
+        {"vertices12", vertices12.report},
+        {"frame_image", reference.report},
+        {"reverse_order", reverse.report},
+        {"reverse_frame_image", reverseReference.report},
+        {"wide_ordered8", wide8.report},
+        {"wide_ordered12", wide12.report},
+        {"wide_vertices8", wideVertices.report},
+        {"wide_frame_image", wideReference.report},
+        {"alternating_abba", QJsonArray{costA.report, costB.report, costB2.report, costA2.report}}};
+    QSaveFile output(app.arguments().at(1));
+    const auto bytes = QJsonDocument(report).toJson();
+    return output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size() && output.commit() && success ? 0
+                                                                                                                  : 3;
+}

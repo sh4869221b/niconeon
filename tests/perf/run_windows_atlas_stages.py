@@ -20,7 +20,7 @@ OUTER = "40757536a1290a9cfb0dc829f3494eee613adaa682c2cef38ecc80c398583df0"
 FIXTURE = "08146bc284b6aaf0d6975ce6b38e47e38e991dce09895a3a521953e5c2cbdc16"
 APP = "niconeon-atlas-diagnostic.exe"
 PROFILE_FILES = ("settings.ini", "data.db", "comment-cache.db")
-MODES = {"control": 8, "cap12": 12, "shelf-gap8": 8}
+MODES = {"control": 8, "cap12": 12, "shelf-gap8": 8, "ordered8": 8, "ordered12": 12}
 
 
 def digest(path):
@@ -201,6 +201,9 @@ def run(args):
             result = {}
             errors.append(f"stage ledger rejected: {error}")
         if result:
+            order = [row["atlas_order_preserved"] for row in payload["render_samples"] if row["submitted_quads"]]
+            if not order or any(value != args.mode.startswith("ordered") for value in order):
+                errors.append("ordered atlas path did not match the requested arm")
             if result["offered"] != 12000 or result["mode"] != "normal_adaptive_qos":
                 errors.append("not the fixed normal-app workload")
             usage = result["atlas_usage"]

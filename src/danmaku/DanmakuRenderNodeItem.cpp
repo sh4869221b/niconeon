@@ -55,6 +55,7 @@ struct DanmakuRenderDiagnosticsState {
     QMutex residencyMutex;
     std::unique_ptr<DanmakuAtlasResidencyTrace> residency;
     bool tryJointRepack = false;
+    bool forceAtlasVerticesForReplay = false;
     DanmakuRenderNodeItem::AtlasQaMode atlasQaMode = DanmakuRenderNodeItem::AtlasQaMode::Control;
 
     DanmakuRenderDiagnosticsState() {
@@ -152,6 +153,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         m_itemSize = itemSize;
         m_devicePixelRatio = std::max(devicePixelRatio, 1.0);
         m_frameSnapshot = frame;
+        m_atlasVerticesPrepared = false;
+        m_orderedRuns.clear();
         const QVector<DanmakuRenderInstance> &instances = currentInstances();
         ++m_frameSequence;
         ++m_perfFrameCount;
@@ -208,7 +211,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     m_frameDiagnostics.residencyNs += diagnosticElapsedNs(residencyStarted);
             }
             observeStageSync(instances, true);
-            if (m_atlasInstancingUnsupported) {
+            if (m_atlasInstancingUnsupported || (m_diagnostics && m_diagnostics->forceAtlasVerticesForReplay)) {
                 buildAtlasVertices();
                 clearPageInstanceBuffers();
             } else {
@@ -261,6 +264,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             submittedPages.fill(false, m_atlasPages.size());
         bool submittedFrameImage = false;
         std::array<qint64, kMaxAtlasPages> stageDrawTimes{};
+        m_orderedRunDrawTimes.clear();
         const auto diagnosticsGuard = qScopeGuard([&] {
             if (m_diagnostics)
                 publishDiagnostics(renderStarted, submittedPages, submittedFrameImage, stageDrawTimes);
@@ -320,7 +324,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         auto gpuGuard = qScopeGuard([&] { endGpuTiming(gpuSlot, drawCallsThisFrame); });
         DanmakuRendererBackend backendForRender = m_runtimeBackend;
         if (backendForRender == DanmakuRendererBackend::Atlas) {
-            const bool useInstancing = !m_atlasInstancingUnsupported && supportsAtlasInstancing(ctx);
+            const bool useInstancing = !m_atlasInstancingUnsupported &&
+                                       !(m_diagnostics && m_diagnostics->forceAtlasVerticesForReplay) &&
+                                       supportsAtlasInstancing(ctx);
             if (useInstancing) {
                 if (!ensureAtlasGlResources() || !updateAtlasTextures() || !m_atlasProgram) {
                     activateFrameImageFallback(QStringLiteral("atlas_gl_resources_unavailable"));
@@ -342,39 +348,31 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     m_atlasProgram->enableAttributeArray(m_atlasRectLoc);
                     m_atlasProgram->enableAttributeArray(m_atlasUvRectLoc);
                     m_atlasProgram->enableAttributeArray(m_atlasColorLoc);
-                    m_atlasProgram->setAttributeBuffer(m_atlasRectLoc, GL_FLOAT, offsetof(InstanceData, x), 4,
-                                                       sizeof(InstanceData));
-                    m_atlasProgram->setAttributeBuffer(m_atlasUvRectLoc, GL_FLOAT, offsetof(InstanceData, u0), 4,
-                                                       sizeof(InstanceData));
-                    m_atlasProgram->setAttributeBuffer(m_atlasColorLoc, GL_FLOAT, offsetof(InstanceData, r), 4,
-                                                       sizeof(InstanceData));
+                    const auto instanceAttributes = [&](int first) {
+                        const int base = first * int(sizeof(InstanceData));
+                        m_atlasProgram->setAttributeBuffer(m_atlasRectLoc, GL_FLOAT, base + offsetof(InstanceData, x),
+                                                           4, sizeof(InstanceData));
+                        m_atlasProgram->setAttributeBuffer(m_atlasUvRectLoc, GL_FLOAT,
+                                                           base + offsetof(InstanceData, u0), 4, sizeof(InstanceData));
+                        m_atlasProgram->setAttributeBuffer(m_atlasColorLoc, GL_FLOAT, base + offsetof(InstanceData, r),
+                                                           4, sizeof(InstanceData));
+                    };
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasRectLoc), 1);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasUvRectLoc), 1);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasColorLoc), 1);
 
-                    for (int pageIndex = 0; pageIndex < m_pageInstances.size(); ++pageIndex) {
-                        const QVector<InstanceData> &instances = m_pageInstances[pageIndex];
-                        if (instances.isEmpty()) {
-                            continue;
-                        }
-                        AtlasPage &page = m_atlasPages[pageIndex];
-                        if (!page.texture) {
-                            continue;
-                        }
-                        page.texture->bind(0);
-                        m_instanceVbo.allocate(instances.constData(),
-                                               instances.size() * static_cast<int>(sizeof(InstanceData)));
-                        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, instances.size());
-                        if (stageTrace())
-                            stageDrawTimes[pageIndex] = diagnosticNowNs();
-                        if (m_diagnostics) {
-                            submittedPages[pageIndex] = true;
-                            m_frameDiagnostics.submittedQuads += instances.size();
-                        }
-                        page.texture->release();
-                        ++drawCallsThisFrame;
-                    }
+                    if (!preserveAtlasOrder())
+                        instanceAttributes(0);
+                    drawCallsThisFrame +=
+                        submitAtlasBatches(m_instanceVbo, m_pageInstances, m_orderedInstances, submittedPages,
+                                           stageDrawTimes, 1, [&](int first, int count) {
+                                               if (preserveAtlasOrder())
+                                                   instanceAttributes(first);
+                                               glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
+                                           });
 
+                    if (m_diagnostics)
+                        m_frameDiagnostics.atlasInstancedDrawCalls = drawCallsThisFrame;
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasRectLoc), 0);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasUvRectLoc), 0);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasColorLoc), 0);
@@ -388,8 +386,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     m_atlasProgram->release();
                 }
             } else {
-                activateAtlasVertexFallback(QStringLiteral("instancing_unavailable"));
-                if (m_pageVertices.size() != m_atlasPages.size()) {
+                if (!(m_diagnostics && m_diagnostics->forceAtlasVerticesForReplay))
+                    activateAtlasVertexFallback(QStringLiteral("instancing_unavailable"));
+                if (!m_atlasVerticesPrepared) {
                     buildAtlasVertices();
                 }
                 if (!ensureFrameGlResources() || !updateAtlasTextures() || !m_frameProgram) {
@@ -409,27 +408,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     m_frameProgram->setAttributeBuffer(m_frameColorLoc, GL_FLOAT, offsetof(Vertex, r), 4,
                                                        sizeof(Vertex));
 
-                    for (int pageIndex = 0; pageIndex < m_pageVertices.size(); ++pageIndex) {
-                        const QVector<Vertex> &vertices = m_pageVertices[pageIndex];
-                        if (vertices.isEmpty()) {
-                            continue;
-                        }
-                        AtlasPage &page = m_atlasPages[pageIndex];
-                        if (!page.texture) {
-                            continue;
-                        }
-                        page.texture->bind(0);
-                        m_frameVbo.allocate(vertices.constData(), vertices.size() * static_cast<int>(sizeof(Vertex)));
-                        glDrawArrays(GL_TRIANGLES, 0, vertices.size());
-                        if (stageTrace())
-                            stageDrawTimes[pageIndex] = diagnosticNowNs();
-                        if (m_diagnostics) {
-                            submittedPages[pageIndex] = true;
-                            m_frameDiagnostics.submittedQuads += vertices.size() / 6;
-                        }
-                        page.texture->release();
-                        ++drawCallsThisFrame;
-                    }
+                    drawCallsThisFrame += submitAtlasBatches(
+                        m_frameVbo, m_pageVertices, m_orderedVertices, submittedPages, stageDrawTimes, 6,
+                        [&](int first, int count) { glDrawArrays(GL_TRIANGLES, first, count); });
 
                     m_frameProgram->disableAttributeArray(m_framePositionLoc);
                     m_frameProgram->disableAttributeArray(m_frameUvLoc);
@@ -476,6 +457,15 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         m_perfDrawCalls += drawCallsThisFrame;
         if (m_diagnostics)
             m_frameDiagnostics.drawCalls = drawCallsThisFrame;
+        if (m_diagnostics) {
+            m_frameDiagnostics.atlasOrderPreserved =
+                backendForRender == DanmakuRendererBackend::Atlas && preserveAtlasOrder();
+            m_frameDiagnostics.orderedGeometryCapacityBytes =
+                quint64(m_orderedInstances.capacity()) * sizeof(InstanceData) +
+                quint64(m_orderedVertices.capacity()) * sizeof(Vertex) +
+                quint64(m_orderedRuns.capacity()) * sizeof(AtlasRun) +
+                quint64(m_orderedRunDrawTimes.capacity()) * sizeof(qint64);
+        }
         maybeWritePerfLog();
     }
 
@@ -647,6 +637,62 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         float b = 1.0f;
         float a = 1.0f;
     };
+
+    struct AtlasRun {
+        int page = -1;
+        int first = 0;
+        int count = 0;
+    };
+
+    template <class Geometry, class Draw>
+    int submitAtlasBatches(QOpenGLBuffer &buffer, const QVector<QVector<Geometry>> &byPage,
+                           const QVector<Geometry> &ordered, QVector<bool> &submittedPages,
+                           std::array<qint64, kMaxAtlasPages> &stageDrawTimes, int elementsPerQuad, Draw draw) {
+        int draws = 0;
+        const auto upload = [&](const QVector<Geometry> &elements) {
+            const int bytes = int(elements.size() * sizeof(Geometry));
+            buffer.allocate(elements.constData(), bytes);
+            if (m_diagnostics)
+                m_frameDiagnostics.geometryUploadBytes += bytes;
+        };
+        const auto submit = [&](int pageIndex, int first, int count, int orderIndex = -1) {
+            auto *texture = m_atlasPages[pageIndex].texture;
+            if (!texture || !count)
+                return;
+            texture->bind(0);
+            draw(first, count);
+            if (stageTrace()) {
+                const auto at = diagnosticNowNs();
+                stageDrawTimes[pageIndex] = at;
+                if (orderIndex >= 0)
+                    m_orderedRunDrawTimes[orderIndex] = at;
+            }
+            if (m_diagnostics) {
+                submittedPages[pageIndex] = true;
+                m_frameDiagnostics.submittedQuads += count / elementsPerQuad;
+            }
+            texture->release();
+            ++draws;
+        };
+        if (preserveAtlasOrder()) {
+            if (!ordered.isEmpty())
+                upload(ordered);
+            if (stageTrace())
+                m_orderedRunDrawTimes.fill(0, m_orderedRuns.size());
+            for (int index = 0; index < m_orderedRuns.size(); ++index) {
+                const auto &run = m_orderedRuns[index];
+                submit(run.page, run.first, run.count, index);
+            }
+        } else {
+            for (int page = 0; page < byPage.size(); ++page) {
+                if (byPage[page].isEmpty() || !m_atlasPages[page].texture)
+                    continue;
+                upload(byPage[page]);
+                submit(page, 0, int(byPage[page].size()));
+            }
+        }
+        return draws;
+    }
 
     struct SpriteTile {
         DanmakuAtlasTileRegion region;
@@ -1018,21 +1064,31 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     }
 
     void clearPageInstanceBuffers() {
+        m_orderedInstances.clear();
         for (QVector<InstanceData> &instances : m_pageInstances) {
             instances.clear();
         }
     }
 
     void clearPageVertexBuffers() {
+        m_orderedVertices.clear();
         for (QVector<Vertex> &vertices : m_pageVertices) {
             vertices.clear();
         }
     }
 
+    bool preserveAtlasOrder() const {
+        using Mode = DanmakuRenderNodeItem::AtlasQaMode;
+        return m_diagnostics &&
+               (m_diagnostics->atlasQaMode == Mode::Ordered8 || m_diagnostics->atlasQaMode == Mode::Ordered12);
+    }
+
     int atlasPageLimit() const {
-        return m_diagnostics && m_diagnostics->atlasQaMode == DanmakuRenderNodeItem::AtlasQaMode::Cap12 ?
-                   kMaxAtlasPages :
-                   kDefaultAtlasPages;
+        using Mode = DanmakuRenderNodeItem::AtlasQaMode;
+        return m_diagnostics &&
+                       (m_diagnostics->atlasQaMode == Mode::Cap12 || m_diagnostics->atlasQaMode == Mode::Ordered12)
+                   ? kMaxAtlasPages
+                   : kDefaultAtlasPages;
     }
 
     void ensureActiveSpritesResident() {
@@ -1357,6 +1413,15 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                                                                 sprite->logicalSize, {instance.x, instance.y});
                 const QRect pixels(part.pixelRect.topLeft() + part.region.core.topLeft() - part.region.source.topLeft(),
                                    part.region.core.size());
+                const int run = consume(
+                    part.pageIndex,
+                    InstanceData{static_cast<float>(target.x()), static_cast<float>(target.y()),
+                                 static_cast<float>(target.width()), static_cast<float>(target.height()),
+                                 float(pixels.left()) / pageSize.width(), float(pixels.top()) / pageSize.height(),
+                                 float(pixels.right() + 1) / pageSize.width(),
+                                 float(pixels.bottom() + 1) / pageSize.height(), 1.0f,
+                                 instance.ngDropHovered ? 0.4f : 1.0f, instance.ngDropHovered ? 119.0f / 255.0f : 1.0f,
+                                 alpha});
                 if (trace) {
                     auto batch = m_stageBatches.find(instance.commentId);
                     if (batch == m_stageBatches.end() && m_stageBatches.size() < DanmakuAtlasStageTrace::Capacity)
@@ -1366,31 +1431,46 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     } else {
                         batch->pageMask |= quint32(1) << part.pageIndex;
                         ++batch->tiles;
+                        batch->lastRun = run;
                     }
                 }
-                consume(part.pageIndex,
-                        InstanceData{static_cast<float>(target.x()), static_cast<float>(target.y()),
-                                     static_cast<float>(target.width()), static_cast<float>(target.height()),
-                                     float(pixels.left()) / pageSize.width(), float(pixels.top()) / pageSize.height(),
-                                     float(pixels.right() + 1) / pageSize.width(),
-                                     float(pixels.bottom() + 1) / pageSize.height(), 1.0f,
-                                     instance.ngDropHovered ? 0.4f : 1.0f,
-                                     instance.ngDropHovered ? 119.0f / 255.0f : 1.0f, alpha});
             }
         }
     }
-    void buildAtlasInstances() {
-        m_pageInstances.resize(m_atlasPages.size());
-        clearPageInstanceBuffers();
-        forEachAtlasInstance(
-            [this](int page, const InstanceData &instance) { m_pageInstances[page].push_back(instance); });
+    void appendAtlasRun(int page, int first, int count) {
+        if (!m_orderedRuns.isEmpty() && m_orderedRuns.last().page == page)
+            m_orderedRuns.last().count += count;
+        else
+            m_orderedRuns.push_back({page, first, count});
     }
+
+    void buildAtlasInstances() {
+        clearPageInstanceBuffers();
+        m_orderedRuns.clear();
+        const bool ordered = preserveAtlasOrder();
+        if (!ordered)
+            m_pageInstances.resize(m_atlasPages.size());
+        forEachAtlasInstance([&](int page, const InstanceData &instance) {
+            if (ordered) {
+                appendAtlasRun(page, int(m_orderedInstances.size()), 1);
+                m_orderedInstances.push_back(instance);
+                return int(m_orderedRuns.size()) - 1;
+            }
+            m_pageInstances[page].push_back(instance);
+            return -1;
+        });
+    }
+
     void buildAtlasVertices() {
-        m_pageVertices.resize(m_atlasPages.size());
         clearPageVertexBuffers();
-        forEachAtlasInstance([this](int page, const InstanceData &instance) {
-            const auto &i = instance;
-            auto &vertices = m_pageVertices[page];
+        m_orderedRuns.clear();
+        const bool ordered = preserveAtlasOrder();
+        if (!ordered)
+            m_pageVertices.resize(m_atlasPages.size());
+        forEachAtlasInstance([&](int page, const InstanceData &i) {
+            auto &vertices = ordered ? m_orderedVertices : m_pageVertices[page];
+            if (ordered)
+                appendAtlasRun(page, int(vertices.size()), 6);
             const float right = i.x + i.width, bottom = i.y + i.height;
             vertices.append({Vertex{i.x, i.y, i.u0, i.v0, i.r, i.g, i.b, i.a},
                              Vertex{right, i.y, i.u1, i.v0, i.r, i.g, i.b, i.a},
@@ -1398,7 +1478,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                              Vertex{i.x, bottom, i.u0, i.v1, i.r, i.g, i.b, i.a},
                              Vertex{right, i.y, i.u1, i.v0, i.r, i.g, i.b, i.a},
                              Vertex{right, bottom, i.u1, i.v1, i.r, i.g, i.b, i.a}});
+            return ordered ? int(m_orderedRuns.size()) - 1 : -1;
         });
+        m_atlasVerticesPrepared = true;
     }
 
     void composeFrameImage() {
@@ -1507,7 +1589,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                         }
                         lastDraw = std::max(lastDraw, stageDrawTimes[page]);
                     }
-                    if (complete)
+                    if (complete && preserveAtlasOrder())
+                        lastDraw = m_orderedRunDrawTimes.value(batch.lastRun, 0);
+                    if (complete && lastDraw)
                         stageObserver->submit(instance.commentId, instance.spriteId, lastDraw);
                 }
             }
@@ -1597,6 +1681,13 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             page.texture = nullptr;
         }
         m_atlasPages.clear();
+        m_pageInstances = {};
+        m_pageVertices = {};
+        m_orderedInstances = {};
+        m_orderedVertices = {};
+        m_orderedRuns = {};
+        m_orderedRunDrawTimes = {};
+        m_atlasVerticesPrepared = false;
         for (auto &sprite : m_sprites)
             for (auto &part : sprite.tiles) {
                 part.pageIndex = -1;
@@ -1630,7 +1721,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     DanmakuRendererBackend m_requestedBackend = DanmakuRendererBackend::Atlas;
     DanmakuRendererBackend m_runtimeBackend = DanmakuRendererBackend::Atlas;
     DanmakuRenderFrameConstPtr m_frameSnapshot;
-    struct StageBatch { quint32 pageMask = 0; qsizetype tiles = 0; };
+    struct StageBatch {
+        quint32 pageMask = 0;
+        qsizetype tiles = 0;
+        int lastRun = -1;
+    };
     QHash<QString, StageBatch> m_stageBatches;
     quint64 m_stageNode = 0;
     bool m_stageBatchOverflow = false;
@@ -1641,6 +1736,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     quint64 m_shelfGapPlacements = 0;
     QVector<QVector<InstanceData>> m_pageInstances;
     QVector<QVector<Vertex>> m_pageVertices;
+    QVector<InstanceData> m_orderedInstances;
+    QVector<Vertex> m_orderedVertices;
+    QVector<AtlasRun> m_orderedRuns;
+    QVector<qint64> m_orderedRunDrawTimes;
+    bool m_atlasVerticesPrepared = false;
     QVector<Vertex> m_frameQuadVertices;
     QImage m_frameImage;
     bool m_glInitialized = false;
