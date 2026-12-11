@@ -264,6 +264,11 @@ workflow's `linux-sdk` job lists its system development prerequisites. Set
 and include its `lib` in `LD_LIBRARY_PATH`. The SDK retains Test/QuickTest,
 GuiPrivate, desktop OpenGL/EGL/XCB, QtBase Wayland client, TLS and SQLite.
 Only upstream Qt's example/test executables are disabled, not Niconeon's tests.
+The Linux AppImage bundles the Qt 6.12 Wayland and XCB platform plugins.
+Packaging fails if either is missing or if the Wayland plugin cannot resolve
+the bundled Qt Wayland client. The Xvfb smoke test is still X11 coverage only;
+real native Wayland and hardware checks remain separate.
+
 AppImages verify the linked Qt SDK, then retain all original module archives,
 patches, build configuration, license texts and pre-deployment runtime hashes in
 `qt-source`. This is a dated security review, not a guarantee against future flaws.
