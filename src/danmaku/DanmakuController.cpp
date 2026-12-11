@@ -271,7 +271,8 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
     bool queuedSpriteRaster = false;
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     const auto qaMode = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE");
-    const bool mixedFixture = qaMode == QStringLiteral("mixed400") || qaMode == QStringLiteral("mixed400-high");
+    const bool mixedFixture = qaMode == QStringLiteral("mixed400") || qaMode == QStringLiteral("mixed400-high") ||
+                              qaMode == QStringLiteral("mixed400-fixed");
 #endif
     for (const QVariant &entry : comments) {
         const QVariantMap map = entry.toMap();

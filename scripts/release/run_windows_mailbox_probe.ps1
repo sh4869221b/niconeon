@@ -2,20 +2,24 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Result,
-    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high", "sustained-envelope")][string]$Mode = "g1",
+    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high", "sustained-envelope", "mixed400-fixed")][string]$Mode = "g1",
     [ValidateSet("control", "bounded", "envelope")][string]$Worker = "bounded",
     [string]$ExpectedFixtureSha256,
-    [string]$CompareTo
+    [string]$CompareTo,
+    [switch]$AudioProbe
 )
 $ErrorActionPreference = "Stop"
 if ($Mode -eq "sentinel" -and $Worker -ne "bounded") {
     throw "The sentinel tests the bounded worker and its return from fallback"
 }
-if ($Mode -in @("mixed400-high", "sustained-envelope") -and -not $ExpectedFixtureSha256) {
+if ($Mode -in @("mixed400-high", "sustained-envelope", "mixed400-fixed") -and -not $ExpectedFixtureSha256) {
     throw "Pin the clip SHA-256 for the high workload"
 }
-if ($CompareTo -and $Mode -notin @("mixed400-high", "sustained-envelope")) {
+if ($CompareTo -and $Mode -notin @("mixed400-high", "sustained-envelope", "mixed400-fixed")) {
     throw "CompareTo is for a paired workload"
+}
+if ($AudioProbe -and (-not $IsWindows -or $Mode -ne "mixed400-fixed")) {
+    throw "AudioProbe requires Windows PowerShell 7 and mixed400-fixed"
 }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $video = (Resolve-Path -LiteralPath $Fixture).Path
@@ -27,6 +31,11 @@ $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 if (Test-Path -LiteralPath $output) {
     throw "Choose a fresh result path"
 }
+$audioReady = "$output.audio-ready"
+$audioOutput = "$output.audio.json"
+if ($AudioProbe -and ((Test-Path -LiteralPath $audioReady) -or (Test-Path -LiteralPath $audioOutput))) {
+    throw "Choose a fresh audio result path"
+}
 $temp = Join-Path (Split-Path -Parent $output) ("mailbox-temp-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $temp | Out-Null
 $start = [System.Diagnostics.ProcessStartInfo]::new()
@@ -37,7 +46,7 @@ $start.Environment["PATH"] = "$env:SystemRoot\System32;$env:SystemRoot"
 foreach ($name in @("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML_IMPORT_PATH", "QML2_IMPORT_PATH",
     "QT_QUICK_BACKEND", "QSG_RHI_BACKEND", "QT_OPENGL", "QT_OPENGL_DLL", "QT_LOGGING_CONF",
     "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
-    "NICONEON_AUTO_EXIT_MS", "NICONEON_DANMAKU_WORKER", "NICONEON_SIMD_MODE",
+    "NICONEON_AUTO_EXIT_MS", "NICONEON_DANMAKU_WORKER", "NICONEON_SIMD_MODE", "NICONEON_MAILBOX_QA_AUDIO_READY",
     "NICONEON_AUTO_PERF_LOG", "NICONEON_DANMAKU_RENDERER", "NICONEON_SYNTHETIC_USER_SPAN",
     "NICONICO_COOKIE", "NICONEON_NICONICO_COOKIE")) {
     $null = $start.Environment.Remove($name)
@@ -54,16 +63,35 @@ if ($Worker -eq "bounded") {
 if ($Worker -eq "envelope") {
     $start.Environment["NICONEON_DANMAKU_WORKER"] = "bounded-4608"
 }
-if ($Mode -in @("unique400", "mixed400", "mixed400-high")) {
+if ($Mode -in @("unique400", "mixed400", "mixed400-high", "mixed400-fixed")) {
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "48000"
 }
+if ($AudioProbe) {
+    $start.Environment["NICONEON_MAILBOX_QA_AUDIO_READY"] = $audioReady
+}
+$exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "fixture_sha256=$fixtureSha mode=$Mode worker=$Worker"
 $child = [System.Diagnostics.Process]::Start($start)
+$sampler = $null
 $observedStore = $false
 $observedIni = $false
 $timeout = [System.Diagnostics.Stopwatch]::StartNew()
 try {
+    if ($AudioProbe) {
+        $samplerStart = [System.Diagnostics.ProcessStartInfo]::new()
+        $samplerStart.FileName = (Get-Process -Id $PID).Path
+        $samplerStart.UseShellExecute = $false
+        foreach ($argument in @("-MTA", "-NoProfile", "-File", (Join-Path $PSScriptRoot 'Measure-MailboxSessionPeak.ps1'),
+            "-ChildPid", $child.Id, "-ExpectedExeSha256", $exeSha, "-Result", $audioOutput, "-ReadyFile", $audioReady)) {
+            $samplerStart.ArgumentList.Add([string]$argument)
+        }
+        $sampler = [System.Diagnostics.Process]::Start($samplerStart)
+    }
     while (-not $child.WaitForExit(125)) {
+        if ($sampler -and -not (Test-Path -LiteralPath $audioReady) -and
+            ($sampler.HasExited -or $timeout.Elapsed.TotalSeconds -gt 8)) {
+            throw "Audio sampler did not become ready"
+        }
         $folders = @(Get-ChildItem -LiteralPath $temp -Directory -Filter "niconeon-mailbox-qa-*")
         if ($folders.Count -eq 1) {
             $profile = $folders[0].FullName
@@ -83,7 +111,9 @@ try {
     $remaining = @(Get-ChildItem -LiteralPath $temp -Directory -Filter "niconeon-mailbox-qa-*")
     $adapter = [ordered]@{
         fixture_sha256 = $fixtureSha
-        executable_sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        executable_sha256 = $exeSha
+        child_pid = $child.Id
+        audio_requested = $AudioProbe.IsPresent
         process_exit = $child.ExitCode
         isolated_store_observed = $observedStore
         isolated_ini_observed = $observedIni
@@ -94,13 +124,17 @@ try {
     if ($child.ExitCode -ne 0 -or $observed.schema -ne 1 -or -not $observed.success -or
         $observed.mode -ne $Mode -or $observed.bounded_worker_row_limit -ne $expectedLimit -or
         -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0) {
-        if ($Mode -eq "sustained-envelope") {
+        if ($Mode -in @("sustained-envelope", "mixed400-fixed")) {
             $observed | Select-Object success, media_errors, opengl_scenegraph, bounded_worker_finished,
-                probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained |
+                probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained, high_workload |
                 ConvertTo-Json -Depth 6 | Write-Host
             $adapter | ConvertTo-Json | Write-Host
         }
         throw "Mailbox QA or temporary-profile verification failed. Inspect the two JSON outputs."
+    }
+    if ($sampler -and (-not $sampler.WaitForExit(5000) -or $sampler.ExitCode -ne 0 -or
+        -not (Test-Path -LiteralPath $audioOutput) -or -not $observed.audio_clock)) {
+        throw "Independent audio sampler or media clock did not produce a report"
     }
     if ($CompareTo) {
         $prior = Get-Content -LiteralPath $CompareTo -Raw | ConvertFrom-Json
@@ -111,6 +145,7 @@ try {
             $priorLaunch.process_exit -ne 0 -or -not $priorLaunch.isolated_store_observed -or
             -not $priorLaunch.isolated_ini_observed -or -not $priorLaunch.isolated_profile_cleaned -or
             $priorLaunch.fixture_sha256 -ne $fixtureSha -or $priorLaunch.executable_sha256 -ne $adapter.executable_sha256 -or
+            [bool]$priorLaunch.audio_requested -ne $AudioProbe.IsPresent -or
             $prior.viewport_dpr -ne $observed.viewport_dpr -or
             $a.overlay_width -ne $b.overlay_width -or $a.overlay_height -ne $b.overlay_height) {
             throw "Comparison requires isolated opposite worker modes with the same executable, fixture and overlay"
@@ -131,6 +166,10 @@ try {
         } else {
             $sameIds = $a.admitted_bitmap_sha256 -eq $b.admitted_bitmap_sha256
             $sameActivations = $a.controller_activations -eq $b.controller_activations
+            if ($Mode -eq "mixed400-fixed" -and (-not $sameIds -or -not $sameActivations -or
+                $a.natural_drain_media_ms -lt 30000 -or $b.natural_drain_media_ms -lt 30000)) {
+                throw "Fixed playback requires the same admitted IDs and natural departure"
+            }
             [ordered]@{
                 same_admitted_ids = $sameIds
                 same_activation_count = $sameActivations
@@ -151,6 +190,11 @@ finally {
             $child.Kill()
             $child.WaitForExit()
         }
+    }
+    if ($sampler) {
+        if (-not $sampler.HasExited) { $sampler.Kill(); $sampler.WaitForExit() }
+        $sampler.Dispose()
+        if (Test-Path -LiteralPath $audioReady) { Remove-Item -LiteralPath $audioReady }
     }
     $child.Dispose()
     if (@(Get-ChildItem -LiteralPath $temp -Force).Count -eq 0) {

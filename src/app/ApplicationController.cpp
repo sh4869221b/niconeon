@@ -502,7 +502,11 @@ void ApplicationController::performanceWindow() {
                    .arg(m_service.coalescedTicks())
                    .arg(m_renderQueue.size());
     }
-    if (m_commentsVisible && m_player && !m_player->paused()) {
+    if (m_commentsVisible && m_player && !m_player->paused()
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        && !m_workloadProbe.fixedProfile
+#endif
+    ) {
         const double fps = m_danmaku.commentRenderFps();
         const bool overloaded =
             m_overBudget > 0 || backlog >= 3 ||
@@ -551,8 +555,9 @@ void ApplicationController::shutdown() {
 }
 
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
-void ApplicationController::enableWorkloadProbe() {
+void ApplicationController::enableWorkloadProbe(bool fixedProfile) {
     m_workloadProbe.initial = m_profile;
+    m_workloadProbe.fixedProfile = fixedProfile;
     m_workloadProbe.clock.start();
 }
 

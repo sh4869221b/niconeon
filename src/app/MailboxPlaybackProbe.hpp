@@ -16,7 +16,12 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+#include <algorithm>
 #include <atomic>
+#include <span>
 
 namespace niconeon::qa {
 class MailboxPlaybackProbe {
@@ -47,6 +52,16 @@ class MailboxPlaybackProbe {
         if (isHighWorkload()) {
             settings.setValue("ui/perfProfile", QStringLiteral("high"));
         }
+#ifdef Q_OS_WIN
+        m_audioClockReadyPath = qEnvironmentVariable("NICONEON_MAILBOX_QA_AUDIO_READY");
+        if (!m_audioClockReadyPath.isEmpty()) {
+            LARGE_INTEGER frequency{};
+            if (!isFixedWorkload() || !QFileInfo(m_audioClockReadyPath).isAbsolute() ||
+                QFileInfo::exists(m_audioClockReadyPath) || !QueryPerformanceFrequency(&frequency))
+                return false;
+            m_audioFrequency = frequency.QuadPart;
+        }
+#endif
         if (isSustained()) {
             settings.setValue("playback/ratePresetsJson", QStringLiteral("[0.5,1.0,1.5,2.0]"));
         }
@@ -74,7 +89,7 @@ class MailboxPlaybackProbe {
     void armHighWorkload(ApplicationController &controller) {
         if (!isHighWorkload())
             return;
-        controller.enableWorkloadProbe();
+        controller.enableWorkloadProbe(isFixedWorkload());
         controller.danmaku()->enableWorkloadRows(*extractVideoId(m_highVideo));
     }
 
@@ -179,6 +194,7 @@ class MailboxPlaybackProbe {
                              (m_mode != "g1" || g1Controls) &&
                              (!isWorkload() || (m_mediaPosition >= 30000 && m_offered == 12000)) &&
                              m_overlay->boundedWorkerStopped() && (!isHighWorkload() || highWorkloadComplete()) &&
+                             (!isFixedWorkload() || fixedWorkloadComplete()) &&
                              (!isSustained() || sustainedComplete());
         QSaveFile output(m_output);
         QJsonObject json{
@@ -225,6 +241,19 @@ class MailboxPlaybackProbe {
             {"at_4097", frameJson(m_overlay->playbackProbeFrames(4097))}};
         if (isHighWorkload())
             json.insert("high_workload", highWorkloadJson());
+#ifdef Q_OS_WIN
+        if (m_audioFrequency) {
+            QJsonArray stamps;
+            for (qsizetype index = 0; index < m_audioClockCount; ++index) {
+                const auto &stamp = m_audioClock.at(index);
+                stamps.append(QJsonArray{stamp.qpc, stamp.mediaMs});
+            }
+            json.insert("audio_clock", QJsonObject{{"qpc_frequency", m_audioFrequency},
+                                                   {"process_id", QCoreApplication::applicationPid()},
+                                                   {"overflow", m_audioClockOverflow},
+                                                   {"samples", stamps}});
+        }
+#endif
         if (isSustained())
             json.insert("sustained", sustainedJson());
         const auto bytes = QJsonDocument(json).toJson();
@@ -236,7 +265,10 @@ class MailboxPlaybackProbe {
         return m_mode == "sustained-envelope";
     }
     bool isHighWorkload() const {
-        return m_mode == "mixed400-high";
+        return m_mode == "mixed400-high" || isFixedWorkload();
+    }
+    bool isFixedWorkload() const {
+        return m_mode == "mixed400-fixed";
     }
 
     bool isWorkload() const {
@@ -254,10 +286,31 @@ class MailboxPlaybackProbe {
         const auto position = m_player->positionMs();
         if (position >= 1000)
             m_phase.store(position < 30000 ? 1 : 2);
+        if (!isFixedWorkload())
+            return;
+        if (position >= 30000 && m_overlay->workloadRows().activations == DanmakuController::WorkloadRows::Count &&
+            !m_player->paused()) {
+            const auto snapshot = m_overlay->renderSnapshot();
+            if (snapshot && snapshot->instances.isEmpty() && m_fixedDrainedAtMs < 0)
+                m_fixedDrainedAtMs = position;
+        }
+#ifdef Q_OS_WIN
+        if (m_audioFrequency && !m_player->paused()) {
+            LARGE_INTEGER stamp{};
+            if (m_audioClockCount < qsizetype(m_audioClock.size()) && QueryPerformanceCounter(&stamp))
+                m_audioClock.at(m_audioClockCount++) = {stamp.QuadPart, position};
+            else
+                m_audioClockOverflow = true;
+        }
+#endif
     }
 
     bool openAtExpectedViewport() {
         if (!m_highOpened) {
+#ifdef Q_OS_WIN
+            if (m_audioFrequency && !QFileInfo::exists(m_audioClockReadyPath))
+                return false;
+#endif
             if (expectedViewport()) {
                 m_highOpened = true;
                 m_app->openVideo(m_highVideo);
@@ -289,6 +342,20 @@ class MailboxPlaybackProbe {
                source.sourceEmitted + source.sourceDropped + source.sourceCoalesced + source.sourceFiltered ==
                    m_offered &&
                source.sourceEmitted == source.rowsOffered + source.guiDiscarded + source.guiQueueDropped;
+    }
+
+    bool fixedWorkloadComplete() const {
+        const auto &source = m_app->workloadProbe();
+        const auto &rows = m_overlay->workloadRows();
+        const auto crossings = std::span(rows.crossings).first(rows.crossingCount);
+        const auto entered = std::ranges::find_if(crossings, [](const auto &event) {
+            return event.moving && event.rows > DanmakuController::BoundedRowLimit;
+        });
+        const bool returned = entered != crossings.end() && std::ranges::any_of(entered + 1, crossings.end(),
+            [](const auto &event) { return event.moving && event.rows <= DanmakuController::BoundedRowLimit; });
+        return source.fixedProfile && source.sourcePhaseCount == 1 && !source.sourceDropped &&
+               !source.sourceCoalesced && !source.sourceFiltered && !source.guiDiscarded && !source.guiQueueDropped &&
+               rows.admitted.all() && returned && m_fixedDrainedAtMs >= 30000;
     }
 
     static QJsonObject configJson(const RuntimeProfileConfig &config) {
@@ -346,6 +413,8 @@ class MailboxPlaybackProbe {
         }
         return {{"expected_initial_profile", configJson(makeRuntimeProfile(RuntimeProfile::High))},
                 {"controller_initial_profile", configJson(source.initial)},
+                {"fixed_qa_profile", source.fixedProfile},
+                {"natural_drain_media_ms", m_fixedDrainedAtMs},
                 {"actual_source_profile_phases", phases},
                 {"source_profile_overflow", source.sourcePhaseOverflow},
                 {"source_ticks", source.sourceTicks},
@@ -617,6 +686,15 @@ class MailboxPlaybackProbe {
     QString m_highVideo;
     int m_viewportAttempts = 0;
     bool m_highOpened = false, m_viewportMismatch = false;
+    qint64 m_fixedDrainedAtMs = -1;
+#ifdef Q_OS_WIN
+    struct MediaClockStamp { qint64 qpc = 0, mediaMs = 0; };
+    std::array<MediaClockStamp, 2048> m_audioClock{};
+    QString m_audioClockReadyPath;
+    qint64 m_audioFrequency = 0;
+    qsizetype m_audioClockCount = 0;
+    bool m_audioClockOverflow = false;
+#endif
     qint64 m_mediaPosition = 0, m_worstObserver = 0;
     qsizetype m_offered = 0;
     int m_mediaErrors = 0, m_pauses = 0, m_resumes = 0, m_landings = 0, m_seekFailures = 0;

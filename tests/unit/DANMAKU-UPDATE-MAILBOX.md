@@ -259,3 +259,52 @@ The 25 ms callback limit covers the moving observer. The report separately
 times paused preparation, its seed batches, the initial layout validation
 and the final immutable snapshot validation. Shutdown begins after sampling
 and validation. Hosted CI saves both arms even when one fails its gate.
+
+### Fixed source with natural entry and departure
+
+The separate fixed-playback QA package uses the same mixed 400/s source and
+normal controller/raster/player paths. The `high` source profile is held
+for this mode so adaptive drop or same-content coalescing cannot turn a
+difference in admission into a timing result. It requires all 12,000 exact
+activations, upward and downward live boundary crossings past 4,096, and an
+empty render snapshot after natural expiry while the video still moves.
+No seek, forced row injection, visibility reset or source switch takes place.
+Keep the previously qualified adaptive G1 and sustained replay separate.
+
+```powershell
+$clip = 'D:\QA\fixed-package\sm90001.mp4'
+$sha = '<verified SHA256SUMS media digest>'
+& $run -Executable $exe -Mode mixed400-fixed -Worker bounded -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\fixed-bounded.json
+& $run -Executable $exe -Mode mixed400-fixed -Worker envelope -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\fixed-envelope.json -CompareTo .\fixed-bounded.json
+```
+
+Use `bounded` versus `envelope` for upper-row comparisons, or `control`
+versus `envelope` for the earlier worker path. Hash and renderer geometry
+must match. Pair equality describes admitted simulation rows; the frame
+samples do not certify per-ID physical display or GPU execution time.
+
+### Independent PID audio meter
+
+Use the bundled 52-second AAC clip with `-AudioProbe` in a separate pair.
+Keep this run separate from timing because the sampler adds work. The older
+180-second reference contains only video. Always use the same EXE and AAC
+clip digest in the two audio runs. The launcher passes the exact playback
+child PID and verifies its EXE SHA-256, then waits for the sampler to be
+ready before playback. The meter samples only single-owner sessions for
+that PID on the default multimedia output. It does not read the endpoint
+mix or change volume, routing or playback device settings.
+
+```powershell
+& $run -Executable $exe -Mode mixed400-fixed -Worker bounded -Fixture $clip -ExpectedFixtureSha256 $sha -AudioProbe -Result .\tone-bounded.json
+& $run -Executable $exe -Mode mixed400-fixed -Worker envelope -Fixture $clip -ExpectedFixtureSha256 $sha -AudioProbe -Result .\tone-envelope.json -CompareTo .\tone-bounded.json
+python .\summarize_mailbox_audio.py .\tone-bounded.json
+python .\summarize_mailbox_audio.py .\tone-envelope.json
+```
+
+The analyzer joins native playback and sampler timestamps on Windows QPC.
+It reports the first nonzero sample and consecutive below-floor observations
+within the 1–30 second media feed. The default sample period is 50 ms, with
+an explicit bound on gaps in the app clock and between valid meter samples.
+Missing or ambiguous session ownership remains unqualified. Exit code 3
+means insufficient coverage and leaves the report available. These sampled
+meter readings do not establish speaker output or shorter-than-sample dropouts.

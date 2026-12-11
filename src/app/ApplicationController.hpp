@@ -101,6 +101,7 @@ class ApplicationController : public QObject {
         };
         QElapsedTimer clock;
         RuntimeProfileConfig initial;
+        bool fixedProfile = false;
         std::array<SourcePhase, 64> sourcePhases{};
         qsizetype sourcePhaseCount = 0;
         bool sourcePhaseOverflow = false;
@@ -116,7 +117,7 @@ class ApplicationController : public QObject {
         qsizetype serviceCoalescedTicks = 0;
         qsizetype serviceStaleResults = 0;
     };
-    void enableWorkloadProbe();
+    void enableWorkloadProbe(bool fixedProfile = false);
     const WorkloadProbe &workloadProbe() const {
         return m_workloadProbe;
     }
