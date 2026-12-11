@@ -405,7 +405,10 @@ $common = @{ Executable = $exe; Mode = 'atlas-live'; Worker = 'envelope'; PhaseT
 
 The probe waits for repeated rebuilding of one page during playback at
 400 synthetic rows/s, then pauses and runs the short seeks using libmpv's
-confirmed landings. It also checks the same timestamp, hide/show at the
+confirmed landings. A QA-only comment image shared at 20 ms intervals
+keeps the seek witness independent of the capacity of a new raster.
+The witness ID must still enter the snapshot and the submitted GL draws
+only on the forward landing side. It also checks the same timestamp, hide/show at the
 paused position, resize to a 1100×600 video viewport, zero, resume, and
 A→B→A. A and B have different image and comment content. Both runs use
 the same 4,608-row worker and fresh INI/SQLite stores.

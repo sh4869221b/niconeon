@@ -50,8 +50,10 @@ Result<CommentList> generateSyntheticComments(const QString &videoId) {
                                      .arg(index % 4 == 2 ? "-qa-large" : ""),
                                  second * 1000 + index * 1000 / perSecond,
                                  QStringLiteral("dummy-user-%1").arg((second * 31 + index) % userSpan),
-                                 (liveAtlas ? videoId + u' ' : QString{}) +
-                                      QStringLiteral("shared atlas text %1 / %2cps").arg(second).arg(perSecond)});
+                                 liveAtlas && index % 8 == 0
+                                     ? QStringLiteral("%1 atlas seek witness").arg(videoId)
+                                     : (liveAtlas ? videoId + u' ' : QString{}) +
+                                           QStringLiteral("shared atlas text %1 / %2cps").arg(second).arg(perSecond)});
                 continue;
             }
 #endif

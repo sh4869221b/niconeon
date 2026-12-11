@@ -318,22 +318,16 @@ class MailboxLiveAtlasProbe {
         return std::ranges::any_of(frame.instances, [&](const auto &instance) { return instance.commentId == id; });
     }
 
-    // 400 rows/s. Pick the first reusable raster ID after the midpoint;
-    // the two +/-34 ms landing bands exclude it on exactly one side.
+    // 400 rows/s, with a shared witness image every eight rows. Select
+    // the first such ID strictly after the midpoint (at most 20 ms later).
+    // Its image is used continuously from 0 ms, across both landing windows.
     QString seekWitness() const {
         if (m_stage != Forward && m_stage != Backward)
             return {};
+        constexpr qint64 witnessEveryMs = 20;
         const auto midpoint = m_anchorMs + 75;
-        auto row = ((midpoint % 1000) * 400 / 1000 + 1);
-        auto second = midpoint / 1000;
-        if (row % 4 == 3)
-            ++row;
-        second += row / 400;
-        row %= 400;
-        return QStringLiteral("sm90001-dummy-%1-%2%3")
-            .arg(second)
-            .arg(row)
-            .arg(row % 4 == 2 ? QStringLiteral("-qa-large") : QString{});
+        const auto witnessMs = (midpoint / witnessEveryMs + 1) * witnessEveryMs;
+        return QStringLiteral("sm90001-dummy-%1-%2").arg(witnessMs / 1000).arg(witnessMs % 1000 * 400 / 1000);
     }
 
     bool samePausedRestore(const MailboxLiveAtlasAudit::Draw &draw) const {
@@ -406,6 +400,7 @@ class MailboxLiveAtlasProbe {
                 {"pixel_errors", draw.pixelErrors},
                 {"overflow", draw.overflow},
                 {"witness", witness},
+                {"witness_in_snapshot", !witness.isEmpty() && draw.snapshot && snapshotHas(*draw.snapshot, witness)},
                 {"witness_drawn", !witness.isEmpty() && draw.ids.contains(witness)},
                 {"width", draw.viewport.width()},
                 {"height", draw.viewport.height()},
