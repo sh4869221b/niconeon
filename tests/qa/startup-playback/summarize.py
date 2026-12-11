@@ -39,6 +39,10 @@ def report(path):
             first_quad.setdefault(ident, frame["swap_us"])
     if set(first_quad) - input_ids:
         raise ValueError(f"{path}: unadmitted submitted ID")
+    first_video_rows = [f for f in r["frames"] if f["video_render_end_us"]]
+    if not first_video_rows or first_video_rows[0]["swap_us"] != origin:
+        raise ValueError(f"{path}: first video frame is missing from the swap trace")
+    video_overlay_swap = next((f["swap_us"] for f in first_video_rows if f["atlas_quad_ids"]), None)
     images = {}
     first_cpu = {}
     for ident, sprite in r["sprite_by_id"].items():
@@ -64,8 +68,14 @@ def report(path):
         }
     description = {
         "arm": r["arm"], "strategy": r["strategy"], "case": r["case"],
-        "first_video_swap_ms": (origin - r["open_request_us"]) / 1000,
-        "first_gl_quad_after_video_ms": (min(first_quad.values()) - origin) / 1000 if first_quad else None,
+        "fixture_start_to_open_ms": (r["open_request_us"] - r["fixture_start_us"]) / 1000,
+        "fixture_start_to_first_video_swap_ms": (origin - r["fixture_start_us"]) / 1000,
+        "open_request_to_first_video_swap_ms": (origin - r["open_request_us"]) / 1000,
+        "first_gl_quad_relative_to_video_ms": (min(first_quad.values()) - origin) / 1000 if first_quad else None,
+        "gl_ids_before_first_video_swap": sorted(ident for ident, when in first_quad.items() if when < origin),
+        "gl_ids_on_first_video_swap": sorted(set(first_video_rows[0]["atlas_quad_ids"])),
+        "first_video_and_overlay_swap_ms": ((video_overlay_swap - origin) / 1000
+                                            if video_overlay_swap is not None else None),
         "prepared_images": r.get("prepared_images", 0),
         "prepared_images_reused": r.get("prepared_images_reused", 0),
         "missing_cpu_ids": sorted(input_ids - set(first_cpu)),
@@ -94,11 +104,11 @@ def main():
         if any(images[ident] != old[1][ident] for ident in images.keys() & old[1].keys()):
             raise ValueError(f"{path}: unequal CPU image bytes for a shared received ID")
         if args.minimum:
-            if desc["case"] == "none" and (events or images or desc["first_gl_quad_after_video_ms"] is not None):
+            if desc["case"] == "none" and (events or images or desc["first_gl_quad_relative_to_video_ms"] is not None):
                 raise ValueError(f"{path}: no-comment control unexpectedly has overlay work")
             if desc["case"] == "zero" and (
                 len(events) != 24 or desc["missing_cpu_ids"] or desc["missing_gl_ids"]
-                or desc["first_gl_quad_after_video_ms"] is None
+                or desc["first_video_and_overlay_swap_ms"] is None
             ):
                 raise ValueError(f"{path}: zero-time case lacks complete CPU/GL evidence")
             accepted.add((desc["arm"], desc["strategy"], desc["case"]))

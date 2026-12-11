@@ -94,12 +94,17 @@ try {
     Confirm-Manifest $bundle 'runtime-sha256.txt'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'baseline.exe'), (Join-Path $PSScriptRoot 'candidate.exe') -Destination $bundle
     $cases = if ($Smoke) { @('none', 'zero') } else { @('none', 'zero', 'dense') }
+    $arms = if ($Order -eq 'AB') { @('baseline:ordinary', 'candidate:ordinary', 'candidate:prepare') }
+            else { @('candidate:prepare', 'candidate:ordinary', 'baseline:ordinary') }
+    $failures = @()
     foreach ($case in $cases) {
-        if ($Order -eq 'AB') { Invoke-Playback $work $bundle 'baseline' 'ordinary' $case }
-        Invoke-Playback $work $bundle 'candidate' 'ordinary' $case
-        Invoke-Playback $work $bundle 'candidate' 'prepare' $case
-        if ($Order -eq 'BA') { Invoke-Playback $work $bundle 'baseline' 'ordinary' $case }
+        foreach ($entry in $arms) {
+            $arm, $strategy = $entry -split ':'
+            try { Invoke-Playback $work $bundle $arm $strategy $case }
+            catch { $failures += "$entry/$case $($_.Exception.Message)" }
+        }
     }
+    if ($failures.Count) { throw ($failures -join "`n") }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }

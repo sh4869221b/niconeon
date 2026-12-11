@@ -123,6 +123,7 @@ int main(int argc, char **argv) {
     QJsonObject spriteById;
     qint64 nextMediaTick = 0;
     qint64 openUs = 0;
+    qint64 openFixtureElapsedUs = 0;
     qint64 mediaReadyUs = 0;
     qint64 admittedTotal = 0;
     qint64 dropped = 0;
@@ -164,6 +165,8 @@ int main(int argc, char **argv) {
         }
 #ifdef ARM_CANDIDATE
         proof.finishIfUseful();
+        if (proof.initialDone)
+            startupqa::setPreparationOwnsResult(false);
 #endif
         QSet<QString> updated;
         for (const auto &row : controller.renderSnapshot()->instances) {
@@ -185,13 +188,18 @@ int main(int argc, char **argv) {
         app.quit();
     });
     window.show();
+    const auto startUs = startupqa::nowUs();
 #ifdef ARM_CANDIDATE
-    if (strategy == "prepare")
-        proof.prepare(selectWindow(events, filters).keys, origin);
+    if (strategy == "prepare") {
+        const auto selected = selectWindow(events, filters);
+        startupqa::setPreparationOwnsResult(!selected.keys.isEmpty());
+        proof.prepare(selected.keys, origin);
+    }
 #endif
     // Both schedules open immediately. Prepared mode can only use genuine
     // lead time before the first live scene; it never pauses or changes media time.
     openUs = startupqa::nowUs();
+    openFixtureElapsedUs = origin.nsecsElapsed() / 1000;
     if (!player->openFile(media)) {
         errors.append(QStringLiteral("openFile failed"));
         return 66;
@@ -213,7 +221,9 @@ int main(int argc, char **argv) {
     report.insert("strategy", strategy);
     report.insert("audio_output_option", audio);
     report.insert("hosted_smoke", parser.isSet("smoke"));
+    report.insert("fixture_start_us", startUs);
     report.insert("open_request_us", openUs);
+    report.insert("open_request_fixture_elapsed_us", openFixtureElapsedUs);
     report.insert("first_positive_media_observation_us", mediaReadyUs);
     report.insert("final_mpv_position_ms", finalPosition);
     report.insert("width", observed.width());
@@ -232,6 +242,7 @@ int main(int argc, char **argv) {
 #ifdef ARM_CANDIDATE
     report.insert("arm", "candidate");
     report.insert("prepared_worker_complete_relative_us", proof.workerPostedTime());
+    report.insert("prepared_gui_ready_relative_us", proof.workerReadyUs);
     report.insert("prepared_images", proof.images);
     report.insert("prepared_bytes", proof.bytes);
     report.insert("prepared_images_reused", proof.reused);

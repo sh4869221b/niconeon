@@ -42,6 +42,7 @@ QJsonArray audioSamples;
 QMutex mutex;
 std::atomic<qint64> firstSwap{0};
 std::atomic<bool> badOptions{false};
+bool prepOwnsResult = false;
 std::atomic<int> droppedTrace{0};
 QString driver;
 QString vendor;
@@ -103,12 +104,19 @@ void startupqa::video(qint64 begin, qint64 done, quint64 flags, int result, QOpe
     }
 }
 
-void startupqa::quad(const QString &id) {
-    if (frame.quads.size() < 384)
-        frame.quads.append(id);
-    else
+void startupqa::quads(const QStringList &ids, qsizetype submitted) {
+    if (ids.size() != submitted || frame.quads.size() + submitted > 384) {
         ++droppedTrace;
+        return;
+    }
+    for (const auto &id : ids) {
+        if (!id.isEmpty())
+            frame.quads.append(id);
+    }
 }
+
+void startupqa::setPreparationOwnsResult(bool owns) { prepOwnsResult = owns; }
+bool startupqa::preparationOwnsResult() { return prepOwnsResult; }
 
 void startupqa::fallback() {
     frame.fallback = true;

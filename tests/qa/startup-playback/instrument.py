@@ -50,28 +50,42 @@ def main():
         startupqa::av(posSec, audioPresent, syncValid, deviation);
         const qint64 newPos = static_cast<qint64>(posSec * 1000.0);'''),
     ])
-    source(root, "danmaku/DanmakuRenderNodeItem.cpp", [
+    overlay = [
         ('        for (const DanmakuSpriteUpload &upload : uploads) {', '''
         startupqa::cpuHandoff(uploads);
         for (const DanmakuSpriteUpload &upload : uploads) {'''),
         ('        m_perfDrawCalls += drawCallsThisFrame;', '''
-        if (drawCallsThisFrame > 0 && backendForRender == DanmakuRendererBackend::Atlas) {
-            for (const auto &instance : currentInstances()) {
-                const auto sprite = m_sprites.constFind(instance.spriteId);
-                if (sprite == m_sprites.cend() || sprite->pageIndex < 0 ||
-                    sprite->pageIndex >= m_atlasPages.size() ||
-                    !m_atlasPages[sprite->pageIndex].image.size().isValid() ||
-                    instance.alpha <= 0 || instance.x >= m_itemSize.width() ||
-                    instance.x + sprite->logicalSize.width() <= 0 ||
-                    instance.y >= m_itemSize.height() || instance.y + sprite->logicalSize.height() <= 0)
-                    continue;
-                startupqa::quad(instance.commentId);
-            }
-        } else if (drawCallsThisFrame > 0) {
+        if (drawCallsThisFrame > 0 && backendForRender == DanmakuRendererBackend::FrameImage) {
             startupqa::fallback();
         }
         m_perfDrawCalls += drawCallsThisFrame;'''),
-    ])
+    ]
+    for buffer, entry, ids in (("Instance", "InstanceData", "instances"), ("Vertex", "Vertex", "vertices")):
+        plural = {"Instance": "Instances", "Vertex": "Vertices"}[buffer]
+        qa = f"m_qa{buffer}Ids"
+        draw = ("glDrawArraysInstanced(GL_TRIANGLES, 0, 6, instances.size());" if buffer == "Instance"
+                else "glDrawArrays(GL_TRIANGLES, 0, vertices.size());")
+        divisor = "" if buffer == "Instance" else " / 6"
+        overlay.extend([
+            (f"        clearPage{buffer}Buffers();\n\n        for (const DanmakuRenderInstance",
+             f"        clearPage{buffer}Buffers();\n        {qa} = QVector<QStringList>(m_atlasPages.size());"
+             "\n\n        for (const DanmakuRenderInstance"),
+            (f"            QVector<{entry}> &{ids} = m_page{plural}[record.pageIndex];", f'''
+            const bool intersects = instance.alpha > 0 && instance.x < m_itemSize.width() &&
+                instance.x + record.logicalSize.width() > 0 && instance.y < m_itemSize.height() &&
+                instance.y + record.logicalSize.height() > 0;
+            {qa}[record.pageIndex].append(intersects ? instance.commentId : QString{{}});
+            QVector<{entry}> &{ids} = m_page{plural}[record.pageIndex];'''),
+            (draw, draw + f"\n                        startupqa::quads({qa}.value(pageIndex), {ids}.size(){divisor});"),
+            (f"    QVector<QVector<{entry}>> m_page{plural};",
+             f"    QVector<QVector<{entry}>> m_page{plural};\n    QVector<QStringList> {qa};"),
+        ])
+    if candidate:
+        overlay.append(
+            ('            if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())',
+             '''            if (!startupqa::preparationOwnsResult() && isVisible() && m_controller &&
+                m_controller->collectReadySpriteRaster())'''))
+    source(root, "danmaku/DanmakuRenderNodeItem.cpp", overlay)
     if candidate:
         source(root, "danmaku/DanmakuTextSpriteCache.cpp", [
             ('    QImage image(recipe.pixelSize, QImage::Format_RGBA8888_Premultiplied);',

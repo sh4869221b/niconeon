@@ -129,6 +129,7 @@ jobs:
             -RuntimeArchive "$env:RUNNER_TEMP/startup-media/runtime.zip" `
             -Clip "$env:RUNNER_TEMP/startup-media/clip/sm90001.mp4" -OutputDirectory ./startup-smoke
       - name: Compare immutable inputs, handoffs, and same-swap GL submission
+        if: always() && hashFiles('startup-smoke/*.json') != ''
         shell: msys2 {0}
         run: |
           set -euo pipefail

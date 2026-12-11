@@ -53,12 +53,15 @@ python summarize.py trial-AB/*.json trial-BA/*.json
 ```
 
 The analyzer compares exact IDs, text, fixed media checkpoints and per-comment
-CPU image SHA-256. The raw trace joins the successful libmpv render of a new
+CPU image SHA-256. Start-to-open includes candidate selection and request setup.
+The raw trace joins the successful libmpv render of a new
 video frame, Qt's subsequent frameSwapped notification, and actual atlas GL
-draw calls on that same scene graph frame. GL rows count submitted, resident
+draw calls on that same scene graph frame. It records the IDs on the first video
+swap, overlay-only swaps before it, and the first swap with new video and overlay.
+GL rows count submitted, resident
 quads whose rectangle intersects the viewport. They do not establish visible
 ink for a translucent border or hardware scanout time. Fallback, missing or
-duplicate handoffs, unadmitted IDs, overflow and retied media inputs are logged
+duplicate handoffs, unadmitted IDs, overflow and retired instance IDs are logged
 separately. Both Qt frame intervals and new-video-frame swap intervals are
 reported over the first 100 ms, 1 s and 3 s after the first video swap.
 The `mpv_avsync_ms` samples are mpv's internal A/V estimate. They do not prove
