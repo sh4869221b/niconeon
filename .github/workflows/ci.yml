@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, codex/windows-raster-comparison]
+    branches: [main, codex/windows-raster-comparison, codex/windows-atlas-placement-qa]
   workflow_call:
     inputs:
       source_ref:
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   linux-sdk:
-    if: github.ref != 'refs/heads/codex/windows-raster-comparison'
+    if: (github.ref != 'refs/heads/codex/windows-raster-comparison' && github.ref != 'refs/heads/codex/windows-atlas-placement-qa')
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -93,7 +93,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
-    if: github.ref != 'refs/heads/codex/windows-raster-comparison'
+    if: (github.ref != 'refs/heads/codex/windows-raster-comparison' && github.ref != 'refs/heads/codex/windows-atlas-placement-qa')
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -379,18 +379,18 @@ jobs:
         run: cmake --build --preset tidy --parallel 3
 
   windows-ucrt64:
-    if: ${{ github.ref != 'refs/heads/codex/windows-raster-comparison' || !contains(github.event.head_commit.message, '[raster-smoke-only]') }}
+    if: ${{ (github.ref != 'refs/heads/codex/windows-raster-comparison' && github.ref != 'refs/heads/codex/windows-atlas-placement-qa') || !contains(github.event.head_commit.message, '[raster-smoke-only]') }}
     runs-on: windows-latest
     permissions:
       actions: read
       contents: read
     env:
-      RASTER_DIAGNOSTIC_ONLY: ${{ github.ref == 'refs/heads/codex/windows-raster-comparison' && contains(github.event.head_commit.message, '[raster-diagnostic-only]') }}
+      RASTER_DIAGNOSTIC_ONLY: ${{ (github.ref == 'refs/heads/codex/windows-raster-comparison' || github.ref == 'refs/heads/codex/windows-atlas-placement-qa') && contains(github.event.head_commit.message, '[raster-diagnostic-only]') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.source_ref || (github.ref == 'refs/heads/codex/windows-raster-comparison' && github.sha || github.ref) }}
-          fetch-depth: ${{ github.ref == 'refs/heads/codex/windows-raster-comparison' && '0' || '1' }}
+          ref: ${{ inputs.source_ref || ((github.ref == 'refs/heads/codex/windows-raster-comparison' || github.ref == 'refs/heads/codex/windows-atlas-placement-qa') && github.sha || github.ref) }}
+          fetch-depth: ${{ (github.ref == 'refs/heads/codex/windows-raster-comparison' || github.ref == 'refs/heads/codex/windows-atlas-placement-qa') && '0' || '1' }}
       - uses: msys2/setup-msys2@v2.33.0
         with: &windows_ucrt64_setup
           msystem: UCRT64
@@ -531,6 +531,7 @@ jobs:
           cp build/windows-release/real_render_profile.exe tests/perf/summarize_atlas_residency.py \
             tests/perf/ATLAS-RESIDENCY-DIAGNOSTIC.md dist/atlas-residency/
           cp build/windows-release/niconeon.exe dist/atlas-residency/niconeon-atlas-diagnostic.exe
+          cp tests/perf/ATLAS-PLACEMENT-POLICY.md dist/atlas-residency/
           (
             cd dist/atlas-residency
             git rev-parse HEAD > source-sha.txt
@@ -557,7 +558,7 @@ jobs:
         if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
         shell: pwsh
         run: |
-          & scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace `
+          & scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace -AtlasPlacementPolicy `
             -RasterFixture "dist/raster-smoke-sm90001.mp4" `
             -ProfilerOverride "dist/atlas-residency/real_render_profile.exe" `
             -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
@@ -566,19 +567,19 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && success()
         with:
-          name: windows-raster-residency-app-and-helper
+          name: windows-atlas-placement-policy-probe
           path: dist/atlas-residency/
           if-no-files-found: error
           retention-days: 14
       - name: Build and test single C++23 application
-        if: github.ref != 'refs/heads/codex/windows-raster-comparison'
+        if: (github.ref != 'refs/heads/codex/windows-raster-comparison' && github.ref != 'refs/heads/codex/windows-atlas-placement-qa')
         shell: msys2 {0}
         run: |
           cmake --preset windows-release
           cmake --build --preset windows-release --parallel 4
           ctest --preset windows-release --output-junit tests.xml
       - name: Package Windows application and native dependencies
-        if: github.ref != 'refs/heads/codex/windows-raster-comparison'
+        if: (github.ref != 'refs/heads/codex/windows-raster-comparison' && github.ref != 'refs/heads/codex/windows-atlas-placement-qa')
         shell: msys2 {0}
         env:
           NICONEON_RELEASE_BASENAME: niconeon-windows-x86_64
@@ -590,7 +591,7 @@ jobs:
           unzip -Z1 dist/niconeon-windows-x86_64-binaries.zip | grep -E '/qt\.conf$'
           unzip -Z1 dist/niconeon-windows-x86_64-binaries.zip | grep -E '/sqldrivers/qsqlite\.dll$'
       - name: Diagnose clean Windows bundle startup
-        if: github.ref != 'refs/heads/codex/windows-raster-comparison'
+        if: (github.ref != 'refs/heads/codex/windows-raster-comparison' && github.ref != 'refs/heads/codex/windows-atlas-placement-qa')
         shell: pwsh
         run: scripts/release/verify_windows_startup.ps1 -Archive dist/niconeon-windows-x86_64-binaries.zip
       - name: Build and package both raster comparison arms
@@ -604,7 +605,7 @@ jobs:
           path: build/windows-mpv-cache.zip
           key: ${{ steps.mpv-key.outputs.key }}
       - uses: actions/upload-artifact@v7.0.2
-        if: always() && github.ref != 'refs/heads/codex/windows-raster-comparison'
+        if: always() && (github.ref != 'refs/heads/codex/windows-raster-comparison' && github.ref != 'refs/heads/codex/windows-atlas-placement-qa')
         with:
           name: test-results-windows-ucrt64
           path: |

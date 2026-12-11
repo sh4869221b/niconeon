@@ -6,6 +6,7 @@ param(
     [string]$RasterFixture,
     [string]$ProfilerOverride,
     [string]$AppResidencyOverride,
+    [switch]$AtlasPlacementPolicy,
     [switch]$AtlasResidencyTrace
 )
 $ErrorActionPreference = "Stop"
@@ -66,7 +67,8 @@ try {
                          "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
                          "NICONEON_AUTO_VIDEO_PATH",
                          "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_AUTO_PERF_LOG", "NICONICO_COOKIE",
-                         "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE")) {
+                         "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE",
+                         "NICONEON_APP_ATLAS_PLACEMENT_POLICY", "NICONEON_APP_ATLAS_MIXED_FIXTURE")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -89,6 +91,11 @@ try {
         if ($AppResidencyOverride) {
             $start.Environment["NICONEON_APP_ATLAS_RESIDENCY_TRACE"] = "1"
             $start.Environment["NICONEON_DANMAKU_RENDERER"] = "atlas"
+        }
+        if ($AtlasPlacementPolicy) {
+            if (-not $AppResidencyOverride) { throw "Placement-policy smoke requires the QA application override" }
+            $start.Environment["NICONEON_APP_ATLAS_PLACEMENT_POLICY"] = "1"
+            $start.Environment["NICONEON_APP_ATLAS_MIXED_FIXTURE"] = "1"
         }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -139,6 +146,20 @@ try {
         if (-not $profile.success -or -not $profile.exact_admission_ids -or $profile.summary.admitted -ne 15) {
             throw "Packaged application did not complete the isolated 15-comment smoke test"
         }
+        if ($AtlasPlacementPolicy) {
+            $keys = @{}
+            foreach ($event in $profile.atlas_placement_events) { $keys[$event.comment_id] = $event.sprite_id }
+            $smallA = @($keys.Keys | Where-Object { $_ -match '-dummy-0-0$' })
+            $smallB = @($keys.Keys | Where-Object { $_ -match '-dummy-0-1$' })
+            $large = @($keys.Keys | Where-Object { $_ -match '-dummy-0-2-qa-large$' })
+            if (-not $profile.summary.atlas_placement_policy -or $profile.summary.display_adopted -ne 15 -or
+                $profile.summary.atlas_capacity_skipped -ne 0 -or $keys.Count -ne 15 -or
+                $smallA.Count -ne 1 -or $smallB.Count -ne 1 -or $large.Count -ne 1 -or
+                $keys[$smallA[0]] -ne $keys[$smallB[0]] -or $keys[$smallA[0]] -eq $keys[$large[0]]) {
+                throw "Placement-policy smoke did not preserve distinct IDs and compare exact raster keys"
+            }
+            Write-Host "RASTER_APP_PLACEMENT adopted=15 capacity_skipped=0 same_style_shared=True different_style_separate=True"
+        }
         if ($AppResidencyOverride) {
             $trace = $profile.atlas_residency_trace
             $atlasSubmissions = @($profile.submission_samples | Where-Object { $_.atlas_page_mask -ne 0 })
@@ -148,6 +169,8 @@ try {
             }
             Write-Host "RASTER_APP_TRACE admitted=$($profile.summary.admitted) submitted=$($profile.summary.submitted_unique) atlas_submitted=$($atlasSubmissions.Count) frames=$($trace.frames.Count) dropped=$($trace.dropped_observations)"
         }
+        $null = $start.Environment.Remove("NICONEON_APP_ATLAS_PLACEMENT_POLICY")
+        $null = $start.Environment.Remove("NICONEON_APP_ATLAS_MIXED_FIXTURE")
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
         if ($ProfilerOverride) {
             Copy-Item -LiteralPath $ProfilerOverride -Destination $start.FileName -Force

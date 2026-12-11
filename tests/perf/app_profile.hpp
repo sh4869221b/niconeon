@@ -25,8 +25,9 @@ inline qint64 steadyNs() {
 }
 class AppProfile final {
   public:
-    explicit AppProfile(const QList<QObject *> &roots, bool traceResidency)
-        : m_output(qEnvironmentVariable("NICONEON_APP_PROFILE_OUTPUT")), m_traceResidency(traceResidency) {
+    explicit AppProfile(const QList<QObject *> &roots, bool traceResidency, DanmakuController *placementController)
+        : m_output(qEnvironmentVariable("NICONEON_APP_PROFILE_OUTPUT")), m_traceResidency(traceResidency),
+          m_placementController(placementController) {
         if (m_output.isEmpty())
             return;
         m_state->frames.reserve(capacity);
@@ -37,8 +38,8 @@ class AppProfile final {
                 m_window = window;
                 m_phases = std::make_unique<FramePhases>(window);
                 m_overlay = window->findChild<DanmakuRenderNodeItem *>();
-                if (m_overlay && m_traceResidency)
-                    m_overlay->configureAtlasDiagnostics(true, false);
+                if (m_overlay && (m_traceResidency || m_placementController))
+                    m_overlay->configureAtlasDiagnostics(m_traceResidency, false, m_placementController);
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
                     window, &QQuickWindow::frameSwapped, window,
@@ -58,6 +59,8 @@ class AppProfile final {
         m_timer.setTimerType(Qt::PreciseTimer);
         m_timer.setInterval(16);
         QObject::connect(&m_timer, &QTimer::timeout, &m_timer, [this] {
+            if (m_placementController && m_overlay)
+                m_placementController->discardUnplacedComments(m_overlay->takeAtlasPlacementSkips());
             if (m_heartbeats.size() < capacity)
                 m_heartbeats.push_back({steadyNs() - m_state->epoch, m_player ? m_player->positionMs() : -1});
             else
@@ -80,7 +83,8 @@ class AppProfile final {
         else if (m_overlay)
             diagnostics = m_overlay->takeRenderDiagnostics();
         const auto totals = controller.performanceTotals();
-        QJsonArray frames, heartbeat, renders, submissions;
+        QJsonArray frames, heartbeat, renders, submissions, placements;
+        qint64 adoptedNotResident = 0;
         {
             std::lock_guard guard(m_state->mutex);
             m_state->stopped = true;
@@ -97,7 +101,8 @@ class AppProfile final {
                                          {"media_ms", sample.second}});
             last = sample.first;
         }
-        for (const auto &f : diagnostics.frames)
+        for (const auto &f : diagnostics.frames) {
+            adoptedNotResident += f.adoptedWithoutResidentImage;
             renders.append(QJsonObject{{"elapsed_ns", f.capturedAtNs - m_state->epoch},
                                        {"frame_sequence", qint64(f.frameSequence)},
                                        {"atlas_page_count", f.atlasPageCount},
@@ -127,8 +132,29 @@ class AppProfile final {
                                        {"received_sprite_bytes", qint64(f.receivedSpriteBytes)},
                                        {"missing_image_unique", f.missingImageUnique},
                                        {"unresident_unique", f.unresidentUnique},
+                                       {"placement_pressure_ticks", f.placementPressureTicks},
+                                       {"adopted_without_resident_image", f.adoptedWithoutResidentImage},
                                        {"active_instances", f.activeInstances},
                                        {"submitted_instances", f.submittedInstances}});
+        }
+        QSet<QString> displayAdopted, capacitySkipped, duplicateSkipped, allocationFailed;
+        for (const auto &event : diagnostics.placements) {
+            using Placement = DanmakuRenderDiagnosticsBatch::Placement;
+            auto &ids = event.outcome == Placement::Adopted        ? displayAdopted
+                        : event.outcome == Placement::CapacitySkip ? capacitySkipped
+                        : event.outcome == Placement::DuplicateId  ? duplicateSkipped
+                                                                   : allocationFailed;
+            ids.insert(event.commentId);
+            placements.append(
+                QJsonObject{{"comment_id", event.commentId},
+                            {"instance", qint64(event.instance)},
+                            {"sprite_id", qint64(event.sprite)},
+                            {"source_tick", qint64(event.sourceTick)},
+                            {"outcome", event.outcome == Placement::Adopted        ? "adopted"
+                                        : event.outcome == Placement::CapacitySkip ? "capacity_skip"
+                                        : event.outcome == Placement::DuplicateId  ? "duplicate_id"
+                                                                                   : "allocation_failure"}});
+        }
         for (const auto &event : diagnostics.submissions)
             submissions.append(QJsonObject{{"elapsed_ns", event.capturedAtNs - m_state->epoch},
                                            {"comment_id", event.commentId},
@@ -154,6 +180,13 @@ class AppProfile final {
             {"final_profile", controller.perfProfile()},
             {"final_cap", controller.maxEmitPerTick()},
             {"isolated_atlas_residency_trace", m_traceResidency},
+            {"atlas_placement_policy", bool(m_placementController)},
+            {"display_adopted", displayAdopted.size()},
+            {"atlas_capacity_skipped", capacitySkipped.size()},
+            {"atlas_duplicate_ids_skipped", duplicateSkipped.size()},
+            {"atlas_allocation_failed", allocationFailed.size()},
+            {"placement_failures", qint64(diagnostics.placementFailures)},
+            {"adopted_without_resident_image_observations", adoptedNotResident},
             {"diagnostics_enabled", diagnostics.enabled},
             {"diagnostics_overflow", qint64(diagnostics.droppedFrames + diagnostics.droppedSubmissionObservations)},
             {"sample_overflow", qint64(m_state->overflow.load())}};
@@ -191,8 +224,21 @@ class AppProfile final {
                 admitted.size() != admittedIds.size() || admitted.contains(QString{}))
                 errors.append(
                     QStringLiteral("Missing, overflowing, or duplicate admission IDs in the no-seek workload"));
-            if (admitted != submitted)
+            if (m_placementController) {
+                if (displayAdopted != submitted || adoptedNotResident ||
+                    std::any_of(diagnostics.submissions.cbegin(), diagnostics.submissions.cend(),
+                                [](const auto &event) { return event.atlasPageMask == 0; }))
+                    errors.append(
+                        QStringLiteral("A display-adopted ID lacked an atlas GL submission or lost residency"));
+                if ((displayAdopted | capacitySkipped | duplicateSkipped) != admitted ||
+                    displayAdopted.intersects(capacitySkipped) || displayAdopted.intersects(duplicateSkipped) ||
+                    capacitySkipped.intersects(duplicateSkipped) || !duplicateSkipped.isEmpty() ||
+                    diagnostics.placementFailures ||
+                    placements.size() != displayAdopted.size() + capacitySkipped.size() + duplicateSkipped.size())
+                    errors.append(QStringLiteral("Placement dispositions do not close the exact source-admission set"));
+            } else if (admitted != submitted) {
                 errors.append(QStringLiteral("Admitted IDs differ from first GL draw IDs"));
+            }
         } else if (quint64(diagnostics.submissions.size()) != totals.admitted) {
             // The fixed historical baseline has a count-only observer.
             errors.append(QStringLiteral("Some admitted comments never reached a GL draw before shutdown"));
@@ -219,23 +265,25 @@ class AppProfile final {
         if (residencyTrace)
             residency = atlasResidencyJson(diagnostics.frames, *residencyTrace, m_state->epoch, errors);
         QSaveFile file(m_output);
-        QJsonObject profile{{"schema_version", 1},
-                            {"success", errors.isEmpty()},
-                            {"errors", QJsonArray::fromStringList(errors)},
-                            {"mode", "normal_adaptive_qos"},
-                            {"timing", "steady-clock frameSwapped intervals; not physical scanout"},
-                            {"summary", summary},
-                            {"frame_samples", frames},
-                            {"heartbeat_samples", heartbeat},
-                            {"render_samples", renders},
-                            {"window_phases", phases},
-                            {"mpv_samples", mpvSamples},
-                            {"comment_timings", commentTimings},
-                            {"mpv_overflow", qint64(mpvTrace.overflow)},
-                            {"exact_admission_ids", exactAdmissionIds},
-                            {"admitted_ids", QJsonArray::fromStringList(admittedIds)},
-                            {"admission_observer_overflow", qint64(admissionOverflow)},
-                            {"submission_samples", submissions}};
+        QJsonObject profile{
+            {"schema_version", 1},
+            {"success", errors.isEmpty()},
+            {"errors", QJsonArray::fromStringList(errors)},
+            {"mode", m_placementController ? "normal_adaptive_qos_atlas_placement_experiment" : "normal_adaptive_qos"},
+            {"timing", "steady-clock frameSwapped intervals; not physical scanout"},
+            {"summary", summary},
+            {"frame_samples", frames},
+            {"heartbeat_samples", heartbeat},
+            {"render_samples", renders},
+            {"window_phases", phases},
+            {"mpv_samples", mpvSamples},
+            {"comment_timings", commentTimings},
+            {"mpv_overflow", qint64(mpvTrace.overflow)},
+            {"exact_admission_ids", exactAdmissionIds},
+            {"admitted_ids", QJsonArray::fromStringList(admittedIds)},
+            {"admission_observer_overflow", qint64(admissionOverflow)},
+            {"atlas_placement_events", placements},
+            {"submission_samples", submissions}};
         if (residencyTrace)
             profile["atlas_residency_trace"] = residency;
         const QJsonDocument document(profile);
@@ -247,6 +295,7 @@ class AppProfile final {
     static constexpr qsizetype capacity = 32768;
     QString m_output;
     bool m_traceResidency;
+    QPointer<DanmakuController> m_placementController;
     QPointer<QQuickWindow> m_window;
     QPointer<DanmakuRenderNodeItem> m_overlay;
     QPointer<MpvItem> m_player;

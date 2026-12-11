@@ -22,6 +22,8 @@ struct DanmakuAtlasResidencyFrameTrace {
     int fallbackDrawsWhileUnresident = 0;
     bool allocationAttempted = false;
     quint64 activeTilePixels = 0;
+    quint64 visibleTilePixels = 0;
+    quint64 nearEntryOnlyTilePixels = 0;
     int unplacedTilesBeforeRepack = 0;
     int reclaimablePages = 0;
     int unplacedTilesAfterRepack = 0;

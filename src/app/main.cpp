@@ -21,8 +21,17 @@ int main(int argc, char *argv[]) {
 #ifdef NICONEON_APP_PROFILE
     const bool temporaryProfile = qEnvironmentVariableIsSet("NICONEON_PERF_TEMP_PROFILE");
     const bool atlasResidencyTrace = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_RESIDENCY_TRACE");
-    if (atlasResidencyTrace &&
-        (!temporaryProfile || qEnvironmentVariable("NICONEON_APP_ATLAS_RESIDENCY_TRACE") != QStringLiteral("1") ||
+    const bool atlasPlacementPolicy = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_PLACEMENT_POLICY");
+    const bool atlasMixedFixture = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_MIXED_FIXTURE");
+    if (atlasMixedFixture &&
+        (!atlasPlacementPolicy || qEnvironmentVariable("NICONEON_APP_ATLAS_MIXED_FIXTURE") != "1")) {
+        qCritical("Mixed atlas fixture requires the isolated atlas placement policy");
+        return 2;
+    }
+    if ((atlasResidencyTrace || atlasPlacementPolicy) &&
+        (!temporaryProfile ||
+         (atlasResidencyTrace && qEnvironmentVariable("NICONEON_APP_ATLAS_RESIDENCY_TRACE") != QStringLiteral("1")) ||
+         (atlasPlacementPolicy && qEnvironmentVariable("NICONEON_APP_ATLAS_PLACEMENT_POLICY") != QStringLiteral("1")) ||
          qEnvironmentVariableIntValue("NICONEON_RENDER_DIAGNOSTICS") != 1 ||
          qEnvironmentVariable("NICONEON_DANMAKU_RENDERER")
                  .trimmed()
@@ -109,7 +118,8 @@ int main(int argc, char *argv[]) {
         QTimer::singleShot(exitMs, &controller, &niconeon::ApplicationController::shutdown);
     const bool loadFailed = engine.rootObjects().isEmpty();
 #ifdef NICONEON_APP_PROFILE
-    niconeon::perf::AppProfile profile(engine.rootObjects(), atlasResidencyTrace);
+    niconeon::perf::AppProfile profile(engine.rootObjects(), atlasResidencyTrace,
+                                       atlasPlacementPolicy ? controller.danmaku() : nullptr);
 #endif
     const int exitCode = app.exec();
 #ifdef NICONEON_APP_PROFILE

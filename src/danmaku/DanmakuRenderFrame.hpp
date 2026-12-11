@@ -59,6 +59,8 @@ struct DanmakuRenderInstance {
     qreal alpha = 1.0;
     int widthEstimate = 0;
     bool ngDropHovered = false;
+    quint64 placementInstance = 0;
+    quint64 sourceTick = 0;
 };
 
 struct DanmakuRenderFrame {

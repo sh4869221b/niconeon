@@ -1,5 +1,6 @@
 #include "../perf/bilinear_reference.hpp"
 #include "danmaku/DanmakuAtlasPacker.hpp"
+#include "danmaku/DanmakuAtlasPlacementPolicy.hpp"
 #include "danmaku/DanmakuAtlasResidencyTrace.hpp"
 
 #include <QPainter>
@@ -26,6 +27,51 @@ void verifyPlacements(const DanmakuAtlasRepackPlan &plan, const QSize &pageSize)
 class DanmakuAtlasRepackTest : public QObject {
     Q_OBJECT
   private slots:
+    void placementSelectionPrioritizesSameKeyOnlyIfTheTickCannotFit() {
+        using Policy = DanmakuAtlasPlacementPolicy;
+        const Policy::Sprite unique{1, false, {{11, {100, 60}}}};
+        const Policy::Sprite shared{2, false, {{21, {100, 40}}}};
+        const Policy::Sprite sameTextDifferentRasterKey{3, false, {{31, {100, 60}}}};
+
+        Policy normal({100, 100}, 1, {});
+        const auto fits = normal.placeTick({unique, shared, shared});
+        QVERIFY(!fits.pressured);
+        QCOMPARE(fits.accepted, (QVector<bool>{true, true, true}));
+        QCOMPARE(normal.pages().first().placed.first().spriteId, quint64(11));
+
+        Policy saturated({100, 100}, 1, {});
+        const Policy::Sprite wideUnique{4, false, {{41, {100, 70}}}};
+        const auto selection = saturated.placeTick({wideUnique, shared, sameTextDifferentRasterKey, shared});
+        QVERIFY(selection.pressured);
+        QCOMPARE(selection.accepted, (QVector<bool>{false, true, true, true}));
+        QCOMPARE(saturated.pages().first().placed.first().spriteId, quint64(21));
+        QCOMPARE(saturated.pages().first().placed.size(), 2);
+
+        Policy laterTick({100, 100}, 1, {});
+        QVERIFY(laterTick.placeTick({sameTextDifferentRasterKey}).accepted.first());
+        const auto later = laterTick.placeTick({shared, shared, unique});
+        QCOMPARE(later.accepted, (QVector<bool>{true, true, false}));
+        QCOMPARE(laterTick.pages().first().placed.first().spriteId, quint64(31));
+    }
+
+    void rejectedMultiTileSpriteLeavesNoPartialPlacementAndNeverDisplacesPinnedTile() {
+        using Policy = DanmakuAtlasPlacementPolicy;
+        const QSize pageSize(100, 100);
+        DanmakuAtlasPacker packer(pageSize);
+        const auto pinned = packer.insert({100, 50});
+        const auto stale = packer.insert({100, 50});
+        Policy policy(pageSize, 1, {{packer, {{10, pinned}}, quint64(stale.width() * stale.height()), false}});
+        QVERIFY(!policy.place({1, false, {{11, {100, 30}}, {12, {100, 25}}}}));
+        QCOMPARE(policy.pages().first().placed.size(), 1);
+        QVERIFY(!policy.pages().first().rebuild);
+        const auto result = policy.placeTick({{2, false, {{21, {100, 50}}}}, {3, false, {{31, {100, 10}}}}});
+        QCOMPARE(result.accepted, (QVector<bool>{true, false}));
+        QVERIFY(policy.pages().first().rebuild);
+        QCOMPARE(policy.pages().first().placed.at(0).spriteId, quint64(10));
+        QCOMPARE(policy.pages().first().placed.at(0).rect, pinned);
+        QCOMPARE(policy.pages().first().placed.at(1).spriteId, quint64(21));
+    }
+
     void jointOrderRescuesShapeIncompatibleProtectedFirstShelves() {
         const QSize page(100, 100);
         const QVector<DanmakuAtlasRepackCandidate> active{{1, {70, 30}}, {2, {80, 25}}};

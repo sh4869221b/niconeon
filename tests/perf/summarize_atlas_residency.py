@@ -177,8 +177,28 @@ def summarize(raw):
             "sampled_syncs_over_area_limit": sum(f["active_image_tile_pixels"] > trace["atlas_capacity_pixels"] for f in rows),
             "peak_pressure": peak_pressure(trace["peak_pressure"]) if trace["peak_pressure"]["snapshot_sequence"] else None,
         }
+        geometry = [f for f in rows if f.get("allocation_attempted") and "visible_sprite_tile_pixels" in f]
+        if geometry:
+            peak = max(geometry, key=lambda f: f["active_image_tile_pixels"])
+            visibility = lambda frame: frame["visible_sprite_tile_pixels"] + frame["near_entry_only_sprite_tile_pixels"]
+            result["trace"]["visibility_geometry"] = {
+                "allocation_samples": len(geometry),
+                "near_entry_margin_logical_pixels": trace["near_entry_margin_logical_pixels"],
+                "peak_active_tile_pixels": peak["active_image_tile_pixels"],
+                "visible_tile_pixels_at_peak_active": peak["visible_sprite_tile_pixels"],
+                "near_entry_only_tile_pixels_at_peak_active": peak["near_entry_only_sprite_tile_pixels"],
+                "peak_visible_tile_pixels": max(f["visible_sprite_tile_pixels"] for f in geometry),
+                "peak_visible_plus_entry_tile_pixels": max(map(visibility, geometry)),
+                "visible_plus_entry_samples_over_area_limit": sum(visibility(f) > trace["atlas_capacity_pixels"]
+                                                                  for f in geometry),
+            }
     if raw.get("exact_admission_ids"):
         result["application_admission_outcomes"] = admission_outcomes(raw)
+    if raw.get("summary", {}).get("atlas_placement_policy"):
+        result["placement_policy"] = {key: raw["summary"][key] for key in (
+            "source_qos_dropped", "admitted", "raster_failed", "raster_expired", "display_adopted",
+            "atlas_capacity_skipped", "atlas_duplicate_ids_skipped", "submitted_unique", "placement_failures",
+            "adopted_without_resident_image_observations")}
     return result
 
 

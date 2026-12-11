@@ -1,6 +1,7 @@
 #include "danmaku/DanmakuRenderNodeItem.hpp"
 
 #include "danmaku/DanmakuAtlasPacker.hpp"
+#include "danmaku/DanmakuAtlasPlacementPolicy.hpp"
 #include "danmaku/DanmakuController.hpp"
 #include "danmaku/DanmakuRenderFrame.hpp"
 #include "danmaku/DanmakuRenderStyle.hpp"
@@ -50,11 +51,15 @@ struct DanmakuRenderDiagnosticsState {
     DanmakuRenderDiagnosticsBatch pending;
     qsizetype framesRead = 0;
     qsizetype submissionsRead = 0;
+    qsizetype placementsRead = 0;
     // Render-thread-only identity index survives scene graph node recreation.
     QSet<QString> submittedIds;
     QMutex residencyMutex;
     std::unique_ptr<DanmakuAtlasResidencyTrace> residency;
     bool tryJointRepack = false;
+    bool placementPolicy = false;
+    QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
+    QVector<QPair<quint64, DanmakuSpriteId>> placementSkips;
 
     DanmakuRenderDiagnosticsState() {
         pending.enabled = true;
@@ -67,6 +72,7 @@ struct DanmakuRenderDiagnosticsState {
 namespace {
 constexpr int kAtlasPagePixelSize = 2048;
 constexpr int kMaxAtlasPages = 8;
+constexpr int kAtlasTraceEntryMargin = 64;
 constexpr qint64 kPerfLogWindowMs = 2000;
 using DiagnosticClock = std::chrono::steady_clock;
 qint64 diagnosticElapsedNs(DiagnosticClock::time_point started) {
@@ -145,10 +151,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         m_itemSize = itemSize;
         m_devicePixelRatio = std::max(devicePixelRatio, 1.0);
         m_frameSnapshot = frame;
-        const QVector<DanmakuRenderInstance> &instances = currentInstances();
         ++m_frameSequence;
         ++m_perfFrameCount;
-        m_perfInstanceTotal += instances.size();
 
         for (const DanmakuSpriteUpload &upload : uploads) {
             if (upload.spriteId == 0 || upload.image.isNull()) {
@@ -177,6 +181,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             m_perfSpriteUploadBytes += static_cast<qulonglong>(record.image.sizeInBytes());
         }
 
+        if (m_diagnostics && m_diagnostics->placementPolicy)
+            applyPlacementPolicy();
+        const auto &instances = currentInstances();
+        m_perfInstanceTotal += instances.size();
+
         bool hasPendingResidency = false;
         for (const DanmakuRenderInstance &instance : instances) {
             auto spriteIt = m_sprites.find(instance.spriteId);
@@ -189,7 +198,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
 
         if (m_runtimeBackend == DanmakuRendererBackend::Atlas) {
-            if (hasPendingResidency) {
+            if (hasPendingResidency && (!m_diagnostics || !m_diagnostics->placementPolicy)) {
                 const auto residencyStarted = m_diagnostics ? DiagnosticClock::now() : DiagnosticClock::time_point{};
                 ensureActiveSpritesResident();
                 if (m_diagnostics)
@@ -984,6 +993,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
     const QVector<DanmakuRenderInstance> &currentInstances() const {
         static const QVector<DanmakuRenderInstance> emptyInstances;
+        if (m_diagnostics && m_diagnostics->placementPolicy)
+            return m_placementInstances;
         return m_frameSnapshot ? m_frameSnapshot->instances : emptyInstances;
     }
 
@@ -999,6 +1010,221 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
     }
 
+    DanmakuAtlasPlacementPolicy::Sprite placementCandidate(DanmakuSpriteId id) const {
+        const auto sprite = m_sprites.constFind(id);
+        if (sprite == m_sprites.cend() || sprite->image.isNull())
+            return {};
+        DanmakuAtlasPlacementPolicy::Sprite candidate{id, fullyResident(*sprite), {}};
+        if (!candidate.alreadyPlaced)
+            for (qsizetype index = 0; index < sprite->tiles.size(); ++index) {
+                const auto &part = sprite->tiles.at(index);
+                if (part.pageIndex < 0)
+                    candidate.tiles.push_back({tileKey(id, index), part.region.source.size()});
+            }
+        return candidate;
+    }
+
+    bool commitPlacement(const QVector<DanmakuAtlasPlacementPolicy::Page> &plans) {
+        const QRect pageBounds(0, 0, kAtlasPagePixelSize, kAtlasPagePixelSize);
+        QSet<quint64> plannedTiles;
+        for (const auto &plan : plans) {
+            for (const auto &placement : plan.placed) {
+                const auto *part = tile(placement.spriteId);
+                if (!part || part->region.source.size() != placement.rect.size() ||
+                    !pageBounds.contains(placement.rect) || plannedTiles.contains(placement.spriteId))
+                    return false;
+                plannedTiles.insert(placement.spriteId);
+            }
+        }
+        const auto oldPageCount = m_atlasPages.size();
+        while (m_atlasPages.size() < plans.size()) {
+            createAtlasPage();
+            if (m_atlasPages.last().image.isNull()) {
+                m_atlasPages.resize(oldPageCount);
+                return false;
+            }
+        }
+        // All backing now exists. Rebuild inactive shelves in place using
+        // immutable sprite CPU images. No additional backing is needed.
+        for (int index = 0; index < plans.size(); ++index) {
+            auto &page = m_atlasPages[index];
+            const auto &plan = plans.at(index);
+            if (plan.rebuild) {
+                for (const auto key : std::as_const(page.residents))
+                    if (auto *part = tile(key)) {
+                        part->pageIndex = -1;
+                        part->pixelRect = {};
+                    }
+                page.residents.clear();
+                page.image.fill(Qt::transparent);
+                page.textureDirty = true;
+                ++m_frameDiagnostics.repackSuccesses;
+                m_frameDiagnostics.pageClearBytes += page.image.sizeInBytes();
+            }
+            page.packer = plan.packer;
+            for (const auto &placement : plan.placed) {
+                const auto *part = tile(placement.spriteId);
+                if (part && (part->pageIndex != index || part->pixelRect != placement.rect))
+                    placeSpriteOnPage(index, placement.spriteId, placement.rect);
+            }
+        }
+        return true;
+    }
+
+    void applyPlacementPolicy() {
+        using Batch = DanmakuRenderDiagnosticsBatch;
+        using Outcome = Batch::Placement;
+        auto &known = m_diagnostics->placementByInstance;
+        m_placementInstances.clear();
+        const auto *snapshot = m_frameSnapshot.data();
+        if (!snapshot) {
+            known.clear();
+            return;
+        }
+        const auto &source = snapshot->instances;
+        const auto selectDrawable = [&] {
+            for (const auto &instance : source) {
+                const auto selected = known.value(instance.placementInstance);
+                if (!selected)
+                    continue;
+                auto sprite = m_sprites.find(selected);
+                if (sprite == m_sprites.end() || !fullyResident(*sprite)) {
+                    ++m_frameDiagnostics.adoptedWithoutResidentImage;
+                    continue;
+                }
+                sprite->lastUsedFrame = m_frameSequence;
+                auto effective = instance;
+                effective.spriteId = selected;
+                m_placementInstances.push_back(std::move(effective));
+            }
+        };
+        if (source.size() > Batch::SubmissionCapacity) {
+            selectDrawable();
+            QMutexLocker locker(&m_diagnostics->mutex);
+            ++m_diagnostics->pending.placementFailures;
+            return;
+        }
+        QSet<quint64> live;
+        QSet<QString> ids;
+        QSet<DanmakuSpriteId> pinned;
+        QVector<const DanmakuRenderInstance *> ready;
+        bool needsPlacement = false;
+        for (const auto &instance : source) {
+            live.insert(instance.placementInstance);
+            const auto prior = known.constFind(instance.placementInstance);
+            if (prior != known.cend() && !*prior)
+                continue;
+            if (prior != known.cend()) {
+                pinned.insert(*prior);
+                ids.insert(instance.commentId);
+                const auto previous = m_sprites.constFind(*prior);
+                needsPlacement |=
+                    previous == m_sprites.cend() || !fullyResident(*previous) || *prior != instance.spriteId;
+            }
+            const auto sprite = m_sprites.constFind(instance.spriteId);
+            if (sprite == m_sprites.cend() || sprite->image.isNull())
+                continue;
+            // Protect any parts already present, including a partially resident
+            // sprite during recovery. The trial then completes its remaining tiles.
+            pinned.insert(instance.spriteId);
+            if (prior == known.cend() && instance.placementInstance)
+                ready.push_back(&instance);
+        }
+        known.removeIf([&](QHash<quint64, DanmakuSpriteId>::iterator entry) { return !live.contains(entry.key()); });
+
+        if (ready.isEmpty() && !needsPlacement) {
+            selectDrawable();
+            return;
+        }
+
+        QVector<DanmakuAtlasPlacementPolicy::Page> pages;
+        pages.reserve(kMaxAtlasPages);
+        for (const auto &page : std::as_const(m_atlasPages)) {
+            DanmakuAtlasPlacementPolicy::Page copy{page.packer, {}, 0, false};
+            for (const auto key : page.residents) {
+                const auto *part = tile(key);
+                if (!part)
+                    continue;
+                if (pinned.contains(tileOwner(key)))
+                    copy.placed.push_back({key, part->pixelRect});
+                else
+                    copy.inactivePixels += quint64(part->pixelRect.width()) * part->pixelRect.height();
+            }
+            pages.push_back(std::move(copy));
+        }
+        DanmakuAtlasPlacementPolicy plan(QSize(kAtlasPagePixelSize, kAtlasPagePixelSize), kMaxAtlasPages,
+                                         std::move(pages));
+        QHash<quint64, DanmakuSpriteId> replacements;
+        for (const auto &instance : source) {
+            const auto prior = known.value(instance.placementInstance);
+            if (!prior)
+                continue;
+            plan.place(placementCandidate(prior));
+            if (prior != instance.spriteId && plan.place(placementCandidate(instance.spriteId)))
+                replacements.insert(instance.placementInstance, instance.spriteId);
+        }
+        std::sort(ready.begin(), ready.end(),
+                  [](const auto *a, const auto *b) { return a->placementInstance < b->placementInstance; });
+        QVector<Batch::PlacementEvent> events;
+        for (qsizetype start = 0; start < ready.size();) {
+            const quint64 tick = ready.at(start)->sourceTick;
+            qsizetype end = start + 1;
+            while (tick && end < ready.size() && ready.at(end)->sourceTick == tick)
+                ++end;
+            QVector<DanmakuAtlasPlacementPolicy::Sprite> trial;
+            QVector<const DanmakuRenderInstance *> eligible;
+            for (qsizetype index = start; index < end; ++index) {
+                const auto *instance = ready.at(index);
+                if (ids.contains(instance->commentId)) {
+                    events.push_back({instance->commentId, instance->placementInstance, instance->spriteId, tick,
+                                      Outcome::DuplicateId});
+                    continue;
+                }
+                ids.insert(instance->commentId);
+                trial.push_back(placementCandidate(instance->spriteId));
+                eligible.push_back(instance);
+            }
+            const auto result = plan.placeTick(trial);
+            m_frameDiagnostics.placementPressureTicks += result.pressured;
+            for (qsizetype index = 0; index < eligible.size(); ++index) {
+                const auto &instance = *eligible.at(index);
+                events.push_back({instance.commentId, instance.placementInstance, instance.spriteId, tick,
+                                  result.accepted.at(index) ? Outcome::Adopted : Outcome::CapacitySkip});
+            }
+            start = end;
+        }
+
+        const bool committed = commitPlacement(plan.pages());
+        if (committed) {
+            for (auto it = replacements.cbegin(); it != replacements.cend(); ++it)
+                known.insert(it.key(), it.value());
+        }
+        for (auto &event : events) {
+            if (!committed && event.outcome != Outcome::DuplicateId)
+                event.outcome = Outcome::AllocationFailure;
+            known.insert(event.instance, event.outcome == Outcome::Adopted ? event.sprite : 0);
+        }
+        selectDrawable();
+        if (events.isEmpty() && committed)
+            return;
+        QMutexLocker locker(&m_diagnostics->mutex);
+        auto &observed = m_diagnostics->pending;
+        observed.placementFailures += !committed;
+        constexpr qsizetype skipMailboxCapacity = 1024;
+        for (auto &event : events) {
+            if (event.outcome != Outcome::Adopted) {
+                if (m_diagnostics->placementSkips.size() < skipMailboxCapacity)
+                    m_diagnostics->placementSkips.push_back({event.instance, event.sprite});
+                else
+                    ++observed.placementFailures;
+            }
+            if (observed.placements.size() < Batch::SubmissionCapacity)
+                observed.placements.push_back(std::move(event));
+            else
+                ++observed.placementFailures;
+        }
+    }
+
     void ensureActiveSpritesResident() {
         const bool tracing = m_diagnostics && m_diagnostics->residency;
         auto &trace = m_frameDiagnostics.residencyTrace;
@@ -1006,7 +1232,21 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             trace.allocationAttempted = true;
         QSet<quint64> activeTiles;
         QSet<DanmakuSpriteId> seen;
+        QSet<DanmakuSpriteId> visible;
+        QSet<DanmakuSpriteId> nearEntry;
         QVector<DanmakuAtlasRepackCandidate> pending;
+        if (tracing) {
+            for (const auto &instance : currentInstances()) {
+                const auto sprite = m_sprites.constFind(instance.spriteId);
+                if (sprite == m_sprites.cend() || sprite->image.isNull() || instance.alpha <= 0 ||
+                    instance.y >= m_itemSize.height() || instance.y + sprite->logicalSize.height() <= 0)
+                    continue;
+                if (instance.x < m_itemSize.width() && instance.x + sprite->logicalSize.width() > 0)
+                    visible.insert(instance.spriteId);
+                else if (instance.x >= m_itemSize.width() && instance.x < m_itemSize.width() + kAtlasTraceEntryMargin)
+                    nearEntry.insert(instance.spriteId);
+            }
+        }
         for (const auto &instance : currentInstances()) {
             if (seen.contains(instance.spriteId))
                 continue;
@@ -1018,8 +1258,14 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                 const auto key = tileKey(instance.spriteId, index);
                 activeTiles.insert(key);
                 auto &part = sprite->tiles[index];
-                if (tracing)
-                    trace.activeTilePixels += quint64(part.region.source.width()) * part.region.source.height();
+                if (tracing) {
+                    const auto pixels = quint64(part.region.source.width()) * part.region.source.height();
+                    trace.activeTilePixels += pixels;
+                    if (visible.contains(instance.spriteId))
+                        trace.visibleTilePixels += pixels;
+                    else if (nearEntry.contains(instance.spriteId))
+                        trace.nearEntryOnlyTilePixels += pixels;
+                }
                 if (part.pageIndex >= 0)
                     continue;
                 const auto size = part.region.source.size();
@@ -1531,6 +1777,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     qulonglong m_perfSpriteUploadBytes = 0;
     qulonglong m_perfDrawCalls = 0;
     QSharedPointer<DanmakuRenderDiagnosticsState> m_diagnostics;
+    QVector<DanmakuRenderInstance> m_placementInstances;
     DanmakuRenderFrameDiagnostics m_frameDiagnostics;
     bool m_snapshotUsesAtlas = false;
     const bool m_gpuTimingRequested = m_diagnostics && qEnvironmentVariableIntValue("NICONEON_RENDER_GPU_TIMING") == 1;
@@ -1560,6 +1807,7 @@ DanmakuRenderDiagnosticsBatch DanmakuRenderNodeItem::takeRenderDiagnostics() {
     result.recordedSubmissions = pending.recordedSubmissions;
     result.droppedFrames = pending.droppedFrames;
     result.droppedSubmissionObservations = pending.droppedSubmissionObservations;
+    result.placementFailures = pending.placementFailures;
     // Copy only unread values into independent output buffers. Sharing the
     // retained QVector would trigger detach/copies on the render thread.
     result.frames.reserve(pending.frames.size() - m_diagnostics->framesRead);
@@ -1568,14 +1816,25 @@ DanmakuRenderDiagnosticsBatch DanmakuRenderNodeItem::takeRenderDiagnostics() {
     result.submissions.reserve(pending.submissions.size() - m_diagnostics->submissionsRead);
     while (m_diagnostics->submissionsRead < pending.submissions.size())
         result.submissions.push_back(pending.submissions[m_diagnostics->submissionsRead++]);
+    result.placements.reserve(pending.placements.size() - m_diagnostics->placementsRead);
+    while (m_diagnostics->placementsRead < pending.placements.size())
+        result.placements.push_back(pending.placements[m_diagnostics->placementsRead++]);
     return result;
 }
 
-void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack) {
+void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy) {
     Q_ASSERT(m_diagnostics && !m_diagnostics->residency);
     if (traceResidency)
         m_diagnostics->residency = std::make_unique<DanmakuAtlasResidencyTrace>();
     m_diagnostics->tryJointRepack = tryJointRepack;
+    m_diagnostics->placementPolicy = placementPolicy;
+}
+
+QVector<QPair<quint64, DanmakuSpriteId>> DanmakuRenderNodeItem::takeAtlasPlacementSkips() {
+    if (!m_diagnostics || !m_diagnostics->mutex.tryLock())
+        return {};
+    const auto unlock = qScopeGuard([&] { m_diagnostics->mutex.unlock(); });
+    return std::exchange(m_diagnostics->placementSkips, {});
 }
 
 DanmakuAtlasResidencyTrace::Result

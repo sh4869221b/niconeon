@@ -69,6 +69,8 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
             return;
         }
         m_renderQueue.enqueue({result.emitComments, 0, result.lastPositionMs, m_danmaku.motionTime(), {}});
+        if (m_profilePlacementPolicy && result.processedTicks == 1)
+            m_renderQueue.back().placementTick = ++m_nextPlacementTick;
         drainRenderBatch();
     });
     connect(&m_service, &CommentService::filtersChanged, this, [this](const FilterSnapshot &snapshot) {
@@ -436,10 +438,15 @@ void ApplicationController::drainRenderBatch() {
         if (batch.excludedUsers.contains(comment.userId))
             continue;
         sourceOffsets.push_back(index);
-        comments.push_back(QVariantMap{{"comment_id", comment.commentId},
-                                       {"user_id", comment.userId},
-                                       {"at_ms", comment.atMs},
-                                       {"text", comment.text}});
+        QVariantMap entry{{"comment_id", comment.commentId},
+                          {"user_id", comment.userId},
+                          {"at_ms", comment.atMs},
+                          {"text", comment.text}};
+        if (batch.placementTick)
+            entry.insert("placement_source_tick", QVariant::fromValue(batch.placementTick));
+        if (m_profilePlacementPolicy && m_profilePlacementMixed && comment.commentId.endsWith("-qa-large"))
+            entry.insert("placement_fixture_large_font", true);
+        comments.push_back(std::move(entry));
     }
     // Use the worker's position: the player clock can change while the batch
     // waits, and restored entries must be laid out against their own timestamp.

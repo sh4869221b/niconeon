@@ -127,6 +127,7 @@ class ApplicationController : public QObject {
         qint64 positionMs = 0;
         qreal motionTime = 0;
         QSet<QString> excludedUsers;
+        quint64 placementTick = 0;
     };
     void toast(const QString &text, const QString &action = {});
     void applyProfile(RuntimeProfileConfig profile, bool persist);
@@ -155,6 +156,9 @@ class ApplicationController : public QObject {
     QTimer m_renderTimer;
     QTimer m_perfTimer;
     QQueue<RenderBatch> m_renderQueue;
+    quint64 m_nextPlacementTick = 0;
+    const bool m_profilePlacementMixed = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_MIXED_FIXTURE") == 1;
+    const bool m_profilePlacementPolicy = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_PLACEMENT_POLICY") == 1;
     QString m_selectedPath;
     QString m_undoToken;
     QStringList m_ngUsers;

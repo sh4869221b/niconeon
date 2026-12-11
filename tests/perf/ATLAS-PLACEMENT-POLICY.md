@@ -1,0 +1,67 @@
+# Isolated adaptive-QoS atlas placement trial
+
+This experiment keeps eight 2048×2048 atlas pages. Use the diagnostic EXE in a
+separate copy of the Windows candidate bundle. Use an absolute fixture/output
+path, the synthetic source, a child-only temporary profile, and the same
+window, driver, font and 180-second fixture as the original trials. This mode
+is available only in the performance build with the isolated synthetic profile.
+
+```powershell
+$env:NICONEON_PERF_TEMP_PROFILE = '1'
+$env:NICONEON_RENDER_DIAGNOSTICS = '1'
+$env:NICONEON_APP_ATLAS_PLACEMENT_POLICY = '1'
+$env:NICONEON_AUTO_VIDEO_PATH = $fixture
+$env:NICONEON_APP_PROFILE_OUTPUT = $outputJson
+$env:NICONEON_AUTO_EXIT_MS = '47400'
+$env:NICONEON_SYNTHETIC_COMMENTS = 'ramp'
+$env:NICONEON_SYNTHETIC_DURATION_SEC = '30'
+$env:NICONEON_SYNTHETIC_BASE_PER_SEC = '400'
+$env:NICONEON_SYNTHETIC_RAMP_PER_SEC = '0'
+$env:NICONEON_SYNTHETIC_MAX_PER_SEC = '400'
+.\niconeon-atlas-diagnostic.exe
+python .\summarize_atlas_residency.py $outputJson
+```
+
+Set `NICONEON_APP_ATLAS_MIXED_FIXTURE=1` for a separate synthetic trial with
+shared text at the same raster size, the same text at a different raster size,
+and unique text. Unset it for the previously used all-unique fixture. Use
+child-only environment overrides so the next control run has its own settings.
+
+- Original source QoS, raster admission, motion, and viewport rules are used.
+  The prototype considers only candidates whose images are already available
+  at their first render-ready synchronization. It never waits for a later
+  placement opportunity. Retrying a source suffix or an outstanding raster
+  completion is still part of the original source/raster path.
+- Within the render-ready subset of a single identified source tick, try
+  original order first. If any candidate fails the full atlas placement plan,
+  prefer exact reusable raster IDs (already placed, or repeated in this subset)
+  and preserve source order within priority groups. A coalesced result without
+  individual tick provenance gets no cross-comment priority. An existing cache
+  raster ID includes the text, font pixel size and DPR; cache invalidation on
+  font changes also replaces the ID. Equal text alone gives no priority.
+- The render owner prepares all tiles of a sprite in bounded shelf metadata
+  before changing its atlas images. It may reclaim currently inactive tiles
+  while keeping prior live residency, including accepted comments that move
+  off the edge. Selections keep the existing per-page rendering policy. A
+  capacity rejection is terminal for the display instance, even if a later
+  frame has space. The GUI retires matching rejected instances through a
+  nonblocking drain of a capped mailbox using its existing observer timer.
+- In a no-seek trial, source admitted IDs must equal display-adopted IDs plus
+  intentional capacity skips. First atlas GL IDs must equal display-adopted IDs.
+  Raster failure/expiry/remaining work, duplicate identity, lost residency,
+  unexpected frame-image fallback, and observation overflow still fail. The
+  separate exact-work `real_render_profile` timing mode retains its original
+  ID and quality gates. Capacity skips cannot pass the original 400/s gate.
+- Run matched 100/200 controls, 400 all-unique and 400 mixed. Inspect the
+  exact IDs as well as the counts. Use separate functional trials for seek,
+  visibility, zoom/DPR changes, and shutdown. This prototype has no additional
+  raster wait and does not establish physical presentation or GPU qualification.
+
+To diagnose the base allocator without changing decisions, leave placement
+policy disabled and enable `NICONEON_APP_ATLAS_RESIDENCY_TRACE=1`. Newly traced
+allocation syncs report logical viewport intersection of any instance sharing
+a sprite, counting its entire physical tile set once. The disjoint `near_entry`
+class counts a conservative right-side strip of 64 logical pixels on visible
+lanes. The rectangle uses the full logical sprite, so it may include transparent
+pixels. These are area estimates, not shelf feasibility or a rule for early
+admission. Trace trials are diagnostic only.

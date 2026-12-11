@@ -1,6 +1,7 @@
 #pragma once
 
 #include "danmaku/DanmakuAtlasResidencyTrace.hpp"
+#include "danmaku/DanmakuRenderFrame.hpp"
 
 #include <QMetaObject>
 #include <QPointer>
@@ -63,6 +64,8 @@ struct DanmakuRenderFrameDiagnostics {
     int submittedInstances = 0;
     int submittedQuads = 0;
     int drawCalls = 0;
+    int placementPressureTicks = 0;
+    int adoptedWithoutResidentImage = 0;
     DanmakuAtlasResidencyFrameTrace residencyTrace;
 };
 
@@ -75,14 +78,25 @@ struct DanmakuRenderSubmissionEvent {
 };
 
 struct DanmakuRenderDiagnosticsBatch {
+    enum class Placement { Adopted, CapacitySkip, DuplicateId, AllocationFailure };
+    struct PlacementEvent {
+        QString commentId;
+        quint64 instance;
+        DanmakuSpriteId sprite;
+        quint64 sourceTick;
+        Placement outcome;
+    };
+
     bool enabled = false;
     QVector<DanmakuRenderFrameDiagnostics> frames;
     QVector<DanmakuRenderSubmissionEvent> submissions;
+    QVector<PlacementEvent> placements;
     // Cumulative run counters; draining does not reset the hard run limits.
     quint64 recordedFrames = 0;
     quint64 recordedSubmissions = 0;
     quint64 droppedFrames = 0;
     quint64 droppedSubmissionObservations = 0;
+    quint64 placementFailures = 0;
     static constexpr int FrameCapacity = 16384;
     static constexpr int SubmissionCapacity = 65536;
 };
@@ -101,7 +115,8 @@ class DanmakuRenderNodeItem : public QQuickItem {
     // One event per distinct comment ID that reached a draw call, not pixel/presentation proof.
     DanmakuRenderDiagnosticsBatch takeRenderDiagnostics();
     // Benchmark-only opt-in before the item can synchronize with the render thread.
-    void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack);
+    void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy = false);
+    QVector<QPair<quint64, DanmakuSpriteId>> takeAtlasPlacementSkips();
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
 
   signals:

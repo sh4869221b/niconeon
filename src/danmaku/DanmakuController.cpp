@@ -246,14 +246,16 @@ int DanmakuController::appendComments(const QVariantList &comments, qint64 playb
         item.commentId = map.value("comment_id").toString();
         item.userId = map.value("user_id").toString();
         item.text = map.value("text").toString();
+        item.sourceTick = map.value("placement_source_tick").toULongLong();
+        if (map.value("placement_fixture_large_font").toBool())
+            item.rasterFontPixels += 4;
         if (item.commentId.isEmpty()) {
             ++accepted;
             continue;
         }
         if (m_pendingComments.size() >= kPendingCommentCapacity)
             break;
-        const auto sprite =
-            m_textSpriteCache.ensureSprite(item.text, DanmakuRenderStyle::kTextPixelSize, m_renderDevicePixelRatio);
+        const auto sprite = m_textSpriteCache.ensureSprite(item.text, item.rasterFontPixels, m_renderDevicePixelRatio);
         if (sprite.failed) {
             if (m_commentTimingDiagnostics.enabled) {
                 PendingComment failed{std::move(item), m_motionTime, m_motionTime, diagnosticNowNs(),
@@ -294,8 +296,8 @@ void DanmakuController::activateReadyComments() {
     ensureLaneStateSize();
     while (!m_pendingComments.isEmpty()) {
         auto &pending = m_pendingComments.head();
-        const auto sprite = m_textSpriteCache.ensureSprite(pending.item.text, DanmakuRenderStyle::kTextPixelSize,
-                                                           m_renderDevicePixelRatio);
+        const auto sprite =
+            m_textSpriteCache.ensureSprite(pending.item.text, pending.item.rasterFontPixels, m_renderDevicePixelRatio);
         if (sprite.failed) {
             recordCommentTiming(pending, sprite, DanmakuCommentTimingOutcome::Failed);
             m_pendingComments.dequeue();
@@ -322,6 +324,7 @@ void DanmakuController::activateReadyComments() {
             continue;
         }
         item.lane = pickLane(now);
+        item.placementInstance = ++m_nextPlacementInstance;
         item.originalLane = item.lane;
         item.y = item.lane * (m_fontPx + m_laneGap) + kLaneTopMargin;
         const int row = acquireRow();
@@ -521,7 +524,7 @@ void DanmakuController::applyNgUserFade(const QString &userId) {
         if (pending.item.userId != userId)
             return false;
         if (m_commentTimingDiagnostics.enabled) {
-            const auto sprite = m_textSpriteCache.lookupSprite(pending.item.text, DanmakuRenderStyle::kTextPixelSize,
+            const auto sprite = m_textSpriteCache.lookupSprite(pending.item.text, pending.item.rasterFontPixels,
                                                                m_renderDevicePixelRatio);
             recordCommentTiming(pending, sprite, DanmakuCommentTimingOutcome::Cancelled,
                                 DanmakuCommentCancellationReason::Ng);
@@ -688,6 +691,25 @@ void DanmakuController::recordPresentedCommentFrame(qint64 presentedAtMs) {
 DanmakuRenderFrameConstPtr DanmakuController::renderSnapshot() const {
     QMutexLocker locker(&m_renderSnapshotMutex);
     return m_renderSnapshot;
+}
+
+void DanmakuController::discardUnplacedComments(const QVector<QPair<quint64, DanmakuSpriteId>> &instances) {
+    if (instances.isEmpty() || m_rasterClosing)
+        return;
+    QHash<quint64, DanmakuSpriteId> rejected;
+    rejected.reserve(instances.size());
+    for (const auto &[token, sprite] : instances)
+        rejected.insert(token, sprite);
+    QVector<int> rows;
+    for (int row = m_items.size() - 1; row >= 0; --row) {
+        const auto &item = m_items.at(row);
+        if (item.active && rejected.value(item.placementInstance) == item.spriteId && item.spriteId != 0)
+            rows.push_back(row);
+    }
+    if (!rows.isEmpty()) {
+        releaseRowsDescending(rows);
+        flushPendingDiffs(true);
+    }
 }
 
 QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads() {
@@ -1073,8 +1095,7 @@ void DanmakuController::refreshActiveSpriteIds() {
         Item &item = m_items[row];
         if (!item.active || !item.replaceSprite)
             continue;
-        const auto sprite =
-            m_textSpriteCache.ensureSprite(item.text, DanmakuRenderStyle::kTextPixelSize, m_renderDevicePixelRatio);
+        const auto sprite = m_textSpriteCache.ensureSprite(item.text, item.rasterFontPixels, m_renderDevicePixelRatio);
         if (sprite.failed) {
             item.replaceSprite = false; // Preserve the last readable sprite.
             emit rasterFailed(QStringLiteral("コメント画像の更新に失敗しました"));
@@ -1172,7 +1193,7 @@ void DanmakuController::recordCommentTiming(const PendingComment &pending,
 void DanmakuController::cancelPendingComments(DanmakuCommentCancellationReason reason) {
     if (m_commentTimingDiagnostics.enabled) {
         for (const auto &pending : std::as_const(m_pendingComments)) {
-            const auto sprite = m_textSpriteCache.lookupSprite(pending.item.text, DanmakuRenderStyle::kTextPixelSize,
+            const auto sprite = m_textSpriteCache.lookupSprite(pending.item.text, pending.item.rasterFontPixels,
                                                                m_renderDevicePixelRatio);
             recordCommentTiming(pending, sprite, DanmakuCommentTimingOutcome::Cancelled, reason);
         }
@@ -1190,8 +1211,8 @@ DanmakuCommentTimingBatch DanmakuController::takeCommentTimingDiagnostics() {
     batch.droppedComments = m_commentTimingDiagnostics.droppedComments;
     batch.pending.reserve(m_pendingComments.size());
     for (const auto &pending : std::as_const(m_pendingComments)) {
-        const auto sprite = m_textSpriteCache.lookupSprite(pending.item.text, DanmakuRenderStyle::kTextPixelSize,
-                                                           m_renderDevicePixelRatio);
+        const auto sprite =
+            m_textSpriteCache.lookupSprite(pending.item.text, pending.item.rasterFontPixels, m_renderDevicePixelRatio);
         batch.pending.push_back(commentTiming(pending, sprite));
     }
     return batch;
@@ -1760,6 +1781,8 @@ DanmakuRenderInstance DanmakuController::buildRenderInstance(const Item &item) c
     instance.alpha = item.alpha;
     instance.widthEstimate = item.widthEstimate;
     instance.ngDropHovered = item.ngDropHovered;
+    instance.placementInstance = item.placementInstance;
+    instance.sourceTick = item.sourceTick;
     return instance;
 }
 

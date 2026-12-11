@@ -51,6 +51,7 @@ endif()
 
 add_library(niconeon_render STATIC
   src/danmaku/DanmakuAtlasPacker.cpp
+  src/danmaku/DanmakuAtlasPlacementPolicy.cpp
   src/danmaku/DanmakuController.cpp
   src/danmaku/DanmakuSimdUpdater.cpp
   src/danmaku/DanmakuTextSpriteCache.cpp

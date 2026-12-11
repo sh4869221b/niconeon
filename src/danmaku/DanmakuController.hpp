@@ -1,6 +1,7 @@
 #pragma once
 
 #include "danmaku/DanmakuRenderFrame.hpp"
+#include "danmaku/DanmakuRenderStyle.hpp"
 #include "danmaku/DanmakuSoAState.hpp"
 #include "danmaku/DanmakuSpatialGrid.hpp"
 #include "danmaku/DanmakuTextSpriteCache.hpp"
@@ -57,6 +58,7 @@ class DanmakuController : public QObject {
     Q_INVOKABLE void applyNgUserFade(const QString &userId);
     Q_INVOKABLE void rollbackPendingNgUserFade(const QString &userId);
     DanmakuRenderFrameConstPtr renderSnapshot() const;
+    void discardUnplacedComments(const QVector<QPair<quint64, DanmakuSpriteId>> &instances);
     QVector<DanmakuSpriteUpload> takePendingSpriteUploads();
 
     bool ngDropZoneVisible() const;
@@ -130,6 +132,9 @@ class DanmakuController : public QObject {
         int fadeRemainingMs = 0;
         bool pendingNgFade = false;
         bool pendingNgDraggedOrigin = false;
+        quint64 placementInstance = 0;
+        quint64 sourceTick = 0;
+        int rasterFontPixels = DanmakuRenderStyle::kTextPixelSize;
     };
 
     struct PendingComment {
@@ -146,6 +151,7 @@ class DanmakuController : public QObject {
     bool m_haveSpriteReplacements = false;
     QSet<QString> m_pendingNgUsers;
     quint64 m_rasterExpired = 0;
+    quint64 m_nextPlacementInstance = 0;
     int m_uploadHighWater = 0;
     qint64 m_uploadBytesHighWater = 0;
     DanmakuCommentTimingBatch m_commentTimingDiagnostics;
