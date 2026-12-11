@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from math import isfinite
 from pathlib import Path
 
 from inspect_calibration import inspect
@@ -28,6 +29,15 @@ def levels(directory, pid):
     return result
 
 
+def pilot_ratio(measured, control):
+    for pilot in (measured, control):
+        strength = pilot["peak_400hz"]
+        if (not pilot["origin_frame"] or not 180 <= pilot["windows"] <= 220 or pilot["ambiguous"] or
+                not isfinite(strength) or strength <= 0):
+            return None
+    return measured["peak_400hz"] / control["peak_400hz"]
+
+
 def compare(root):
     fixtures = {}
     for stimulus in ("clean", "fault"):
@@ -42,12 +52,8 @@ def compare(root):
         if not (observed["calibration_available"] and reference["calibration_available"]):
             raise ValueError("missing calibration")
         observed["libmpv"] = levels(app, capture["pid"])
-        pilot_ratios = []
-        for measured, control in zip(observed["channels"], reference["channels"], strict=True):
-            denominator = control["pilot"]["peak_400hz"]
-            usable = (measured["pilot"]["origin_frame"] is not None and
-                      control["pilot"]["origin_frame"] is not None and denominator > 0)
-            pilot_ratios.append(measured["pilot"]["peak_400hz"] / denominator if usable else None)
+        pilot_ratios = [pilot_ratio(measured["pilot"], control["pilot"])
+                        for measured, control in zip(observed["channels"], reference["channels"], strict=True)]
         fixtures[stimulus] = {"fixture_sha256": source, "app": observed, "reference": reference,
                               "app_to_direct_wasapi_pilot_ratio_by_channel": pilot_ratios}
     return {"qualification": "diagnostic only; original per-stream, content and device timing checks stay separate",

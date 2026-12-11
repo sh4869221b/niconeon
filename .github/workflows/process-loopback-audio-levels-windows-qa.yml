@@ -135,3 +135,48 @@ jobs:
           path: qa-package/
           if-no-files-found: error
           retention-days: 14
+  verify-level-receipt:
+    if: contains(github.event.head_commit.message, '[audio-levels-receipt-qa]')
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reuse the verified Windows binaries and refresh only the diagnostic analyzer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $zip = Join-Path $env:RUNNER_TEMP 'pinned-audio-levels.zip'
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16582172808/zip" -Headers $headers -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ine 'c270a89b96f04e3f8f89574d0d43f11f79d68623b10ecaf254c7c6d25d6b9112') {
+            throw 'Audio kit hash mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath qa-package
+          foreach ($line in (Get-Content -LiteralPath qa-package/SHA256SUMS)) {
+            $digest, $name = $line -split ' +', 2
+            if ((Get-FileHash -LiteralPath (Join-Path qa-package $name.TrimStart([char]'*'))).Hash -ine $digest) {
+              throw 'Audio member hash mismatch'
+            }
+          }
+          Copy-Item -LiteralPath tests/qa/process-loopback-app-sequence/compare_levels.py -Destination qa-package
+          python -c "import sys; sys.path.insert(0, 'qa-package'); from compare_levels import pilot_ratio; absent=dict(origin_frame=0, windows=0, ambiguous=False, peak_400hz=0.000004); signal=dict(origin_frame=181080, windows=193, ambiguous=False, peak_400hz=0.2); assert pilot_ratio(absent, signal) is None and pilot_ratio(signal, absent) is None; assert pilot_ratio(dict(signal, peak_400hz=0.04), signal) is not None"
+          if ($LASTEXITCODE) { throw 'Pilot validity tests failed' }
+          $tree = git rev-parse 'HEAD^{tree}'
+          @("analysis_workflow=$env:GITHUB_SHA", "analysis_tree=$tree", 'pinned_binary_artifact=16582172808') |
+            Add-Content -LiteralPath qa-package/source.txt
+          Get-Content -LiteralPath qa-package/SHA256SUMS | ForEach-Object {
+            $name = ($_ -split ' +', 2)[1].TrimStart([char]'*')
+            '{0} *{1}' -f (Get-FileHash -LiteralPath (Join-Path qa-package $name) -Algorithm SHA256).Hash.ToLowerInvariant(), $name
+          } | Set-Content -LiteralPath qa-package/SHA256SUMS.new
+          Move-Item -Force -LiteralPath qa-package/SHA256SUMS.new -Destination qa-package/SHA256SUMS
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: niconeon-audio-levels-windows-qa
+          path: qa-package/
+          if-no-files-found: error
+          retention-days: 14
