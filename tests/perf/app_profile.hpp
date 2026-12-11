@@ -63,7 +63,7 @@ class AppProfile final {
     ~AppProfile() {
         QObject::disconnect(m_connection);
     }
-    bool finish(ApplicationController &controller) {
+    template <typename Controller> bool finish(Controller &controller) {
         if (m_output.isEmpty())
             return true;
         m_timer.stop();
@@ -160,16 +160,26 @@ class AppProfile final {
         if (duration > 0 && totals.sourceEmitted + totals.sourceQosDropped + totals.sourceCoalesced !=
                                 quint64(controller.totalComments()))
             errors.append(QStringLiteral("Offered/emitted/QoS accounting does not close"));
-        const auto &admittedIds = controller.profileAdmittedIds();
-        const QSet<QString> admitted(admittedIds.begin(), admittedIds.end());
-        QSet<QString> submitted;
-        for (const auto &event : diagnostics.submissions)
-            submitted.insert(event.commentId);
-        if (totals.admissionObserverOverflow || quint64(admittedIds.size()) != totals.admitted ||
-            admitted.size() != admittedIds.size() || admitted.contains(QString{}))
-            errors.append(QStringLiteral("Missing, overflowing, or duplicate admission IDs in the no-seek workload"));
-        if (admitted != submitted)
-            errors.append(QStringLiteral("Admitted IDs differ from first GL draw IDs"));
+        constexpr bool exactAdmissionIds = requires { controller.profileAdmittedIds(); };
+        QStringList admittedIds;
+        quint64 admissionOverflow = 0;
+        if constexpr (exactAdmissionIds) {
+            admittedIds = controller.profileAdmittedIds();
+            admissionOverflow = totals.admissionObserverOverflow;
+            const QSet<QString> admitted(admittedIds.begin(), admittedIds.end());
+            QSet<QString> submitted;
+            for (const auto &event : diagnostics.submissions)
+                submitted.insert(event.commentId);
+            if (admissionOverflow || quint64(admittedIds.size()) != totals.admitted ||
+                admitted.size() != admittedIds.size() || admitted.contains(QString{}))
+                errors.append(
+                    QStringLiteral("Missing, overflowing, or duplicate admission IDs in the no-seek workload"));
+            if (admitted != submitted)
+                errors.append(QStringLiteral("Admitted IDs differ from first GL draw IDs"));
+        } else if (quint64(diagnostics.submissions.size()) != totals.admitted) {
+            // The fixed historical baseline has a count-only observer.
+            errors.append(QStringLiteral("Some admitted comments never reached a GL draw before shutdown"));
+        }
         if (totals.rasterCountersAvailable && (totals.rasterFailed || totals.rasterExpired ||
                                                totals.pendingCommentsAtShutdown || totals.pendingRasterAtShutdown))
             errors.append(QStringLiteral("Raster failure, expiry, or unfinished work at shutdown"));
@@ -203,8 +213,9 @@ class AppProfile final {
                         {"mpv_samples", mpvSamples},
                         {"comment_timings", commentTimings},
                         {"mpv_overflow", qint64(mpvTrace.overflow)},
+                        {"exact_admission_ids", exactAdmissionIds},
                         {"admitted_ids", QJsonArray::fromStringList(admittedIds)},
-                        {"admission_observer_overflow", qint64(totals.admissionObserverOverflow)},
+                        {"admission_observer_overflow", qint64(admissionOverflow)},
                         {"submission_samples", submissions}});
         const bool written = file.open(QIODevice::WriteOnly) && file.write(document.toJson()) >= 0 && file.commit();
         return written && errors.isEmpty();
