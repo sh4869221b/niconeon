@@ -26,6 +26,13 @@ from source artifact 16532041491. Run each order serially in a new directory.
 python .\summarize.py .\trial-AB .\trial-BA
 ```
 
+Use `-CapReplay` in a separate output directory to test capacity independently
+of upstream GUI batch pressure. At 1 s it passes exactly 4,609 synthetic IDs
+directly to the real DanmakuController. At 2.5 s it starts fading one witness
+so the candidate can return to 4,608. The real player, snapshot, GL overlay
+and shutdown remain active. This controlled admission bypasses the timeline
+feed and is a correctness test. Keep its timing separate from natural playback.
+
 The trials use fresh processes and private INI files, and open the application
 store in memory. The runner disables Qt and mpv disk caches in the child only,
 removes configuration overrides, and removes the trial profiles on exit.

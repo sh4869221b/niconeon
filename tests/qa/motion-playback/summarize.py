@@ -28,7 +28,7 @@ def load(path):
 
 
 def verify(row):
-    expected = set(range(row["rate"] * row["feed_seconds"]))
+    expected = set(range(4609 if row["controlled_cap"] else row["rate"] * row["feed_seconds"]))
     admitted = set(row["activated"]["ids"])
     drawn = set(row["gl"]["ids"])
     errors = []
@@ -55,9 +55,11 @@ def verify(row):
         errors.append("trace overflow")
     if not 0 < row["shutdown_through_teardown_us"] <= 2_000_000:
         errors.append("shutdown exceeded the two-second observation gate")
-    if not row["hosted"] and row["last_rows"] != 0:
+    if (not row["hosted"] or row["controlled_cap"]) and row["last_rows"] != 0:
         errors.append("overlay did not drain")
-    if row["arm"] == "candidate" and not row["hosted"] and row["rate"] == 600 and (
+    if row["controlled_cap"] and not row["cap_witness_faded"]:
+        errors.append("missing cap witness fade")
+    if row["arm"] == "candidate" and (row["controlled_cap"] or not row["hosted"] and row["rate"] == 600) and (
         row["peak_rows"] <= 4608 or not row["gui_fallback_ticks"] or not row["reentries_at_cap"]
     ):
         errors.append("no live fallback and re-entry")
@@ -72,7 +74,7 @@ def compare(b, c):
     visual_match = b["gl"]["ids"] == c["gl"]["ids"]
     admitted_match = b["activated"]["ids"] == c["activated"]["ids"]
     viewport_match = b["viewport"] == c["viewport"]
-    runtime_match = all(b[k] == c[k] for k in ("fixture_sha256", "rate", "feed_seconds", "audio", "qt_version", "renderer", "hosted", "profile"))
+    runtime_match = all(b[k] == c[k] for k in ("fixture_sha256", "rate", "feed_seconds", "audio", "qt_version", "renderer", "hosted", "profile", "controlled_cap"))
     for row in (b, c):
         errors, undrawn = verify(row)
         phase = {k: series(row[k]) for k in ("gui_frame", "qt_sync", "qt_swap_interval")}
@@ -91,7 +93,7 @@ def compare(b, c):
     comparable = coverage_ok and visual_match and admitted_match and viewport_match and runtime_match
     return {
         "rate": b["rate"], "feed_seconds": b["feed_seconds"], "viewport": b["viewport"], "renderer": b["renderer"],
-        "order": b["launch"].get("order", "unspecified"), "hosted": b["hosted"],
+        "order": b["launch"].get("order", "unspecified"), "hosted": b["hosted"], "controlled_cap": b["controlled_cap"],
         "matched_input_and_ids": comparable, "gl_id_union_equal": visual_match, "admitted_id_equal": admitted_match,
         "viewport_equal": viewport_match, "runtime_equal": runtime_match, "arms": results,
     }
@@ -101,6 +103,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("paths", nargs="+", type=Path, help="Directories with paired JSONs")
     parser.add_argument("--smoke", action="store_true", help="Require complete hosted 100-ID pair")
+    parser.add_argument("--cap-smoke", action="store_true", help="Require complete controlled hosted 4,609-ID pair")
     args = parser.parse_args()
     comparisons = []
     for directory in args.paths:
@@ -125,6 +128,9 @@ def main():
     if args.smoke and (len(comparisons) != 1 or not comparisons[0]["hosted"] or comparisons[0]["rate"] != 100 or
                        comparisons[0]["feed_seconds"] != 1 or not comparisons[0]["matched_input_and_ids"]):
         raise SystemExit("hosted motion smoke failed")
+    if args.cap_smoke and (len(comparisons) != 1 or not comparisons[0]["hosted"] or
+                           not comparisons[0]["controlled_cap"] or not comparisons[0]["matched_input_and_ids"]):
+        raise SystemExit("hosted cap replay failed")
 
 
 if __name__ == "__main__":

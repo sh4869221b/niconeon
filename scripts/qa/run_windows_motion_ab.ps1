@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [ValidateSet('AB','BA')] [string] $Order = 'AB',
     [ValidateSet(100,200,400,600)] [int[]] $Rate = @(100,200,400,600),
-    [switch] $Smoke
+    [switch] $Smoke,
+    [switch] $CapReplay
 )
 $ErrorActionPreference = 'Stop'
 
@@ -48,7 +49,7 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
     $start.Environment['NICONEON_MOTION_AB_RATE'] = [string]$Cps
     $start.Environment['NICONEON_MOTION_AB_SECONDS'] = [string]$Seconds
     $start.Environment['NICONEON_AUTO_VIDEO_PATH'] = $video
-    $start.Environment['NICONEON_AUTO_EXIT_MS'] = if ($Smoke) {'30000'} else {'68000'}
+    $start.Environment['NICONEON_AUTO_EXIT_MS'] = if ($Smoke -and -not $CapReplay) {'30000'} else {'68000'}
     $start.Environment['NICONEON_DANMAKU_WORKER'] = 'on'
     $start.Environment['NICONEON_MPV_AO'] = 'null'
     $start.Environment['QT_DISABLE_SHADER_DISK_CACHE'] = '1'
@@ -63,7 +64,7 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $finished = $child.WaitForExit($(if ($Smoke) {40000} else {80000}))
+        $finished = $child.WaitForExit($(if ($Smoke -and -not $CapReplay) {40000} else {80000}))
         if (-not $finished) {
             $child.Kill()
             $child.WaitForExit()
@@ -106,11 +107,11 @@ try {
     Confirm-Manifest $bundle 'runtime-sha256.txt'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'baseline.exe'), (Join-Path $PSScriptRoot 'candidate.exe') -Destination $bundle
     $arms = if ($Order -eq 'AB') { @('baseline','candidate') } else { @('candidate','baseline') }
-    $rates = if ($Smoke) { @(100) } else { $Rate }
-    $mode = if ($Smoke) { 'hosted' } else { 'physical' }
+    $rates = if ($CapReplay) { @(0) } elseif ($Smoke) { @(100) } else { $Rate }
+    $mode = if ($CapReplay -and $Smoke) { 'cap-replay-hosted' } elseif ($CapReplay) { 'cap-replay' } elseif ($Smoke) { 'hosted' } else { 'physical' }
     $failed = @()
     foreach ($cps in $rates) {
-        $seconds = if ($Smoke) { 1 } elseif ($cps -eq 600) { 9 } else { 30 }
+        $seconds = if ($CapReplay) { 0 } elseif ($Smoke) { 1 } elseif ($cps -eq 600) { 9 } else { 30 }
         foreach ($arm in $arms) {
             try { Invoke-Trial "$Order-$cps-$arm" $arm $cps $seconds $mode }
             catch { $failed += $_.Exception.Message }

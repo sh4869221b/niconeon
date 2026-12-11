@@ -61,7 +61,7 @@ def main():
         ('    engine.rootContext()->setContextProperty(QStringLiteral("application"), &controller);',
          '''    engine.rootContext()->setContextProperty(QStringLiteral("application"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("motionQaHosted"),
-                                              qEnvironmentVariable("NICONEON_MOTION_AB_MODE") == "hosted");'''),
+                                              qEnvironmentVariable("NICONEON_MOTION_AB_MODE").endsWith("hosted"));'''),
     ], include=False)
     change(root, "src/app/ApplicationController.cpp", [
         ('    m_profile = makeRuntimeProfile(m_selectedProfile, overrides);',
@@ -81,6 +81,20 @@ def main():
     connect(player, &MpvItem::positionMsChanged, this, [this, player] {
         const auto pos = player->positionMs();
         motionqa::media(pos);
+        if (!m_closing && motionqa::injectCap(pos)) {
+            QVariantList stimulus;
+            stimulus.reserve(motionqa::capReplayIds);
+            for (int i = 0; i < motionqa::capReplayIds; ++i) {
+                const auto id = QString::number(i);
+                motionqa::appendAttempt(id);
+                stimulus.append(QVariantMap{{"comment_id", id},
+                                            {"user_id", i == motionqa::capReplayIds - 1 ? "motion-cap-witness" : "motion-cap"},
+                                            {"at_ms", 1000}, {"text", QStringLiteral("Motion QA %1").arg(i % 16)}});
+            }
+            m_danmaku.appendComments(stimulus, 1000);
+        }
+        if (!m_closing && motionqa::fadeCapWitness(pos))
+            m_danmaku.applyNgUserFade(QStringLiteral("motion-cap-witness"));
         if (!m_closing && motionqa::finishedMedia(pos, m_danmaku.renderSnapshot()->instances.size()))
             shutdown();
     });'''),

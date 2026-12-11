@@ -80,6 +80,9 @@ struct Gui {
     bool mediaGateReached = false;
     bool wasFallback = false;
     bool thisFallback = false;
+    bool sourceReady = false;
+    bool capInjected = false;
+    bool capWitnessFaded = false;
 } gui;
 struct Render {
     Census gl, geometry;
@@ -113,6 +116,7 @@ QString resultPath;
 int inputRate = 0;
 int inputSeconds = 0;
 bool smoke = false;
+bool capReplay = false;
 bool hostWindow = false;
 
 int idOf(QStringView text) {
@@ -143,6 +147,8 @@ QJsonObject samples(const Samples &s) {
 }
 bool timingWindow() {
     const auto pos = mediaPosition.load(std::memory_order_relaxed);
+    if (capReplay)
+        return pos >= 2000 && pos < 10000;
     return smoke ? pos >= 200 && pos < 1400 : pos >= 1000 && pos < inputSeconds * 1000;
 }
 } // namespace
@@ -156,8 +162,9 @@ bool motionqa::configure() {
     const auto root = qEnvironmentVariable("NICONEON_MOTION_AB_PRIVATE");
     const auto clip = qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH");
     resultPath = qEnvironmentVariable("NICONEON_MOTION_AB_RESULT");
-    smoke = qEnvironmentVariable("NICONEON_MOTION_AB_MODE") == "hosted";
     const auto mode = qEnvironmentVariable("NICONEON_MOTION_AB_MODE");
+    smoke = mode == "hosted" || mode == "cap-replay-hosted";
+    capReplay = mode == "cap-replay" || mode == "cap-replay-hosted";
     inputRate = qEnvironmentVariableIntValue("NICONEON_MOTION_AB_RATE");
     inputSeconds = qEnvironmentVariableIntValue("NICONEON_MOTION_AB_SECONDS");
     if (qEnvironmentVariable("NICONEON_MOTION_AB_GUARD") != "memory-profile-v1" ||
@@ -166,7 +173,8 @@ bool motionqa::configure() {
         qEnvironmentVariable("NICONEON_MPV_AO") != "null" || root.isEmpty() || !QDir(root).exists() ||
         resultPath.isEmpty() || QFileInfo::exists(resultPath) ||
         QFileInfo(clip).absolutePath() != QDir(root).absolutePath() || QFileInfo(clip).fileName() != "sm90001.mp4" ||
-        !((smoke && inputRate == 100 && inputSeconds == 1) ||
+        !((mode == "hosted" && inputRate == 100 && inputSeconds == 1) ||
+          (capReplay && inputRate == 0 && inputSeconds == 0) ||
           (mode == "physical" && ((inputSeconds == 30 && (inputRate == 100 || inputRate == 200 || inputRate == 400)) ||
                                  (inputSeconds == 9 && inputRate == 600)))))
         return false;
@@ -221,7 +229,10 @@ void motionqa::attach(QQuickWindow *window) {
 }
 int motionqa::rate() { return inputRate; }
 int motionqa::seconds() { return inputSeconds; }
-void motionqa::offered(qsizetype count) { gui.offered = static_cast<int>(count); }
+void motionqa::offered(qsizetype count) {
+    gui.offered = static_cast<int>(count);
+    gui.sourceReady = true;
+}
 void motionqa::profile(int fps, qsizetype emitCap, bool coalesce) {
     gui.targetFps = fps;
     gui.emitCap = emitCap;
@@ -232,6 +243,19 @@ void motionqa::media(qint64 position) {
     mediaPosition.store(position, std::memory_order_relaxed);
 }
 void motionqa::playerError() { ++gui.playerErrors; }
+bool motionqa::injectCap(qint64 position) {
+    if (!capReplay || !gui.sourceReady || gui.capInjected || position < 1000)
+        return false;
+    gui.capInjected = true;
+    gui.offered = capReplayIds;
+    return true;
+}
+bool motionqa::fadeCapWitness(qint64 position) {
+    if (!gui.capInjected || gui.capWitnessFaded || position < 2500)
+        return false;
+    gui.capWitnessFaded = true;
+    return true;
+}
 void motionqa::source(qsizetype dropped, qsizetype coalesced, qsizetype emitted) {
     gui.sourceDrops += dropped;
     gui.sourceCoalesces += coalesced;
@@ -299,7 +323,7 @@ void motionqa::geometry(const QVector<DanmakuRenderInstance> &instances, int wid
             ++render.backwards;
         render.lastGeometry[id] = render.syncSequence;
         render.lastX[id] = row.x;
-        if (render.witnesses.size() < 4096 && id % inputRate == 0)
+        if (render.witnesses.size() < 4096 && id % std::max(100, inputRate) == 0)
             render.witnesses.append(QJsonObject{{"id", id}, {"media_ms", media}, {"x", row.x}, {"y", row.y}});
     }
 }
@@ -337,7 +361,8 @@ void motionqa::video(quint64 flags, int status, QOpenGLContext *context) {
 }
 
 bool motionqa::finishedMedia(qint64 position, int active) {
-    if (smoke ? position >= 3600 : (position >= (inputSeconds + 15) * 1000 && active == 0) || position >= 49500) {
+    if (smoke && !capReplay ? position >= 3600
+                            : (position >= (inputSeconds + 15) * 1000 && active == 0) || position >= 49500) {
         gui.mediaGateReached = true;
         gui.finalMedia = static_cast<int>(position);
         return true;
@@ -361,6 +386,7 @@ int motionqa::writeReport(int applicationStatus) {
         {"arm", "baseline"},
 #endif
         {"fixture_sha256", fixtureSha}, {"rate", inputRate}, {"feed_seconds", inputSeconds}, {"hosted", smoke},
+        {"controlled_cap", capReplay}, {"cap_witness_faded", gui.capWitnessFaded},
         {"viewport", QJsonArray{render.viewport.width(), render.viewport.height(), render.dpr}},
         {"qt_version", QT_VERSION_STR}, {"renderer", render.renderer}, {"audio", "null"},
         {"profile", QJsonArray{gui.targetFps, gui.emitCap, gui.sourceTextCoalescing}},
