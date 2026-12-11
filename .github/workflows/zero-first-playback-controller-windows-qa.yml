@@ -1,0 +1,159 @@
+name: Zero first-playback Windows controller QA
+on:
+  push:
+    branches: [codex/windows-zero-first-playback-controller-qa]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  zero-first-playback-controller-windows:
+    runs-on: windows-latest
+    timeout-minutes: 28
+    env:
+      BASELINE: bd8df4470a8efd6e95aabb95c1787a53313031d1
+      BASELINE_TREE: dd4f93644c3316069916bb21b237f962d375feb3
+      CANDIDATE: a82b8ed3d8ef1ae199028b9aa684d9c503845bbb
+      CANDIDATE_TREE: 4c02682a283ad6f96860accfcbee8ccefc312ff3
+      RUNTIME_ID: '16543439574'
+      RUNTIME_SHA: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
+      CLIP_ARCHIVE_ID: '16532041491'
+      CLIP_ARCHIVE_SHA: eaffcec4f7b02244125e0d75ceb0ac4015c4a4b4a62395c473220691b7091e8c
+      CLIP_SHA: 6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify signed Qt and the exact source arms
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
+          test "$(git rev-parse "${CANDIDATE}^{tree}")" = "$CANDIDATE_TREE"
+          git diff --exit-code "$CANDIDATE" HEAD -- src cmake CMakeLists.txt scripts/deps
+          scripts/deps/install_windows_qt_prebuilt.sh
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+      - name: Verify existing runtime and synthetic video+AAC archives
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts"
+          $media = Join-Path $env:RUNNER_TEMP 'zero-playback-media'
+          New-Item -ItemType Directory -Path $media | Out-Null
+          function Get-PinnedArchive($Id, $Sha, $Destination) {
+            Invoke-WebRequest -Uri "$url/$Id/zip" -Headers $headers -OutFile $Destination
+            if ((Get-FileHash -LiteralPath $Destination).Hash -ine $Sha) { throw "Artifact hash mismatch: $Id" }
+          }
+          Get-PinnedArchive $env:RUNTIME_ID $env:RUNTIME_SHA "$media/runtime.zip"
+          Get-PinnedArchive $env:CLIP_ARCHIVE_ID $env:CLIP_ARCHIVE_SHA "$media/clip.zip"
+          Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
+          Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/runtime"
+          Expand-Archive -LiteralPath "$media/clip.zip" -DestinationPath "$media/clip"
+          if ((Get-FileHash -LiteralPath "$media/clip/sm90001.mp4").Hash -ine $env:CLIP_SHA) { throw 'Clip hash mismatch' }
+      - name: Build baseline and candidate against pinned libmpv and Qt
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          top="$(pwd)"
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          media="$temp/zero-playback-media"
+          runtime="$media/runtime/niconeon-windows-x86_64"
+          test -f "$runtime/libmpv-2.dll"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$media/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
+          find "$media/mpv-0.42.0" -path '*/mpv/client.h' -print -quit > "$media/mpv-header-path"
+          header="$(cat "$media/mpv-header-path")"
+          test -f "$header"
+          include_dir="$(dirname "$(dirname "$header")")"
+          mkdir -p zero-playback-artifact
+          for arm in baseline candidate; do
+            if [[ "$arm" == baseline ]]; then rev="$BASELINE"; else rev="$CANDIDATE"; fi
+            source="$temp/zero-playback-$arm"
+            git worktree add --detach "$source" "$rev"
+            python tests/qa/zero-first-playback/instrument.py "$source"
+            test "$(git -C "$source" diff --name-only | sort | tr '\n' ' ')" = \
+              'CMakeLists.txt src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp '
+            (cd "$source" && sha256sum CMakeLists.txt src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp) \
+              > "zero-playback-artifact/diagnostic-source-$arm.sha256"
+            cmake -S "$(cygpath -am "$source")" -B "build/zero-$arm" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DNICONEON_ZERO_QA="$(cygpath -am "$top/tests/qa/zero-first-playback")" \
+              -DMPV_INCLUDE_DIR="$(cygpath -am "$include_dir")" -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+            cmake --build "build/zero-$arm" --target zero_first_playback_qa --parallel 4
+            cp "build/zero-$arm/zero_first_playback_qa.exe" "zero-playback-artifact/$arm.exe"
+          done
+          # Qt binaries verified against the signed build packages, libmpv pinned by
+          # the full runtime archive used both for link and execution.
+          (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > zero-playback-artifact/runtime-sha256.txt
+          (cd "$runtime" && sha256sum libmpv-2.dll) >> zero-playback-artifact/runtime-sha256.txt
+          (cd "$runtime" && sha256sum -c "$top/zero-playback-artifact/runtime-sha256.txt")
+          # The production runtime is not required to carry the QtTest DLL.
+          cp /ucrt64/bin/Qt6Test.dll zero-playback-artifact/
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > zero-playback-artifact/toolchain.txt
+          printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE" \
+            "candidate=$CANDIDATE" "candidate_tree=$CANDIDATE_TREE" "runtime_artifact=$RUNTIME_ID" \
+            "runtime_sha256=$RUNTIME_SHA" "clip_archive_artifact=$CLIP_ARCHIVE_ID" "clip_sha256=$CLIP_SHA" > zero-playback-artifact/source.txt
+          cp tests/qa/zero-first-playback/{run-windows.ps1,README.md} \
+            LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt zero-playback-artifact/
+          (cd zero-playback-artifact && sha256sum baseline.exe candidate.exe Qt6Test.dll > SHA256SUMS)
+          sha256sum tests/qa/zero-first-playback/{main.cpp,draw_receipts.hpp,instrument.py,run-windows.ps1} \
+            tests/support/MockHttpServer.hpp > zero-playback-artifact/harness-source.sha256
+      - uses: actions/upload-artifact@v7.0.2
+        id: package
+        with:
+          name: zero-first-playback-controller-windows-qa
+          path: zero-playback-artifact/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify baseline misses and fixed GUI activation without an exposed scene graph
+        shell: pwsh
+        run: |
+          zero-playback-artifact/run-windows.ps1 -ControllerOnly -Repeats 2 `
+            -RuntimeArchive "$env:RUNNER_TEMP/zero-playback-media/runtime.zip" `
+            -Clip "$env:RUNNER_TEMP/zero-playback-media/clip/sm90001.mp4" -OutputDirectory ./zero-playback-results
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('zero-playback-results/*') != ''
+        with:
+          name: zero-first-playback-controller-windows-results
+          path: zero-playback-results/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run standard timeline and controller regressions on uninstrumented source
+        if: always() && steps.package.outcome == 'success'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          runtime="$temp/zero-playback-media/runtime/niconeon-windows-x86_64"
+          # Standard tests link the uninstrumented renderer. Both QA
+          # executables and their diagnostic source hashes are already copied.
+          source="$temp/zero-playback-candidate"
+          git -C "$source" restore -- CMakeLists.txt src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp
+          git -C "$source" diff --exit-code "$CANDIDATE"
+          cmake -S "$(cygpath -am "$source")" -B build/zero-candidate
+          cmake --build build/zero-candidate --target application_controller_test comment_timeline_test --parallel 4
+          offscreen="$(pacman -Ql mingw-w64-ucrt-x86_64-qt6-base | awk '$2 ~ /\/platforms\/qoffscreen\.dll$/ {print $2}')"
+          test -f "$offscreen"
+          export QT_PLUGIN_PATH="$(cygpath -am "$(dirname "$(dirname "$offscreen")")")"
+          PATH="/ucrt64/bin:$runtime:$PATH" NICONEON_MPV_AO=null QT_FORCE_STDERR_LOGGING=1 ctest --test-dir build/zero-candidate -V \
+            -R '^(application_controller_test|comment_timeline_test)$' --output-on-failure

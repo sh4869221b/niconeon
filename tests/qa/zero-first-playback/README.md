@@ -26,3 +26,7 @@ The default is three alternating pairs. Run with `-SoftwareOpenGL` on hosted CI.
 uses a private process directory, INI QSettings and memory SQLite, disables Qt shader/QML disk writes and mpv user config,
 and removes its temporary files. The clip has a 320×180, 30 fps video stream and a synthetic AAC track. Audio output is disabled.
 No standard application executable is launched.
+
+The controller-only diagnostic runs the same loopback fetch, timeline, GUI append and snapshot checks without exposing
+a scene graph. Its media clock and zero-seek landing are controlled by the harness. Run the same launcher with
+`-ControllerOnly` for this evidence. It does not require or validate video frames, GL submission or native seeking.
