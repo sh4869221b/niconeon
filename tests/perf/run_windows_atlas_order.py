@@ -44,7 +44,8 @@ def main():
             env = {k: v for k, v in os.environ.items() if not k.upper().startswith(excluded)}
             system = Path(os.environ["SystemRoot"])
             env.update({"PATH": f"{system / 'System32'};{system}", "TMP": folder, "TEMP": folder,
-                        "QT_QPA_PLATFORM": "windows", "QT_SCALE_FACTOR": "1", "QT_OPENGL": "desktop",
+                        "QT_QPA_PLATFORM": "windows", "QT_SCALE_FACTOR": "1",
+                        "QT_FORCE_STDERR_LOGGING": "1",
                         "QT_DISABLE_SHADER_DISK_CACHE": "1", "QSG_RHI_DISABLE_SHADER_DISK_CACHE": "1"})
             result = subprocess.run([str(exe), str(args.output), str(args.frames)], cwd=bundle,
                                     env=env, timeout=180, check=False)

@@ -1,6 +1,7 @@
 // QA-only: use the exact private scene graph node with fixed uploads and
 // snapshots, bypassing media, admission, window timing and font availability.
 #include "danmaku/DanmakuRenderNodeItem.cpp"
+#include "playback/GraphicsEnvironment.hpp"
 
 #include <QCryptographicHash>
 #include <QGuiApplication>
@@ -134,13 +135,21 @@ struct Evidence {
 Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, int frames) {
     Evidence out;
     QOpenGLContext context;
-    if (!context.create())
+    QSurfaceFormat format;
+    format.setDepthBufferSize(24);
+    format.setStencilBufferSize(8);
+    context.setFormat(format);
+    if (!context.create()) {
+        qCritical("Atlas replay could not create its OpenGL context");
         return out;
+    }
     QOffscreenSurface surface;
     surface.setFormat(context.format());
     surface.create();
-    if (!context.makeCurrent(&surface))
+    if (!context.makeCurrent(&surface)) {
+        qCritical("Atlas replay could not make its offscreen context current");
         return out;
+    }
     const auto glInfo = [&](GLenum key) {
         return QString::fromLatin1(reinterpret_cast<const char *>(context.functions()->glGetString(key)));
     };
@@ -155,8 +164,10 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
     renderTarget.setDevicePixelRatio(1);
     window.setRenderTarget(renderTarget);
     if (!target.isValid() || !control.initialize() || window.effectiveDevicePixelRatio() != 1 ||
-        window.rendererInterface()->graphicsApi() != QSGRendererInterface::OpenGL)
+        window.rendererInterface()->graphicsApi() != QSGRendererInterface::OpenGL) {
+        qCritical("Atlas replay could not initialize its Qt Quick OpenGL target at DPR 1");
         return out;
+    }
     auto *background = new BackgroundItem(window.contentItem());
     auto *item = new ReplayItem(window.contentItem(), mode, backend, vertices);
     item->setZ(background->z() + 1);
@@ -280,6 +291,7 @@ Cohort alternatingCohort() {
 } // namespace
 
 int main(int argc, char **argv) {
+    niconeon::configureGraphicsEnvironment();
     qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
     qputenv("QSG_RHI_DISABLE_SHADER_DISK_CACHE", "1");
     QGuiApplication app(argc, argv);

@@ -639,25 +639,6 @@ jobs:
               -LogPath "dist/raster-stage-startup.log.$mode"
             if ($LASTEXITCODE) { throw "QA arm $mode failed" }
           }
-      - name: Replay equal raster and snapshot cohorts through OpenGL
-        if: env.RASTER_STAGE_ONLY == 'true'
-        shell: pwsh
-        run: |
-          $runtime = (Resolve-Path dist/runtime/niconeon-raster-candidate).Path
-          $exe = Join-Path $runtime atlas_order_replay.exe
-          Copy-Item dist/atlas-residency/atlas_order_replay.exe $exe
-          $output = Join-Path (Resolve-Path dist).Path atlas-order-replay.json
-          $env:QT_QPA_PLATFORM = "windows"
-          $env:QT_SCALE_FACTOR = "1"
-          $env:QT_OPENGL = "software"
-          $env:QT_OPENGL_DLL = (Join-Path $runtime opengl32sw.dll)
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $process = Start-Process -FilePath $exe -ArgumentList @($output, "12") -WorkingDirectory $runtime -PassThru
-          if (-not $process.WaitForExit(90000)) { $process.Kill($true); throw "Atlas replay timed out" }
-          if ($process.ExitCode -ne 0) {
-            if (Test-Path $output) { Get-Content $output }
-            throw "Atlas replay exit $($process.ExitCode)"
-          }
       - name: Verify app and dedicated stage ledgers
         if: env.RASTER_STAGE_ONLY == 'true'
         shell: msys2 {0}
@@ -674,6 +655,42 @@ jobs:
           path: dist/atlas-residency/
           if-no-files-found: error
           retention-days: 14
+      - name: Replay equal raster and snapshot cohorts through OpenGL
+        if: env.RASTER_STAGE_ONLY == 'true'
+        shell: pwsh
+        run: |
+          $runtime = (Resolve-Path dist/runtime/niconeon-raster-candidate).Path
+          $exe = Join-Path $runtime atlas_order_replay.exe
+          Copy-Item dist/atlas-residency/atlas_order_replay.exe $exe
+          $output = Join-Path (Resolve-Path dist).Path atlas-order-replay.json
+          $start = [Diagnostics.ProcessStartInfo]::new($exe)
+          $start.WorkingDirectory = $runtime
+          $start.UseShellExecute = $false
+          $start.RedirectStandardError = $true
+          $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($var in @('QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','QT_OPENGL','QT_OPENGL_DLL',
+              'LIBGL_ALWAYS_SOFTWARE','GALLIUM_DRIVER','MESA_LOADER_DRIVER_OVERRIDE')) {
+            $null = $start.Environment.Remove($var)
+          }
+          $start.Environment['QT_QPA_PLATFORM'] = 'windows'
+          $start.Environment['QT_SCALE_FACTOR'] = '1'
+          $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
+          foreach ($arg in @($output, "12")) { $start.ArgumentList.Add($arg) }
+          $process = [Diagnostics.Process]::Start($start)
+          try {
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(90000)) {
+              $process.Kill($true)
+              $process.WaitForExit()
+              throw "Atlas replay timed out"
+            }
+            $stderr.GetAwaiter().GetResult() | Set-Content dist/atlas-order-replay.stderr.log
+            if ($process.ExitCode -ne 0) {
+              if (Test-Path $output) { Get-Content $output }
+              Get-Content dist/atlas-order-replay.stderr.log
+              throw "Atlas replay exit $($process.ExitCode)"
+            }
+          } finally { $process.Dispose() }
       - uses: actions/upload-artifact@v7.0.2
         if: env.RASTER_STAGE_ONLY == 'true' && !cancelled()
         with:
@@ -682,6 +699,7 @@ jobs:
             dist/raster-stage-startup.log*
             dist/stage-*-summary.json
             dist/atlas-order-replay.json
+            dist/atlas-order-replay.stderr.log
             dist/runtime-checks.log
             build/windows-release/tests-diagnostic.xml
           if-no-files-found: warn
