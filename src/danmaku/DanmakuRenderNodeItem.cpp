@@ -60,7 +60,7 @@ struct DanmakuRenderDiagnosticsState {
     bool placementPolicy = false;
     int placementPageLimit = 8;
     QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
-    QVector<QPair<quint64, DanmakuSpriteId>> placementSkips;
+    QVector<quint64> placementSkips;
 
     DanmakuRenderDiagnosticsState() {
         pending.enabled = true;
@@ -1225,7 +1225,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         for (auto &event : events) {
             if (event.outcome != Outcome::Adopted) {
                 if (m_diagnostics->placementSkips.size() < skipMailboxCapacity)
-                    m_diagnostics->placementSkips.push_back({event.instance, event.sprite});
+                    m_diagnostics->placementSkips.push_back(event.instance);
                 else
                     ++observed.placementFailures;
             }
@@ -1843,7 +1843,7 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
     m_diagnostics->placementPageLimit = std::clamp(placementPageLimit, 1, kMaxAtlasPages);
 }
 
-QVector<QPair<quint64, DanmakuSpriteId>> DanmakuRenderNodeItem::takeAtlasPlacementSkips() {
+QVector<quint64> DanmakuRenderNodeItem::takeAtlasPlacementSkips() {
     if (!m_diagnostics || !m_diagnostics->mutex.tryLock())
         return {};
     const auto unlock = qScopeGuard([&] { m_diagnostics->mutex.unlock(); });

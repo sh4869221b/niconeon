@@ -58,7 +58,7 @@ class DanmakuController : public QObject {
     Q_INVOKABLE void applyNgUserFade(const QString &userId);
     Q_INVOKABLE void rollbackPendingNgUserFade(const QString &userId);
     DanmakuRenderFrameConstPtr renderSnapshot() const;
-    void discardUnplacedComments(const QVector<QPair<quint64, DanmakuSpriteId>> &instances);
+    void discardUnplacedComments(const QVector<quint64> &instances);
     QVector<DanmakuSpriteUpload> takePendingSpriteUploads();
 
     bool ngDropZoneVisible() const;
@@ -117,6 +117,7 @@ class DanmakuController : public QObject {
         QString text;
         DanmakuSpriteId spriteId = 0;
         bool replaceSprite = false;
+        bool atlasSuppressed = false;
         qreal x = 0;
         qreal y = 0;
         qreal speedPxPerSec = 120;

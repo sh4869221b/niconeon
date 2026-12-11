@@ -59,8 +59,10 @@ normal eight-page trials.
   while keeping prior live residency, including accepted comments that move
   off the edge. Selections keep the existing per-page rendering policy. A
   capacity rejection is terminal for the display instance, even if a later
-  frame has space. The GUI retires matching rejected instances through a
-  nonblocking drain of a capped mailbox using its existing observer timer.
+  frame has space. The GUI hides matching rejected instances from snapshots and hit testing
+  through a nonblocking drain of a capped mailbox on the existing observer timer.
+  The simulation keeps its original bounded-lifetime expiry; the drain does
+  not post extra simulation-worker edits for normal placement skips.
 - In a no-seek trial, source admitted IDs must equal display-adopted IDs plus
   intentional capacity skips. First atlas GL IDs must equal display-adopted IDs.
   Raster failure/expiry/remaining work, duplicate identity, lost residency,

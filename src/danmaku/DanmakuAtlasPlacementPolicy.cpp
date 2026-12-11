@@ -46,17 +46,25 @@ bool DanmakuAtlasPlacementPolicy::placeTile(QVector<Page> &pages, const DanmakuA
     return false;
 }
 
-bool DanmakuAtlasPlacementPolicy::place(const Sprite &sprite) {
+bool DanmakuAtlasPlacementPolicy::stageSprite(const Sprite &sprite) {
     if (sprite.alreadyPlaced || m_committed.contains(sprite.key))
         return true;
     if (sprite.tiles.isEmpty())
         return false;
-    auto trial = m_pages;
     for (const auto &tile : sprite.tiles)
-        if (!placeTile(trial, tile))
+        if (!placeTile(m_pages, tile))
             return false;
-    m_pages = std::move(trial);
     m_committed.insert(sprite.key);
+    return true;
+}
+
+bool DanmakuAtlasPlacementPolicy::place(const Sprite &sprite) {
+    if (sprite.alreadyPlaced || m_committed.contains(sprite.key))
+        return true;
+    auto trial = *this;
+    if (!trial.stageSprite(sprite))
+        return false;
+    *this = std::move(trial);
     return true;
 }
 
@@ -66,7 +74,9 @@ DanmakuAtlasPlacementPolicy::Selection DanmakuAtlasPlacementPolicy::placeTick(co
     std::iota(selected.attemptOrder.begin(), selected.attemptOrder.end(), 0);
     auto originalOrder = *this;
     for (const auto &sprite : sprites) {
-        if (!originalOrder.place(sprite)) {
+        // Keep one transaction for the full first pass. A failed candidate
+        // discards this whole trial; only the pressure pass needs per-sprite copies.
+        if (!originalOrder.stageSprite(sprite)) {
             QHash<quint32, int> multiplicity;
             for (const auto &member : sprites)
                 ++multiplicity[member.key];

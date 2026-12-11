@@ -411,7 +411,7 @@ bool DanmakuController::beginDragInternal(int index, qreal pointerX, qreal point
         return false;
     }
     Item &item = m_items[index];
-    if (!item.active || item.dragging) {
+    if (!item.active || item.atlasSuppressed || item.dragging) {
         return false;
     }
 
@@ -694,23 +694,30 @@ DanmakuRenderFrameConstPtr DanmakuController::renderSnapshot() const {
     return m_renderSnapshot;
 }
 
-void DanmakuController::discardUnplacedComments(const QVector<QPair<quint64, DanmakuSpriteId>> &instances) {
+void DanmakuController::discardUnplacedComments(const QVector<quint64> &instances) {
     if (instances.isEmpty() || m_rasterClosing)
         return;
-    QHash<quint64, DanmakuSpriteId> rejected;
+    QSet<quint64> rejected;
     rejected.reserve(instances.size());
-    for (const auto &[token, sprite] : instances)
-        rejected.insert(token, sprite);
-    QVector<int> rows;
-    for (int row = m_items.size() - 1; row >= 0; --row) {
-        const auto &item = m_items.at(row);
-        if (item.active && rejected.value(item.placementInstance) == item.spriteId && item.spriteId != 0)
-            rows.push_back(row);
+    for (const quint64 instance : instances)
+        rejected.insert(instance);
+    bool changed = false;
+    for (int row = 0; row < m_items.size(); ++row) {
+        auto &item = m_items[row];
+        if (!item.active || item.atlasSuppressed || !rejected.contains(item.placementInstance))
+            continue;
+        if (m_activeDragRow == row)
+            cancelActiveDrag();
+        item.atlasSuppressed = true;
+        item.replaceSprite = false;
+        queueSpatialRemoveRow(row);
+        queueSnapshotRemoveRow(row);
+        changed = true;
     }
-    if (!rows.isEmpty()) {
-        releaseRowsDescending(rows);
+    // The existing simulation owns motion and expiry. Suppression posts no
+    // additional worker mutation per renderer drain, even if it is stalled.
+    if (changed)
         flushPendingDiffs(true);
-    }
 }
 
 QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads() {
@@ -962,7 +969,7 @@ bool DanmakuController::laneHasCollision(int lane, const Item &candidate) {
             continue;
         }
         const Item &item = m_items[row];
-        if (!item.active || item.commentId == candidate.commentId || item.lane != lane) {
+        if (!item.active || item.atlasSuppressed || item.commentId == candidate.commentId || item.lane != lane) {
             continue;
         }
 
@@ -1029,7 +1036,7 @@ int DanmakuController::findItemIndexAt(qreal x, qreal y) {
         }
 
         const Item &item = m_items[row];
-        if (!item.active) {
+        if (!item.active || item.atlasSuppressed) {
             continue;
         }
         const QRectF rect(item.x, item.y, item.widthEstimate, kItemHeight);
@@ -1094,7 +1101,7 @@ void DanmakuController::refreshActiveSpriteIds() {
     QVector<int> changedRows;
     for (int row = 0; row < m_items.size(); ++row) {
         Item &item = m_items[row];
-        if (!item.active || !item.replaceSprite)
+        if (!item.active || item.atlasSuppressed || !item.replaceSprite)
             continue;
         const auto sprite = m_textSpriteCache.ensureSprite(item.text, item.rasterFontPixels, m_renderDevicePixelRatio);
         if (sprite.failed) {
@@ -1131,7 +1138,7 @@ void DanmakuController::invalidateRaster(bool refreshActive) {
     m_haveSpriteReplacements = refreshActive;
     if (refreshActive) {
         for (auto &item : m_items)
-            item.replaceSprite = item.active;
+            item.replaceSprite = item.active && !item.atlasSuppressed;
         // Pending comments remain bounded and are resubmitted with the new
         // font/DPR. Their old IDs cannot become visible.
         refreshActiveSpriteIds();
@@ -1873,7 +1880,7 @@ void DanmakuController::rebuildSpatialIndex() {
     entries.reserve(activeItemCount());
     for (int row = 0; row < m_items.size(); ++row) {
         const Item &item = m_items[row];
-        if (!item.active) {
+        if (!item.active || item.atlasSuppressed) {
             continue;
         }
 
@@ -1898,7 +1905,7 @@ void DanmakuController::rebuildRenderSnapshot() {
 
     for (int row = 0; row < m_items.size(); ++row) {
         const Item &item = m_items[row];
-        if (!item.active) {
+        if (!item.active || item.atlasSuppressed) {
             continue;
         }
 
@@ -1942,7 +1949,7 @@ bool DanmakuController::applySnapshotRowUpsert(int row) {
 
     ensureRowToRenderIndexSize();
     const Item &item = m_items[row];
-    if (!item.active) {
+    if (!item.active || item.atlasSuppressed) {
         return applySnapshotRowRemoval(row);
     }
 
@@ -2028,7 +2035,7 @@ void DanmakuController::flushPendingDiffs(bool emitSnapshotSignal) {
                 continue;
             }
             const Item &item = m_items[row];
-            if (!item.active) {
+            if (!item.active || item.atlasSuppressed) {
                 m_spatialGrid.removeRow(row);
                 continue;
             }

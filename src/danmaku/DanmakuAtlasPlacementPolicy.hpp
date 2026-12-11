@@ -41,6 +41,8 @@ class DanmakuAtlasPlacementPolicy {
     }
 
   private:
+    // Mutates only a trial. The caller discards it if any tile fails to fit.
+    bool stageSprite(const Sprite &sprite);
     bool placeTile(QVector<Page> &pages, const DanmakuAtlasRepackCandidate &tile) const;
     QSize m_pageSize;
     int m_pageLimit;
