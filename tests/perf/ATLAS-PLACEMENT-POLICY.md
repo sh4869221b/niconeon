@@ -164,3 +164,35 @@ of metadata reconstruction/sort, raw diagnostics, CPU painting and GPU
 upload. Review observer timings, copied/invalidated mappings and upload
 bytes along with exact dispositions. Pixel and physical workload checks
 remain part of the native comparison.
+
+## Shelf backing delta candidate
+
+The delta candidate keeps the shelf planner, source priority, page limits
+and all chosen destination rectangles. The public QA package contains both
+modes. Run two arms with the same hash-pinned Windows runtime, EXE, video,
+synthetic input, font, 1280×720/DPR 1 and native backend. For the control
+unset `NICONEON_APP_ATLAS_BACKING_DELTA`. For the candidate set it to `1`.
+Both arms require the placement policy and reason observer. Keep
+`NICONEON_APP_ATLAS_FREE_RECTS` unset in both arms.
+
+```powershell
+python .\summarize_atlas_residency.py --require-rejection-reasons --compare-backing full.json delta.json
+```
+
+At a shelf rebuild the candidate clears the complement of the final tile
+rectangles. This covers stale texels whose mapping has already been
+retired, including outside source margins that linear sampling can see.
+Tiles with a current source mapping at exactly the same destination stay
+byte-for-byte. Changed tiles overwrite the entire rectangle in Source
+mode, including transparent texels and guards. All source images are
+immutable during this commit. Oversized or incompatible region plans
+fall back to the full CPU rebuild. Limits are 512 destination rectangles
+and 1,024 region rectangles. GL still receives a full dirty page.
+
+The observer separately reports planned rebuilds, delta fallbacks, retained
+tiles, measured CPU region/clear/copy times and bytes. The sync series keeps
+one positive sample per render sequence and counts later zero-work draws,
+duplicate positives and invalid entries separately. Compare observed IDs,
+backing work and time independently. An adaptive pair with differing
+observed IDs cannot establish an equal-work speed improvement. The
+existing original 400/s full-completion qualification is separate.

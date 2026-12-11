@@ -35,6 +35,13 @@ int main(int argc, char *argv[]) {
         qCritical("The free-rectangle trial requires the isolated placement policy and reason observer");
         return 2;
     }
+    if (qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_BACKING_DELTA") &&
+        (qEnvironmentVariable("NICONEON_APP_ATLAS_BACKING_DELTA") != QStringLiteral("1") ||
+         qEnvironmentVariable("NICONEON_APP_ATLAS_REJECTION_REASONS") != QStringLiteral("1") ||
+         qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_FREE_RECTS"))) {
+        qCritical("The backing delta trial requires the isolated shelf policy and reason observer");
+        return 2;
+    }
 #endif
     const bool atlasMixedFixture = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_MIXED_FIXTURE");
     const bool hasTestPageLimit = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_POLICY_TEST_PAGES");

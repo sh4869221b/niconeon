@@ -1,6 +1,10 @@
 #include "../perf/bilinear_reference.hpp"
 #include "danmaku/DanmakuAtlasPacker.hpp"
 #include "danmaku/DanmakuAtlasPlacementPolicy.hpp"
+#ifdef NICONEON_ATLAS_REASON_QA
+#include "danmaku/DanmakuAtlasBackingDelta.hpp"
+#include <QPainter>
+#endif
 #include "danmaku/DanmakuAtlasResidencyTrace.hpp"
 
 #include <QPainter>
@@ -214,6 +218,54 @@ class DanmakuAtlasRepackTest : public QObject {
         QCOMPARE(trial.accepted, (QVector<bool>{false, true, true}));
         QCOMPARE(policy.pages().first().placed.first().spriteId, quint64(21));
         QVERIFY(policy.freeRectangleMeter().tests <= 3);
+    }
+
+    void deltaBackingMatchesEveryReferenceTexelIncludingRetiredOrphans() {
+        const QRect page(0, 0, 64, 48);
+        const QRect preserved(0, 0, 13, 16), first(15, 0, 11, 16), second(27, 0, 11, 16);
+        const QVector<DanmakuAtlasPlacement> plan{{1, preserved}, {2, second}, {3, first}};
+        auto translucent = [](QSize size, QColor color) {
+            QImage image(size, QImage::Format_RGBA8888_Premultiplied);
+            image.fill(color);
+            // Assembled margins include an exactly transparent texel.
+            image.setPixelColor(0, 0, Qt::transparent);
+            return image;
+        };
+        const auto keepPixels = translucent(preserved.size(), QColor(0, 128, 80, 117));
+        const auto firstPixels = translucent(first.size(), QColor(155, 220, 0, 135));
+        const auto secondPixels = translucent(second.size(), Qt::transparent);
+
+        QImage delta(page.size(), QImage::Format_RGBA8888_Premultiplied);
+        delta.fill(Qt::red); // evicted areas are no longer in the resident map.
+        {
+            QPainter painter(&delta);
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
+            painter.drawImage(preserved, keepPixels);
+            painter.drawImage(first, firstPixels);
+            painter.drawImage(second, secondPixels);
+        }
+        const auto holes = danmakuAtlasRebuildHoles(page, plan);
+        QVERIFY(holes.has_value());
+        const auto occupied =
+            preserved.width() * preserved.height() + first.width() * first.height() + second.width() * second.height();
+        QCOMPARE(danmakuClearAtlasHoles(delta, *holes), quint64(4 * (page.width() * page.height() - occupied)));
+        {
+            QPainter painter(&delta);
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
+            painter.drawImage(second, firstPixels);
+            painter.drawImage(first, secondPixels);
+        }
+        QImage full(page.size(), QImage::Format_RGBA8888_Premultiplied);
+        full.fill(Qt::transparent);
+        {
+            QPainter painter(&full);
+            painter.drawImage(preserved, keepPixels);
+            painter.drawImage(second, firstPixels);
+            painter.drawImage(first, secondPixels);
+        }
+        QCOMPARE(delta, full);
+        QVERIFY(!danmakuAtlasRebuildHoles(page, {{1, preserved}, {2, preserved.translated(1, 0)}}));
+        QVERIFY(!danmakuAtlasRebuildHoles(page, {{1, QRect(60, 40, 10, 10)}}));
     }
 #endif
 

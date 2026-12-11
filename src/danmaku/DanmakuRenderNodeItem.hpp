@@ -76,6 +76,10 @@ struct DanmakuRenderFrameDiagnostics {
     qsizetype freeRectRectangleStops = 0;
     qsizetype freeRectWorkStops = 0;
     qsizetype inactiveMappingsCleared = 0;
+    qint64 backingPlanNs = 0;
+    qsizetype backingDeltaRebuilds = 0;
+    qsizetype backingDeltaFallbacks = 0;
+    qsizetype backingTilesPreserved = 0;
 #endif
     DanmakuAtlasResidencyFrameTrace residencyTrace;
 };
@@ -135,7 +139,7 @@ class DanmakuRenderNodeItem : public QQuickItem {
     void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy = false,
                                    int placementPageLimit = 8);
 #ifdef NICONEON_ATLAS_REASON_QA
-    void enableAtlasRejectionDiagnostics(bool freeRectangles = false);
+    void enableAtlasRejectionDiagnostics(bool freeRectangles = false, bool backingDelta = false);
 #endif
     DanmakuAtlasInteractionUpdate takeAtlasPlacementInteraction();
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);

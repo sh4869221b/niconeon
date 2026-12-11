@@ -1,4 +1,7 @@
 #include "danmaku/DanmakuRenderNodeItem.hpp"
+#ifdef NICONEON_ATLAS_REASON_QA
+#include "danmaku/DanmakuAtlasBackingDelta.hpp"
+#endif
 
 #include "danmaku/DanmakuAtlasPacker.hpp"
 #include "danmaku/DanmakuAtlasPlacementPolicy.hpp"
@@ -61,6 +64,7 @@ struct DanmakuRenderDiagnosticsState {
 #ifdef NICONEON_ATLAS_REASON_QA
     bool traceRejections = false;
     bool freeRectanglePlacement = false;
+    bool backingDelta = false;
 #endif
     int placementPageLimit = 8;
     QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
@@ -1057,6 +1061,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         for (int index = 0; index < plans.size(); ++index) {
             auto &page = m_atlasPages[index];
             const auto &plan = plans.at(index);
+            bool overwrite = false;
 #ifdef NICONEON_ATLAS_REASON_QA
             if (m_diagnostics->freeRectanglePlacement) {
                 const bool changesPixels = std::any_of(plan.placed.cbegin(), plan.placed.cend(), [&](const auto &p) {
@@ -1081,26 +1086,75 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             }
 #endif
             if (plan.rebuild) {
-                for (const auto key : std::as_const(page.residents))
-                    if (auto *part = tile(key)) {
-                        part->pageIndex = -1;
-                        part->pixelRect = {};
-                    }
-                page.residents.clear();
-                page.image.fill(Qt::transparent);
+#ifdef NICONEON_ATLAS_REASON_QA
+                if (m_diagnostics->backingDelta)
+                    overwrite = preserveBackingForPlan(index, plan.placed, pageBounds);
+#endif
+                if (!overwrite) {
+                    for (const auto key : std::as_const(page.residents))
+                        if (auto *part = tile(key)) {
+                            part->pageIndex = -1;
+                            part->pixelRect = {};
+                        }
+                    page.residents.clear();
+                    const auto clearStarted = DiagnosticClock::now();
+                    page.image.fill(Qt::transparent);
+                    m_frameDiagnostics.pageClearNs += diagnosticElapsedNs(clearStarted);
+                    m_frameDiagnostics.pageClearBytes += page.image.sizeInBytes();
+                }
                 page.textureDirty = true;
                 ++m_frameDiagnostics.repackSuccesses;
-                m_frameDiagnostics.pageClearBytes += page.image.sizeInBytes();
             }
             page.packer = plan.packer;
             for (const auto &placement : plan.placed) {
                 const auto *part = tile(placement.spriteId);
                 if (part && (part->pageIndex != index || part->pixelRect != placement.rect))
-                    placeSpriteOnPage(index, placement.spriteId, placement.rect);
+                    placeSpriteOnPage(index, placement.spriteId, placement.rect, overwrite);
             }
         }
         return true;
     }
+
+#ifdef NICONEON_ATLAS_REASON_QA
+    bool preserveBackingForPlan(int index, const QVector<DanmakuAtlasPlacement> &placements, const QRect &pageBounds) {
+        auto &page = m_atlasPages[index];
+        const auto started = DiagnosticClock::now();
+        const auto holes = page.image.format() == QImage::Format_RGBA8888_Premultiplied &&
+                                   page.image.devicePixelRatio() == 1.0 && page.image.rect() == pageBounds
+                               ? danmakuAtlasRebuildHoles(pageBounds, placements)
+                               : std::nullopt;
+        if (!holes) {
+            m_frameDiagnostics.backingPlanNs += diagnosticElapsedNs(started);
+            ++m_frameDiagnostics.backingDeltaFallbacks;
+            return false;
+        }
+        QSet<quint64> preserved;
+        for (const auto &placement : placements) {
+            const auto *part = tile(placement.spriteId);
+            // Upload replacement clears the old residency before assigning
+            // source rectangles. A live mapping proves the same source.
+            if (page.residents.contains(placement.spriteId) && part->pageIndex == index &&
+                part->pixelRect == placement.rect)
+                preserved.insert(placement.spriteId);
+        }
+        page.residents.removeIf([&](quint64 key) {
+            if (preserved.contains(key))
+                return false;
+            if (auto *part = tile(key); part && part->pageIndex == index) {
+                part->pageIndex = -1;
+                part->pixelRect = {};
+            }
+            return true;
+        });
+        m_frameDiagnostics.backingPlanNs += diagnosticElapsedNs(started);
+        const auto clearStarted = DiagnosticClock::now();
+        m_frameDiagnostics.pageClearBytes += danmakuClearAtlasHoles(page.image, *holes);
+        m_frameDiagnostics.pageClearNs += diagnosticElapsedNs(clearStarted);
+        m_frameDiagnostics.backingTilesPreserved += preserved.size();
+        ++m_frameDiagnostics.backingDeltaRebuilds;
+        return true;
+    }
+#endif
 
     void applyPlacementPolicy() {
         using Batch = DanmakuRenderDiagnosticsBatch;
@@ -1402,7 +1456,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
     }
 
-    void placeSpriteOnPage(int pageIndex, quint64 key, const QRect &rect) {
+    void placeSpriteOnPage(int pageIndex, quint64 key, const QRect &rect, [[maybe_unused]] bool overwrite = false) {
         auto *part = tile(key);
         const auto owner = m_sprites.constFind(tileOwner(key));
         if (!part || owner == m_sprites.constEnd() || pageIndex < 0 || pageIndex >= m_atlasPages.size())
@@ -1412,7 +1466,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         {
             QPainter painter(&page.image);
 #ifdef NICONEON_ATLAS_REASON_QA
-            if (m_diagnostics && m_diagnostics->freeRectanglePlacement)
+            if (overwrite || (m_diagnostics && m_diagnostics->freeRectanglePlacement))
                 painter.setCompositionMode(QPainter::CompositionMode_Source);
 #endif
             painter.drawImage(rect, owner->image, part->region.source);
@@ -1901,10 +1955,11 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
 }
 
 #ifdef NICONEON_ATLAS_REASON_QA
-void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics(bool freeRectangles) {
+void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics(bool freeRectangles, bool backingDelta) {
     Q_ASSERT(m_diagnostics && m_diagnostics->placementPolicy);
     m_diagnostics->traceRejections = true;
     m_diagnostics->freeRectanglePlacement = freeRectangles;
+    m_diagnostics->backingDelta = backingDelta;
 }
 #endif
 

@@ -195,6 +195,26 @@ def placement_rejection_reasons(raw):
             "page_budget_pixels": budget, "error_count": len(errors), "errors": errors[:8]}
 
 
+def positive_syncs(frames):
+    positive = {}
+    counters = {"zero_duration_render_rows": 0, "duplicate_positive_sync_rows": 0,
+                "invalid_sync_rows": 0, "regressing_positive_sequences": 0}
+    last = 0
+    for frame in frames:
+        sequence, duration = frame.get("frame_sequence"), frame.get("set_frame_ns")
+        if type(sequence) is not int or sequence < 1 or type(duration) is not int or duration < 0:
+            counters["invalid_sync_rows"] += 1
+        elif duration == 0:
+            counters["zero_duration_render_rows"] += 1
+        elif sequence in positive:
+            counters["duplicate_positive_sync_rows"] += 1
+        else:
+            counters["regressing_positive_sequences"] += sequence < last
+            last = max(last, sequence)
+            positive[sequence] = frame
+    return list(positive.values()), counters
+
+
 def summarize(raw):
     frames = raw["render_samples"]
     unresident = [frame for frame in frames if frame["unresident_unique"] > 0]
@@ -292,22 +312,41 @@ def summarize(raw):
             }
         # A snapshot can be rendered repeatedly. set_frame is a sync cost,
         # whereas render and upload counters belong to render observations.
-        syncs = {f["frame_sequence"]: f for f in frames}
+        syncs, sync_anomalies = positive_syncs(frames)
         result["placement_observer_timing"] = {
-            "unique_snapshot_set_frame_p95_ms": p95_ms([f["set_frame_ns"] for f in syncs.values() if "set_frame_ns" in f]),
+            "unique_snapshot_set_frame_p95_ms": p95_ms([f["set_frame_ns"] for f in syncs]),
+            "positive_sync_samples": len(syncs),
+            "sync_accounting": sync_anomalies,
+            "sync_series_clean": all(not count for key, count in sync_anomalies.items()
+                                     if key != "zero_duration_render_rows"),
             "render_cpu_p95_ms": p95_ms([f["render_cpu_ns"] for f in frames if "render_cpu_ns" in f]),
             "observed_gl_upload_bytes": sum(f.get("gl_upload_bytes", 0) for f in frames),
         }
+        if "atlas_backing_update" in raw:
+            names = ("page_clear_bytes", "sprite_copy_bytes", "backing_delta_rebuilds", "backing_delta_fallbacks",
+                     "backing_tiles_preserved")
+            result["backing_work"] = {
+                "mode": raw["atlas_backing_update"],
+                **{key: sum(r.get(key, 0) for r in syncs) for key in names},
+                **{key + "_p95_ms": p95_ms([r[key] for r in syncs if r.get(key, 0) > 0])
+                   for key in ("page_clear_ns", "sprite_copy_ns", "backing_plan_ns")},
+            }
     return result
 
 
-def compare_allocators(control, candidate):
+def compare_allocators(control, candidate, backing=False):
     a, b = (raw["summary"] for raw in (control, candidate))
     fields = ("offered", "policy_atlas_page_budget", "overlay_width", "overlay_height", "device_pixel_ratio")
+    if backing:
+        compatible_modes = all(raw.get("atlas_allocator", "shelves") == "shelves" for raw in (control, candidate))
+        compatible_modes &= (control.get("atlas_backing_update") == "full" and
+                             candidate.get("atlas_backing_update") == "delta")
+    else:
+        compatible_modes = (control.get("atlas_allocator", "shelves") == "shelves" and
+                            candidate.get("atlas_allocator") == "free_rectangles")
     compatible = (
         control["success"] and candidate["success"] and control.get("exact_admission_ids") and
-        candidate.get("exact_admission_ids") and control.get("atlas_allocator", "shelves") == "shelves" and
-        candidate.get("atlas_allocator") == "free_rectangles" and
+        candidate.get("exact_admission_ids") and compatible_modes and
         all(field in a and field in b and a[field] == b[field] for field in fields)
     )
     same_admitted = set(control["admitted_ids"]) == set(candidate["admitted_ids"])
@@ -331,15 +370,19 @@ def main():
                         help="fail unless the isolated reason observer closes all capacity skips")
     parser.add_argument("--require-free-rectangles", action="store_true",
                         help="fail unless the alternative recorded bounded search activity and exact reasons")
-    parser.add_argument("--compare-allocators", action="store_true",
+    pair = parser.add_mutually_exclusive_group()
+    pair.add_argument("--compare-allocators", action="store_true",
                         help="compare exactly two raws, shelves first and free rectangles second")
+    pair.add_argument("--compare-backing", action="store_true",
+                      help="compare two shelf allocator raws, full backing first and delta backing second")
     parser.add_argument("raw", nargs="+", type=Path)
     args = parser.parse_args()
     records = [json.loads(path.read_text(encoding="utf-8-sig")) for path in args.raw]
     results = [{"input": str(path), **summarize(raw)} for path, raw in zip(args.raw, records)]
-    if args.compare_allocators and len(records) != 2:
-        parser.error("--compare-allocators requires exactly two input files")
-    comparison = compare_allocators(*records) if args.compare_allocators else None
+    compare = args.compare_allocators or args.compare_backing
+    if compare and len(records) != 2:
+        parser.error("comparison requires exactly two input files")
+    comparison = compare_allocators(*records, backing=args.compare_backing) if compare else None
     print(json.dumps({"runs": results, "comparison": comparison} if comparison else results, indent=2))
     if comparison and (not comparison["compatible_observations"] or
                        any(r.get("placement_rejection_reasons", {}).get("error_count", 1) for r in results)):

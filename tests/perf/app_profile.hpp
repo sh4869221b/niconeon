@@ -46,7 +46,7 @@ class AppProfile final {
                                                          m_placementPageLimit);
 #ifdef NICONEON_ATLAS_REASON_QA
                 if (m_overlay && m_traceRejections)
-                    m_overlay->enableAtlasRejectionDiagnostics(m_freeRectangles);
+                    m_overlay->enableAtlasRejectionDiagnostics(m_freeRectangles, m_backingDelta);
 #endif
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
@@ -113,39 +113,52 @@ class AppProfile final {
         for (const auto &f : diagnostics.frames) {
             adoptedNotResident += f.adoptedWithoutResidentImage;
             placementPressureTicks += f.placementPressureTicks;
-            renders.append(QJsonObject{{"elapsed_ns", f.capturedAtNs - m_state->epoch},
-                                       {"frame_sequence", qint64(f.frameSequence)},
-                                       {"atlas_page_count", f.atlasPageCount},
-                                       {"set_frame_ns", f.setFrameNs},
-                                       {"residency_ns", f.residencyNs},
-                                       {"repack_ns", f.repackNs},
-                                       {"gl_upload_ns", f.glUploadNs},
-                                       {"gl_allocation_ns", f.glAllocationNs},
-                                       {"render_cpu_ns", f.renderCpuNs},
-                                       {"gpu_timing_requested", f.gpuTimingRequested},
-                                       {"gpu_timing_supported", f.gpuTimingSupported},
-                                       {"gpu_result_available", f.gpuResultAvailable},
-                                       {"gpu_measured_frame_sequence", qint64(f.gpuMeasuredFrameSequence)},
-                                       {"gpu_measured_cpu_start_elapsed_ns",
-                                        f.gpuMeasuredCpuStartNs ? f.gpuMeasuredCpuStartNs - m_state->epoch : 0},
-                                       {"gpu_elapsed_ns", f.gpuElapsedNs},
-                                       {"gpu_measured_draw_calls", f.gpuMeasuredDrawCalls},
-                                       {"gpu_pending_queries", f.gpuPendingQueries},
-                                       {"gpu_skipped_queries", f.gpuSkippedQueries},
-                                       {"gpu_invalid_results", f.gpuInvalidResults},
-                                       {"gl_upload_bytes", qint64(f.glUploadBytes)},
-                                       {"gl_allocation_bytes", qint64(f.glAllocationBytes)},
-                                       {"repack_attempts", f.repackAttempts},
-                                       {"repack_successes", f.repackSuccesses},
-                                       {"repacked_sprites", f.repackedSprites},
-                                       {"received_sprites", f.receivedSprites},
-                                       {"received_sprite_bytes", qint64(f.receivedSpriteBytes)},
-                                       {"missing_image_unique", f.missingImageUnique},
-                                       {"unresident_unique", f.unresidentUnique},
-                                       {"placement_pressure_ticks", f.placementPressureTicks},
-                                       {"adopted_without_resident_image", f.adoptedWithoutResidentImage},
-                                       {"active_instances", f.activeInstances},
-                                       {"submitted_instances", f.submittedInstances}});
+            QJsonObject render{{"elapsed_ns", f.capturedAtNs - m_state->epoch},
+                               {"frame_sequence", qint64(f.frameSequence)},
+                               {"atlas_page_count", f.atlasPageCount},
+                               {"set_frame_ns", f.setFrameNs},
+                               {"residency_ns", f.residencyNs},
+                               {"repack_ns", f.repackNs},
+                               {"gl_upload_ns", f.glUploadNs},
+                               {"gl_allocation_ns", f.glAllocationNs},
+                               {"render_cpu_ns", f.renderCpuNs},
+                               {"gpu_timing_requested", f.gpuTimingRequested},
+                               {"gpu_timing_supported", f.gpuTimingSupported},
+                               {"gpu_result_available", f.gpuResultAvailable},
+                               {"gpu_measured_frame_sequence", qint64(f.gpuMeasuredFrameSequence)},
+                               {"gpu_measured_cpu_start_elapsed_ns",
+                                f.gpuMeasuredCpuStartNs ? f.gpuMeasuredCpuStartNs - m_state->epoch : 0},
+                               {"gpu_elapsed_ns", f.gpuElapsedNs},
+                               {"gpu_measured_draw_calls", f.gpuMeasuredDrawCalls},
+                               {"gpu_pending_queries", f.gpuPendingQueries},
+                               {"gpu_skipped_queries", f.gpuSkippedQueries},
+                               {"gpu_invalid_results", f.gpuInvalidResults},
+                               {"gl_upload_bytes", qint64(f.glUploadBytes)},
+                               {"gl_allocation_bytes", qint64(f.glAllocationBytes)},
+                               {"repack_attempts", f.repackAttempts},
+                               {"repack_successes", f.repackSuccesses},
+                               {"repacked_sprites", f.repackedSprites},
+                               {"received_sprites", f.receivedSprites},
+                               {"received_sprite_bytes", qint64(f.receivedSpriteBytes)},
+                               {"missing_image_unique", f.missingImageUnique},
+                               {"unresident_unique", f.unresidentUnique},
+                               {"placement_pressure_ticks", f.placementPressureTicks},
+                               {"adopted_without_resident_image", f.adoptedWithoutResidentImage},
+                               {"active_instances", f.activeInstances},
+                               {"submitted_instances", f.submittedInstances}};
+#ifdef NICONEON_ATLAS_REASON_QA
+            if (m_traceRejections) {
+                render.insert("page_clear_ns", f.pageClearNs);
+                render.insert("page_clear_bytes", qint64(f.pageClearBytes));
+                render.insert("sprite_copy_ns", f.spriteCopyNs);
+                render.insert("sprite_copy_bytes", qint64(f.spriteCopyBytes));
+                render.insert("backing_plan_ns", f.backingPlanNs);
+                render.insert("backing_delta_rebuilds", f.backingDeltaRebuilds);
+                render.insert("backing_delta_fallbacks", f.backingDeltaFallbacks);
+                render.insert("backing_tiles_preserved", f.backingTilesPreserved);
+            }
+#endif
+            renders.append(render);
         }
         QSet<QString> displayAdopted, capacitySkipped, duplicateSkipped, allocationFailed;
 #ifdef NICONEON_ATLAS_REASON_QA
@@ -337,6 +350,8 @@ class AppProfile final {
 #ifdef NICONEON_ATLAS_REASON_QA
         if (m_traceRejections)
             profile["atlas_rejection_reasons_schema"] = 1;
+        if (m_traceRejections)
+            profile["atlas_backing_update"] = m_backingDelta ? "delta" : "full";
         if (m_freeRectangles) {
             profile["atlas_allocator"] = "free_rectangles";
             QJsonArray samples;
@@ -370,6 +385,7 @@ class AppProfile final {
 #ifdef NICONEON_ATLAS_REASON_QA
     const bool m_traceRejections = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_REJECTION_REASONS") == 1;
     const bool m_freeRectangles = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_FREE_RECTS") == 1;
+    const bool m_backingDelta = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_BACKING_DELTA") == 1;
     static QString rejectionName(DanmakuAtlasPlacementPolicy::RejectReason reason) {
         using Reason = DanmakuAtlasPlacementPolicy::RejectReason;
         switch (reason) {

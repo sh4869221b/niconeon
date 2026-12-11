@@ -85,6 +85,20 @@ pathlib.Path(args.output).write_text(json.dumps(raw), encoding='utf-8')
 
 
 class StatisticsTests(unittest.TestCase):
+    def test_repeated_draw_does_not_erase_the_first_positive_sync(self):
+        frames = [
+            dict(frame_sequence=1, set_frame_ns=100),
+            dict(frame_sequence=1, set_frame_ns=0),
+            dict(frame_sequence=2, set_frame_ns=0),
+            dict(frame_sequence=2, set_frame_ns=300),
+            dict(frame_sequence=2, set_frame_ns=600),
+            dict(frame_sequence=3, set_frame_ns=-1),
+        ]
+        samples, accounting = residency.positive_syncs(frames)
+        self.assertEqual([r["set_frame_ns"] for r in samples], [100, 300])
+        self.assertEqual(accounting, {"zero_duration_render_rows": 2, "duplicate_positive_sync_rows": 1,
+                                     "invalid_sync_rows": 1, "regressing_positive_sequences": 0})
+
     def test_allocator_comparison_keeps_equal_offered_and_equal_completed_work_separate(self):
         common = dict(offered=2, policy_atlas_page_budget=8, overlay_width=1280,
                       overlay_height=720, device_pixel_ratio=1, admitted=2)

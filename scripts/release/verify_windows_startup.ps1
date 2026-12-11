@@ -9,6 +9,7 @@ param(
     [switch]$AtlasPlacementPolicy,
     [switch]$AtlasRejectionReasons,
     [switch]$AtlasFreeRectangles,
+    [switch]$AtlasBackingDelta,
     [switch]$AtlasResidencyTrace
 )
 $ErrorActionPreference = "Stop"
@@ -72,7 +73,7 @@ try {
                          "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE",
                          "NICONEON_APP_ATLAS_PLACEMENT_POLICY", "NICONEON_APP_ATLAS_MIXED_FIXTURE",
                          "NICONEON_APP_ATLAS_POLICY_TEST_PAGES", "NICONEON_APP_ATLAS_REJECTION_REASONS",
-                         "NICONEON_APP_ATLAS_FREE_RECTS")) {
+                         "NICONEON_APP_ATLAS_FREE_RECTS", "NICONEON_APP_ATLAS_BACKING_DELTA")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -108,6 +109,12 @@ try {
         if ($AtlasFreeRectangles) {
             if (-not $AtlasRejectionReasons) { throw "The free-rectangle smoke requires rejection diagnostics" }
             $start.Environment["NICONEON_APP_ATLAS_FREE_RECTS"] = "1"
+        }
+        if ($AtlasBackingDelta) {
+            if (-not $AtlasRejectionReasons -or $AtlasFreeRectangles) {
+                throw "The backing delta smoke requires the isolated shelf policy and rejection diagnostics"
+            }
+            $start.Environment["NICONEON_APP_ATLAS_BACKING_DELTA"] = "1"
         }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -185,6 +192,12 @@ try {
             }
             Write-Host "RASTER_APP_FREE_RECTANGLES syncs=$($profile.free_rectangle_sync_samples.Count)"
         }
+        if ($AtlasBackingDelta) {
+            if ($profile.atlas_backing_update -ne "delta" -or $profile.atlas_allocator -eq "free_rectangles") {
+                throw "Backing delta smoke did not start with shelf placement"
+            }
+            Write-Host "RASTER_APP_BACKING_DELTA shelf_policy=True"
+        }
         if ($AppResidencyOverride) {
             $trace = $profile.atlas_residency_trace
             $atlasSubmissions = @($profile.submission_samples | Where-Object { $_.atlas_page_mask -ne 0 })
@@ -197,6 +210,7 @@ try {
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_PLACEMENT_POLICY")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_REJECTION_REASONS")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_FREE_RECTS")
+        $null = $start.Environment.Remove("NICONEON_APP_ATLAS_BACKING_DELTA")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_MIXED_FIXTURE")
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
         if ($ProfilerOverride) {
