@@ -174,7 +174,8 @@ class DanmakuController : public QObject {
     void moveDragInternal(int index, qreal pointerX, qreal pointerY, bool hasPointerPosition);
     void dropDragInternal(int index, bool inNgZone);
     void refreshActiveSpriteIds();
-    void enqueueSpriteUpload(const DanmakuSpriteUpload &upload);
+    void clearSpriteRasterState();
+    DanmakuTextSpriteCache::RasterPriorities pendingRasterPriorities() const;
     bool rasterizePendingSpritesWithinBudget();
 
     QVector<Item> m_items;
@@ -237,6 +238,8 @@ class DanmakuController : public QObject {
     QVector<int> m_renderRows;
     QVector<int> m_rowToRenderIndex;
     QVector<DanmakuSpriteUpload> m_pendingSpriteUploads;
+    QVector<DanmakuSpriteId> m_receivedSpriteUploads;
+    QHash<DanmakuSpriteId, qsizetype> m_activeSpriteReferences;
     DanmakuRenderFrameConstPtr m_renderSnapshot;
     DanmakuTextSpriteCache m_textSpriteCache;
     qreal m_renderDevicePixelRatio = 1.0;
