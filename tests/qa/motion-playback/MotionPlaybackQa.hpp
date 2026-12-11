@@ -8,6 +8,7 @@ struct DanmakuRenderInstance;
 
 namespace motionqa {
 constexpr int maxIds = 16000;
+constexpr int capReplayIds = 4609;
 qint64 now();
 bool configure();
 void attach(QQuickWindow *window);
@@ -17,6 +18,8 @@ void offered(qsizetype count);
 void profile(int fps, qsizetype emitCap, bool coalesce);
 void media(qint64 position);
 void playerError();
+bool injectCap(qint64 position);
+bool fadeCapWitness(qint64 position);
 void source(qsizetype dropped, qsizetype coalesced, qsizetype emitted);
 void guiDrop(qsizetype count);
 void appendAttempt(QStringView id);
