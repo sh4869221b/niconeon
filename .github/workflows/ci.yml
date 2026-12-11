@@ -517,28 +517,6 @@ jobs:
         if: github.ref == 'refs/heads/codex/windows-raster-comparison'
         shell: msys2 {0}
         run: scripts/release/build_windows_raster_comparison.sh
-      - name: Generate a seekable fixture for the packaged smoke test
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
-        shell: msys2 {0}
-        run: |
-          /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
-            -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
-      - name: Verify both packages with an isolated synthetic smoke test
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
-        shell: pwsh
-        run: |
-          $failures = @()
-          foreach ($arm in @("baseline", "candidate")) {
-            try {
-              & scripts/release/verify_windows_startup.ps1 -RasterPerf `
-                -RasterFixture "dist/raster-smoke-sm90001.mp4" `
-                -Archive "dist/niconeon-raster-${arm}-binaries.zip" `
-                -LogPath "dist/raster-${arm}-startup.log"
-            } catch {
-              $failures += "${arm}: $($_.Exception.Message)"
-            }
-          }
-          if ($failures.Count) { throw ($failures -join "; ") }
       - name: Save verified Windows libmpv SDK (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mpv-key.outputs.key != '' && steps.windows-mpv-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
@@ -578,6 +556,39 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Configure the hosted desktop for the strict raster smoke
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $available = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+          Write-Host "RASTER_SMOKE_WORKAREA width=$($available.Width) height=$($available.Height)"
+          if ($available.Width -le 1280 -or $available.Height -le 720) {
+            throw "Hosted desktop has insufficient work area for a decorated 1280x720 window"
+          }
+      - name: Generate a seekable fixture for the packaged smoke test
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        shell: msys2 {0}
+        run: |
+          /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
+            -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
+      - name: Verify both packages with an isolated synthetic smoke test
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        shell: pwsh
+        run: |
+          $failures = @()
+          foreach ($arm in @("baseline", "candidate")) {
+            try {
+              & scripts/release/verify_windows_startup.ps1 -RasterPerf `
+                -RasterFixture "dist/raster-smoke-sm90001.mp4" `
+                -Archive "dist/niconeon-raster-${arm}-binaries.zip" `
+                -LogPath "dist/raster-${arm}-startup.log"
+            } catch {
+              $failures += "${arm}: $($_.Exception.Message)"
+            }
+          }
+          if ($failures.Count) { throw ($failures -join "; ") }
       - uses: actions/upload-artifact@v7.0.2
         if: always() && github.ref == 'refs/heads/codex/windows-raster-comparison'
         with:

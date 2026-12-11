@@ -31,6 +31,14 @@ using System.Runtime.InteropServices;
 public static class NiconeonProcessErrorMode {
     [DllImport("kernel32.dll")]
     public static extern uint SetErrorMode(uint mode);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ClientRect {
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr window, out ClientRect rect);
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr window);
 }
 "@
 # Only this process and its child inherit these error-dialog flags. The previous
@@ -78,6 +86,7 @@ try {
         $start.Environment["NICONEON_SYNTHETIC_RAMP_PER_SEC"] = "0"
         $start.Environment["NICONEON_SYNTHETIC_MAX_PER_SEC"] = "5"
         $start.Environment["QT_HASH_SEED"] = "0"
+        $start.Environment["QT_SCALE_FACTOR"] = "1"
     }
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo = $start
@@ -123,12 +132,29 @@ try {
         foreach ($argument in @("--video", $fixture, "--output", $probeResult, "--cps", "5",
                                 "--duration-ms", "1500", "--tail-ms", "2500",
                                 "--text-mode", "unique", "--sample-mode", "timing",
-                                "--worker", "on", "--renderer", "atlas")) {
+                                "--worker", "on", "--renderer", "atlas", "--expected-dpr", "1")) {
             $start.ArgumentList.Add($argument)
         }
         $probe = [System.Diagnostics.Process]::Start($start)
         $probeOut = $probe.StandardOutput.ReadToEndAsync()
         $probeErr = $probe.StandardError.ReadToEndAsync()
+        $viewport = "RASTER_SMOKE_VIEWPORT requested=1280x720 actual=unobserved"
+        $client = [NiconeonProcessErrorMode+ClientRect]::new()
+        $windowWait = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not $probe.HasExited -and $windowWait.ElapsedMilliseconds -lt 2500) {
+            $probe.Refresh()
+            $window = $probe.MainWindowHandle
+            if ($window -ne [IntPtr]::Zero -and [NiconeonProcessErrorMode]::GetClientRect($window, [ref]$client)) {
+                $width = $client.Right - $client.Left
+                $height = $client.Bottom - $client.Top
+                $dpi = [NiconeonProcessErrorMode]::GetDpiForWindow($window)
+                $viewport = "RASTER_SMOKE_VIEWPORT requested=1280x720 actual=${width}x${height} dpi=$dpi"
+                if ($width -eq 1280 -and $height -eq 720) { break }
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        Add-Content -LiteralPath $LogPath -Value $viewport
+        Write-Host $viewport
         $probeTimedOut = -not $probe.WaitForExit(30000)
         if ($probeTimedOut) {
             $probe.Kill($true)
