@@ -1,0 +1,14 @@
+name: Windows Qt prebuilt probe
+
+on:
+  push:
+    branches: [codex/windows-msys2-qt-prebuilt]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    uses: ./.github/workflows/ci.yml
+    with:
+      windows_qt_prebuilt_probe: true
