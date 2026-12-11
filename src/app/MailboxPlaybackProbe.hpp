@@ -1,6 +1,8 @@
 #pragma once
 
 #include "app/ApplicationController.hpp"
+#include "danmaku/DanmakuRenderNodeItem.hpp"
+#include "danmaku/MailboxPhaseTimings.hpp"
 #include "domain/Domain.hpp"
 
 #include <QCryptographicHash>
@@ -17,7 +19,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #ifdef Q_OS_WIN
-#include <qt_windows.h>
+#include "app/MailboxAudioClock.hpp"
 #endif
 #include <algorithm>
 #include <atomic>
@@ -52,15 +54,16 @@ class MailboxPlaybackProbe {
         if (isHighWorkload()) {
             settings.setValue("ui/perfProfile", QStringLiteral("high"));
         }
+        if (qEnvironmentVariableIntValue("NICONEON_MAILBOX_QA_RENDER_PHASES") == 1) {
+            if (!isFixedWorkload())
+                return false;
+            m_phaseTimings = QSharedPointer<MailboxPhaseTimings>::create();
+        }
 #ifdef Q_OS_WIN
         m_audioClockReadyPath = qEnvironmentVariable("NICONEON_MAILBOX_QA_AUDIO_READY");
-        if (!m_audioClockReadyPath.isEmpty()) {
-            LARGE_INTEGER frequency{};
-            if (!isFixedWorkload() || !QFileInfo(m_audioClockReadyPath).isAbsolute() ||
-                QFileInfo::exists(m_audioClockReadyPath) || !QueryPerformanceFrequency(&frequency))
-                return false;
-            m_audioFrequency = frequency.QuadPart;
-        }
+        if (!m_audioClockReadyPath.isEmpty() && (!isFixedWorkload() || m_phaseTimings ||
+            !QFileInfo(m_audioClockReadyPath).isAbsolute() || QFileInfo::exists(m_audioClockReadyPath)))
+            return false;
 #endif
         if (isSustained()) {
             settings.setValue("playback/ratePresetsJson", QStringLiteral("[0.5,1.0,1.5,2.0]"));
@@ -107,6 +110,8 @@ class MailboxPlaybackProbe {
                 continue;
             m_window = window;
             m_player = window->findChild<MpvItem *>();
+            if (m_phaseTimings)
+                attachRenderPhases(window);
             m_swapped = QObject::connect(
                 window, &QQuickWindow::frameSwapped, window,
                 [this] {
@@ -135,6 +140,12 @@ class MailboxPlaybackProbe {
             QTimer::singleShot(0, m_app, &ApplicationController::shutdown);
             return;
         }
+#ifdef Q_OS_WIN
+        if (!m_audioClockReadyPath.isEmpty() && !m_audioClock.start(m_player->createMailboxClockClient())) {
+            QTimer::singleShot(0, m_app, &ApplicationController::shutdown);
+            return;
+        }
+#endif
         QObject::connect(m_player, &MpvItem::errorOccurred, &m_timer, [this] { ++m_mediaErrors; });
         QObject::connect(m_player, &MpvItem::pausedChanged, &m_timer,
                          [this] { m_player->paused() ? ++m_pauses : ++m_resumes; });
@@ -195,6 +206,7 @@ class MailboxPlaybackProbe {
                              (!isWorkload() || (m_mediaPosition >= 30000 && m_offered == 12000)) &&
                              m_overlay->boundedWorkerStopped() && (!isHighWorkload() || highWorkloadComplete()) &&
                              (!isFixedWorkload() || fixedWorkloadComplete()) &&
+                             (!m_phaseTimings || phaseTimingsComplete()) &&
                              (!isSustained() || sustainedComplete());
         QSaveFile output(m_output);
         QJsonObject json{
@@ -241,18 +253,11 @@ class MailboxPlaybackProbe {
             {"at_4097", frameJson(m_overlay->playbackProbeFrames(4097))}};
         if (isHighWorkload())
             json.insert("high_workload", highWorkloadJson());
+        if (m_phaseTimings)
+            json.insert("phase_timings", renderPhasesJson());
 #ifdef Q_OS_WIN
-        if (m_audioFrequency) {
-            QJsonArray stamps;
-            for (qsizetype index = 0; index < m_audioClockCount; ++index) {
-                const auto &stamp = m_audioClock.at(index);
-                stamps.append(QJsonArray{stamp.qpc, stamp.mediaMs});
-            }
-            json.insert("audio_clock", QJsonObject{{"qpc_frequency", m_audioFrequency},
-                                                   {"process_id", QCoreApplication::applicationPid()},
-                                                   {"overflow", m_audioClockOverflow},
-                                                   {"samples", stamps}});
-        }
+        if (!m_audioClockReadyPath.isEmpty())
+            json.insert("audio_clock", m_audioClock.finish());
 #endif
         if (isSustained())
             json.insert("sustained", sustainedJson());
@@ -283,12 +288,86 @@ class MailboxPlaybackProbe {
                qFuzzyCompare(m_window->effectiveDevicePixelRatio(), 1.0);
     }
 
+    void attachRenderPhases(QQuickWindow *window) {
+        auto *overlay = window->findChild<DanmakuRenderNodeItem *>();
+        if (!overlay)
+            return;
+        m_overlay->setMailboxPhaseTimings(m_phaseTimings);
+        overlay->setMailboxPhaseTimings(m_phaseTimings);
+        const auto attach = [&](auto before, auto after, MailboxPhaseTimings::Metric metric) {
+            struct Span {
+                MailboxPhaseTimings::Phase phase = MailboxPhaseTimings::Startup;
+                MailboxPhaseTimings::Clock::time_point start;
+            };
+            const auto state = QSharedPointer<Span>::create();
+            const auto timings = m_phaseTimings;
+            QObject::connect(window, before, window, [state, timings] {
+                state->phase = timings->phase.load(std::memory_order_relaxed);
+                state->start = MailboxPhaseTimings::Clock::now();
+            }, Qt::DirectConnection);
+            QObject::connect(window, after, window, [state, timings, metric] {
+                if (state->start != MailboxPhaseTimings::Clock::time_point{})
+                    timings->add(metric, state->phase, std::exchange(state->start, {}));
+            }, Qt::DirectConnection);
+        };
+        attach(&QQuickWindow::beforeSynchronizing, &QQuickWindow::afterSynchronizing, MailboxPhaseTimings::QtSync);
+        attach(&QQuickWindow::beforeRendering, &QQuickWindow::afterRendering, MailboxPhaseTimings::QtRender);
+    }
+
+    bool phaseTimingsComplete() const {
+        using T = MailboxPhaseTimings;
+        for (const auto metric : {T::GuiAppend, T::GuiFrame, T::QtSync, T::OverlaySync, T::QtRender, T::OverlayRender})
+            if (!m_phaseTimings->stats[T::Feed][metric].maxNs.load(std::memory_order_relaxed))
+                return false;
+        return true;
+    }
+
+    QJsonObject renderPhasesJson() const {
+        using T = MailboxPhaseTimings;
+        constexpr std::array names{"gui_append", "gui_frame", "gui_fallback", "gui_reply_apply", "qt_sync", "overlay_sync",
+                                   "qt_render", "overlay_render", "atlas_upload_cpu", "overlay_other_cpu"};
+        constexpr std::array phases{"startup", "feed_after_1s", "drain"};
+        QJsonObject result;
+        for (qsizetype phase = 0; phase < T::PhaseCount; ++phase) {
+            QJsonObject series;
+            for (qsizetype metric = 0; metric < T::Count; ++metric) {
+                const auto &data = m_phaseTimings->stats[phase][metric];
+                std::array<quint64, T::LastBin + 1> counts;
+                quint64 total = 0;
+                for (qsizetype bin = 0; bin <= T::LastBin; ++bin) {
+                    counts[bin] = data.histogram[bin].load(std::memory_order_relaxed);
+                    total += counts[bin];
+                }
+                const auto percentile = [&](quint64 percent) -> QJsonValue {
+                    const auto target = (total * percent + 99) / 100;
+                    quint64 cumulative = 0;
+                    for (int bin = 0; target && bin < T::LastBin; ++bin) {
+                        cumulative += counts[bin];
+                        if (cumulative >= target)
+                            return qint64(bin) * T::BinNs;
+                    }
+                    return {};
+                };
+                series.insert(QString::fromLatin1(names[metric]), QJsonObject{
+                    {"samples", qint64(total)}, {"p95_ceil_ns", percentile(95)}, {"p99_ceil_ns", percentile(99)},
+                    {"max_ns", data.maxNs.load(std::memory_order_relaxed)},
+                    {"sum_ns", qint64(data.sumNs.load(std::memory_order_relaxed))}, {"overflow", qint64(counts.back())}});
+            }
+            series.insert("atlas_upload_bytes", qint64(m_phaseTimings->atlasUploadBytes[phase].load(std::memory_order_relaxed)));
+            result.insert(QString::fromLatin1(phases[phase]), series);
+        }
+        return result;
+    }
+
     void sampleHighWorkload() {
         if (!openAtExpectedViewport())
             return;
         const auto position = m_player->positionMs();
         if (position >= 1000)
             m_phase.store(position < 30000 ? 1 : 2);
+        if (m_phaseTimings && position >= 1000)
+            m_phaseTimings->phase.store(position < 30000 ? MailboxPhaseTimings::Feed : MailboxPhaseTimings::Drain,
+                                        std::memory_order_relaxed);
         if (!isFixedWorkload())
             return;
         if (position >= 30000 && m_app->workloadProbe().lastSourcePositionMs >= 30000 &&
@@ -297,21 +376,12 @@ class MailboxPlaybackProbe {
             if (snapshot && snapshot->instances.isEmpty() && m_fixedDrainedAtMs < 0)
                 m_fixedDrainedAtMs = position;
         }
-#ifdef Q_OS_WIN
-        if (m_audioFrequency && position <= 31000 && !m_player->paused()) {
-            LARGE_INTEGER stamp{};
-            if (m_audioClockCount < qsizetype(m_audioClock.size()) && QueryPerformanceCounter(&stamp))
-                m_audioClock.at(m_audioClockCount++) = {stamp.QuadPart, position};
-            else
-                m_audioClockOverflow = true;
-        }
-#endif
     }
 
     bool openAtExpectedViewport() {
         if (!m_highOpened) {
 #ifdef Q_OS_WIN
-            if (m_audioFrequency && !QFileInfo::exists(m_audioClockReadyPath))
+            if (!m_audioClockReadyPath.isEmpty() && !QFileInfo::exists(m_audioClockReadyPath))
                 return false;
 #endif
             if (expectedViewport()) {
@@ -708,13 +778,10 @@ class MailboxPlaybackProbe {
     int m_viewportAttempts = 0;
     bool m_highOpened = false, m_viewportMismatch = false;
     qint64 m_fixedDrainedAtMs = -1;
+    QSharedPointer<MailboxPhaseTimings> m_phaseTimings;
 #ifdef Q_OS_WIN
-    struct MediaClockStamp { qint64 qpc = 0, mediaMs = 0; };
-    std::array<MediaClockStamp, 2048> m_audioClock{};
+    MailboxAudioClock m_audioClock;
     QString m_audioClockReadyPath;
-    qint64 m_audioFrequency = 0;
-    qsizetype m_audioClockCount = 0;
-    bool m_audioClockOverflow = false;
 #endif
     qint64 m_mediaPosition = 0, m_worstObserver = 0;
     qsizetype m_offered = 0;

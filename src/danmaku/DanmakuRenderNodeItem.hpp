@@ -3,6 +3,9 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickItem>
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+#include <QSharedPointer>
+#endif
 #include <atomic>
 
 class DanmakuController;
@@ -15,6 +18,11 @@ class DanmakuRenderNodeItem : public QQuickItem {
 
   public:
     explicit DanmakuRenderNodeItem(QQuickItem *parent = nullptr);
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    void setMailboxPhaseTimings(QSharedPointer<struct MailboxPhaseTimings> timings) {
+        m_phaseTimings = std::move(timings);
+    }
+#endif
 
     DanmakuController *controller() const;
     void setController(DanmakuController *controller);
@@ -34,4 +42,7 @@ class DanmakuRenderNodeItem : public QQuickItem {
     QMetaObject::Connection m_frameSwappedConnection;
     std::atomic_bool m_pendingPresentedFrame = false;
     qreal m_lastRenderDevicePixelRatio = 0.0;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    QSharedPointer<struct MailboxPhaseTimings> m_phaseTimings;
+#endif
 };

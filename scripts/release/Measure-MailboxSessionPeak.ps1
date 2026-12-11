@@ -15,6 +15,7 @@ Add-Type -Path (Join-Path $PSScriptRoot 'MailboxSessionPeak.cs')
 if ($CompileOnly) { return }
 
 $target = [Diagnostics.Process]::GetProcessById($ChildPid)
+$meter = $null
 try {
     # Keep the original process handle across hash validation and sampling.
     $null = $target.Handle
@@ -26,6 +27,7 @@ try {
     $nominalMs = 50
     $interval = [long]($frequency * $nominalMs / 1000)
     $deadline = $start + 60L * $frequency
+    $meter = [MailboxSessionPeak]::new([uint32]$ChildPid)
     if ($ReadyFile) {
         if (-not [IO.Path]::IsPathFullyQualified($ReadyFile)) { throw 'ReadyFile must be absolute.' }
         # CreateNew atomically publishes the readiness marker and rejects stale files.
@@ -34,7 +36,7 @@ try {
     while ($samples.Count -lt 1200 -and -not $target.HasExited) {
         $before = [Diagnostics.Stopwatch]::GetTimestamp()
         if ($before -ge $deadline) { break }
-        $peak = [MailboxSessionPeak]::Read([uint32]$ChildPid)
+        $peak = $meter.Read()
         $after = [Diagnostics.Stopwatch]::GetTimestamp()
         # A slow enumeration cannot certify an instantaneous peak at its midpoint.
         $value = if (-not $target.HasExited -and $after -le $deadline -and
@@ -46,11 +48,14 @@ try {
     $record = [ordered]@{
         schema = 1; child_pid = $ChildPid; executable_sha256 = $sha
         qpc_frequency = $frequency; nominal_sample_ms = $nominalMs; samples = $samples
+        session_scans = $meter.Scans; session_identity_changes = $meter.IdentityChanges
+        invalid_session_reads = $meter.InvalidReads; session_rescan_ms = 1000
         endpoint_role = 'default_render_multimedia'; child_exited = $target.HasExited
     }
     $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Result)
     $json = ConvertTo-Json -InputObject $record -Depth 5 -Compress
     [IO.File]::WriteAllText($path, $json, [Text.UTF8Encoding]::new($false))
 } finally {
+    if ($null -ne $meter) { $meter.Dispose() }
     $target.Dispose()
 }

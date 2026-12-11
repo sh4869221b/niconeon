@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 import json
 from pathlib import Path
 
@@ -18,24 +18,28 @@ def summarize(playback, launch, meter, floor):
             or not launch["isolated_ini_observed"] or not launch["isolated_store_observed"]
             or pid != clock["process_id"] or pid != meter["child_pid"] or meter["schema"] != 1
             or launch["executable_sha256"] != meter["executable_sha256"]
-            or frequency != meter["qpc_frequency"] or frequency <= 0 or clock["overflow"]):
+            or frequency != meter["qpc_frequency"] or frequency <= 0 or clock["overflow"]
+            or clock["source"] != "mpv_async_requests"):
         raise ValueError("PID, hash, trace capacity, QPC or isolated-playback verification failed")
     positions = clock["samples"]
     samples = meter["samples"]
     if not (2 <= len(positions) <= 2048 and 2 <= len(samples) <= 1200 and meter["nominal_sample_ms"] == 50):
         raise ValueError("Unexpected measurement length or cadence")
-    ticks = [sample[0] for sample in positions]
-    if any(a >= b for a, b in zip(ticks, ticks[1:])) or any(a[1] > b[1] for a, b in zip(positions, positions[1:])):
+    requests = [item[0] for item in positions]
+    replies = [item[1] for item in positions]
+    if (any(start > end or end - start > frequency / 20 for start, end, _ in positions)
+            or any(a[1] >= b[0] or a[2] > b[2] for a, b in zip(positions, positions[1:]))):
         raise ValueError("Media clock contains duplicate, reversed or discontinuous playback timestamps")
 
     first_nonzero = None
     valid_feed = 0
     first_feed = last_feed = None
+    ambiguous_boundary = 0
     missing_meter = missing_in_feed = clock_gaps = interval_gaps = 0
     valid_exit = False
     measuring = False
     streak = below_runs = longest_samples = 0
-    start_media = longest_media = 0
+    start_qpc = longest_qpc = 0
     previous = previous_valid_feed = None
     origins = samples[0]["read_start_qpc"]
 
@@ -46,27 +50,27 @@ def summarize(playback, launch, meter, floor):
             raise ValueError("Invalid meter reading or time order")
         previous = after
         sample_at = before + (after - before) // 2
-        left = bisect_right(ticks, sample_at) - 1
+        left = bisect_right(replies, before) - 1
+        right = bisect_left(requests, after)
         media = None
-        if 0 <= left < len(ticks) - 1:
-            start_tick, start_position = positions[left]
-            end_tick, end_position = positions[left + 1]
-            if end_tick - start_tick <= frequency / 10 and end_position - start_position <= 125:
-                media = start_position + (end_position - start_position) * (sample_at - start_tick) / (end_tick - start_tick)
+        if 0 <= left < right < len(positions):
+            low, high = positions[left], positions[right]
+            if high[1] - low[0] <= frequency / 10 and high[2] - low[2] <= 125:
+                media = [low[2], high[2]]
         if peak is None:
             missing_meter += 1
         elif peak > 0 and first_nonzero is None:
             first_nonzero = {"since_monitor_ms": round((sample_at - origins) * 1000 / frequency, 3),
-                             "estimated_media_ms": media, "peak": peak}
+                             "media_bracket_ms": media, "peak": peak}
 
         if media is None:
             if measuring:
                 clock_gaps += 1
-        elif media >= 30000:
+        elif media[0] >= 30000:
             valid_exit = (previous_valid_feed is not None and peak is not None and
-                          sample_at - previous_valid_feed <= frequency / 8 and media <= 30150)
+                          sample_at - previous_valid_feed <= frequency / 8 and media[1] <= 30150)
             break
-        elif media >= 1000:
+        elif media[0] >= 1000 and media[1] < 30000:
             measuring = True
             if peak is None:
                 missing_in_feed += 1
@@ -81,25 +85,28 @@ def summarize(playback, launch, meter, floor):
                 valid_feed += 1
                 if peak < floor:
                     if not (streak and consecutive):
-                        start_media, streak = media, 0
+                        start_qpc, streak = sample_at, 0
                     streak += 1
                     below_runs += streak == 2
                     longest_samples = max(longest_samples, streak)
-                    longest_media = max(longest_media, media - start_media)
+                    longest_qpc = max(longest_qpc, sample_at - start_qpc)
                     continue
+        elif media[1] >= 1000:
+            ambiguous_boundary += 1
         streak = 0
 
-    qualified = (first_nonzero is not None and first_feed is not None and first_feed <= 1500 and last_feed >= 29500
+    qualified = (first_nonzero is not None and first_feed is not None and first_feed[1] <= 1500 and last_feed[0] >= 29500
                  and valid_exit and not clock_gaps and not interval_gaps and not missing_in_feed)
     return {"schema": 1, "child_pid": pid, "executable_sha256": launch["executable_sha256"],
             "fixture_sha256": launch["fixture_sha256"], "endpoint_role": meter["endpoint_role"],
             "normalized_peak_floor": floor, "nominal_sample_ms": 50, "first_nonzero": first_nonzero,
-            "qualified_feed_coverage": qualified, "first_feed_media_ms": first_feed, "last_feed_media_ms": last_feed,
+            "qualified_feed_coverage": qualified, "first_feed_media_bracket_ms": first_feed,
+            "last_feed_media_bracket_ms": last_feed, "unclassified_boundary_samples": ambiguous_boundary,
             "valid_feed_samples": valid_feed, "missing_meter_samples_before_end_of_feed": missing_meter,
             "missing_meter_samples_in_feed": missing_in_feed, "media_clock_gaps_in_feed": clock_gaps,
             "long_sample_intervals_in_feed": interval_gaps, "valid_exit_from_feed": valid_exit,
             "below_floor_runs_at_least_two_samples": below_runs, "longest_below_floor_samples": longest_samples,
-            "longest_below_floor_observed_media_span_ms": round(longest_media, 3)}
+            "longest_below_floor_observed_qpc_span_ms": round(longest_qpc * 1000 / frequency, 3)}
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-public static class MailboxSessionPeak
+public sealed class MailboxSessionPeak : IDisposable
 {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
     private class DeviceEnumerator { }
@@ -38,7 +39,7 @@ public static class MailboxSessionPeak
     [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface ISessionControl2
     {
-        [PreserveSig] int UnusedGetState();
+        [PreserveSig] int GetState(out int state);
         [PreserveSig] int UnusedGetDisplayName();
         [PreserveSig] int UnusedSetDisplayName();
         [PreserveSig] int UnusedGetIconPath();
@@ -48,7 +49,7 @@ public static class MailboxSessionPeak
         [PreserveSig] int UnusedRegisterAudioSessionNotification();
         [PreserveSig] int UnusedUnregisterAudioSessionNotification();
         [PreserveSig] int UnusedGetSessionIdentifier();
-        [PreserveSig] int UnusedGetSessionInstanceIdentifier();
+        [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
         [PreserveSig] int GetProcessId(out uint processId);
     }
 
@@ -58,65 +59,131 @@ public static class MailboxSessionPeak
         [PreserveSig] int GetPeakValue(out float peak);
     }
 
-    public static float Read(uint expectedPid)
+    private readonly uint expectedPid;
+    private object active;
+    private string instanceId;
+    private long nextScan;
+
+    public int Scans { get; private set; }
+    public int IdentityChanges { get; private set; }
+    public int InvalidReads { get; private set; }
+    public MailboxSessionPeak(uint pid) { expectedPid = pid; }
+
+    // Runs exclusively on the sampling MTA. Exactly one RCW reference from
+    // GetSession is retained. Cast interface views do not own separate releases.
+    private bool Refresh()
     {
-        object enumerator = null;
+        ++Scans;
+        object enumerator = null, manager = null, candidate = null;
+        string identity = null;
         IDevice endpoint = null;
-        object manager = null;
         ISessions sessions = null;
         try
         {
             enumerator = new DeviceEnumerator();
             if (((IDeviceEnumerator)enumerator).GetDefaultAudioEndpoint(0, 1, out endpoint) != 0)
-                return float.NaN; // eRender / eMultimedia only.
+                return false;
             var iid = typeof(ISessionManager).GUID;
             if (endpoint.Activate(ref iid, 23, IntPtr.Zero, out manager) != 0 ||
                 ((ISessionManager)manager).GetSessionEnumerator(out sessions) != 0)
-                return float.NaN;
+                return false;
             int count;
             if (sessions.GetCount(out count) != 0 || count < 0 || count > 128)
-                return float.NaN;
-            float combinedPeak = float.NaN;
+                return false;
             for (var i = 0; i < count; ++i)
             {
                 object session = null;
                 try
                 {
                     if (sessions.GetSession(i, out session) != 0)
-                        return float.NaN;
-                    var control = session as ISessionControl2;
+                        return false;
+                    var control = (ISessionControl2)session;
                     uint pid;
-                    // S_OK only. A nominal PID on a shared session does not
-                    // prove this process owns the returned peak.
-                    if (control == null)
-                        return float.NaN;
-                    var processResult = control.GetProcessId(out pid);
-                    if (processResult < 0 || (pid == expectedPid && processResult != 0))
-                        return float.NaN;
+                    int state;
+                    int hr = control.GetProcessId(out pid);
+                    if (hr < 0 || (pid == expectedPid && hr != 0))
+                        return false;
                     if (pid != expectedPid)
                         continue;
-                    var meter = session as IMeter;
-                    float value;
-                    if (meter == null || meter.GetPeakValue(out value) != 0 || !(value >= 0 && value <= 1))
-                        return float.NaN;
-                    combinedPeak = float.IsNaN(combinedPeak) ? value : Math.Max(combinedPeak, value);
+                    if (control.GetState(out state) != 0)
+                        return false;
+                    if (state != 1) // AudioSessionStateActive
+                        continue;
+                    if (candidate != null || !(session is IMeter) ||
+                        control.GetSessionInstanceIdentifier(out identity) != 0 || String.IsNullOrEmpty(identity))
+                        return false;
+                    candidate = session;
+                    session = null;
                 }
                 finally { Release(session); }
             }
-            return combinedPeak;
-        }
-        catch (Exception error) when (error is COMException || error is UnauthorizedAccessException ||
-                                      error is InvalidCastException)
-        {
-            return float.NaN;
+            if (candidate == null)
+                return false;
+            bool changed = instanceId != null && !String.Equals(instanceId, identity, StringComparison.Ordinal);
+            Release(active);
+            active = candidate;
+            candidate = null;
+            instanceId = identity;
+            if (changed)
+                ++IdentityChanges;
+            return !changed; // Leave a gap at a session handoff.
         }
         finally
         {
+            Release(candidate);
             Release(sessions);
             Release(manager);
             Release(endpoint);
             Release(enumerator);
         }
+    }
+
+    public float Read()
+    {
+        long now = Stopwatch.GetTimestamp();
+        try
+        {
+            if (now >= nextScan)
+            {
+                // Re-resolve the default endpoint and enumerate active membership
+                // periodically, even if the old session still returns valid peaks.
+                nextScan = now + Stopwatch.Frequency;
+                if (!Refresh())
+                    return Invalidate(now);
+            }
+            if (active == null)
+                return float.NaN;
+            var control = (ISessionControl2)active;
+            uint pid;
+            int state;
+            float peak;
+            if (control.GetState(out state) != 0 || state != 1 ||
+                control.GetProcessId(out pid) != 0 || pid != expectedPid ||
+                ((IMeter)active).GetPeakValue(out peak) != 0 || !(peak >= 0 && peak <= 1) ||
+                control.GetProcessId(out pid) != 0 || pid != expectedPid)
+                return Invalidate(now);
+            return peak;
+        }
+        catch (Exception error) when (error is COMException || error is UnauthorizedAccessException ||
+                                      error is InvalidCastException)
+        {
+            return Invalidate(now);
+        }
+    }
+
+    private float Invalidate(long now)
+    {
+        ++InvalidReads;
+        Release(active);
+        active = null;
+        nextScan = now + Stopwatch.Frequency / 5;
+        return float.NaN;
+    }
+
+    public void Dispose()
+    {
+        Release(active);
+        active = null;
     }
 
     private static void Release(object instance)

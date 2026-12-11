@@ -6,7 +6,8 @@ param(
     [ValidateSet("control", "bounded", "envelope")][string]$Worker = "bounded",
     [string]$ExpectedFixtureSha256,
     [string]$CompareTo,
-    [switch]$AudioProbe
+    [switch]$AudioProbe,
+    [switch]$PhaseTrace
 )
 $ErrorActionPreference = "Stop"
 if ($Mode -eq "sentinel" -and $Worker -ne "bounded") {
@@ -21,6 +22,9 @@ if ($CompareTo -and $Mode -notin $fixedWorkloads -and $Mode -notin @("mixed400-h
 }
 if ($AudioProbe -and (-not $IsWindows -or $Mode -notin $fixedWorkloads)) {
     throw "AudioProbe requires Windows PowerShell 7 and a fixed workload"
+}
+if ($PhaseTrace -and ($AudioProbe -or $Mode -notin $fixedWorkloads)) {
+    throw "PhaseTrace requires a fixed workload in a separate launch from the audio sampler"
 }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $video = (Resolve-Path -LiteralPath $Fixture).Path
@@ -48,7 +52,7 @@ foreach ($name in @("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML_IMPORT
     "QT_QUICK_BACKEND", "QSG_RHI_BACKEND", "QT_OPENGL", "QT_OPENGL_DLL", "QT_LOGGING_CONF",
     "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
     "NICONEON_AUTO_EXIT_MS", "NICONEON_DANMAKU_WORKER", "NICONEON_SIMD_MODE", "NICONEON_MAILBOX_QA_AUDIO_READY",
-    "NICONEON_AUTO_PERF_LOG", "NICONEON_DANMAKU_RENDERER", "NICONEON_SYNTHETIC_USER_SPAN",
+    "NICONEON_AUTO_PERF_LOG", "NICONEON_DANMAKU_RENDERER", "NICONEON_SYNTHETIC_USER_SPAN", "NICONEON_MAILBOX_QA_RENDER_PHASES",
     "NICONICO_COOKIE", "NICONEON_NICONICO_COOKIE")) {
     $null = $start.Environment.Remove($name)
 }
@@ -69,6 +73,9 @@ if ($Mode -in @("unique400", "mixed400", "mixed400-high") -or $Mode -in $fixedWo
 }
 if ($AudioProbe) {
     $start.Environment["NICONEON_MAILBOX_QA_AUDIO_READY"] = $audioReady
+}
+if ($PhaseTrace) {
+    $start.Environment["NICONEON_MAILBOX_QA_RENDER_PHASES"] = "1"
 }
 $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "fixture_sha256=$fixtureSha mode=$Mode worker=$Worker"
@@ -115,16 +122,22 @@ try {
         executable_sha256 = $exeSha
         child_pid = $child.Id
         audio_requested = $AudioProbe.IsPresent
+        phase_trace_requested = $PhaseTrace.IsPresent
         process_exit = $child.ExitCode
         isolated_store_observed = $observedStore
         isolated_ini_observed = $observedIni
         isolated_profile_cleaned = ($remaining.Count -eq 0)
     }
     $adapter | ConvertTo-Json | Set-Content -LiteralPath "$output.launch.json" -Encoding utf8
+    if ($sampler -and (-not $sampler.WaitForExit(5000) -or $sampler.ExitCode -ne 0 -or
+        -not (Test-Path -LiteralPath $audioOutput) -or -not $observed.audio_clock)) {
+        throw "Independent audio sampler or media clock did not produce a report"
+    }
     $expectedLimit = switch ($Worker) { "bounded" {4096} "envelope" {4608} default {0} }
     if ($child.ExitCode -ne 0 -or $observed.schema -ne 1 -or -not $observed.success -or
         $observed.mode -ne $Mode -or $observed.bounded_worker_row_limit -ne $expectedLimit -or
-        -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0) {
+        -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0 -or
+        ($PhaseTrace -and -not $observed.phase_timings)) {
         if ($Mode -eq "sustained-envelope" -or $Mode -in $fixedWorkloads) {
             $observed | Select-Object success, media_errors, opengl_scenegraph, bounded_worker_finished,
                 probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained, high_workload |
@@ -132,10 +145,6 @@ try {
             $adapter | ConvertTo-Json | Write-Host
         }
         throw "Mailbox QA or temporary-profile verification failed. Inspect the two JSON outputs."
-    }
-    if ($sampler -and (-not $sampler.WaitForExit(5000) -or $sampler.ExitCode -ne 0 -or
-        -not (Test-Path -LiteralPath $audioOutput) -or -not $observed.audio_clock)) {
-        throw "Independent audio sampler or media clock did not produce a report"
     }
     if ($CompareTo) {
         $prior = Get-Content -LiteralPath $CompareTo -Raw | ConvertFrom-Json
@@ -147,6 +156,7 @@ try {
             -not $priorLaunch.isolated_ini_observed -or -not $priorLaunch.isolated_profile_cleaned -or
             $priorLaunch.fixture_sha256 -ne $fixtureSha -or $priorLaunch.executable_sha256 -ne $adapter.executable_sha256 -or
             [bool]$priorLaunch.audio_requested -ne $AudioProbe.IsPresent -or
+            [bool]$priorLaunch.phase_trace_requested -ne $PhaseTrace.IsPresent -or
             $prior.viewport_dpr -ne $observed.viewport_dpr -or
             $a.overlay_width -ne $b.overlay_width -or $a.overlay_height -ne $b.overlay_height) {
             throw "Comparison requires isolated opposite worker modes with the same executable, fixture and overlay"

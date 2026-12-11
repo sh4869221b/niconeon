@@ -22,6 +22,9 @@ class MpvItem : public QQuickFramebufferObject {
     ~MpvItem() override;
 
     Renderer *createRenderer() const override;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    mpv_handle *createMailboxClockClient() const;
+#endif
 
     Q_INVOKABLE bool openFile(const QString &path);
     Q_INVOKABLE void togglePause();

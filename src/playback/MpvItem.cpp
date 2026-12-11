@@ -161,6 +161,11 @@ MpvItem::~MpvItem() {
 QQuickFramebufferObject::Renderer *MpvItem::createRenderer() const {
     return new MpvRenderer(m_state);
 }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+mpv_handle *MpvItem::createMailboxClockClient() const {
+    return m_mpv ? mpv_create_weak_client(m_mpv, "mailbox-audio-clock") : nullptr;
+}
+#endif
 void MpvItem::loadPendingFile() {
     if (!m_mpv || !m_renderReady || m_pendingPath.isEmpty())
         return;

@@ -1,5 +1,6 @@
 #include "danmaku/DanmakuController.hpp"
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+#include "danmaku/MailboxPhaseTimings.hpp"
 #include <QScopeGuard>
 #endif
 
@@ -258,6 +259,14 @@ void DanmakuController::setGlyphWarmupEnabled(bool enabled) {
 void DanmakuController::appendComments(const QVariantList &comments, qint64 playbackPositionMs) {
     if (m_workerControl && m_workerControl->stopping)
         return;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    const auto phase = m_phaseTimings ? m_phaseTimings->phase.load(std::memory_order_relaxed) : MailboxPhaseTimings::Startup;
+    const auto phaseStarted = m_phaseTimings ? MailboxPhaseTimings::Clock::now() : MailboxPhaseTimings::Clock::time_point{};
+    auto phaseGuard = qScopeGuard([&] {
+        if (m_phaseTimings)
+            m_phaseTimings->add(MailboxPhaseTimings::GuiAppend, phase, phaseStarted);
+    });
+#endif
     ensureLaneStateSize();
     qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
@@ -1629,6 +1638,8 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
 
 void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    const auto phase = m_phaseTimings ? m_phaseTimings->phase.load(std::memory_order_relaxed) : MailboxPhaseTimings::Startup;
+    const auto phaseStarted = m_phaseTimings ? MailboxPhaseTimings::Clock::now() : MailboxPhaseTimings::Clock::time_point{};
     const bool observeCommit = m_sustainedMeasurement && frame && frame->seq == m_workerSeq && !frame->playbackPaused &&
                                m_probeRowsInFlight == SustainedFixtureRows;
     const auto commitStarted = observeCommit ? m_probeClock.nsecsElapsed() : qint64(0);
@@ -1738,6 +1749,8 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
     m_workerPendingRemovedRows.clear();
     reclaimFrame(frame);
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    if (m_phaseTimings)
+        m_phaseTimings->add(MailboxPhaseTimings::GuiReply, phase, phaseStarted);
     if (observeCommit) {
         const auto elapsed = m_probeClock.nsecsElapsed() - commitStarted;
         auto &probe = m_sustainedCommits;
@@ -1792,6 +1805,12 @@ DanmakuController::PlaybackProbeFrames DanmakuController::playbackProbeFrames(in
 
 void DanmakuController::recordProbeFrame(qint64 started, int rows, bool usedFallback, bool moving) {
     const auto ended = m_probeClock.nsecsElapsed();
+    if (m_phaseTimings) {
+        const auto phase = m_phaseTimings->phase.load(std::memory_order_relaxed);
+        m_phaseTimings->stats[phase][MailboxPhaseTimings::GuiFrame].add(ended - started);
+        if (usedFallback)
+            m_phaseTimings->stats[phase][MailboxPhaseTimings::GuiFallback].add(ended - started);
+    }
     const auto interval = m_probeLastFrameNs < 0 ? 0 : started - m_probeLastFrameNs;
     m_probeLastFrameNs = started;
     if (usedFallback && m_probeFallbackStartNs < 0)

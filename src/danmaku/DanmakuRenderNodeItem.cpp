@@ -1,4 +1,8 @@
 #include "danmaku/DanmakuRenderNodeItem.hpp"
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+#include "danmaku/MailboxPhaseTimings.hpp"
+#include <QScopeGuard>
+#endif
 
 #include "danmaku/DanmakuAtlasPacker.hpp"
 #include "danmaku/DanmakuController.hpp"
@@ -99,6 +103,12 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         releaseResources();
     }
 
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    void setMailboxPhaseTimings(const QSharedPointer<MailboxPhaseTimings> &timings) {
+        m_phaseTimings = timings;
+    }
+#endif
+
     void setFrame(const DanmakuRenderFrameConstPtr &frame, const QVector<DanmakuSpriteUpload> &uploads,
                   const QSize &itemSize, qreal devicePixelRatio, DanmakuRendererBackend backend) {
         if (m_requestedBackend != backend) {
@@ -179,6 +189,21 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     }
 
     void render(const RenderState *state) override {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        const auto started = m_phaseTimings ? MailboxPhaseTimings::Clock::now() : MailboxPhaseTimings::Clock::time_point{};
+        const auto phase = m_phaseTimings ? m_phaseTimings->phase.load(std::memory_order_relaxed) : MailboxPhaseTimings::Startup;
+        m_uploadNs = 0;
+        m_uploadBytes = 0;
+        auto phaseGuard = qScopeGuard([&] {
+            if (m_phaseTimings) {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(MailboxPhaseTimings::Clock::now() - started).count();
+                m_phaseTimings->stats[phase][MailboxPhaseTimings::OverlayRender].add(elapsed);
+                m_phaseTimings->stats[phase][MailboxPhaseTimings::AtlasUpload].add(m_uploadNs);
+                m_phaseTimings->stats[phase][MailboxPhaseTimings::OverlayOtherCpu].add(elapsed - m_uploadNs);
+                m_phaseTimings->atlasUploadBytes[phase].fetch_add(m_uploadBytes, std::memory_order_relaxed);
+            }
+        });
+#endif
         if (m_itemSize.width() <= 0 || m_itemSize.height() <= 0) {
             return;
         }
@@ -715,6 +740,13 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     }
 
     bool updateAtlasTextures() {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        const auto started = m_phaseTimings ? MailboxPhaseTimings::Clock::now() : MailboxPhaseTimings::Clock::time_point{};
+        auto phaseGuard = qScopeGuard([&] {
+            if (m_phaseTimings)
+                m_uploadNs += std::chrono::duration_cast<std::chrono::nanoseconds>(MailboxPhaseTimings::Clock::now() - started).count();
+        });
+#endif
         for (AtlasPage &page : m_atlasPages) {
             if (!page.textureDirty) {
                 continue;
@@ -722,6 +754,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             if (!updateTextureFromImage(page.texture, page.image)) {
                 return false;
             }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            if (m_phaseTimings)
+                m_uploadBytes += quint64(page.image.sizeInBytes());
+#endif
             page.textureDirty = false;
         }
         return true;
@@ -1139,6 +1175,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     bool m_atlasInstancingUnsupported = false;
     bool m_frameTextureDirty = true;
     quint64 m_frameSequence = 0;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    QSharedPointer<MailboxPhaseTimings> m_phaseTimings;
+    qint64 m_uploadNs = 0;
+    quint64 m_uploadBytes = 0;
+#endif
 
     QOpenGLShaderProgram *m_atlasProgram = nullptr;
     QOpenGLShaderProgram *m_frameProgram = nullptr;
@@ -1206,11 +1247,23 @@ void DanmakuRenderNodeItem::setController(DanmakuController *controller) {
 
 QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updatePaintNodeData) {
     Q_UNUSED(updatePaintNodeData)
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    const auto started = m_phaseTimings ? MailboxPhaseTimings::Clock::now() : MailboxPhaseTimings::Clock::time_point{};
+    const auto phase = m_phaseTimings ? m_phaseTimings->phase.load(std::memory_order_relaxed) : MailboxPhaseTimings::Startup;
+    auto phaseGuard = qScopeGuard([&] {
+        if (m_phaseTimings)
+            m_phaseTimings->add(MailboxPhaseTimings::OverlaySync, phase, started);
+    });
+#endif
 
     auto *node = static_cast<DanmakuRenderNode *>(oldNode);
     if (!node) {
         node = new DanmakuRenderNode();
     }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    if (m_phaseTimings)
+        node->setMailboxPhaseTimings(m_phaseTimings);
+#endif
 
     const int itemWidth = static_cast<int>(std::ceil(width()));
     const int itemHeight = static_cast<int>(std::ceil(height()));

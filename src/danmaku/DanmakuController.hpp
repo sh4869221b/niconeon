@@ -68,6 +68,9 @@ class DanmakuController : public QObject {
     static constexpr qsizetype BoundedRowLimit = 4096;
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     static constexpr qsizetype EnvelopeRowLimit = 4608;
+    void setMailboxPhaseTimings(QSharedPointer<struct MailboxPhaseTimings> timings) {
+        m_phaseTimings = std::move(timings);
+    }
     static constexpr int SustainedFixtureRows = 4416;
     qsizetype boundedRowLimit() const {
         return m_boundedRowLimit;
@@ -369,6 +372,7 @@ class DanmakuController : public QObject {
     bool m_sustainedProbe = false;
     bool m_sustainedMeasurement = false;
     CommitProbe m_sustainedCommits;
+    QSharedPointer<struct MailboxPhaseTimings> m_phaseTimings;
     QString m_workloadPrefix;
     WorkloadRows m_workloadRows;
     int m_previousWorkloadRows = 0;

@@ -93,6 +93,9 @@ if(NICONEON_BUILD_APP)
   target_link_libraries(niconeon_services PUBLIC niconeon_domain niconeon_render niconeon_playback Qt6::Network Qt6::Concurrent niconeon_options)
 
   add_library(niconeon_playback STATIC src/playback/MpvItem.cpp)
+  if(NICONEON_BUILD_UPDATE_MAILBOX_PACKAGE_QA)
+    target_compile_definitions(niconeon_playback PUBLIC NICONEON_UPDATE_MAILBOX_PACKAGE_QA=1)
+  endif()
   target_include_directories(niconeon_playback PUBLIC src)
   target_link_libraries(niconeon_playback PUBLIC Qt6::Quick Qt6::OpenGL niconeon_mpv niconeon_options)
 

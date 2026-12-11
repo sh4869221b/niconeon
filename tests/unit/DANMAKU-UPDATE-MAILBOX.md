@@ -322,10 +322,32 @@ python .\summarize_mailbox_audio.py .\tone-bounded.json
 python .\summarize_mailbox_audio.py .\tone-envelope.json
 ```
 
-The analyzer joins native playback and sampler timestamps on Windows QPC.
-It reports the first nonzero sample and consecutive below-floor observations
-within the 1–30 second media feed. The default sample period is 50 ms, with
-an explicit bound on gaps in the app clock and between valid meter samples.
-Missing or ambiguous session ownership remains unqualified. Exit code 3
-means insufficient coverage and leaves the report available. These sampled
-meter readings do not establish speaker output or shorter-than-sample dropouts.
+The sampler holds one active owned session and checks the exact PID on each
+read. It scans endpoint sessions once per second while stable and retries a
+missing or ambiguous session after 200 ms. An ambiguous scan or session
+change produces a missing sample. Changes wholly between scans may escape
+discovery.
+
+An independent libmpv client requests `time-pos` asynchronously, with one
+request outstanding. The recording carries the request and reply QPC times.
+The analyzer brackets each meter read with those observed media values. It
+does not assign a guessed media time or fill missing measurements. It reports
+the first nonzero sample and consecutive below-floor observations within the
+1–30 second feed. The sample period is 50 ms with explicit bounds on clock
+and meter gaps. Exit code 3 means insufficient coverage and preserves the
+report. Sampled meters do not establish speaker output or short dropouts.
+
+### GUI and rendering phases
+
+Run a separate matched ordinary workload pair with `-PhaseTrace` on both
+invocations and fresh outputs. The same option can be used with the serial
+QA flow to check instrumentation, with results kept separate from ordinary
+playback and the audio sampler. Inspect `phase_timings.feed_after_1s` along
+with the existing frameSwapped rows. Bounded histograms time GUI append,
+frame callbacks, fallback and accepted worker reply application. Render
+timings separately cover Qt window synchronization, overlay snapshot sync,
+Qt render, overlay GL CPU calls, and atlas texture allocation/upload calls
+with byte counts. The remaining overlay CPU covers draw submission and
+other render work. Individual histograms cannot associate stalls across
+threads on the same frame. GL call durations can include driver waits and
+do not measure GPU execution or scanout.

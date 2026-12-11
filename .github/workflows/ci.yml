@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, codex/windows-update-mailbox-qa, codex/windows-update-mailbox-high-qa, codex/windows-update-mailbox-envelope-qa, codex/windows-update-mailbox-fixed-qa, codex/windows-update-mailbox-serial-qa]
+    branches: [main, codex/windows-update-mailbox-qa, codex/windows-update-mailbox-high-qa, codex/windows-update-mailbox-envelope-qa, codex/windows-update-mailbox-fixed-qa, codex/windows-update-mailbox-serial-qa, codex/windows-update-mailbox-phase-qa]
   workflow_call:
     inputs:
       source_ref:
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   linux-sdk:
-    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa'
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-phase-qa'
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -93,7 +93,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
-    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa'
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-phase-qa'
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -381,11 +381,12 @@ jobs:
   windows-ucrt64:
     runs-on: windows-latest
     env:
-      UPDATE_MAILBOX_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' }}
+      UPDATE_MAILBOX_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' }}
       UPDATE_MAILBOX_ENVELOPE_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' }}
       UPDATE_MAILBOX_HIGH_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' }}
-      UPDATE_MAILBOX_FIXED_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' }}
+      UPDATE_MAILBOX_FIXED_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' }}
       UPDATE_MAILBOX_SERIAL_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' }}
+      UPDATE_MAILBOX_PHASE_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -688,23 +689,51 @@ jobs:
           $exe = Join-Path $extract 'niconeon-mailbox-qa/niconeon.exe'
           $clip = 'dist/mailbox-qa/sm90001.mp4'
           $sha = (Get-FileHash -LiteralPath $clip -Algorithm SHA256).Hash
-          $workloads = if ($env:UPDATE_MAILBOX_SERIAL_QA -eq 'true') {
+          $workloads = if ($env:UPDATE_MAILBOX_PHASE_QA -eq 'true') {
+            @('mixed400-serial')
+          } elseif ($env:UPDATE_MAILBOX_SERIAL_QA -eq 'true') {
             @('mixed400-serial', 'mixed400-fixed')
           } else { @('mixed400-fixed') }
           $failures = @()
           foreach ($mode in $workloads) {
             $name = $mode.Substring('mixed400-'.Length)
             $prior = "dist/mailbox-$name-original.json"
-            $pairArgs = @{}
+            $observerArgs = @{}
+            if ($env:UPDATE_MAILBOX_PHASE_QA -eq 'true') { $observerArgs['PhaseTrace'] = $true }
+            $pairArgs = $observerArgs.Clone()
             try {
               & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode $mode -Worker bounded `
-                -Fixture $clip -ExpectedFixtureSha256 $sha -Result $prior
+                -Fixture $clip -ExpectedFixtureSha256 $sha -Result $prior @observerArgs
               $pairArgs['CompareTo'] = $prior
             } catch { $failures += "${mode} bounded: $($_.Exception.Message)" }
             try {
               & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode $mode -Worker envelope `
                 -Fixture $clip -ExpectedFixtureSha256 $sha -Result "dist/mailbox-$name-wider.json" @pairArgs
             } catch { $failures += "${mode} envelope: $($_.Exception.Message)" }
+          }
+          if ($env:UPDATE_MAILBOX_PHASE_QA -eq 'true') {
+            $clockResult = 'dist/mailbox-fixed-mpv-clock.json'
+            try {
+              try {
+                & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode mixed400-serial -Worker envelope `
+                  -Fixture $clip -ExpectedFixtureSha256 $sha -Result $clockResult -AudioProbe
+              } catch { $failures += "Audio workload: $($_.Exception.Message)" }
+              $playback = Get-Content -LiteralPath $clockResult -Raw | ConvertFrom-Json
+              $meter = Get-Content -LiteralPath "$clockResult.audio.json" -Raw | ConvertFrom-Json
+              $clock = $playback.audio_clock
+              if ($clock.source -ne 'mpv_async_requests' -or $clock.overflow -or $clock.samples[-1][2] -lt 31000 -or
+                  $clock.process_id -ne $meter.child_pid -or $clock.qpc_frequency -ne $meter.qpc_frequency) {
+                throw 'Independent mpv clock did not cover the synthetic feed'
+              }
+              Write-Host "Independent mpv clock samples: $($clock.samples.Count)"
+              if ($playback.success) {
+                $analysis = & python scripts/release/summarize_mailbox_audio.py $clockResult
+                $audioExit = $LASTEXITCODE
+                $analysis | Set-Content -Encoding utf8 'dist/mailbox-fixed-mpv-audio-coverage.json'
+                $analysis | Write-Host
+                if ($audioExit -notin @(0, 3)) { throw 'PID audio analyzer failed to consume the clock trace' }
+              }
+            } catch { $failures += "Independent mpv clock: $($_.Exception.Message)" }
           }
           if ($failures.Count) { throw ($failures -join '; ') }
       - uses: actions/upload-artifact@v7.0.2
