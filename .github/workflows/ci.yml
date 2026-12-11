@@ -452,6 +452,37 @@ jobs:
       - name: Install Windows media dependencies
         shell: msys2 {0}
         run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
+      - name: Match the frozen raster QA dependency inventory
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          package=mingw-w64-ucrt-x86_64-lerc
+          installed=$(pacman -Q "$package")
+          if [[ "$installed" == "$package 4.3.0-1" ]]; then exit 0; fi
+          if [[ "$installed" != "$package 4.3.1-1" ]]; then
+            printf 'Unexpected Lerc input: %s\n' "$installed" >&2
+            exit 1
+          fi
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          archive="$package-4.3.0-1-any.pkg.tar.zst"
+          for file in "$archive" "$archive.sig"; do
+            curl --fail --silent --show-error --retry 3 --output "$work/$file" \
+              "https://repo.msys2.org/mingw/ucrt64/$file"
+          done
+          (
+            cd "$work"
+            printf '%s\n' \
+              "c2b795319a42186e407410a7d4b78d9a7435c0a2c770d515477587814093becd *$archive" \
+              "675c75e7103332ea3c34d3041197ee3ea293d2e60a22b7cd57c69f142bd62ecc *$archive.sig" | sha256sum -c
+          )
+          sed -E '/^[[:space:]#]*LocalFileSigLevel[[:space:]]*=/d; /^\[options\][[:space:]]*$/a LocalFileSigLevel = Required TrustedOnly' \
+            /etc/pacman.conf > "$work/pacman.conf"
+          test "$(pacman-conf --config "$work/pacman.conf" LocalFileSigLevel | tr -d '\r' | paste -sd ' ' -)" = \
+            'PackageRequired PackageTrustedOnly'
+          pacman --config "$work/pacman.conf" --noconfirm -U "$work/$archive"
+          test "$(pacman -Q "$package")" = "$package 4.3.0-1"
       - name: Fingerprint the complete Windows media toolchain
         id: mpv-key
         if: inputs.source_ref == '' && !inputs.package
