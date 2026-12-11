@@ -25,9 +25,10 @@ inline qint64 steadyNs() {
 }
 class AppProfile final {
   public:
-    explicit AppProfile(const QList<QObject *> &roots, bool traceResidency, DanmakuController *placementController)
+    explicit AppProfile(const QList<QObject *> &roots, bool traceResidency, DanmakuController *placementController,
+                        int placementPageLimit)
         : m_output(qEnvironmentVariable("NICONEON_APP_PROFILE_OUTPUT")), m_traceResidency(traceResidency),
-          m_placementController(placementController) {
+          m_placementController(placementController), m_placementPageLimit(placementPageLimit) {
         if (m_output.isEmpty())
             return;
         m_state->frames.reserve(capacity);
@@ -39,7 +40,8 @@ class AppProfile final {
                 m_phases = std::make_unique<FramePhases>(window);
                 m_overlay = window->findChild<DanmakuRenderNodeItem *>();
                 if (m_overlay && (m_traceResidency || m_placementController))
-                    m_overlay->configureAtlasDiagnostics(m_traceResidency, false, m_placementController);
+                    m_overlay->configureAtlasDiagnostics(m_traceResidency, false, m_placementController,
+                                                         m_placementPageLimit);
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
                     window, &QQuickWindow::frameSwapped, window,
@@ -85,6 +87,7 @@ class AppProfile final {
         const auto totals = controller.performanceTotals();
         QJsonArray frames, heartbeat, renders, submissions, placements;
         qint64 adoptedNotResident = 0;
+        qint64 placementPressureTicks = 0;
         {
             std::lock_guard guard(m_state->mutex);
             m_state->stopped = true;
@@ -103,6 +106,7 @@ class AppProfile final {
         }
         for (const auto &f : diagnostics.frames) {
             adoptedNotResident += f.adoptedWithoutResidentImage;
+            placementPressureTicks += f.placementPressureTicks;
             renders.append(QJsonObject{{"elapsed_ns", f.capturedAtNs - m_state->epoch},
                                        {"frame_sequence", qint64(f.frameSequence)},
                                        {"atlas_page_count", f.atlasPageCount},
@@ -150,6 +154,9 @@ class AppProfile final {
                             {"instance", qint64(event.instance)},
                             {"sprite_id", qint64(event.sprite)},
                             {"source_tick", qint64(event.sourceTick)},
+                            {"snapshot_sequence", qint64(event.snapshotSequence)},
+                            {"pressured", event.pressured},
+                            {"reuse_priority", event.reusePriority},
                             {"outcome", event.outcome == Placement::Adopted        ? "adopted"
                                         : event.outcome == Placement::CapacitySkip ? "capacity_skip"
                                         : event.outcome == Placement::DuplicateId  ? "duplicate_id"
@@ -181,6 +188,8 @@ class AppProfile final {
             {"final_cap", controller.maxEmitPerTick()},
             {"isolated_atlas_residency_trace", m_traceResidency},
             {"atlas_placement_policy", bool(m_placementController)},
+            {"policy_atlas_page_budget", m_placementPageLimit},
+            {"placement_pressure_tick_cohorts", placementPressureTicks},
             {"display_adopted", displayAdopted.size()},
             {"atlas_capacity_skipped", capacitySkipped.size()},
             {"atlas_duplicate_ids_skipped", duplicateSkipped.size()},
@@ -296,6 +305,7 @@ class AppProfile final {
     QString m_output;
     bool m_traceResidency;
     QPointer<DanmakuController> m_placementController;
+    int m_placementPageLimit;
     QPointer<QQuickWindow> m_window;
     QPointer<DanmakuRenderNodeItem> m_overlay;
     QPointer<MpvItem> m_player;

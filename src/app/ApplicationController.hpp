@@ -128,6 +128,7 @@ class ApplicationController : public QObject {
         qreal motionTime = 0;
         QSet<QString> excludedUsers;
         quint64 placementTick = 0;
+        qint64 placementPriorityDeadlineNs = 0;
     };
     void toast(const QString &text, const QString &action = {});
     void applyProfile(RuntimeProfileConfig profile, bool persist);

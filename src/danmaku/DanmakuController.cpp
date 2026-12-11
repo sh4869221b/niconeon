@@ -247,6 +247,7 @@ int DanmakuController::appendComments(const QVariantList &comments, qint64 playb
         item.userId = map.value("user_id").toString();
         item.text = map.value("text").toString();
         item.sourceTick = map.value("placement_source_tick").toULongLong();
+        item.placementPriorityDeadlineNs = map.value("placement_priority_deadline_ns").toLongLong();
         if (map.value("placement_fixture_large_font").toBool())
             item.rasterFontPixels += 4;
         if (item.commentId.isEmpty()) {
@@ -1783,6 +1784,7 @@ DanmakuRenderInstance DanmakuController::buildRenderInstance(const Item &item) c
     instance.ngDropHovered = item.ngDropHovered;
     instance.placementInstance = item.placementInstance;
     instance.sourceTick = item.sourceTick;
+    instance.placementPriorityDeadlineNs = item.placementPriorityDeadlineNs;
     return instance;
 }
 

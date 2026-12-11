@@ -61,24 +61,31 @@ bool DanmakuAtlasPlacementPolicy::place(const Sprite &sprite) {
 }
 
 DanmakuAtlasPlacementPolicy::Selection DanmakuAtlasPlacementPolicy::placeTick(const QVector<Sprite> &sprites) {
+    Selection selected{QVector<bool>(sprites.size(), true), QVector<qsizetype>(sprites.size()),
+                       QVector<bool>(sprites.size(), false), false};
+    std::iota(selected.attemptOrder.begin(), selected.attemptOrder.end(), 0);
     auto originalOrder = *this;
     for (const auto &sprite : sprites) {
         if (!originalOrder.place(sprite)) {
             QHash<quint32, int> multiplicity;
             for (const auto &member : sprites)
                 ++multiplicity[member.key];
-            Selection selected{QVector<bool>(sprites.size(), false), true};
+            selected.pressured = true;
+            qsizetype next = 0;
             for (const bool reusePass : {true, false}) {
                 for (qsizetype i = 0; i < sprites.size(); ++i) {
                     const auto &member = sprites.at(i);
                     const bool reusable = member.alreadyPlaced || multiplicity.value(member.key) > 1;
-                    if (reusePass == reusable)
+                    if (reusePass == reusable) {
+                        selected.reusePriority[i] = reusable;
+                        selected.attemptOrder[next++] = i;
                         selected.accepted[i] = place(member);
+                    }
                 }
             }
             return selected;
         }
     }
     *this = std::move(originalOrder);
-    return {QVector<bool>(sprites.size(), true), false};
+    return selected;
 }

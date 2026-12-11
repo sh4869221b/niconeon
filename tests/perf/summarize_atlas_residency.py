@@ -199,15 +199,42 @@ def summarize(raw):
             "source_qos_dropped", "admitted", "raster_failed", "raster_expired", "display_adopted",
             "atlas_capacity_skipped", "atlas_duplicate_ids_skipped", "submitted_unique", "placement_failures",
             "adopted_without_resident_image_observations")}
+        if "policy_atlas_page_budget" in raw["summary"]:
+            policy = result["placement_policy"]
+            summary = raw["summary"]
+            policy["page_budget"] = summary["policy_atlas_page_budget"]
+            policy["pressure_tick_cohorts"] = summary["placement_pressure_tick_cohorts"]
+            groups = {}
+            for row in raw.get("atlas_placement_events", []):
+                if row["pressured"] and row["source_tick"]:
+                    groups.setdefault((row["snapshot_sequence"], row["source_tick"]), []).append(row)
+            contested = [group for group in groups.values()
+                         if any(row["reuse_priority"] and row["outcome"] == "adopted" for row in group)
+                         and any(not row["reuse_priority"] and row["outcome"] == "capacity_skip" for row in group)]
+            reordered = [group for group in contested if sorted(group, key=lambda row: row["instance"]) != group]
+            policy["contested_reuse_ticks"] = len(contested)
+            policy["reordered_contested_ticks"] = len(reordered)
+            policy["pressure_order_violations"] = sum(
+                sorted(group, key=lambda row: (not row["reuse_priority"], row["instance"])) != group
+                for group in groups.values())
+            witnesses = reordered or contested
+            policy["first_contested_tick_in_attempt_order"] = witnesses[0] if witnesses else None
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-placement-pressure", action="store_true",
+                        help="fail unless exact accounting passed and reuse won a saturated source-tick cohort")
     parser.add_argument("raw", nargs="+", type=Path)
     args = parser.parse_args()
-    print(json.dumps([{"input": str(path), **summarize(json.loads(path.read_text(encoding="utf-8-sig")))}
-                      for path in args.raw], indent=2))
+    results = [{"input": str(path), **summarize(json.loads(path.read_text(encoding="utf-8-sig")))}
+               for path in args.raw]
+    print(json.dumps(results, indent=2))
+    if args.require_placement_pressure and any(not result["strict_success"] or
+           not result.get("placement_policy", {}).get("reordered_contested_ticks") or
+           result.get("placement_policy", {}).get("pressure_order_violations") for result in results):
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":

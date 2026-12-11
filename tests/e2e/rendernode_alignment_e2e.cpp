@@ -105,12 +105,15 @@ class RenderNodeAlignmentE2E : public QObject {
 
 void RenderNodeAlignmentE2E::renderNodeRespectsItemTranslation_data() {
     QTest::addColumn<bool>("gpuTiming");
-    QTest::newRow("ordinary-render") << false;
-    QTest::newRow("bounded-gpu-observer") << true;
+    QTest::addColumn<bool>("placementPolicy");
+    QTest::newRow("ordinary-render") << false << false;
+    QTest::newRow("bounded-gpu-observer") << true << false;
+    QTest::newRow("capacity-policy-seek-and-raster-replacement") << false << true;
 }
 
 void RenderNodeAlignmentE2E::renderNodeRespectsItemTranslation() {
     QFETCH(bool, gpuTiming);
+    QFETCH(bool, placementPolicy);
     qputenv("NICONEON_RENDER_DIAGNOSTICS", "1");
     qputenv("NICONEON_RENDER_GPU_TIMING", gpuTiming ? "1" : "0");
     qputenv("NICONEON_DANMAKU_WORKER", "off");
@@ -175,6 +178,10 @@ Item {
 
     auto *rootItem = qobject_cast<QQuickItem *>(root.get());
     QVERIFY(rootItem);
+    auto *renderNode = rootItem->findChild<DanmakuRenderNodeItem *>();
+    QVERIFY(renderNode);
+    if (placementPolicy)
+        renderNode->configureAtlasDiagnostics(false, false, true);
 
     QQuickWindow window;
     std::atomic<bool> supportsTimestamps{false};
@@ -203,7 +210,6 @@ Item {
 
     auto *controller = rootItem->findChild<DanmakuController *>(QStringLiteral("controller"));
     auto *container = rootItem->findChild<QQuickItem *>(QStringLiteral("container"));
-    auto *renderNode = rootItem->findChild<DanmakuRenderNodeItem *>();
     QVERIFY(controller);
     QVERIFY(container);
     QVERIFY(renderNode);
@@ -258,11 +264,18 @@ Item {
     const qreal minYInLogical = bounds.minY / detectedDevicePixelRatio;
     QVERIFY2(minYInLogical >= containerRect.top() + 6, "danmaku was rendered without item Y translation");
     bool sawFrame = false, sawGpuResult = false;
+    quint64 initialPlacement = 0;
     for (int attempt = 0; attempt < 100; ++attempt) {
         window.requestUpdate();
         QTest::qWait(20);
         const auto batch = renderNode->takeRenderDiagnostics();
         QVERIFY(batch.enabled);
+        QCOMPARE(batch.placementFailures, quint64(0));
+        for (const auto &event : batch.placements) {
+            QCOMPARE(event.outcome, DanmakuRenderDiagnosticsBatch::Placement::Adopted);
+            QVERIFY(!initialPlacement);
+            initialPlacement = event.instance;
+        }
         for (const auto &frame : batch.frames) {
             sawFrame = true;
             QCOMPARE(frame.gpuTimingRequested, gpuTiming);
@@ -287,6 +300,92 @@ Item {
     QVERIFY(sawFrame);
     if (gpuTiming && supportsTimestamps.load())
         QVERIFY2(sawGpuResult, "Supported GL timestamps produced no completed drawing interval");
+
+    if (!placementPolicy)
+        return;
+    QVERIFY(initialPlacement);
+    const auto beforeRaster = controller->renderSnapshot()->instances.front().spriteId;
+    const auto onScreen = [&] {
+        const auto frame = window.grabWindow();
+        return detectForeground(frame, toDeviceRect(containerRect, detectedDevicePixelRatio), background).pixelCount;
+    };
+    const auto continuousSubmission = [&] {
+        const auto batch = renderNode->takeRenderDiagnostics();
+        return !batch.frames.isEmpty() &&
+               std::all_of(batch.frames.cbegin(), batch.frames.cend(),
+                           [](const auto &frame) {
+                               return frame.adoptedWithoutResidentImage == 0 && frame.unresidentUnique == 0 &&
+                                      frame.submittedInstances == 1;
+                           }) &&
+               batch.placements.isEmpty() && batch.placementFailures == 0;
+    };
+    controller->setRenderDevicePixelRatio(detectedDevicePixelRatio + 0.5);
+    QTRY_VERIFY(controller->renderSnapshot()->instances.front().spriteId != beforeRaster);
+    QVERIFY(onScreen() >= kForegroundPixelMin);
+    QVERIFY(continuousSubmission());
+
+    controller->resetForSeek();
+    QTRY_COMPARE(onScreen(), 0);
+    renderNode->takeRenderDiagnostics();
+    QCOMPARE(controller->appendComments(comments, 2000), 1);
+    QTRY_VERIFY(onScreen() >= kForegroundPixelMin);
+    const auto restored = renderNode->takeRenderDiagnostics();
+    QCOMPARE(restored.placements.size(), qsizetype(1));
+    QCOMPARE(restored.placements.front().outcome, DanmakuRenderDiagnosticsBatch::Placement::Adopted);
+    QVERIFY(restored.placements.front().instance != initialPlacement);
+    QCOMPARE(restored.placements.front().commentId, QStringLiteral("e2e-comment-1"));
+    QCOMPARE(restored.placementFailures, quint64(0));
+    QVERIFY(renderNode->takeAtlasPlacementSkips().isEmpty());
+
+    if (detectedDevicePixelRatio >= 2) {
+        // Use production raster and the real eight-page atlas. Wide unique
+        // sprites remain active together while paused; the already drawn
+        // restored comment must survive once physical placement runs out.
+        QVariantList wide;
+        QSet<QString> expected;
+        for (int index = 0; index < 470; ++index) {
+            const auto id = QStringLiteral("capacity-%1").arg(index);
+            expected.insert(id);
+            wide.push_back(QVariantMap{{"comment_id", id},
+                                       {"user_id", "wide-e2e"},
+                                       {"text", QStringLiteral("%1 %2").arg(index).arg(QString(74, 'W'))},
+                                       {"at_ms", 0},
+                                       {"placement_source_tick", 1}});
+        }
+        QSet<QString> adopted, skipped, submitted;
+        bool observerFailed = false;
+        int offered = 0;
+        const auto feedAndDrain = [&] {
+            if (offered < wide.size())
+                offered += controller->appendComments(wide.mid(offered, 32), 2000);
+            window.requestUpdate();
+            const auto batch = renderNode->takeRenderDiagnostics();
+            observerFailed |= batch.placementFailures || batch.droppedFrames || batch.droppedSubmissionObservations;
+            for (const auto &frame : batch.frames)
+                observerFailed |=
+                    frame.adoptedWithoutResidentImage || frame.unresidentUnique || frame.atlasPageCount > 8;
+            for (const auto &event : batch.placements) {
+                const bool admit = event.outcome == DanmakuRenderDiagnosticsBatch::Placement::Adopted;
+                observerFailed |= !admit && event.outcome != DanmakuRenderDiagnosticsBatch::Placement::CapacitySkip;
+                observerFailed |= adopted.contains(event.commentId) || skipped.contains(event.commentId);
+                (admit ? adopted : skipped).insert(event.commentId);
+            }
+            for (const auto &event : batch.submissions)
+                submitted.insert(event.commentId);
+            controller->discardUnplacedComments(renderNode->takeAtlasPlacementSkips());
+            return observerFailed || ((adopted | skipped) == expected && submitted == adopted);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(feedAndDrain(), 25000);
+        QVERIFY(!observerFailed);
+        QVERIFY(!skipped.isEmpty());
+        QCOMPARE(offered, wide.size());
+        QCOMPARE(controller->renderSnapshot()->instances.size(), adopted.size() + 1);
+        QVERIFY(std::any_of(
+            controller->renderSnapshot()->instances.cbegin(), controller->renderSnapshot()->instances.cend(),
+            [&](const auto &instance) { return instance.placementInstance == restored.placements.front().instance; }));
+    }
+    controller->shutdownRaster();
+    QTRY_VERIFY(controller->rasterStopped());
 }
 
 int main(int argc, char **argv) {

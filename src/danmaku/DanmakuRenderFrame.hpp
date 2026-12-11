@@ -61,6 +61,7 @@ struct DanmakuRenderInstance {
     bool ngDropHovered = false;
     quint64 placementInstance = 0;
     quint64 sourceTick = 0;
+    qint64 placementPriorityDeadlineNs = 0;
 };
 
 struct DanmakuRenderFrame {

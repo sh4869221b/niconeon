@@ -23,10 +23,15 @@ class DanmakuAtlasPlacementPolicy {
     };
     struct Selection {
         QVector<bool> accepted;
+        QVector<qsizetype> attemptOrder;
+        QVector<bool> reusePriority;
         bool pressured = false;
     };
 
     DanmakuAtlasPlacementPolicy(QSize pageSize, int pageLimit, QVector<Page> pages);
+    static constexpr quint64 eligibleTick(quint64 tick, qint64 deadlineNs, qint64 readyNs) {
+        return readyNs < deadlineNs ? tick : 0;
+    }
     bool place(const Sprite &sprite);
     // Call for one source tick's render-ready subset, in source order. Existing
     // placements and previously accepted ticks are pinned throughout.

@@ -85,6 +85,9 @@ struct DanmakuRenderDiagnosticsBatch {
         DanmakuSpriteId sprite;
         quint64 sourceTick;
         Placement outcome;
+        bool pressured = false;
+        bool reusePriority = false;
+        quint64 snapshotSequence = 0;
     };
 
     bool enabled = false;
@@ -115,7 +118,8 @@ class DanmakuRenderNodeItem : public QQuickItem {
     // One event per distinct comment ID that reached a draw call, not pixel/presentation proof.
     DanmakuRenderDiagnosticsBatch takeRenderDiagnostics();
     // Benchmark-only opt-in before the item can synchronize with the render thread.
-    void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy = false);
+    void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy = false,
+                                   int placementPageLimit = 8);
     QVector<QPair<quint64, DanmakuSpriteId>> takeAtlasPlacementSkips();
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
 

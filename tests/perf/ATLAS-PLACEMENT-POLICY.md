@@ -12,7 +12,7 @@ $env:NICONEON_RENDER_DIAGNOSTICS = '1'
 $env:NICONEON_APP_ATLAS_PLACEMENT_POLICY = '1'
 $env:NICONEON_AUTO_VIDEO_PATH = $fixture
 $env:NICONEON_APP_PROFILE_OUTPUT = $outputJson
-$env:NICONEON_AUTO_EXIT_MS = '47400'
+$env:NICONEON_AUTO_EXIT_MS = '48000'
 $env:NICONEON_SYNTHETIC_COMMENTS = 'ramp'
 $env:NICONEON_SYNTHETIC_DURATION_SEC = '30'
 $env:NICONEON_SYNTHETIC_BASE_PER_SEC = '400'
@@ -27,6 +27,18 @@ shared text at the same raster size, the same text at a different raster size,
 and unique text. Unset it for the previously used all-unique fixture. Use
 child-only environment overrides so the next control run has its own settings.
 
+For a separate mixed-fixture stress witness, also set
+`NICONEON_APP_ATLAS_POLICY_TEST_PAGES=1`. Only the synthetic placement trial
+accepts this reduced budget. Run the same 400/s, 30-second source and 48-second
+wall-clock exit with the same video. The output explicitly records the page
+budget. Run `python .\summarize_atlas_residency.py --require-placement-pressure
+$outputJson` (one command line). The check requires successful exact-ID
+accounting and a pressured source-tick cohort where a reuse-priority ID was
+adopted and a regular candidate was skipped. The summary includes the first
+such cohort in actual attempt order. It also records the sprite ID to distinguish
+same-text cases that use different raster sizes. Unset the test budget for all
+normal eight-page trials.
+
 - Original source QoS, raster admission, motion, and viewport rules are used.
   The prototype considers only candidates whose images are already available
   at their first render-ready synchronization. It never waits for a later
@@ -35,8 +47,11 @@ child-only environment overrides so the next control run has its own settings.
 - Within the render-ready subset of a single identified source tick, try
   original order first. If any candidate fails the full atlas placement plan,
   prefer exact reusable raster IDs (already placed, or repeated in this subset)
-  and preserve source order within priority groups. A coalesced result without
-  individual tick provenance gets no cross-comment priority. An existing cache
+  and preserve source order within priority groups. Priority expires after one
+  existing source polling interval (50 ms after delivery). Candidates that
+  miss the interval still receive their original-order single placement attempt
+  when raster-ready, without new waiting. A coalesced result without individual
+  tick provenance gets no cross-comment priority. An existing cache
   raster ID includes the text, font pixel size and DPR; cache invalidation on
   font changes also replaces the ID. Equal text alone gives no priority.
 - The render owner prepares all tiles of a sprite in bounded shelf metadata

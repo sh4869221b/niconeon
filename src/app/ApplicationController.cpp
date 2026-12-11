@@ -6,9 +6,13 @@
 #include <QJsonDocument>
 #include <QUrl>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace niconeon {
+namespace {
+constexpr auto playbackTickInterval = std::chrono::milliseconds(50);
+} // namespace
 ApplicationController::ApplicationController(ServiceOptions options, QObject *parent, const QString &settingsFile)
     : QObject(parent), m_settings(settingsFile.isEmpty() ? QSettings{} : QSettings{settingsFile, QSettings::IniFormat}),
       m_service(std::move(options), this), m_danmaku(this) {
@@ -69,8 +73,13 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
             return;
         }
         m_renderQueue.enqueue({result.emitComments, 0, result.lastPositionMs, m_danmaku.motionTime(), {}});
-        if (m_profilePlacementPolicy && result.processedTicks == 1)
+        if (m_profilePlacementPolicy && result.processedTicks == 1) {
             m_renderQueue.back().placementTick = ++m_nextPlacementTick;
+            m_renderQueue.back().placementPriorityDeadlineNs =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch() + playbackTickInterval)
+                    .count();
+        }
         drainRenderBatch();
     });
     connect(&m_service, &CommentService::filtersChanged, this, [this](const FilterSnapshot &snapshot) {
@@ -129,7 +138,7 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         if (m_player && m_waitingSeek)
             reconcileSeek(m_player->positionMs());
     });
-    m_tickTimer.setInterval(50);
+    m_tickTimer.setInterval(playbackTickInterval);
     connect(&m_tickTimer, &QTimer::timeout, this, &ApplicationController::playbackTick);
     m_tickTimer.start();
     m_renderTimer.setInterval(16);
@@ -442,8 +451,10 @@ void ApplicationController::drainRenderBatch() {
                           {"user_id", comment.userId},
                           {"at_ms", comment.atMs},
                           {"text", comment.text}};
-        if (batch.placementTick)
+        if (batch.placementTick) {
             entry.insert("placement_source_tick", QVariant::fromValue(batch.placementTick));
+            entry.insert("placement_priority_deadline_ns", QVariant::fromValue(batch.placementPriorityDeadlineNs));
+        }
         if (m_profilePlacementPolicy && m_profilePlacementMixed && comment.commentId.endsWith("-qa-large"))
             entry.insert("placement_fixture_large_font", true);
         comments.push_back(std::move(entry));

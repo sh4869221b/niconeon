@@ -29,6 +29,9 @@ class DanmakuAtlasRepackTest : public QObject {
   private slots:
     void placementSelectionPrioritizesSameKeyOnlyIfTheTickCannotFit() {
         using Policy = DanmakuAtlasPlacementPolicy;
+        QCOMPARE(Policy::eligibleTick(9, 100, 99), quint64(9));
+        QCOMPARE(Policy::eligibleTick(9, 100, 100), quint64(0));
+        QCOMPARE(Policy::eligibleTick(9, 100, 101), quint64(0));
         const Policy::Sprite unique{1, false, {{11, {100, 60}}}};
         const Policy::Sprite shared{2, false, {{21, {100, 40}}}};
         const Policy::Sprite sameTextDifferentRasterKey{3, false, {{31, {100, 60}}}};
@@ -44,6 +47,8 @@ class DanmakuAtlasRepackTest : public QObject {
         const auto selection = saturated.placeTick({wideUnique, shared, sameTextDifferentRasterKey, shared});
         QVERIFY(selection.pressured);
         QCOMPARE(selection.accepted, (QVector<bool>{false, true, true, true}));
+        QCOMPARE(selection.attemptOrder, (QVector<qsizetype>{1, 3, 0, 2}));
+        QCOMPARE(selection.reusePriority, (QVector<bool>{false, true, false, true}));
         QCOMPARE(saturated.pages().first().placed.first().spriteId, quint64(21));
         QCOMPARE(saturated.pages().first().placed.size(), 2);
 

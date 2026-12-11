@@ -23,6 +23,14 @@ int main(int argc, char *argv[]) {
     const bool atlasResidencyTrace = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_RESIDENCY_TRACE");
     const bool atlasPlacementPolicy = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_PLACEMENT_POLICY");
     const bool atlasMixedFixture = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_MIXED_FIXTURE");
+    const bool hasTestPageLimit = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_POLICY_TEST_PAGES");
+    bool pageLimitOk = false;
+    const int testPageLimit = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_POLICY_TEST_PAGES", &pageLimitOk);
+    if (hasTestPageLimit &&
+        (!atlasPlacementPolicy || !atlasMixedFixture || !pageLimitOk || testPageLimit < 1 || testPageLimit >= 8)) {
+        qCritical("Reduced atlas test budget requires the isolated mixed fixture and a page count from 1 to 7");
+        return 2;
+    }
     if (atlasMixedFixture &&
         (!atlasPlacementPolicy || qEnvironmentVariable("NICONEON_APP_ATLAS_MIXED_FIXTURE") != "1")) {
         qCritical("Mixed atlas fixture requires the isolated atlas placement policy");
@@ -119,7 +127,8 @@ int main(int argc, char *argv[]) {
     const bool loadFailed = engine.rootObjects().isEmpty();
 #ifdef NICONEON_APP_PROFILE
     niconeon::perf::AppProfile profile(engine.rootObjects(), atlasResidencyTrace,
-                                       atlasPlacementPolicy ? controller.danmaku() : nullptr);
+                                       atlasPlacementPolicy ? controller.danmaku() : nullptr,
+                                       hasTestPageLimit ? testPageLimit : 8);
 #endif
     const int exitCode = app.exec();
 #ifdef NICONEON_APP_PROFILE
