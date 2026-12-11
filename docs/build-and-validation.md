@@ -344,30 +344,28 @@ still checks NVENC/NVDEC availability; no NVIDIA hardware execution is claimed.
 See [FFmpeg's version checks](https://github.com/FFmpeg/FFmpeg/blob/n9.0.2/configure)
 and the [new header requirements](https://github.com/FFmpeg/nv-codec-headers/blob/n13.1.15.0/README).
 
-### Windows Qt security rebuild
+### Windows Qt package verification
 
-MSYS2's [pinned QtBase recipe](https://github.com/msys2/MINGW-packages/tree/60a2509982147c5313e53e9f5899fd8ace2fd0a1/mingw-w64-qt6-base)
-builds QtBase 6.12.1-2. [Qt 6.12.1](https://www.qt.io/blog/qt-6.12.1-released)
-includes the fixes for CVE-2026-105924 and CVE-2026-116337; the Windows
-source rebuild uses the verified upstream UCRT64 recipe and platform patches
-without reapplying the old 6.12.0 backports. Linux retains its existing pinned
-Qt source and backports. The Windows script independently checks QtBase
-6.12.1-2, QtDeclarative 6.12.1-1 and QtTools 6.12.1-1, verifies the Windows source archive and
-recipe manifests, and packages evidence from that same build. The Windows
-application, packaging and clean-startup gates validate the resulting SDK.
+Windows CI uses the official signed MSYS2 UCRT64 QtBase 6.12.1-2 binary and
+retains the matching QtDeclarative and QtTools 6.12.1-1. Qt 6.12.1 includes the
+fixes for CVE-2026-105924 and CVE-2026-116337. The Windows path no longer builds
+Qt on a cold cache. Linux retains its pinned Qt source and backports.
 
-The build cache contains verified binary packages and corresponding source, and
-is keyed by the recipe/scripts and complete installed package inventory. Cached
-packages are reinstalled and DLL hashes verified rather than blindly accepted.
-Windows CI installs the MSYS2 mpv package **after** verifying and caching Qt,
-using the same package database without another refresh. A revision to a codec
-needed only by mpv no longer changes the Qt build environment. Packages shared
-with Qt still count in the fingerprint. The Windows job summary distinguishes
-a verified cache hit from a source rebuild and reports the time for that step;
-a first run or a changed Qt input still requires a full build.
-A later Qt package version requires a deliberate recipe/security review; the
-script refuses to downgrade it. App packaging verifies pristine QtBase DLLs and
-retains its source bundle before `windeployqt` can adjust deployment paths.
+\`scripts/deps/install_windows_qt_prebuilt.sh\` checks exact installed Qt package
+versions, downloads the pinned binary and detached signature, and reinstalls
+with pacman configured for \`Required TrustedOnly\`. The signed \`.BUILDINFO\`
+recipe hash must match the [pinned MSYS2
+recipe](https://github.com/msys2/MINGW-packages/tree/60a2509982147c5313e53e9f5899fd8ace2fd0a1/mingw-w64-qt6-base).
+The corresponding Qt source archive, patches, licenses, install log and runtime
+hashes are retained. Packaging verifies the pristine DLLs before \`windeployqt\`
+can adjust deployment paths. Public cache entries are SHA-256 checked before
+reuse and installation always rechecks the trusted package signature.
+Changing Qt or its MSYS2 revisions requires reviewing and updating the pins.
+The optional manual source-rebuild utility is not used in CI or releases.
+
+Windows CI installs the MSYS2 mpv package after the Qt verification, using the
+same package database without another refresh. Build, package, dependency,
+license, and clean-startup checks remain mandatory.
 
 After the media dependency install, Windows CI separately fingerprints the full
 pacman inventory, native SDK path and pinned recipes for libmpv. Only main push
