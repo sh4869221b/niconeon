@@ -7,10 +7,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <numbers>
 #include <stdexcept>
 #include <string_view>
+#ifdef NICONEON_AUDIO_CODED_REFERENCE
+#include "coded_pcm.hpp"
+#endif
 
 using Microsoft::WRL::ComPtr;
 
@@ -37,6 +41,7 @@ struct Stream {
     ~Stream() { client->Stop(); }
 };
 
+#ifndef NICONEON_AUDIO_CODED_REFERENCE
 short syntheticSample(unsigned frame) {
     const unsigned time = frame / 48;
     const bool marker = (1000 <= time && time < 1200) || (11000 <= time && time < 11200);
@@ -44,7 +49,13 @@ short syntheticSample(unsigned frame) {
     return static_cast<short>(4096 * std::sin(2 * std::numbers::pi * (frame % period) / period));
 }
 
+#endif
+
 void render(std::ostream &log) {
+#ifdef NICONEON_AUDIO_CODED_REFERENCE
+    const auto clip = std::filesystem::path(_wgetenv(L"NICONEON_AUTO_VIDEO_PATH"));
+    const auto input = coded::readPcm(clip);
+#endif
     check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "COM", log);
     const ThreadCom apartment{};
     const Event ready;
@@ -76,9 +87,14 @@ void render(std::ostream &log) {
         check(output->GetBuffer(count, &memory), "get output buffer", log);
         auto *samples = reinterpret_cast<short *>(memory);
         for (UINT32 index = 0; index < count; ++index) {
+#ifdef NICONEON_AUDIO_CODED_REFERENCE
+            samples[2 * index] = input[2 * (sent + index)];
+            samples[2 * index + 1] = input[2 * (sent + index) + 1];
+#else
             const auto value = syntheticSample(sent + index);
             samples[2 * index] = value;
             samples[2 * index + 1] = value;
+#endif
         }
         check(output->ReleaseBuffer(count, 0), "release output buffer", log);
         sent += count;
@@ -113,7 +129,23 @@ void render(std::ostream &log) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
     if (!arguments || *arguments)
         return 2;
+#ifdef NICONEON_AUDIO_CODED_REFERENCE
+    const auto *privatePath = _wgetenv(L"NICONEON_AUDIO_QA_PRIVATE");
+    const auto *video = _wgetenv(L"NICONEON_AUTO_VIDEO_PATH");
+    if (!privatePath || !video)
+        return 2;
+    const auto clip = std::filesystem::path(video);
+    const auto id = clip.filename().wstring();
+    std::error_code error;
+    const auto root = std::filesystem::current_path(error);
+    if (error || !std::filesystem::equivalent(root, privatePath, error) || error ||
+        !std::filesystem::equivalent(root, clip.parent_path(), error) || error ||
+        (id != L"fixture-continuous.avi" && id != L"fixture-gap.avi"))
+        return 2;
+    constexpr std::wstring_view expected = L"synthetic-process-loopback-v1";
+#else
     constexpr std::wstring_view expected = L"synthetic-process-loopback-reference";
+#endif
     wchar_t guard[64]{};
     if (GetEnvironmentVariableW(L"NICONEON_AUDIO_QA_GUARD", guard, 64) != expected.size() ||
         std::wstring_view(guard) != expected)

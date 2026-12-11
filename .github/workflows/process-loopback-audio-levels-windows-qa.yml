@@ -1,0 +1,137 @@
+name: Niconeon isolated audio level comparison
+on:
+  push:
+    branches: [codex/windows-process-loopback-app-sequence-qa]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audio-levels-windows:
+    if: contains(github.event.head_commit.message, '[audio-levels-qa]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      BASELINE: bd8df4470a8efd6e95aabb95c1787a53313031d1
+      BASELINE_TREE: dd4f93644c3316069916bb21b237f962d375feb3
+      RUNTIME_ID: '16543439574'
+      RUNTIME_SHA: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compile the Windows SDK observer and build the pinned synthetic clips
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Windows SDK compiler not found' }
+          $null = New-Item -ItemType Directory -Path qa-package
+          $output = (Resolve-Path qa-package).Path
+          $source = (Resolve-Path 'tests/qa/process-loopback-app-sequence').Path
+          $capture = (Resolve-Path 'tests/qa/process-loopback-audio').Path
+          $reference = (Resolve-Path 'tests/qa/process-loopback-reference').Path
+          $env:PYTHONPATH = "$capture;$reference"
+          python "$source/coded_fixture.py" $output
+          if ($LASTEXITCODE) { throw 'Could not generate the synthetic coded clips' }
+          if ((Get-FileHash "$output/coded-clean.avi").Hash -ine '238aa3c0fb7ad58a6fb27279a9834e0692b9f65de9a7bcee257d36125b39c6b8' -or
+              (Get-FileHash "$output/coded-fault.avi").Hash -ine '2b5f52c2689bd158a60be740bb9af3f18d3df43469d37d054903357f34cfaf8a') {
+            throw 'Coded fixture hash mismatch'
+          }
+          $script = Join-Path $env:RUNNER_TEMP 'compile-numbered.cmd'
+          @"
+          @echo off
+          call "$vs\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul
+          if errorlevel 1 exit /b 1
+          cd /d "$env:RUNNER_TEMP"
+          cl /nologo /Bv /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE /DNICONEON_AUDIO_NUMBERED "$capture\capture.cpp" /Fe:"$output\capture-process-tree.exe" /link mmdevapi.lib ole32.lib >"$output\toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl /nologo /Bv /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE /DNICONEON_AUDIO_CODED_REFERENCE "$reference\render.cpp" /Fe:"$output\render-coded-reference.exe" /link /subsystem:windows mmdevapi.lib ole32.lib >>"$output/toolchain.txt" 2>&1
+          exit /b %errorlevel%
+          "@ | Set-Content -LiteralPath $script -Encoding ascii
+          & cmd.exe /d /c $script
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath "$output/toolchain.txt"
+          if ($code) { throw 'Windows SDK observer build error' }
+          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/inspect_calibration.py","$source/compare_levels.py","$source/coded_fixture.py","$source/README.md","$capture/fixture.py","$reference/sequence.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE) { throw 'Cannot resolve the checked-out QA source tree' }
+          @("workflow=$env:GITHUB_SHA", "tree=$tree", 'stimulus_base=e4990f26bf24338423a3d605c6d60bac93a9eb78',
+            'app=rebuilt-with-read-only-level-receipts', 'runtime_artifact=16543439574') | Set-Content -LiteralPath "$output/source.txt"
+          Get-ChildItem $output -File | Where-Object { $_.Extension -in '.exe','.avi','.py','.ps1' -or $_.Name -in 'source.txt','README.md' } | Sort-Object Name | ForEach-Object {
+            '{0} *{1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content -LiteralPath "$output/SHA256SUMS"
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify signed prebuilt Qt and exact source
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
+          git diff --exit-code "$BASELINE" HEAD -- src cmake CMakeLists.txt scripts/deps
+          scripts/deps/install_windows_qt_prebuilt.sh
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+      - name: Verify the existing Windows runtime
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $root = Join-Path $env:RUNNER_TEMP 'process-loopback-runtime'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ID/zip"
+          Invoke-WebRequest -Uri $url -Headers $headers -OutFile "$root/runtime.zip"
+          if ((Get-FileHash "$root/runtime.zip").Hash -ine $env:RUNTIME_SHA) { throw 'Runtime hash mismatch' }
+          Expand-Archive -LiteralPath "$root/runtime.zip" -DestinationPath "$root/outer"
+          Expand-Archive -LiteralPath "$root/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$root/runtime"
+      - name: Build an isolated Niconeon QA executable and check the runtime DLLs
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          top="$(pwd)"
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          root="$temp/process-loopback-runtime"
+          runtime="$root/runtime/niconeon-windows-x86_64"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$root/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$root/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$root/mpv-0.42.0.tar.gz" -C "$root"
+          source="$temp/process-loopback-app"
+          git worktree add --detach "$source" "$BASELINE"
+          python tests/qa/process-loopback-audio/instrument.py "$source" --level-probe
+          test "$(git -C "$source" diff --name-only | tr '\n' ' ')" = 'src/app/main.cpp src/playback/MpvItem.cpp '
+          (cd "$source" && sha256sum src/app/main.cpp src/playback/MpvItem.cpp) > qa-package/diagnostic-source.sha256
+          cmake -S "$source" -B build/process-loopback -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DNICONEON_BUILD_APP=ON \
+            -DMPV_INCLUDE_DIR="$(cygpath -am "$root/mpv-0.42.0/include")" \
+            -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          cmake --build build/process-loopback --target niconeon --parallel 4
+          cp build/process-loopback/niconeon.exe qa-package/niconeon-audio-qa.exe
+          (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > qa-package/runtime-sha256.txt
+          (cd "$runtime" && sha256sum libmpv-2.dll) >> qa-package/runtime-sha256.txt
+          (cd "$runtime" && sha256sum -c "$top/qa-package/runtime-sha256.txt")
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > qa-package/playback-toolchain.txt
+          printf '%s\n' "player_baseline=$BASELINE" "player_baseline_tree=$BASELINE_TREE" >> qa-package/source.txt
+          (cd qa-package && sha256sum *.exe *.avi *.py *.ps1 runtime-sha256.txt diagnostic-source.sha256 source.txt README.md > SHA256SUMS)
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: niconeon-audio-levels-windows-qa
+          path: qa-package/
+          if-no-files-found: error
+          retention-days: 14

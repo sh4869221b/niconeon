@@ -94,3 +94,43 @@ void *getProcAddress"""),
                 qFatal("Could not write the isolated playback receipt");"""),
     ("#include <QDebug>", "#include <QCoreApplication>\n#include <QDebug>"),
 ])
+
+
+if "--level-probe" in sys.argv[2:]:
+    replace("src/playback/MpvItem.cpp", [
+        ("void *getProcAddress", """void qaAudioLevels(mpv_handle *mpv, qint64 positionMs, const QByteArray &actualOutput) {
+    if (actualOutput != "wasapi")
+        return;
+    static unsigned seen = 0;
+    constexpr qint64 thresholds[] = {900, 1800, 3000, 4800, 7000, 10000};
+    for (unsigned slot = 0; slot < 6; ++slot) {
+        if ((seen & (1u << slot)) || positionMs < thresholds[slot] || positionMs >= thresholds[slot] + 450)
+            continue;
+        seen |= 1u << slot;
+        double volume = 0;
+        int mute = 0;
+        int64_t outputRate = 0, outputChannels = 0;
+        const auto volumeStatus = mpv_get_property(mpv, "volume", MPV_FORMAT_DOUBLE, &volume);
+        const auto muteStatus = mpv_get_property(mpv, "mute", MPV_FORMAT_FLAG, &mute);
+        const auto rateStatus = mpv_get_property(mpv, "audio-out-params/samplerate", MPV_FORMAT_INT64, &outputRate);
+        const auto channelStatus = mpv_get_property(mpv, "audio-out-params/channel-count", MPV_FORMAT_INT64,
+                                                   &outputChannels);
+        const auto scalar = [](int status, double value) {
+            return status >= 0 && std::isfinite(value) ? QByteArray::number(value, 'g', 10) : QByteArray("-");
+        };
+        const auto flag = [](int status, int value) {
+            return status >= 0 ? QByteArray::number(value != 0) : QByteArray("-");
+        };
+        const auto row = QByteArray::number(QCoreApplication::applicationPid()) + '\\t' +
+                         QByteArray::number(positionMs) + '\\t' + QByteArray::number(slot) + '\\t' +
+                         scalar(volumeStatus, volume) + '\\t' + flag(muteStatus, mute) + '\\t' +
+                         scalar(rateStatus, outputRate) + '\\t' + scalar(channelStatus, outputChannels) + '\\n';
+        QFile file(QDir(qEnvironmentVariable("NICONEON_AUDIO_QA_PRIVATE")).filePath("mpv-levels.tsv"));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Append) || file.write(row) != row.size())
+            qFatal("Could not write isolated libmpv levels");
+    }
+}
+void *getProcAddress"""),
+        ('            if (output)\n                mpv_free(output);',
+         '            if (output)\n                mpv_free(output);\n            qaAudioLevels(m_mpv, newPos, actualOutput);'),
+    ])

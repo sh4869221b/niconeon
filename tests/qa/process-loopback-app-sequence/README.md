@@ -50,3 +50,25 @@ on both channels. Mixed or inconsistent spectra can falsify both. Use the
 clean and planted deletion/repetition cases to check that agreement would
 preserve content discrimination. Calibration does not change the decoder's
 threshold, sequence checks, packet clocks, or strict qualification.
+
+## Read-only level comparison
+
+The separate level-comparison kit builds the same pinned main tree with the
+disposable audio guard and six bounded libmpv property measurements. It also
+builds a direct WASAPI renderer for the same two hash-pinned AVIs. The reference
+reads the uncompressed 48 kHz stereo track in memory and feeds it directly to a
+shared render stream. Both arms launch their own process inside the same
+process-loopback capture harness. No raw playback PCM is written.
+
+```powershell
+./run-numbered.ps1 -LevelComparison -RuntimeArchive ./runtime.zip -OutputDirectory ./levels
+```
+
+Report the mpv volume and mute properties at named media positions, audio
+output sample rate and channel count when available, the scoped Windows session
+observations and the calibrated per-channel output. No volume setter is used.
+If direct WASAPI retains the unattenuated pilot while the app stays near
+0.2×, the result narrows the problem to the differences in the app's
+playback path or stream format. If both are near 0.2×, inspect the factors
+shared by the two streams and process-loopback route. Neither outcome alone
+identifies a physical endpoint gain or proves playback continuity.

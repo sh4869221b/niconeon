@@ -250,7 +250,15 @@ void capture() {
                 (clip.filename() == L"fixture-continuous.avi" || clip.filename() == L"fixture-gap.avi") &&
                 fs::is_regular_file(clip),
             "isolated synthetic fixture guard failed");
+#ifdef NICONEON_AUDIO_NUMBERED
+    const auto arm = env(L"NICONEON_AUDIO_QA_REFERENCE");
+    require(arm.empty() || arm == L"coded-wasapi", "unknown playback arm");
+    const auto executable = arm.empty() ? L"niconeon-audio-qa.exe" : L"render-coded-reference.exe";
+    require(!fs::exists(root / "reference-render.log") && !fs::exists(root / "mpv-levels.tsv"),
+            "level probe evidence paths must be fresh");
+#else
     constexpr auto executable = L"niconeon-audio-qa.exe";
+#endif
 #endif
 #ifdef NICONEON_AUDIO_NUMBERED
     for (auto name : {"numbered-signal.json", "numbered-calibration.json", "session-evidence.json",
