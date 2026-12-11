@@ -273,18 +273,18 @@ void DanmakuSpriteCacheTest::rapidRecreationsDoNotGrowReplayBatches() {
     // Lose the final intermediate node before the GUI has applied its handoff receipt.
     QVERIFY(controller.takePendingSpriteUploads(310).isEmpty());
     QSet<DanmakuSpriteId> recovered;
+    bool invalidReceipt = false;
     auto finalComplete = [&] {
         const auto uploads = controller.takePendingSpriteUploads(310);
         validateReplayBatch(uploads);
         for (const auto &upload : uploads) {
-            if (!expected.contains(upload.spriteId) || recovered.contains(upload.spriteId)) {
-                return false;
-            }
+            invalidReceipt |= !expected.contains(upload.spriteId) || recovered.contains(upload.spriteId);
             recovered.insert(upload.spriteId);
         }
         return recovered == expected;
     };
     QTRY_VERIFY_WITH_TIMEOUT(finalComplete(), 1500);
+    QVERIFY(!invalidReceipt);
     QCOMPARE(controller.renderSnapshot().get(), frame.get());
     QTest::qWait(80);
     QVERIFY(controller.takePendingSpriteUploads(310).isEmpty());

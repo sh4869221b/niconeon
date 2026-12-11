@@ -454,6 +454,10 @@ Rectangle { width: 640; height: 192; color: "#33AA77" })",
     QTRY_VERIFY_WITH_TIMEOUT(sample() == expectedB, 2000);
     QCOMPARE(controllerB.renderSnapshot().get(), unchangedB.get());
     QCOMPARE(overlay.creations.load(), creations);
+    const auto queuedA = controllerA.takePendingSpriteUploads(1000);
+    QCOMPARE(queuedA.size(), 1);
+    QCOMPARE(queuedA.front().spriteId, controllerA.renderSnapshot()->instances.back().spriteId);
+    QCOMPARE(controllerA.renderSnapshot()->instances.back().commentId, QStringLiteral("foreign-new-row"));
 }
 
 int main(int argc, char **argv) {
