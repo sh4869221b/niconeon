@@ -22,6 +22,9 @@ class DanmakuRenderNodeItem : public QQuickItem {
     void setMailboxPhaseTimings(QSharedPointer<struct MailboxPhaseTimings> timings) {
         m_phaseTimings = std::move(timings);
     }
+    void setMailboxAtlasReplay(QSharedPointer<struct MailboxAtlasReplay> replay) {
+        m_atlasReplay = std::move(replay);
+    }
 #endif
 
     DanmakuController *controller() const;
@@ -44,5 +47,6 @@ class DanmakuRenderNodeItem : public QQuickItem {
     qreal m_lastRenderDevicePixelRatio = 0.0;
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     QSharedPointer<struct MailboxPhaseTimings> m_phaseTimings;
+    QSharedPointer<struct MailboxAtlasReplay> m_atlasReplay;
 #endif
 };

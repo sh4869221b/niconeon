@@ -59,6 +59,12 @@ class MailboxPlaybackProbe {
                 return false;
             m_phaseTimings = QSharedPointer<MailboxPhaseTimings>::create();
         }
+        if (qEnvironmentVariableIsSet("NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS")) {
+            if (!m_phaseTimings || m_mode != "mixed400-fixed" ||
+                qEnvironmentVariable("NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS") != "1")
+                return false;
+            m_phaseTimings->coalesceAtlasRebuilds = true;
+        }
 #ifdef Q_OS_WIN
         m_audioClockReadyPath = qEnvironmentVariable("NICONEON_MAILBOX_QA_AUDIO_READY");
         if (!m_audioClockReadyPath.isEmpty() && (!isFixedWorkload() || m_phaseTimings ||
@@ -322,6 +328,10 @@ class MailboxPlaybackProbe {
         for (const auto metric : {T::GuiAppend, T::GuiFrame, T::QtSync, T::OverlaySync, T::QtRender, T::OverlayRender})
             if (!m_phaseTimings->stats[T::Feed][metric].maxNs.load(std::memory_order_relaxed))
                 return false;
+        const auto logical = m_phaseTimings->atlasSyncRepackSuccesses[T::Feed].load(std::memory_order_relaxed);
+        const auto physical = m_phaseTimings->atlasSyncRepackCommits[T::Feed].load(std::memory_order_relaxed);
+        if (m_phaseTimings->coalesceAtlasRebuilds ? physical >= logical : physical != logical)
+            return false;
         return true;
     }
 
@@ -364,6 +374,7 @@ class MailboxPlaybackProbe {
             series.insert("atlas_sync_copy_bytes", qint64(m_phaseTimings->atlasSyncCopyBytes[phase].load(std::memory_order_relaxed)));
             series.insert("atlas_sync_repack_attempts", qint64(m_phaseTimings->atlasSyncRepackAttempts[phase].load(std::memory_order_relaxed)));
             series.insert("atlas_sync_repack_successes", qint64(m_phaseTimings->atlasSyncRepackSuccesses[phase].load(std::memory_order_relaxed)));
+            series.insert("atlas_sync_repack_commits", qint64(m_phaseTimings->atlasSyncRepackCommits[phase].load(std::memory_order_relaxed)));
             series.insert("invalid_sync_parts", qint64(m_phaseTimings->invalidSyncParts[phase].load(std::memory_order_relaxed)));
             result.insert(QString::fromLatin1(phases[phase]), series);
         }
@@ -375,9 +386,11 @@ class MailboxPlaybackProbe {
                                     {"placement_ns", point.placementNs}, {"repack_ns", point.repackNs},
                                     {"clear_ns", point.clearNs}, {"copy_ns", point.copyNs}, {"other_ns", point.otherNs},
                                     {"repack_attempts", qint64(point.repackAttempts)},
-                                    {"repack_successes", qint64(point.repackSuccesses)}});
+                                    {"repack_successes", qint64(point.repackSuccesses)},
+                                    {"repack_commits", qint64(point.repackCommits)}});
         }
         result.insert("slow_feed_sync_samples", slow);
+        result.insert("coalesced_atlas_rebuilds", m_phaseTimings->coalesceAtlasRebuilds);
         result.insert("slow_feed_sync_overflow", qint64(m_phaseTimings->slowSyncOverflow.load(std::memory_order_relaxed)));
         return result;
     }

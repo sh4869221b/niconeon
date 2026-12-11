@@ -7,7 +7,8 @@ param(
     [string]$ExpectedFixtureSha256,
     [string]$CompareTo,
     [switch]$AudioProbe,
-    [switch]$PhaseTrace
+    [switch]$PhaseTrace,
+    [switch]$CoalesceAtlasRebuilds
 )
 $ErrorActionPreference = "Stop"
 if ($Mode -eq "sentinel" -and $Worker -ne "bounded") {
@@ -25,6 +26,9 @@ if ($AudioProbe -and (-not $IsWindows -or $Mode -notin $fixedWorkloads)) {
 }
 if ($PhaseTrace -and ($AudioProbe -or $Mode -notin $fixedWorkloads)) {
     throw "PhaseTrace requires a fixed workload in a separate launch from the audio sampler"
+}
+if ($CoalesceAtlasRebuilds -and (-not $PhaseTrace -or $Mode -ne "mixed400-fixed")) {
+    throw "CoalesceAtlasRebuilds requires the ordinary fixed workload and phase tracing"
 }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $video = (Resolve-Path -LiteralPath $Fixture).Path
@@ -53,6 +57,7 @@ foreach ($name in @("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML_IMPORT
     "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
     "NICONEON_AUTO_EXIT_MS", "NICONEON_DANMAKU_WORKER", "NICONEON_SIMD_MODE", "NICONEON_MAILBOX_QA_AUDIO_READY",
     "NICONEON_AUTO_PERF_LOG", "NICONEON_DANMAKU_RENDERER", "NICONEON_SYNTHETIC_USER_SPAN", "NICONEON_MAILBOX_QA_RENDER_PHASES",
+    "NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS",
     "NICONICO_COOKIE", "NICONEON_NICONICO_COOKIE")) {
     $null = $start.Environment.Remove($name)
 }
@@ -76,6 +81,9 @@ if ($AudioProbe) {
 }
 if ($PhaseTrace) {
     $start.Environment["NICONEON_MAILBOX_QA_RENDER_PHASES"] = "1"
+}
+if ($CoalesceAtlasRebuilds) {
+    $start.Environment["NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS"] = "1"
 }
 $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "fixture_sha256=$fixtureSha mode=$Mode worker=$Worker"
@@ -123,6 +131,7 @@ try {
         child_pid = $child.Id
         audio_requested = $AudioProbe.IsPresent
         phase_trace_requested = $PhaseTrace.IsPresent
+        coalesced_atlas_rebuilds = $CoalesceAtlasRebuilds.IsPresent
         process_exit = $child.ExitCode
         isolated_store_observed = $observedStore
         isolated_ini_observed = $observedIni
@@ -137,7 +146,8 @@ try {
     if ($child.ExitCode -ne 0 -or $observed.schema -ne 1 -or -not $observed.success -or
         $observed.mode -ne $Mode -or $observed.bounded_worker_row_limit -ne $expectedLimit -or
         -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0 -or
-        ($PhaseTrace -and -not $observed.phase_timings)) {
+        ($PhaseTrace -and (-not $observed.phase_timings -or
+            [bool]$observed.phase_timings.coalesced_atlas_rebuilds -ne $CoalesceAtlasRebuilds.IsPresent))) {
         if ($Mode -eq "sustained-envelope" -or $Mode -in $fixedWorkloads) {
             $observed | Select-Object success, media_errors, opengl_scenegraph, bounded_worker_finished,
                 probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained, high_workload |
@@ -151,7 +161,9 @@ try {
         $priorLaunch = Get-Content -LiteralPath "$CompareTo.launch.json" -Raw | ConvertFrom-Json
         $a = if ($Mode -eq "sustained-envelope") { $prior.sustained } else { $prior.high_workload }
         $b = if ($Mode -eq "sustained-envelope") { $observed.sustained } else { $observed.high_workload }
-        if (-not $prior.success -or $prior.mode -ne $Mode -or $prior.bounded_worker_row_limit -eq $expectedLimit -or
+        $sameWorker = $prior.bounded_worker_row_limit -eq $expectedLimit
+        $sameAtlasRebuild = [bool]$priorLaunch.coalesced_atlas_rebuilds -eq $CoalesceAtlasRebuilds.IsPresent
+        if (-not $prior.success -or $prior.mode -ne $Mode -or ($sameWorker -eq $sameAtlasRebuild) -or
             $priorLaunch.process_exit -ne 0 -or -not $priorLaunch.isolated_store_observed -or
             -not $priorLaunch.isolated_ini_observed -or -not $priorLaunch.isolated_profile_cleaned -or
             $priorLaunch.fixture_sha256 -ne $fixtureSha -or $priorLaunch.executable_sha256 -ne $adapter.executable_sha256 -or

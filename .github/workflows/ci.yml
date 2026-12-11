@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, codex/windows-update-mailbox-qa, codex/windows-update-mailbox-high-qa, codex/windows-update-mailbox-envelope-qa, codex/windows-update-mailbox-fixed-qa, codex/windows-update-mailbox-serial-qa, codex/windows-update-mailbox-phase-qa]
+    branches: [main, codex/windows-update-mailbox-qa, codex/windows-update-mailbox-high-qa, codex/windows-update-mailbox-envelope-qa, codex/windows-update-mailbox-fixed-qa, codex/windows-update-mailbox-serial-qa, codex/windows-update-mailbox-phase-qa, codex/windows-update-mailbox-atlas-commit-qa]
   workflow_call:
     inputs:
       source_ref:
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   linux-sdk:
-    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-phase-qa'
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-phase-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-atlas-commit-qa'
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -93,7 +93,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
-    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-phase-qa'
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-fixed-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-serial-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-phase-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-atlas-commit-qa'
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -381,12 +381,13 @@ jobs:
   windows-ucrt64:
     runs-on: windows-latest
     env:
-      UPDATE_MAILBOX_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' }}
+      UPDATE_MAILBOX_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-atlas-commit-qa' }}
       UPDATE_MAILBOX_ENVELOPE_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' }}
       UPDATE_MAILBOX_HIGH_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' }}
-      UPDATE_MAILBOX_FIXED_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' }}
+      UPDATE_MAILBOX_FIXED_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-fixed-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-atlas-commit-qa' }}
       UPDATE_MAILBOX_SERIAL_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-serial-qa' }}
       UPDATE_MAILBOX_PHASE_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-phase-qa' }}
+      UPDATE_MAILBOX_ATLAS_COMMIT_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-atlas-commit-qa' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -564,11 +565,19 @@ jobs:
             make_fixture testsrc2 24 440 sm90001.mp4
             make_fixture smptebars 24 660 sm90002.mp4
           fi
+          if [[ "$UPDATE_MAILBOX_ATLAS_COMMIT_QA" == true ]]; then
+            cmake --build --preset windows-release --target mailbox_atlas_commit_replay --parallel 4
+            cp build/windows-release/mailbox_atlas_commit_replay.exe \
+              tests/perf/compare_mailbox_atlas_commit_replay.py dist/mailbox-qa/
+          fi
           (
             cd dist/mailbox-qa
             sha256sum niconeon-mailbox-qa-binaries.zip *.ps1 *.mp4 > SHA256SUMS
             if [[ "$UPDATE_MAILBOX_FIXED_QA" == true ]]; then
               sha256sum MailboxSessionPeak.cs summarize_mailbox_audio.py >> SHA256SUMS
+            fi
+            if [[ "$UPDATE_MAILBOX_ATLAS_COMMIT_QA" == true ]]; then
+              sha256sum mailbox_atlas_commit_replay.exe compare_mailbox_atlas_commit_replay.py >> SHA256SUMS
             fi
             cat SHA256SUMS
             {
@@ -685,7 +694,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Compare fixed workload with natural activation and departure
-        if: env.UPDATE_MAILBOX_FIXED_QA == 'true' && (success() || steps.mailbox_audio_test.conclusion == 'failure')
+        if: env.UPDATE_MAILBOX_FIXED_QA == 'true' && env.UPDATE_MAILBOX_ATLAS_COMMIT_QA != 'true' && (success() || steps.mailbox_audio_test.conclusion == 'failure')
         shell: pwsh
         run: |
           $extract = Join-Path $env:RUNNER_TEMP 'niconeon-mailbox-fixed-qa'
@@ -760,6 +769,40 @@ jobs:
             } catch { $failures += "Independent mpv clock: $($_.Exception.Message)" }
           }
           if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Verify final atlas pixels and actual GL draws across reset and frame commits
+        if: env.UPDATE_MAILBOX_ATLAS_COMMIT_QA == 'true'
+        shell: pwsh
+        run: |
+          $extract = Join-Path $env:RUNNER_TEMP 'niconeon-mailbox-atlas-commit-qa'
+          Expand-Archive -LiteralPath 'dist/mailbox-qa/niconeon-mailbox-qa-binaries.zip' -DestinationPath $extract
+          $runtime = Join-Path $extract 'niconeon-mailbox-qa'
+          $exe = Join-Path $runtime 'mailbox_atlas_commit_replay.exe'
+          Copy-Item -LiteralPath 'dist/mailbox-qa/mailbox_atlas_commit_replay.exe' -Destination $exe
+          $result = Join-Path (Resolve-Path dist) 'mailbox-atlas-commit-replay'
+          New-Item -ItemType Directory -Path $result | Out-Null
+          foreach ($mode in @('pixels', 'timing')) {
+            foreach ($arm in @('full', 'coalesced')) {
+              $start = [Diagnostics.ProcessStartInfo]::new($exe)
+              $start.WorkingDirectory = $runtime
+              $start.UseShellExecute = $false
+              $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+              foreach ($var in @('QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','QT_OPENGL','QT_OPENGL_DLL',
+                  'LIBGL_ALWAYS_SOFTWARE','GALLIUM_DRIVER','MESA_LOADER_DRIVER_OVERRIDE')) {
+                $null = $start.Environment.Remove($var)
+              }
+              $start.Environment['QT_QPA_PLATFORM'] = 'windows'
+              $start.Environment['QT_SCALE_FACTOR'] = '1'
+              $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
+              foreach ($arg in @($arm, $mode, (Join-Path $result "$arm-$mode.json"))) { $start.ArgumentList.Add($arg) }
+              $child = [Diagnostics.Process]::Start($start)
+              try {
+                if (-not $child.WaitForExit(120000)) { $child.Kill(); $child.WaitForExit(); throw 'Atlas replay timed out' }
+                if ($child.ExitCode -ne 0) { throw "Atlas replay $arm/$mode exit $($child.ExitCode)" }
+              } finally { $child.Dispose() }
+            }
+          }
+          python tests/perf/compare_mailbox_atlas_commit_replay.py $result | Tee-Object -FilePath (Join-Path $result 'comparison.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Atlas replay comparison failed' }
       - uses: actions/upload-artifact@v7.0.2
         if: env.UPDATE_MAILBOX_QA == 'true' && env.UPDATE_MAILBOX_FIXED_QA != 'true' && success()
         with:
@@ -778,6 +821,7 @@ jobs:
             dist/mailbox-envelope-*.json*
             dist/mailbox-fixed-*.json*
             dist/mailbox-serial-*.json*
+            dist/mailbox-atlas-commit-replay/
           retention-days: 14
       - name: Build and test single C++23 application
         if: env.UPDATE_MAILBOX_QA != 'true'

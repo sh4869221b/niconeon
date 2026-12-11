@@ -360,3 +360,29 @@ series. Atlas bytes and repack attempts/successes are reported alongside.
 Up to 512 feed syncs of at least 40 ms keep their six timings together and
 report overflow separately. This makes it possible to inspect what occupied
 a slow callback without adding unrelated per-series percentiles.
+
+### One final atlas paint per page within a sync
+
+The isolated candidate leaves the legacy placement and eviction decisions
+in order. Once a page has a logical repack, that page's subsequent pixel
+writes in the same synchronization are deferred. The render node clears
+and paints the page once from the final resident rectangles before building
+GL draw buffers. The CPU image is not sampled by the placement code.
+Frames never carry a deferred page into another sync. The number of pages
+is still limited to eight.
+
+The fixed GL replay compares all CPU pages, viewport pixels and the exact
+draw ID and rectangle sequence. It includes an empty snapshot followed by
+fresh IDs, and requires a witness where logical rebuilds outnumber physical
+page writes. The same package can test normal playback with the envelope
+held fixed and a fresh result for each arm:
+
+```powershell
+& $run -Executable $exe -Mode mixed400-fixed -Worker envelope -Fixture $clip -ExpectedFixtureSha256 $sha -PhaseTrace -Result .\atlas-full.json
+& $run -Executable $exe -Mode mixed400-fixed -Worker envelope -Fixture $clip -ExpectedFixtureSha256 $sha -PhaseTrace -CoalesceAtlasRebuilds -Result .\atlas-coalesced.json -CompareTo .\atlas-full.json
+```
+
+Use the same pinned AAC clip for the timing pair with the separate PID
+sampler absent. The comparison rejects changing both the mailbox envelope
+and the atlas policy in one pair. Review logical repack successes, physical
+commits, actual ID eligibility and the slow-sync partition together.

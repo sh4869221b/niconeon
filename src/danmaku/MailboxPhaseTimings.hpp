@@ -18,13 +18,13 @@ struct MailboxPhaseTimings {
     struct SyncParts {
         qint64 snapshotNs = 0, residencyNs = 0, repackNs = 0;
         qint64 normalFillNs = 0, normalCopyNs = 0, repackFillNs = 0, repackCopyNs = 0;
-        quint64 clearBytes = 0, copyBytes = 0, repackAttempts = 0, repackSuccesses = 0;
+        quint64 clearBytes = 0, copyBytes = 0, repackAttempts = 0, repackSuccesses = 0, repackCommits = 0;
         bool repacking = false;
     };
 
     struct SlowSync {
         qint64 totalNs, snapshotNs, placementNs, repackNs, clearNs, copyNs, otherNs;
-        quint64 repackAttempts, repackSuccesses;
+        quint64 repackAttempts, repackSuccesses, repackCommits;
     };
 
     class Scope {
@@ -83,12 +83,13 @@ struct MailboxPhaseTimings {
         atlasSyncCopyBytes[samplePhase].fetch_add(parts.copyBytes, std::memory_order_relaxed);
         atlasSyncRepackAttempts[samplePhase].fetch_add(parts.repackAttempts, std::memory_order_relaxed);
         atlasSyncRepackSuccesses[samplePhase].fetch_add(parts.repackSuccesses, std::memory_order_relaxed);
+        atlasSyncRepackCommits[samplePhase].fetch_add(parts.repackCommits, std::memory_order_relaxed);
         if (samplePhase == Feed && total >= 40'000'000) {
             const auto index = slowSyncCount.load(std::memory_order_relaxed);
             if (index < qsizetype(slowSyncs.size())) {
                 slowSyncs[index] = {total, parts.snapshotNs, placement, repack, parts.normalFillNs + parts.repackFillNs,
                                     parts.normalCopyNs + parts.repackCopyNs, other,
-                                    parts.repackAttempts, parts.repackSuccesses};
+                                    parts.repackAttempts, parts.repackSuccesses, parts.repackCommits};
                 slowSyncCount.store(index + 1, std::memory_order_release);
             } else {
                 slowSyncOverflow.fetch_add(1, std::memory_order_relaxed);
@@ -100,6 +101,8 @@ struct MailboxPhaseTimings {
     std::array<std::atomic<quint64>, PhaseCount> atlasUploadBytes{};
     std::array<std::atomic<quint64>, PhaseCount> atlasSyncClearBytes{}, atlasSyncCopyBytes{};
     std::array<std::atomic<quint64>, PhaseCount> atlasSyncRepackAttempts{}, atlasSyncRepackSuccesses{}, invalidSyncParts{};
+    std::array<std::atomic<quint64>, PhaseCount> atlasSyncRepackCommits{};
+    bool coalesceAtlasRebuilds = false;
     std::array<SlowSync, 512> slowSyncs{}; // Render owner writes each slot once, then publishes its count.
     std::atomic<qsizetype> slowSyncCount{0};
     std::atomic<quint64> slowSyncOverflow{0};
