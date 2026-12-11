@@ -102,6 +102,12 @@ jobs:
             cmake --build "build/zero-$arm" --target zero_first_playback_qa --parallel 4
             cp "build/zero-$arm/zero_first_playback_qa.exe" "zero-playback-artifact/$arm.exe"
           done
+          # Standard tests link the uninstrumented renderer. Both QA
+          # executables and their diagnostic source hashes are already copied.
+          source="$temp/zero-playback-candidate"
+          git -C "$source" restore -- CMakeLists.txt src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp
+          git -C "$source" diff --exit-code "$CANDIDATE"
+          cmake -S "$(cygpath -am "$source")" -B build/zero-candidate
           cmake --build build/zero-candidate --target application_controller_test comment_timeline_test --parallel 4
           PATH="$runtime:$PATH" NICONEON_MPV_AO=null ctest --test-dir build/zero-candidate \
             -R '^(application_controller_test|comment_timeline_test)$' --output-on-failure
