@@ -7,23 +7,27 @@
 #include <QObject>
 #include <QVector>
 #include <QtGlobal>
+#include <atomic>
+#include <functional>
 
 class DanmakuUpdateWorker : public QObject {
     Q_OBJECT
 
   public:
-    explicit DanmakuUpdateWorker(QObject *parent = nullptr);
+    static constexpr qsizetype maxRows = 4608;
+    using MotionCheckpoint = std::function<void()>;
+    explicit DanmakuUpdateWorker(QObject *parent = nullptr, MotionCheckpoint checkpoint = {});
 
     void setSimdMode(DanmakuSimdMode mode);
+    void setGeneration(quint64 generation);
 
-  public slots:
-    void syncState(DanmakuWorkerSyncBatchPtr batch);
-    void processFrame(DanmakuWorkerFramePtr frame);
+    void processFrame(const DanmakuWorkerSyncBatch &batch, DanmakuWorkerFramePtr frame);
 
   signals:
     void frameProcessed(DanmakuWorkerFramePtr frame);
 
   private:
+    bool discardObsoleteFrame(const DanmakuWorkerFramePtr &frame);
     void clearState();
     void upsertRows(const QVector<DanmakuWorkerRowState> &rows);
     void removeRows(const QVector<int> &rows);
@@ -35,4 +39,6 @@ class DanmakuUpdateWorker : public QObject {
     QVector<quint8> m_movableMask;
     QVector<quint8> m_changedMask;
     DanmakuSimdMode m_simdMode = DanmakuSimdMode::Scalar;
+    std::atomic<quint64> m_generation{0};
+    const MotionCheckpoint m_motionCheckpoint;
 };

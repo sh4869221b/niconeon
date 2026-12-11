@@ -12,6 +12,7 @@
 #include <QVariantMap>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <utility>
 
@@ -29,7 +30,7 @@ constexpr int kGlyphWarmupBatchChars = 24;
 constexpr int kGlyphWarmupQueueMax = 2048;
 constexpr qreal kSpatialCellWidthPx = 192.0;
 constexpr qreal kDragPickSlopPx = 4.0;
-constexpr qint64 kWorkerElapsedCapMs = 200;
+constexpr int kWorkerElapsedCapMs = 200;
 constexpr int kSpriteRasterBudgetPerFrame = 8;
 constexpr qint64 kSpriteUploadBudgetBytesPerFrame = 512 * 1024;
 constexpr const char *kGlyphWarmupSeed = "0123456789"
@@ -64,7 +65,6 @@ bool isTrackableGlyphCodepoint(char32_t codepoint) {
 
 DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
     qRegisterMetaType<DanmakuWorkerFramePtr>("DanmakuWorkerFramePtr");
-    qRegisterMetaType<DanmakuWorkerSyncBatchPtr>("DanmakuWorkerSyncBatchPtr");
 
     m_lastTickMs = QDateTime::currentMSecsSinceEpoch();
     m_perfLogWindowStartMs = m_lastTickMs;
@@ -85,13 +85,21 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
     m_frameTimer.start();
 
     if (m_workerEnabled) {
+        // The thread survives direct controller destruction until it finishes.
+        m_updateThread = new QThread();
         m_updateWorker = new DanmakuUpdateWorker();
         m_updateWorker->setSimdMode(resolvedSimdMode);
-        m_updateWorker->moveToThread(&m_updateThread);
-        connect(&m_updateThread, &QThread::finished, m_updateWorker, &QObject::deleteLater);
+        m_updateWorker->moveToThread(m_updateThread);
+        connect(m_updateThread, &QThread::finished, m_updateWorker, &QObject::deleteLater);
+        connect(m_updateThread, &QThread::finished, m_updateThread, &QObject::deleteLater);
+        connect(m_updateThread, &QObject::destroyed, this, [this] {
+            m_updateThread = nullptr;
+            m_updateWorker = nullptr;
+            emit motionWorkerStopped();
+        });
         connect(m_updateWorker, &DanmakuUpdateWorker::frameProcessed, this, &DanmakuController::handleWorkerFrame,
                 Qt::QueuedConnection);
-        m_updateThread.start();
+        m_updateThread->start();
     }
 
     ensureLaneStateSize();
@@ -105,16 +113,31 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
 }
 
 DanmakuController::~DanmakuController() {
-    m_workerBusy = false;
-    if (m_updateThread.isRunning()) {
-        m_updateThread.quit();
-        m_updateThread.wait();
+    stopMotionWorker();
+}
+
+void DanmakuController::stopMotionWorker() {
+    if (std::exchange(m_motionStopping, true))
+        return;
+    m_frameTimer.stop();
+    m_workerEdits.clear();
+    m_updateWorker = nullptr;
+    if (m_updateThread) {
+        m_updateThread->requestInterruption();
+        m_updateThread->quit();
     }
 }
 
+bool DanmakuController::isMotionWorkerStopped() const {
+    return !m_updateThread;
+}
+
 void DanmakuController::setViewportSize(qreal width, qreal height) {
+    const bool heightChanged = m_viewportHeight != height;
     m_viewportWidth = width;
     m_viewportHeight = height;
+    if (heightChanged)
+        syncWorkerFullState();
     ensureLaneStateSize();
     queueFullSpatialRebuild();
     queueFullSnapshotRebuild();
@@ -267,13 +290,13 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
     }
 
     if (appendedAny) {
+        syncWorkerRows(appendedRows);
         if (queuedSpriteRaster) {
             rasterizePendingSpritesWithinBudget();
         }
         queueSpatialUpsertRows(appendedRows);
         queueSnapshotUpsertRows(appendedRows);
         flushPendingDiffs(true);
-        syncWorkerRows(appendedRows);
     }
 }
 
@@ -360,8 +383,8 @@ bool DanmakuController::beginDragInternal(int index, qreal pointerX, qreal point
         m_activeDragOffsetY = 0.0;
     }
 
-    updateNgZoneVisibility();
     syncWorkerRows(QVector<int>{index});
+    updateNgZoneVisibility();
     queueSnapshotUpsertRow(index);
     flushPendingDiffs(true);
     return true;
@@ -410,7 +433,6 @@ void DanmakuController::dropDragInternal(int index, bool inNgZone) {
     m_activeDragOffsetX = 0.0;
     m_activeDragOffsetY = 0.0;
 
-    QVector<int> workerRows;
     if (resolvedInNgZone) {
         const QString userId = item.userId;
         item.dragging = false;
@@ -428,7 +450,7 @@ void DanmakuController::dropDragInternal(int index, bool inNgZone) {
             candidate.fadeRemainingMs = 300;
             changedRows.push_back(row);
         }
-        workerRows = changedRows;
+        syncWorkerRows(changedRows);
         queueSnapshotUpsertRows(changedRows);
         emit ngDropRequested(userId);
     } else {
@@ -436,7 +458,7 @@ void DanmakuController::dropDragInternal(int index, bool inNgZone) {
         item.frozen = false;
         item.ngDropHovered = false;
         recoverToLane(item);
-        workerRows.push_back(index);
+        syncWorkerRows({index});
     }
 
     updateNgZoneVisibility();
@@ -445,9 +467,6 @@ void DanmakuController::dropDragInternal(int index, bool inNgZone) {
         queueSnapshotUpsertRow(index);
     }
     flushPendingDiffs(true);
-    if (!workerRows.isEmpty()) {
-        syncWorkerRows(workerRows);
-    }
 }
 
 void DanmakuController::applyNgUserFade(const QString &userId) {
@@ -469,8 +488,8 @@ void DanmakuController::applyNgUserFade(const QString &userId) {
     }
     if (changed) {
         queueSnapshotUpsertRows(changedRows);
-        flushPendingDiffs(true);
         syncWorkerRows(changedRows);
+        flushPendingDiffs(true);
     }
 }
 
@@ -499,6 +518,7 @@ void DanmakuController::rollbackPendingNgUserFade(const QString &userId) {
         snapshotRows.push_back(row);
     }
 
+    syncWorkerRows(snapshotRows);
     updateNgZoneVisibility();
     if (!spatialRows.isEmpty()) {
         queueSpatialUpsertRows(spatialRows);
@@ -506,12 +526,11 @@ void DanmakuController::rollbackPendingNgUserFade(const QString &userId) {
     if (!snapshotRows.isEmpty()) {
         queueSnapshotUpsertRows(snapshotRows);
         flushPendingDiffs(true);
-        syncWorkerRows(snapshotRows);
     }
 }
 
 void DanmakuController::resetForSeek() {
-    invalidateWorkerGeneration();
+    syncWorkerFullState();
     QVector<int> activeRows;
     activeRows.reserve(m_items.size());
     for (int i = 0; i < m_items.size(); ++i) {
@@ -529,7 +548,6 @@ void DanmakuController::resetForSeek() {
     queueFullSpatialRebuild();
     queueFullSnapshotRebuild();
     flushPendingDiffs(true);
-    syncWorkerFullState();
 }
 
 void DanmakuController::resetGlyphSession() {
@@ -561,8 +579,8 @@ void DanmakuController::setRenderDevicePixelRatio(qreal devicePixelRatio) {
         QMutexLocker locker(&m_pendingSpriteUploadsMutex);
         m_pendingSpriteUploads.clear();
     }
-    refreshActiveSpriteIds();
     syncWorkerFullState();
+    refreshActiveSpriteIds();
 }
 
 bool DanmakuController::ngDropZoneVisible() const {
@@ -632,13 +650,16 @@ int DanmakuController::widthMeasurementCountForTesting() const {
 }
 
 void DanmakuController::onFrame() {
+    if (m_motionStopping)
+        return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const int elapsedMs = static_cast<int>(now - m_lastTickMs);
+    const auto elapsed = now - m_lastTickMs;
     m_lastTickMs = now;
 
-    if (elapsedMs <= 0) {
+    if (elapsed <= 0) {
         return;
     }
+    const int elapsedMs = static_cast<int>(std::min<qint64>(elapsed, std::numeric_limits<int>::max()));
     if (m_perfLogEnabled) {
         ++m_perfLogFrameCount;
         m_perfFrameSamplesMs.push_back(elapsedMs);
@@ -646,27 +667,38 @@ void DanmakuController::onFrame() {
     updateOverlayMetrics(now);
     dispatchGlyphWarmupIfDue(now);
     rasterizePendingSpritesWithinBudget();
-
-    if (activeItemCount() == 0) {
-        maybeWritePerfLog(now);
+    if (m_motionStopping)
         return;
-    }
 
-    if (m_workerEnabled && m_updateWorker) {
-        m_workerAccumulatedElapsedMs += elapsedMs;
-        if (m_workerBusy) {
-            maybeWritePerfLog(now);
+    const int active = activeItemCount();
+    if (m_updateWorker) {
+        if (active > DanmakuUpdateWorker::maxRows || (m_motionFallback && m_workerFlightSeq)) {
+            // Keep the last published coordinates. Historical worker time would
+            // also advance newly admitted rows or recently started fades.
+            if (!std::exchange(m_motionFallback, true))
+                syncWorkerFullState();
+            if (active)
+                runFrameSingleThread(elapsedMs, now);
             return;
         }
-
-        const int workerElapsedMs = std::clamp(m_workerAccumulatedElapsedMs, 1, static_cast<int>(kWorkerElapsedCapMs));
-        m_workerAccumulatedElapsedMs = 0;
-        scheduleWorkerFrame(workerElapsedMs, now);
+        if (std::exchange(m_motionFallback, false))
+            syncWorkerFullState();
+        m_workerAccumulatedElapsedMs =
+            active
+                ? std::min(kWorkerElapsedCapMs, m_workerAccumulatedElapsedMs + std::min(elapsedMs, kWorkerElapsedCapMs))
+                : 0;
+        if (!m_workerFlightSeq && (active || m_workerFullReset || !m_workerEdits.isEmpty()) &&
+            scheduleWorkerFrame(m_workerAccumulatedElapsedMs)) {
+            m_workerAccumulatedElapsedMs = 0;
+        }
         maybeWritePerfLog(now);
         return;
     }
 
-    runFrameSingleThread(elapsedMs, now);
+    if (active)
+        runFrameSingleThread(elapsedMs, now);
+    else
+        maybeWritePerfLog(now);
 }
 
 void DanmakuController::runFrameSingleThread(int elapsedMs, qint64 nowMs) {
@@ -1282,22 +1314,6 @@ DanmakuWorkerRowState DanmakuController::buildWorkerRowState(int row) const {
     return rowState;
 }
 
-QVector<DanmakuWorkerRowState> DanmakuController::buildWorkerRowStates(const QVector<int> &rows) const {
-    QVector<int> uniqueRows = rows;
-    std::sort(uniqueRows.begin(), uniqueRows.end());
-    uniqueRows.erase(std::unique(uniqueRows.begin(), uniqueRows.end()), uniqueRows.end());
-
-    QVector<DanmakuWorkerRowState> workerRows;
-    workerRows.reserve(uniqueRows.size());
-    for (const int row : uniqueRows) {
-        const DanmakuWorkerRowState rowState = buildWorkerRowState(row);
-        if (rowState.row >= 0) {
-            workerRows.push_back(rowState);
-        }
-    }
-    return workerRows;
-}
-
 QVector<DanmakuWorkerRowState> DanmakuController::buildAllWorkerRowStates() const {
     QVector<DanmakuWorkerRowState> workerRows;
     workerRows.reserve(activeItemCount());
@@ -1311,131 +1327,95 @@ QVector<DanmakuWorkerRowState> DanmakuController::buildAllWorkerRowStates() cons
 }
 
 void DanmakuController::syncWorkerRows(const QVector<int> &rows) {
-    if (!m_workerEnabled || !m_updateWorker || rows.isEmpty()) {
-        return;
-    }
-
-    const QVector<DanmakuWorkerRowState> workerRows = buildWorkerRowStates(rows);
-    if (workerRows.isEmpty()) {
-        return;
-    }
-
-    markWorkerRowsDirty(rows);
-    DanmakuWorkerSyncBatchPtr batch = DanmakuWorkerSyncBatchPtr::create();
-    batch->upsertRows = workerRows;
-    QMetaObject::invokeMethod(m_updateWorker, "syncState", Qt::QueuedConnection,
-                              Q_ARG(DanmakuWorkerSyncBatchPtr, batch));
+    rememberWorkerEdits(rows, false);
 }
 
 void DanmakuController::syncWorkerRemoveRows(const QVector<int> &rows) {
-    if (!m_workerEnabled || !m_updateWorker || rows.isEmpty()) {
-        return;
-    }
-
-    QVector<int> uniqueRows = rows;
-    std::sort(uniqueRows.begin(), uniqueRows.end());
-    uniqueRows.erase(std::unique(uniqueRows.begin(), uniqueRows.end()), uniqueRows.end());
-    if (uniqueRows.isEmpty()) {
-        return;
-    }
-
-    markWorkerRowsRemoved(uniqueRows);
-    DanmakuWorkerSyncBatchPtr batch = DanmakuWorkerSyncBatchPtr::create();
-    batch->removeRows = uniqueRows;
-    QMetaObject::invokeMethod(m_updateWorker, "syncState", Qt::QueuedConnection,
-                              Q_ARG(DanmakuWorkerSyncBatchPtr, batch));
+    rememberWorkerEdits(rows, true);
 }
 
 void DanmakuController::syncWorkerFullState() {
-    if (!m_workerEnabled || !m_updateWorker) {
+    if (!m_updateWorker)
         return;
-    }
-
-    invalidateWorkerGeneration();
-    DanmakuWorkerSyncBatchPtr batch = DanmakuWorkerSyncBatchPtr::create();
-    batch->fullReset = true;
-    batch->upsertRows = buildAllWorkerRowStates();
-    QMetaObject::invokeMethod(m_updateWorker, "syncState", Qt::QueuedConnection,
-                              Q_ARG(DanmakuWorkerSyncBatchPtr, batch));
+    m_updateWorker->setGeneration(++m_workerGeneration);
+    m_workerAccumulatedElapsedMs = 0;
+    m_workerEdits.clear();
+    m_workerFullReset = true;
 }
 
-void DanmakuController::markWorkerRowsDirty(const QVector<int> &rows) {
-    if (!m_workerEnabled || !m_workerBusy) {
+void DanmakuController::rememberWorkerEdits(const QVector<int> &rows, bool removed) {
+    if (!m_updateWorker)
         return;
-    }
     for (const int row : rows) {
-        if (row < 0) {
+        if (row < 0 || row >= m_items.size())
             continue;
+        m_items[row].motionEditedAt = m_workerSeq;
+        if (m_workerFullReset)
+            continue;
+
+        auto pending = m_workerEdits.find(row);
+        if (pending != m_workerEdits.end()) {
+            pending.value() |= removed;
+        } else if (m_workerEdits.size() < DanmakuUpdateWorker::maxRows) {
+            m_workerEdits.insert(row, removed);
+        } else {
+            // Bound edit history even if many different rows are replaced.
+            // The next request reads current GUI state after the matching ACK.
+            m_workerEdits.clear();
+            m_workerFullReset = true;
         }
-        m_workerPendingRemovedRows.remove(row);
-        m_workerPendingDirtyRows.insert(row);
     }
 }
 
-void DanmakuController::markWorkerRowsRemoved(const QVector<int> &rows) {
-    if (!m_workerEnabled || !m_workerBusy) {
-        return;
-    }
-    for (const int row : rows) {
-        if (row < 0) {
-            continue;
-        }
-        m_workerPendingDirtyRows.remove(row);
-        m_workerPendingRemovedRows.insert(row);
-    }
-}
-
-void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
-    Q_UNUSED(nowMs)
-
-    if (!m_updateWorker || m_workerBusy) {
-        return;
-    }
-
-    DanmakuWorkerFramePtr frameInput = m_workerReusableFrame;
-    if (!frameInput) {
-        frameInput = DanmakuWorkerFramePtr::create();
+bool DanmakuController::scheduleWorkerFrame(int elapsedMs) {
+    Q_ASSERT(m_updateWorker && !m_workerFlightSeq && activeItemCount() <= DanmakuUpdateWorker::maxRows);
+    DanmakuWorkerSyncBatch batch;
+    batch.fullReset = m_workerFullReset;
+    if (batch.fullReset) {
+        batch.upsertRows = buildAllWorkerRowStates();
     } else {
-        m_workerReusableFrame.clear();
+        auto rows = m_workerEdits.keys();
+        std::sort(rows.begin(), rows.end());
+        for (const int row : rows) {
+            if (m_workerEdits.value(row))
+                batch.removeRows.append(row);
+            const auto state = buildWorkerRowState(row);
+            if (state.row >= 0)
+                batch.upsertRows.append(state);
+        }
     }
 
-    frameInput->changedRows.clear();
-    frameInput->removeRows.clear();
-    if (activeItemCount() <= 0) {
-        m_workerReusableFrame = std::move(frameInput);
-        return;
+    auto frame = DanmakuWorkerFramePtr::create();
+    frame->seq = ++m_workerSeq;
+    frame->generation = m_workerGeneration;
+    frame->playbackPaused = m_playbackPaused;
+    frame->playbackRate = static_cast<qreal>(m_playbackRate);
+    frame->elapsedMs = elapsedMs;
+    frame->viewportHeight = m_viewportHeight;
+    frame->cullThreshold = kItemCullThreshold;
+    frame->itemHeight = kItemHeight;
+    auto *worker = m_updateWorker;
+    if (!QMetaObject::invokeMethod(
+            worker, [worker, batch = std::move(batch), frame] { worker->processFrame(batch, frame); },
+            Qt::QueuedConnection)) {
+        return false;
     }
-
-    m_workerBusy = true;
-    frameInput->seq = ++m_workerSeq;
-    frameInput->playbackPaused = m_playbackPaused;
-    frameInput->playbackRate = static_cast<qreal>(m_playbackRate);
-    frameInput->elapsedMs = elapsedMs;
-    frameInput->viewportHeight = m_viewportHeight;
-    frameInput->cullThreshold = kItemCullThreshold;
-    frameInput->itemHeight = kItemHeight;
-    const bool enqueued = QMetaObject::invokeMethod(m_updateWorker, "processFrame", Qt::QueuedConnection,
-                                                    Q_ARG(DanmakuWorkerFramePtr, frameInput));
-    if (!enqueued) {
-        m_workerBusy = false;
-        m_workerReusableFrame = std::move(frameInput);
-    }
+    m_workerFlightSeq = frame->seq;
+    m_workerEdits.clear();
+    m_workerFullReset = false;
+    return true;
 }
 
 void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
-    m_workerBusy = false;
-    if (!frame) {
+    if (m_motionStopping || !frame || frame->seq != m_workerFlightSeq)
         return;
-    }
+    m_workerFlightSeq = 0;
+    if (frame->generation != m_workerGeneration)
+        return;
 
-    auto reclaimFrame = [this](DanmakuWorkerFramePtr &processedFrame) {
-        m_workerReusableFrame = std::move(processedFrame);
+    const auto unchangedSinceDispatch = [this, seq = frame->seq](int row) {
+        return row >= 0 && row < m_items.size() && m_items[row].active && m_items[row].motionEditedAt < seq;
     };
-
-    if (frame->seq != m_workerSeq) {
-        reclaimFrame(frame);
-        return;
-    }
 
     const QVector<DanmakuWorkerRowState> &changedRows = frame->changedRows;
     const QVector<int> &removeRows = frame->removeRows;
@@ -1445,16 +1425,9 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
     int geometryUpdateCount = 0;
     for (const DanmakuWorkerRowState &rowState : changedRows) {
         const int row = rowState.row;
-        if (row < 0 || row >= m_items.size()) {
+        if (!unchangedSinceDispatch(row))
             continue;
-        }
-        if (m_workerPendingDirtyRows.contains(row) || m_workerPendingRemovedRows.contains(row)) {
-            continue;
-        }
         Item &item = m_items[row];
-        if (!item.active) {
-            continue;
-        }
         item.x = rowState.x;
         item.y = rowState.y;
         item.alpha = rowState.alpha;
@@ -1477,10 +1450,8 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
     QVector<int> acceptedRemoveRows;
     acceptedRemoveRows.reserve(removeRows.size());
     for (const int row : removeRows) {
-        if (m_workerPendingDirtyRows.contains(row) || m_workerPendingRemovedRows.contains(row)) {
-            continue;
-        }
-        acceptedRemoveRows.push_back(row);
+        if (unchangedSinceDispatch(row))
+            acceptedRemoveRows.push_back(row);
     }
 
     if (!acceptedRemoveRows.isEmpty()) {
@@ -1498,21 +1469,6 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
     if (!acceptedChangedRows.isEmpty() || !acceptedRemoveRows.isEmpty() || compacted) {
         flushPendingDiffs(true);
     }
-
-    m_workerPendingDirtyRows.clear();
-    m_workerPendingRemovedRows.clear();
-    reclaimFrame(frame);
-}
-
-void DanmakuController::invalidateWorkerGeneration() {
-    if (!m_workerEnabled) {
-        return;
-    }
-    if (m_workerBusy) {
-        ++m_workerSeq;
-    }
-    m_workerPendingDirtyRows.clear();
-    m_workerPendingRemovedRows.clear();
 }
 
 void DanmakuController::updateFrameTimerInterval() {

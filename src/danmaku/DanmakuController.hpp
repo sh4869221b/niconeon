@@ -5,6 +5,7 @@
 #include "danmaku/DanmakuSpatialGrid.hpp"
 #include "danmaku/DanmakuTextSpriteCache.hpp"
 
+#include <QHash>
 #include <QMutex>
 #include <QObject>
 #include <QQueue>
@@ -70,6 +71,8 @@ class DanmakuController : public QObject {
     qint64 overlayMetricsUpdatedAtMs() const;
     void recordPresentedCommentFrame(qint64 presentedAtMs = 0);
     int widthMeasurementCountForTesting() const;
+    void stopMotionWorker();
+    bool isMotionWorkerStopped() const;
 
   signals:
     void ngDropZoneVisibleChanged();
@@ -84,6 +87,7 @@ class DanmakuController : public QObject {
     void overlayMetricsUpdatedAtMsChanged();
     void ngDropRequested(const QString &userId);
     void renderSnapshotChanged();
+    void motionWorkerStopped();
 
   private:
     struct LaneState {
@@ -111,6 +115,7 @@ class DanmakuController : public QObject {
         int fadeRemainingMs = 0;
         bool pendingNgFade = false;
         bool pendingNgDraggedOrigin = false;
+        quint64 motionEditedAt = 0;
     };
 
     void onFrame();
@@ -158,17 +163,14 @@ class DanmakuController : public QObject {
     void markSpatialIndexDirty();
     void publishRenderSnapshot();
     void flushPendingDiffs(bool emitSnapshotSignal);
-    void scheduleWorkerFrame(int elapsedMs, qint64 nowMs);
+    bool scheduleWorkerFrame(int elapsedMs);
     void handleWorkerFrame(DanmakuWorkerFramePtr frame);
-    void invalidateWorkerGeneration();
     DanmakuWorkerRowState buildWorkerRowState(int row) const;
-    QVector<DanmakuWorkerRowState> buildWorkerRowStates(const QVector<int> &rows) const;
     QVector<DanmakuWorkerRowState> buildAllWorkerRowStates() const;
     void syncWorkerRows(const QVector<int> &rows);
     void syncWorkerRemoveRows(const QVector<int> &rows);
     void syncWorkerFullState();
-    void markWorkerRowsDirty(const QVector<int> &rows);
-    void markWorkerRowsRemoved(const QVector<int> &rows);
+    void rememberWorkerEdits(const QVector<int> &rows, bool removed);
     void updateFrameTimerInterval();
     bool beginDragInternal(int index, qreal pointerX, qreal pointerY, bool hasPointerPosition);
     void moveDragInternal(int index, qreal pointerX, qreal pointerY, bool hasPointerPosition);
@@ -241,15 +243,18 @@ class DanmakuController : public QObject {
     DanmakuTextSpriteCache m_textSpriteCache;
     qreal m_renderDevicePixelRatio = 1.0;
     bool m_workerEnabled = true;
-    bool m_workerBusy = false;
-    qint64 m_workerSeq = 0;
+    bool m_motionStopping = false;
+    bool m_motionFallback = false;
+    bool m_workerFullReset = false;
+    quint64 m_workerSeq = 0;
+    quint64 m_workerGeneration = 0;
+    quint64 m_workerFlightSeq = 0;
     int m_workerAccumulatedElapsedMs = 0;
-    DanmakuWorkerFramePtr m_workerReusableFrame;
     DanmakuUpdateWorker *m_updateWorker = nullptr;
-    QThread m_updateThread;
+    QThread *m_updateThread = nullptr;
     QString m_simdModeName = QStringLiteral("auto");
-    QSet<int> m_workerPendingDirtyRows;
-    QSet<int> m_workerPendingRemovedRows;
+    // Value remembers whether a row's previous incarnation was removed.
+    QHash<int, bool> m_workerEdits;
 
     QTimer m_frameTimer;
     qint64 m_lastTickMs = 0;

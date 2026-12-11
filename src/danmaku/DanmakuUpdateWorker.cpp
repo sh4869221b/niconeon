@@ -1,34 +1,43 @@
 #include "danmaku/DanmakuUpdateWorker.hpp"
 
+#include <QThread>
 #include <algorithm>
+#include <utility>
 
-DanmakuUpdateWorker::DanmakuUpdateWorker(QObject *parent) : QObject(parent) {}
+DanmakuUpdateWorker::DanmakuUpdateWorker(QObject *parent, MotionCheckpoint checkpoint)
+    : QObject(parent), m_motionCheckpoint(std::move(checkpoint)) {}
 
 void DanmakuUpdateWorker::setSimdMode(DanmakuSimdMode mode) {
     m_simdMode = mode;
 }
 
-void DanmakuUpdateWorker::syncState(DanmakuWorkerSyncBatchPtr batch) {
-    if (batch.isNull()) {
-        return;
-    }
-
-    if (batch->fullReset) {
-        clearState();
-    }
-    if (!batch->removeRows.isEmpty()) {
-        removeRows(batch->removeRows);
-    }
-    if (!batch->upsertRows.isEmpty()) {
-        upsertRows(batch->upsertRows);
-    }
+void DanmakuUpdateWorker::setGeneration(quint64 generation) {
+    m_generation.store(generation, std::memory_order_release);
 }
 
-void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
-    if (frame.isNull()) {
-        emit frameProcessed({});
+bool DanmakuUpdateWorker::discardObsoleteFrame(const DanmakuWorkerFramePtr &frame) {
+    if (QThread::currentThread()->isInterruptionRequested())
+        return true;
+    if (frame->generation == m_generation.load(std::memory_order_acquire))
+        return false;
+    frame->changedRows.clear();
+    frame->removeRows.clear();
+    // This acknowledgement releases the request slot. The following request
+    // rebuilds from the GUI, including after a partially simulated old frame.
+    emit frameProcessed(frame);
+    return true;
+}
+
+void DanmakuUpdateWorker::processFrame(const DanmakuWorkerSyncBatch &batch, DanmakuWorkerFramePtr frame) {
+    if (!frame || discardObsoleteFrame(frame))
         return;
-    }
+
+    Q_ASSERT(batch.upsertRows.size() <= maxRows && batch.removeRows.size() <= maxRows);
+    if (batch.fullReset)
+        clearState();
+    removeRows(batch.removeRows);
+    upsertRows(batch.upsertRows);
+    Q_ASSERT(m_state.size() <= maxRows);
 
     QVector<int> &rows = m_state.rows;
     QVector<qreal> &x = m_state.x;
@@ -46,7 +55,8 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
     const int count = rows.size();
     if (count <= 0 || x.size() != count || y.size() != count || speed.size() != count || alpha.size() != count ||
         widthEstimate.size() != count || fadeRemainingMs.size() != count || flags.size() != count) {
-        emit frameProcessed(frame);
+        if (!discardObsoleteFrame(frame))
+            emit frameProcessed(frame);
         return;
     }
 
@@ -56,49 +66,58 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
     if (m_changedMask.size() != count) {
         m_changedMask.resize(count);
     }
-    std::fill(m_changedMask.begin(), m_changedMask.end(), 0);
-    for (int i = 0; i < count; ++i) {
-        const bool frozen = (flags[i] & DanmakuSoAFlagFrozen) != 0;
-        m_movableMask[i] = (!frame->playbackPaused && !frozen) ? 1 : 0;
-    }
-
-    const qreal movementFactor = (frame->elapsedMs / 1000.0) * frame->playbackRate;
-    DanmakuSimdUpdater::updatePositions(x, speed, m_movableMask, movementFactor, m_changedMask, m_simdMode);
     changedRows.reserve(count);
     removeRowsOut.reserve(count / 4);
+    const qreal movementFactor = (frame->elapsedMs / 1000.0) * frame->playbackRate;
+    const auto positions = std::span(x.data(), static_cast<size_t>(count));
+    const auto speeds = std::span(std::as_const(speed).data(), static_cast<size_t>(count));
+    const auto movable = std::span(m_movableMask.data(), static_cast<size_t>(count));
+    const auto changed = std::span(m_changedMask.data(), static_cast<size_t>(count));
 
-    for (int i = 0; i < count; ++i) {
-        const bool fading = (flags[i] & DanmakuSoAFlagFading) != 0;
-        const bool dragging = (flags[i] & DanmakuSoAFlagDragging) != 0;
+    for (size_t offset = 0; offset < positions.size(); offset += DanmakuSimdUpdater::blockRows) {
+        if (discardObsoleteFrame(frame))
+            return;
+        const auto length = std::min(DanmakuSimdUpdater::blockRows, positions.size() - offset);
+        const auto blockEnd = offset + length;
+        for (auto i = offset; i < blockEnd; ++i) {
+            const bool frozen = (flags[i] & DanmakuSoAFlagFrozen) != 0;
+            movable[i] = (!frame->playbackPaused && !frozen) ? 1 : 0;
+            changed[i] = 0;
+        }
+        DanmakuSimdUpdater::updatePositions(positions.subspan(offset, length), speeds.subspan(offset, length),
+                                            movable.subspan(offset, length), movementFactor,
+                                            changed.subspan(offset, length), m_simdMode);
+        if (m_motionCheckpoint)
+            m_motionCheckpoint();
+        for (auto i = offset; i < blockEnd; ++i) {
+            const bool fading = (flags[i] & DanmakuSoAFlagFading) != 0;
+            const bool dragging = (flags[i] & DanmakuSoAFlagDragging) != 0;
 
-        if (fading) {
-            fadeRemainingMs[i] -= frame->elapsedMs;
-            if (fadeRemainingMs[i] <= 0) {
-                alpha[i] = 0.0;
-            } else {
+            if (fading) {
+                fadeRemainingMs[i] -= frame->elapsedMs;
                 alpha[i] = std::clamp(fadeRemainingMs[i] / 300.0, 0.0, 1.0);
+                changed[i] = 1;
             }
-            m_changedMask[i] = 1;
-        }
 
-        const bool outOfHorizontalBounds = x[i] + widthEstimate[i] < frame->cullThreshold;
-        const bool outOfVerticalBounds = y[i] > frame->viewportHeight || y[i] + frame->itemHeight < 0.0;
-        const bool canCull = !dragging && (alpha[i] <= 0.0 || outOfHorizontalBounds || outOfVerticalBounds);
-        if (canCull) {
-            removeRowsOut.push_back(rows[i]);
-            continue;
-        }
-
-        if (m_changedMask[i]) {
-            changedRows.push_back(buildRowStateAt(i));
+            const bool outOfHorizontalBounds = x[i] + widthEstimate[i] < frame->cullThreshold;
+            const bool outOfVerticalBounds = y[i] > frame->viewportHeight || y[i] + frame->itemHeight < 0.0;
+            const bool canCull = !dragging && (alpha[i] <= 0.0 || outOfHorizontalBounds || outOfVerticalBounds);
+            if (canCull) {
+                removeRowsOut.push_back(rows[i]);
+            } else if (changed[i]) {
+                changedRows.push_back(buildRowStateAt(static_cast<int>(i)));
+            }
         }
     }
+    if (discardObsoleteFrame(frame))
+        return;
 
     if (!removeRowsOut.isEmpty()) {
         removeRows(removeRowsOut);
     }
 
-    emit frameProcessed(frame);
+    if (!discardObsoleteFrame(frame))
+        emit frameProcessed(frame);
 }
 
 void DanmakuUpdateWorker::clearState() {

@@ -3,6 +3,7 @@
 #include "comments/CommentTimeline.hpp"
 #include "playback/MpvItem.hpp"
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -384,6 +385,25 @@ class ControllerTest : public QObject {
         QVERIFY(controller.perfProfile() != oldProfile);
         controller.shutdown();
         QTRY_COMPARE(stopped.size(), 1);
+    }
+
+    void readyToQuitWaitsForMotionOwner() {
+        qputenv("NICONEON_DANMAKU_WORKER", "on");
+        const auto workerSetting = qScopeGuard([] { qputenv("NICONEON_DANMAKU_WORKER", "off"); });
+        ServiceOptions options;
+        options.memoryStore = true;
+        ApplicationController controller(options);
+        QVERIFY(!controller.danmaku()->isMotionWorkerStopped());
+        QSignalSpy stopped(&controller, &ApplicationController::readyToQuit);
+        bool motionAlreadyStopped = false;
+        connect(&controller, &ApplicationController::readyToQuit, this,
+                [&] { motionAlreadyStopped = controller.danmaku()->isMotionWorkerStopped(); });
+        controller.shutdown();
+        QVERIFY(stopped.isEmpty());
+        QTRY_COMPARE(stopped.size(), 1);
+        QVERIFY(motionAlreadyStopped);
+        controller.shutdown();
+        QCOMPARE(stopped.size(), 1);
     }
 };
 QTEST_MAIN(ControllerTest)

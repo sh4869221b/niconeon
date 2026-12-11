@@ -24,7 +24,7 @@ The retained renderer takes a QVariant view adapter constructed in bounded GUI c
 |---|---|---|
 | GUI | ApplicationController, settings, presentation models, user commands, renderer controller | Lightweight state/notifications; no HTTP/large JSON/SQL/filter matching |
 | Comment worker QThread | QNetworkAccessManager/replies/deadline, JSON decode, one timeline, FilterManager, two SQLite connections | Commands and typed result signals; all SQL created, used and destroyed here |
-| Retained danmaku update worker | SoA simulation state | Existing row-diff/frame contracts; further global bounding remains #78 |
+| Retained danmaku update worker | SoA simulation state | One motion request and its acknowledgement; coalesced GUI edits |
 | Qt Quick render thread | libmpv render context, FBO, textures/buffers, rendernode draw | No network/DB/JSON. mpv GL state reset before Quick composition |
 | Future raster workers | Whole-comment raster / shaping | #65 blocking follow-up; existing GUI raster is explicitly not qualified |
 
@@ -45,6 +45,7 @@ requires measurements and the same bounded admission contracts.
 | Dataset | At most 250,000 comments / conservative 64 MiB serialized budget; 16 KiB text, 1 KiB IDs | Reject malformed/oversize dataset with error; cached fallback or empty dataset keeps local video alive |
 | Worker tick batch | At most 32 input ticks / 250,000 output records | Explicit transactional failure before cursor commit; production facade emits single coalesced ticks |
 | GUI render preparation | Two immutable result batches; at most 64 records converted per drain | Excess batch is dropped with perf/QoS accounting; pending data cleared on seek/hide/new video |
+| Danmaku motion | One queued or running request through GUI acknowledgement; up to 4,608 worker rows and 4,608 distinct pending GUI row edits | Latest GUI row state is sealed with the next frame. Remove precedes reuse. Beyond the edit bound, the next request rebuilds from current GUI rows. Beyond the row bound, the existing GUI simulation continues and the worker resyncs once it can represent the scene. |
 
 Filters are limited to 10,000 entries, patterns to 4 KiB and IDs to 1 KiB.
 No arbitrary method-name or JSON parameter dispatch remains. Filter mutations preserve
@@ -79,6 +80,22 @@ queued nonstarted commands, aborts HTTP, destroys timeline/filter/SQL on its own
 then quits. The GUI event loop stays alive until the worker signals completion; normal
 close does not synchronously wait. A bounded 2-second destructor fallback exists for
 emergency teardown, retaining a still-running owner rather than destroying its QThread.
+
+The motion worker uses a separate interruption request. It skips queued work after stop
+and checks for interruption between blocks of at most 128 rows during simulation. The
+normal quit signal waits asynchronously for both worker owners. Direct destruction of
+the motion controller stops admission and leaves the running thread owned by its Qt
+completion path. The motion controller does not synchronously wait for that thread.
+
+Only the matching motion acknowledgement releases the request slot. A generation
+change skips old queued work or stops its computation at a block boundary. The old
+request acknowledges without publishing geometry, and the next request rebuilds
+from the GUI. Per-row edit stamps protect changes made after dispatch within the
+same generation. The first GUI fallback tick starts at the last published position
+and uses the current tick's elapsed time. Uncommitted worker time is discarded on that
+transition so recently admitted rows or new fades do not inherit historical time.
+The row envelope bounds the worker transport and simulation. GUI simulation above
+that envelope and operating-system scheduling still determine frame and stop latency.
 
 The mpv renderer retains shared state independently of QQuickItem lifetime. Render context
 and callbacks are released by the render-thread owner before the final handle destruction.

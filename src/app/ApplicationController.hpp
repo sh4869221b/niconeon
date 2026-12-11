@@ -116,6 +116,7 @@ class ApplicationController : public QObject {
     double nearestPreset(double value) const;
     void persistPresets();
     void queueFailure(bool accepted);
+    void notifyWhenStopped();
     QSettings m_settings;
     CommentService m_service;
     DanmakuController m_danmaku;
@@ -135,6 +136,7 @@ class ApplicationController : public QObject {
     bool m_commentsVisible = true;
     bool m_perfLog = false;
     bool m_closing = false;
+    bool m_quitNotified = false;
     bool m_waitingSeek = false;
     quint64 m_seekRequest = 0;
     qint64 m_seekFallbackPosition = 0;
