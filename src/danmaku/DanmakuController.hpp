@@ -92,6 +92,7 @@ class DanmakuController : public QObject {
 
   private:
     friend class DanmakuRasterSliceTest;
+    friend class StartupRasterProof;
     friend class RenderNodeAlignmentE2E;
     DanmakuController(QObject *parent, DanmakuRasterWorker::BeforePaint beforePaint);
 

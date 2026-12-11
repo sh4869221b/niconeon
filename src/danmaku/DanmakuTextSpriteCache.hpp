@@ -81,6 +81,8 @@ class DanmakuTextSpriteCache {
 
   private:
     friend class DanmakuSpriteCacheTest;
+    friend class DanmakuRasterWorker;
+    friend class StartupRasterProof;
 
     struct Raster {
         SpriteKey key;
@@ -91,6 +93,8 @@ class DanmakuTextSpriteCache {
 
     static PaintRecipe paintRecipe(DanmakuSpriteId id, const Raster &raster, const QSize &pixelSize, qreal dpr);
 
+    static bool measureInitialRecipe(PaintRecipe &recipe);
+    static int measureWidth(const QString &text, const QFont &font);
     int ensureWidthEstimate(const QString &text, int fontPixelSize);
     static QSize rasterPixelSize(int widthEstimate, qreal dpr);
     static bool fitsUploadBudget(const QSize &pixelSize, qint64 remainingBytes);

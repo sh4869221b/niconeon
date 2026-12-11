@@ -261,14 +261,24 @@ int DanmakuTextSpriteCache::ensureWidthEstimate(const QString &text, int fontPix
 
     QFont font;
     font.setPixelSize(fontPixelSize);
-    QFontMetrics metrics(font);
-    const int textWidth = metrics.horizontalAdvance(text);
-    const qint64 paddedWidth = qint64(textWidth) + DanmakuRenderStyle::kHorizontalPaddingPx * 2;
-    const int widthEstimate = static_cast<int>(
-        std::clamp(paddedWidth, qint64(DanmakuRenderStyle::kMinWidthPx), qint64(std::numeric_limits<int>::max())));
+    const auto widthEstimate = measureWidth(text, font);
     m_widthCache.insert(key, widthEstimate);
     ++m_widthMeasurementCount;
     return widthEstimate;
+}
+
+int DanmakuTextSpriteCache::measureWidth(const QString &text, const QFont &font) {
+    const int textWidth = QFontMetrics(font).horizontalAdvance(text);
+    const qint64 width = qint64(textWidth) + DanmakuRenderStyle::kHorizontalPaddingPx * 2;
+    return static_cast<int>(
+        std::clamp(width, qint64(DanmakuRenderStyle::kMinWidthPx), qint64(std::numeric_limits<int>::max())));
+}
+
+bool DanmakuTextSpriteCache::measureInitialRecipe(PaintRecipe &recipe) {
+    const auto width = measureWidth(recipe.text, recipe.font);
+    recipe.logicalSize = QSize(width, DanmakuRenderStyle::kItemHeightPx);
+    recipe.pixelSize = rasterPixelSize(width, recipe.dpr);
+    return !recipe.pixelSize.isEmpty();
 }
 
 QSize DanmakuTextSpriteCache::rasterPixelSize(int widthEstimate, qreal dpr) {

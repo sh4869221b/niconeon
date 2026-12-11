@@ -63,6 +63,13 @@ target_include_directories(niconeon_render PUBLIC src)
 target_link_libraries(niconeon_render PUBLIC Qt6::Core Qt6::Gui Qt6::OpenGL Qt6::Quick Qt6::Qml niconeon_options)
 target_link_libraries(niconeon_render PRIVATE Qt6::GuiPrivate)
 
+option(NICONEON_BUILD_STARTUP_RASTER_PROOF "Build the isolated startup raster timing fixture" OFF)
+if(NICONEON_BUILD_STARTUP_RASTER_PROOF)
+  add_executable(niconeon_startup_raster_proof tests/perf/startup_raster_proof.cpp)
+  target_compile_definitions(niconeon_startup_raster_proof PRIVATE NICONEON_STARTUP_PROOF NICONEON_STARTUP_ASYNC)
+  target_link_libraries(niconeon_startup_raster_proof PRIVATE niconeon_render niconeon_domain)
+endif()
+
 function(niconeon_license_resources target)
   foreach(name LICENSE COPYING THIRD_PARTY_NOTICES.txt)
     set_source_files_properties("${PROJECT_SOURCE_DIR}/${name}" PROPERTIES QT_RESOURCE_ALIAS "${name}")

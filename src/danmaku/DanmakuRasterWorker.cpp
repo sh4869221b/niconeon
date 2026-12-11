@@ -11,11 +11,12 @@ DanmakuRasterWorker::~DanmakuRasterWorker() {
     wait();
 }
 
-void DanmakuRasterWorker::submit(quint64 generation, QVector<DanmakuTextSpriteCache::PaintRecipe> recipes) {
+void DanmakuRasterWorker::submit(quint64 generation, QVector<DanmakuTextSpriteCache::PaintRecipe> recipes,
+                                 qint64 initialPreflightBytes) {
     QMutexLocker lock(&m_mutex);
     Q_ASSERT(!m_busy && !m_stopping.load() && !recipes.isEmpty());
     m_busy = true;
-    m_work.emplace(Work{generation, std::move(recipes)});
+    m_work.emplace(Work{generation, std::move(recipes), initialPreflightBytes});
     m_wake.wakeOne();
 }
 
@@ -71,14 +72,28 @@ void DanmakuRasterWorker::run() {
         }
 
         Result result{work.generation, {}};
-        for (const auto &recipe : std::as_const(work.recipes)) {
+        auto remaining = work.initialPreflightBytes;
+        for (auto &recipe : work.recipes) {
             if (m_stopping.load() || m_generation.load() != work.generation)
                 break;
             if (m_beforePaint)
                 m_beforePaint();
             if (m_stopping.load() || m_generation.load() != work.generation)
                 break;
-            result.uploads.append(DanmakuTextSpriteCache::paint(recipe));
+            if (work.initialPreflightBytes > 0) {
+                if (!DanmakuTextSpriteCache::measureInitialRecipe(recipe))
+                    continue;
+                if (!result.uploads.isEmpty() && !DanmakuTextSpriteCache::fitsUploadBudget(recipe.pixelSize, remaining))
+                    break;
+            }
+            auto upload = DanmakuTextSpriteCache::paint(recipe);
+            if (upload.image.isNull() && work.initialPreflightBytes > 0)
+                continue;
+            if (work.initialPreflightBytes > 0)
+                remaining -= upload.image.sizeInBytes();
+            result.uploads.append(std::move(upload));
+            if (work.initialPreflightBytes > 0 && remaining <= 0)
+                break;
         }
         work.recipes.clear();
 
