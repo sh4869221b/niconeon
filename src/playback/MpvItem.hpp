@@ -27,6 +27,9 @@ class MpvItem : public QQuickFramebufferObject {
     Q_INVOKABLE void togglePause();
     Q_INVOKABLE void setPaused(bool paused);
     Q_INVOKABLE virtual quint64 seek(qint64 ms);
+    quint64 latestSeekRequestId() const {
+        return m_seekSerial;
+    }
 
     virtual qint64 positionMs() const;
     virtual qint64 durationMs() const;

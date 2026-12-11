@@ -82,6 +82,27 @@ NICONEON_AUTO_EXIT_MS=60000 ./build/release/niconeon
 描画targetは既定60fpsです。`NICONEON_DANMAKU_RENDERER=atlas|frame_image`、`NICONEON_DANMAKU_WORKER=on|off`、`NICONEON_SIMD_MODE=auto|scalar|avx2` を維持しています。
 60fpsの正式達成や実GPU性能はビルド成功・headless testから推定しません。
 
+### 隔離 Windows 検証版の短いシーク
+
+既存の一時停止シーク5ケースに短い前後シークを追加するには、検証専用の成果物を次の設定で起動します。
+`sm90001.mp4` はローカルの24秒・720p・60fpsの合成動画を指定します。
+
+```powershell
+$env:NICONEON_QA_PROFILE = 'temporary'
+$env:NICONEON_QA_SHORT_SEEK_SEQUENCE = '1'
+$env:NICONEON_SYNTHETIC_COMMENTS = 'ramp'
+$env:NICONEON_AUTO_VIDEO_PATH = 'C:\path\to\sm90001.mp4'
+$probe = Start-Process .\niconeon.exe -Wait -PassThru -RedirectStandardError .\short-seek.log
+Get-Content .\short-seek.log
+$probe.ExitCode
+```
+
+短いシーク検証時はアプリが合成コメントを毎秒3件に固定します。7,250 ms と
+7,400 ms を3往復し、要求 ID が一致する着地通知、安定した再生位置、シーク待機の終了、
+描画スナップショットの固有 ID 一覧を照合します。期待件数は22、23、22件で、
+`sm90001-dummy-7-1`（7,333 ms）は7,400 ms側だけに現れます。全12ケースが成功すると
+`Niconeon QA short seek PASS round_trips=3` を記録して終了します。
+
 ## 移行と後続gate
 
 この変更は [#59](https://github.com/sh4869221b/niconeon/issues/59) の移行です。

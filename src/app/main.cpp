@@ -10,12 +10,12 @@
 #include <QList>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QRegularExpression>
 #include <QQuickWindow>
+#include <QRegularExpression>
+#include <QSGRendererInterface>
 #include <QScreen>
 #include <QSet>
 #include <QStringList>
-#include <QSGRendererInterface>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <clocale>
@@ -36,13 +36,15 @@ int main(int argc, char *argv[]) {
         return 2;
     }
     const bool switchProbeRequested = qEnvironmentVariableIsSet("NICONEON_QA_SWITCH_VIDEO");
-    const bool seekProbeRequested = qEnvironmentVariableIsSet("NICONEON_QA_SEEK_SEQUENCE");
+    const bool shortSeekProbeRequested = qEnvironmentVariableIsSet("NICONEON_QA_SHORT_SEEK_SEQUENCE");
+    const bool seekProbeRequested = qEnvironmentVariableIsSet("NICONEON_QA_SEEK_SEQUENCE") || shortSeekProbeRequested;
     const QStringList switchPaths{qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"),
                                   qEnvironmentVariable("NICONEON_QA_SWITCH_VIDEO")};
     const QStringList switchIds{QStringLiteral("sm90001"), QStringLiteral("sm90002")};
     if (switchProbeRequested) {
-        if (!temporaryQa || qEnvironmentVariable("NICONEON_SYNTHETIC_COMMENTS")
-                                .compare(QStringLiteral("ramp"), Qt::CaseInsensitive) != 0) {
+        if (!temporaryQa ||
+            qEnvironmentVariable("NICONEON_SYNTHETIC_COMMENTS").compare(QStringLiteral("ramp"), Qt::CaseInsensitive) !=
+                0) {
             qCritical("QA switch probe requires a temporary profile and synthetic comments");
             return 2;
         }
@@ -64,6 +66,17 @@ int main(int argc, char *argv[]) {
             fixture.suffix().compare(QStringLiteral("mp4"), Qt::CaseInsensitive) != 0) {
             qCritical("QA seek probe requires only the temporary profile and the first synthetic local fixture");
             return 2;
+        }
+        if (shortSeekProbeRequested) {
+            if (qEnvironmentVariable("NICONEON_QA_SHORT_SEEK_SEQUENCE") != QStringLiteral("1")) {
+                qCritical("NICONEON_QA_SHORT_SEEK_SEQUENCE must be 1");
+                return 2;
+            }
+            // Fix the ID and time of each synthetic comment in the diagnostic fixture.
+            qputenv("NICONEON_SYNTHETIC_DURATION_SEC", "24");
+            qputenv("NICONEON_SYNTHETIC_BASE_PER_SEC", "3");
+            qputenv("NICONEON_SYNTHETIC_RAMP_PER_SEC", "0");
+            qputenv("NICONEON_SYNTHETIC_MAX_PER_SEC", "3");
         }
     }
     if (qaRequested) {
@@ -109,7 +122,7 @@ int main(int argc, char *argv[]) {
         if (temporaryQa)
             settingsFile = qaProfile->filePath(QStringLiteral("settings.ini"));
         options.storePaths = niconeon::StorePaths{qaProfile->filePath(QStringLiteral("data.db")),
-                                                 qaProfile->filePath(QStringLiteral("comment-cache.db"))};
+                                                  qaProfile->filePath(QStringLiteral("comment-cache.db"))};
         qInfo("Niconeon QA profile: %s", nativeQa ? "native" : "temporary");
     } else {
         options.fetch.cookie = qgetenv("NICONICO_COOKIE");
@@ -170,8 +183,8 @@ int main(int argc, char *argv[]) {
                 }
             }
         };
-        snapshotProbe = QObject::connect(controller.danmaku(), &DanmakuController::renderSnapshotChanged, &app,
-                                         observeSnapshot);
+        snapshotProbe =
+            QObject::connect(controller.danmaku(), &DanmakuController::renderSnapshotChanged, &app, observeSnapshot);
         switchDeadline.start();
         switchTimer.setInterval(80);
         QObject::connect(&switchTimer, &QTimer::timeout, &app, [&, observeSnapshot] {
@@ -213,13 +226,33 @@ int main(int argc, char *argv[]) {
     }
     QTimer seekTimer;
     QElapsedTimer seekDeadline;
+    QElapsedTimer shortCaseDeadline;
     QMetaObject::Connection seekSnapshotProbe;
     int seekPhase = -1;
     int positiveSeekSamples = 0;
     int uniqueSeekSnapshots = 0;
     bool seekFailed = false;
     bool seekPassed = false;
-    const QList<qint64> seekTargets{16875, 6974, 6974, 0, 16859};
+    constexpr qint64 shortBefore = 7250;
+    constexpr qint64 shortAfter = 7400;
+    constexpr qint64 shortLandingToleranceMs = 34; // Two frames of the 60 fps fixture.
+    constexpr int shortRoundTrips = 3;
+    QList<qint64> seekTargets{16875, 6974, 6974, 0, 16859};
+    const auto firstShortCase = seekTargets.size();
+    if (shortSeekProbeRequested) {
+        seekTargets.append(shortBefore);
+        for (int round = 0; round < shortRoundTrips; ++round) {
+            seekTargets.append(shortAfter);
+            seekTargets.append(shortBefore);
+        }
+    }
+    quint64 expectedShortRequest = 0;
+    std::optional<qint64> shortLandingPosition;
+    std::optional<qint64> stableShortPosition;
+    int publishedSeekSnapshots = 0;
+    int publicationsAtShortLanding = 0;
+    QSet<QString> expectedShortIds;
+    const auto betweenId = QStringLiteral("sm90001-dummy-7-1"); // 7333 ms at 3 comments per second.
     const auto failSeek = [&](const char *reason) {
         if (seekFailed)
             return;
@@ -248,24 +281,45 @@ int main(int argc, char *argv[]) {
                     ids.insert(instance.commentId);
                 }
             };
-            const auto requestSeekCase = [&] {
+            const auto requestSeekCase = [&, player] {
                 positiveSeekSamples = 0;
                 const auto target = seekTargets.at(seekPhase);
-                // The final case seeks while hidden and reenables the overlay
+                // The fifth case seeks while hidden and reenables the overlay
                 // in the same event turn, before the async clock can settle.
                 if (seekPhase == 4)
                     controller.setCommentsVisible(false);
                 controller.seek(target);
                 if (seekPhase == 4)
                     controller.setCommentsVisible(true);
+                if (seekPhase >= firstShortCase) {
+                    expectedShortRequest = player->latestSeekRequestId();
+                    shortLandingPosition.reset();
+                    stableShortPosition.reset();
+                    shortCaseDeadline.start();
+                    expectedShortIds.clear();
+                    const int count = target == shortBefore ? 22 : 23;
+                    for (int index = 0; index < count; ++index)
+                        expectedShortIds.insert(QStringLiteral("sm90001-dummy-%1-%2").arg(index / 3).arg(index % 3));
+                }
                 qInfo("Niconeon QA seek requested phase=%d target=%lld", seekPhase, static_cast<long long>(target));
             };
             seekSnapshotProbe = QObject::connect(controller.danmaku(), &DanmakuController::renderSnapshotChanged, &app,
-                                                 inspectSeekSnapshot);
+                                                 [&, inspectSeekSnapshot] {
+                                                     ++publishedSeekSnapshots;
+                                                     inspectSeekSnapshot();
+                                                 });
+            if (shortSeekProbeRequested) {
+                QObject::connect(player, &MpvItem::seekLanded, &app, [&](quint64 request, qint64 position) {
+                    if (!seekFailed && request != 0 && request == expectedShortRequest) {
+                        shortLandingPosition = position;
+                        publicationsAtShortLanding = publishedSeekSnapshots;
+                    }
+                });
+            }
             seekDeadline.start();
             seekTimer.setInterval(60);
             QObject::connect(&seekTimer, &QTimer::timeout, &app, [&, player, inspectSeekSnapshot, requestSeekCase] {
-                if (seekDeadline.elapsed() > 26000) {
+                if (seekDeadline.elapsed() > (shortSeekProbeRequested ? 45000 : 26000)) {
                     failSeek("timed out waiting for the paused playback or overlay state");
                     return;
                 }
@@ -288,8 +342,36 @@ int main(int argc, char *argv[]) {
                 }
                 const auto actual = player->positionMs();
                 const auto target = seekTargets.at(seekPhase);
-                const bool landed = target == 0 ? actual == 0 : qAbs(actual - target) <= 150;
-                const bool expectedOverlay = target == 0 ? frame->instances.isEmpty() : frame->instances.size() >= 3;
+                const bool shortCase = seekPhase >= firstShortCase;
+                bool landed = target == 0 ? actual == 0 : qAbs(actual - target) <= 150;
+                bool expectedOverlay = target == 0 ? frame->instances.isEmpty() : frame->instances.size() >= 3;
+                bool betweenVisible = false;
+                if (shortCase) {
+                    if (shortCaseDeadline.elapsed() > 8000) {
+                        qCritical("Niconeon QA short seek request=%llu target=%lld actual=%lld confirmed=%lld "
+                                  "pending=%d active=%lld",
+                                  static_cast<unsigned long long>(expectedShortRequest), static_cast<long long>(target),
+                                  static_cast<long long>(actual),
+                                  static_cast<long long>(shortLandingPosition.value_or(-1)), controller.seekPending(),
+                                  static_cast<long long>(frame->instances.size()));
+                        failSeek("short seek did not settle with the expected comment IDs");
+                        return;
+                    }
+                    landed = shortLandingPosition && qAbs(*shortLandingPosition - target) <= shortLandingToleranceMs &&
+                             qAbs(actual - target) <= shortLandingToleranceMs &&
+                             qAbs(actual - *shortLandingPosition) <= 1;
+                    QSet<QString> actualIds;
+                    for (const auto &instance : frame->instances)
+                        actualIds.insert(instance.commentId);
+                    betweenVisible = actualIds.contains(betweenId);
+                    expectedOverlay = publishedSeekSnapshots > publicationsAtShortLanding &&
+                                      frame->instances.size() == expectedShortIds.size() &&
+                                      actualIds == expectedShortIds;
+                    if (stableShortPosition != actual) {
+                        stableShortPosition = actual;
+                        positiveSeekSamples = 0;
+                    }
+                }
                 if (!player->paused() || controller.seekPending() || !landed || !expectedOverlay) {
                     positiveSeekSamples = 0;
                     return;
@@ -298,12 +380,22 @@ int main(int argc, char *argv[]) {
                     return;
                 qInfo("Niconeon QA seek phase=%d actual=%lld active=%lld", seekPhase, static_cast<long long>(actual),
                       static_cast<long long>(frame->instances.size()));
+                if (shortCase) {
+                    qInfo("Niconeon QA short seek phase=%d request=%llu target=%lld actual=%lld confirmed=%lld "
+                          "active=%lld id=%s present=%d",
+                          seekPhase, static_cast<unsigned long long>(expectedShortRequest),
+                          static_cast<long long>(target), static_cast<long long>(actual),
+                          static_cast<long long>(*shortLandingPosition),
+                          static_cast<long long>(frame->instances.size()), qPrintable(betweenId), betweenVisible);
+                }
                 if (static_cast<qsizetype>(seekPhase + 1) == seekTargets.size()) {
                     seekPassed = true;
                     seekTimer.stop();
                     QObject::disconnect(seekSnapshotProbe);
-                    qInfo("Niconeon QA seek PASS phases=%lld snapshots=%d",
-                          static_cast<long long>(seekTargets.size()), uniqueSeekSnapshots);
+                    qInfo("Niconeon QA seek PASS phases=%lld snapshots=%d", static_cast<long long>(seekTargets.size()),
+                          uniqueSeekSnapshots);
+                    if (shortSeekProbeRequested)
+                        qInfo("Niconeon QA short seek PASS round_trips=%d", shortRoundTrips);
                     controller.shutdown();
                     return;
                 }
