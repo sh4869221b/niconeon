@@ -5,9 +5,14 @@ param(
     [ValidateSet('AB','BA')] [string] $Order = 'AB',
     [ValidateSet(100,200,400,600)] [int[]] $Rate = @(100,200,400,600),
     [switch] $Smoke,
-    [switch] $CapReplay
+    [switch] $CapReplay,
+    [switch] $Cadence,
+    [switch] $WorkerOff
 )
 $ErrorActionPreference = 'Stop'
+if ($WorkerOff -and (-not $Cadence -or $CapReplay)) {
+    throw 'Worker-off is an isolated cadence control and cannot test worker-cap recovery'
+}
 
 function Confirm-Hash([string] $File, [string] $Hash) {
     if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ine $Hash) {
@@ -50,7 +55,8 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
     $start.Environment['NICONEON_MOTION_AB_SECONDS'] = [string]$Seconds
     $start.Environment['NICONEON_AUTO_VIDEO_PATH'] = $video
     $start.Environment['NICONEON_AUTO_EXIT_MS'] = if ($Smoke -and -not $CapReplay) {'30000'} else {'68000'}
-    $start.Environment['NICONEON_DANMAKU_WORKER'] = 'on'
+    $start.Environment['NICONEON_DANMAKU_WORKER'] = if ($WorkerOff) { 'off' } else { 'on' }
+    if ($Cadence) { $start.Environment['NICONEON_MOTION_CADENCE'] = '1' }
     $start.Environment['NICONEON_MPV_AO'] = 'null'
     $start.Environment['QT_DISABLE_SHADER_DISK_CACHE'] = '1'
     $start.Environment['QML_DISK_CACHE'] = 'aot'

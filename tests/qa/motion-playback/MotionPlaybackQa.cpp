@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace {
 constexpr auto fixtureSha = "6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4";
@@ -84,6 +85,24 @@ struct Gui {
     bool capInjected = false;
     bool capWitnessFaded = false;
 } gui;
+struct CadenceFrame {
+    qint64 frame = 0;
+    qint64 begin = 0;
+    qint64 syncBegin = 0;
+    qint64 syncEnd = 0;
+    qint64 renderEnd = 0;
+    qint64 swap = 0;
+    qint64 mediaBegin = 0;
+    qint64 mediaEnd = 0;
+    quint64 snapshot = 0;
+    qint64 snapshotPublished = 0;
+    bool overlaySynchronized = false;
+    quint64 overlayRequests = 0;
+    quint64 videoRequests = 0;
+    qint64 workerRequest = 0;
+    qint64 workerAck = 0;
+    bool newVideo = false;
+};
 struct Render {
     Census gl, geometry;
     Samples swaps, sync;
@@ -109,6 +128,9 @@ struct Render {
     qint64 syncBegin = 0;
     bool newVideo = false;
     bool capturing = true;
+    CadenceFrame cadence;
+    QVector<CadenceFrame> cadenceFrames;
+    int cadenceOverflow = 0;
 } render;
 QMutex renderMutex;
 std::atomic<qint64> mediaPosition{0};
@@ -119,6 +141,11 @@ bool smoke = false;
 bool capReplay = false;
 bool hostWindow = false;
 bool positiveMediaObserved = false;
+bool cadenceEnabled = false; // Set before creating the app window, then immutable.
+qint64 firstFeedClock = 0;
+quint64 publicationSequence = 0;
+std::atomic<quint64> overlayRequests{0}, videoRequests{0};
+std::atomic<qint64> workerRequestedAt{0}, workerAcknowledgedAt{0};
 
 int idOf(QStringView text) {
     bool valid = false;
@@ -146,12 +173,14 @@ QJsonObject samples(const Samples &s) {
         values.append(t);
     return {{"us", values}, {"overflow", s.overflow}};
 }
-bool timingWindow() {
-    const auto pos = mediaPosition.load(std::memory_order_relaxed);
+bool timingWindow(qint64 pos) {
     if (capReplay)
         return pos >= 2000 && pos < 10000;
     return smoke ? pos >= motionqa::feedStartMs + 200 && pos < motionqa::feedStartMs + 1400
                  : pos >= motionqa::feedStartMs + 1000 && pos < motionqa::feedStartMs + inputSeconds * 1000;
+}
+bool timingWindow() {
+    return timingWindow(mediaPosition.load(std::memory_order_relaxed));
 }
 } // namespace
 
@@ -177,6 +206,9 @@ bool motionqa::configure() {
     capReplay = mode == "cap-replay" || mode == "cap-replay-hosted";
     inputRate = qEnvironmentVariableIntValue("NICONEON_MOTION_AB_RATE");
     inputSeconds = qEnvironmentVariableIntValue("NICONEON_MOTION_AB_SECONDS");
+    cadenceEnabled = qEnvironmentVariableIntValue("NICONEON_MOTION_CADENCE") == 1;
+    if (cadenceEnabled)
+        render.cadenceFrames.reserve(sampleLimit);
     if (qEnvironmentVariable("NICONEON_MOTION_AB_GUARD") != "memory-profile-v1" ||
         qEnvironmentVariable("QT_DISABLE_SHADER_DISK_CACHE") != "1" ||
         qEnvironmentVariable("QML_DISK_CACHE") != "aot" ||
@@ -213,17 +245,42 @@ void motionqa::attach(QQuickWindow *window) {
         const QMutexLocker lock(&renderMutex);
         ++render.frame;
         render.newVideo = false;
+        if (cadenceEnabled) {
+            // The retained sequence describes the overlay drawn when an mpv
+            // update starts a frame without synchronizing the overlay again.
+            render.cadence = {
+                .frame = render.frame,
+                .begin = now(),
+                .mediaBegin = mediaPosition.load(std::memory_order_relaxed),
+                .snapshot = render.cadence.snapshot,
+                .snapshotPublished = render.cadence.snapshotPublished,
+                .overlayRequests = overlayRequests.load(std::memory_order_relaxed),
+                .videoRequests = videoRequests.load(std::memory_order_relaxed),
+                .workerRequest = workerRequestedAt.load(std::memory_order_relaxed),
+                .workerAck = workerAcknowledgedAt.load(std::memory_order_relaxed),
+            };
+        }
     }, Qt::DirectConnection);
     QObject::connect(window, &QQuickWindow::beforeSynchronizing, window, [] {
         const QMutexLocker lock(&renderMutex);
         render.syncBegin = now();
+        if (cadenceEnabled)
+            render.cadence.syncBegin = render.syncBegin;
     }, Qt::DirectConnection);
     QObject::connect(window, &QQuickWindow::afterSynchronizing, window, [] {
         const QMutexLocker lock(&renderMutex);
         if (render.capturing && render.syncBegin && timingWindow())
             render.sync.append(now() - render.syncBegin);
+        if (cadenceEnabled)
+            render.cadence.syncEnd = now();
         render.syncBegin = 0;
     }, Qt::DirectConnection);
+    if (cadenceEnabled) {
+        QObject::connect(window, &QQuickWindow::afterRendering, window, [] {
+            const QMutexLocker lock(&renderMutex);
+            render.cadence.renderEnd = now();
+        }, Qt::DirectConnection);
+    }
     QObject::connect(window, &QQuickWindow::frameSwapped, window, [] {
         const auto t = now();
         const QMutexLocker lock(&renderMutex);
@@ -231,7 +288,17 @@ void motionqa::attach(QQuickWindow *window) {
             return;
         if (render.newVideo)
             ++render.videoSwaps;
-        if (timingWindow()) {
+        const auto media = mediaPosition.load(std::memory_order_relaxed);
+        if (cadenceEnabled) {
+            render.cadence.swap = t;
+            render.cadence.mediaEnd = media;
+            render.cadence.newVideo = render.newVideo;
+            if (render.cadenceFrames.size() == sampleLimit)
+                ++render.cadenceOverflow;
+            else
+                render.cadenceFrames.append(render.cadence);
+        }
+        if (timingWindow(media)) {
             if (render.lastSwap)
                 render.swaps.append(t - render.lastSwap);
             render.lastSwap = t;
@@ -254,6 +321,8 @@ void motionqa::profile(int fps, qsizetype emitCap, bool coalesce) {
 void motionqa::media(qint64 position) {
     gui.latestPosition = position;
     mediaPosition.store(position, std::memory_order_relaxed);
+    if (cadenceEnabled && !firstFeedClock && position >= feedStartMs)
+        firstFeedClock = now();
     if (!positiveMediaObserved && position > 0) {
         positiveMediaObserved = true;
         stage("positive-media-position");
@@ -301,6 +370,8 @@ void motionqa::coalescedEdit(bool coveredByReset) {
     gui.editsCombined += !coveredByReset;
 }
 void motionqa::request(qsizetype upserts, qsizetype removes, bool reset, bool motion) {
+    if (cadenceEnabled && motion)
+        workerRequestedAt.store(now(), std::memory_order_relaxed);
     gui.motionRequests += static_cast<int>(motion);
     gui.syncRequests += static_cast<int>(!motion);
     gui.resetRequests += static_cast<int>(reset);
@@ -309,12 +380,40 @@ void motionqa::request(qsizetype upserts, qsizetype removes, bool reset, bool mo
         ++gui.reentriesAtCap;
 }
 void motionqa::acknowledgement(bool accepted) {
+    if (cadenceEnabled && accepted)
+        workerAcknowledgedAt.store(now(), std::memory_order_relaxed);
     ++gui.acks;
     gui.rejectedAcks += !accepted;
 }
 void motionqa::guiFallback() {
     ++gui.fallbackTicks;
     gui.thisFallback = true;
+}
+
+void motionqa::stampSnapshot(quint64 &sequence, qint64 &timeUs) {
+    if (cadenceEnabled) {
+        sequence = ++publicationSequence;
+        timeUs = now();
+    }
+}
+
+void motionqa::synchronizedSnapshot(quint64 sequence, qint64 timeUs) {
+    if (!cadenceEnabled)
+        return;
+    const QMutexLocker lock(&renderMutex);
+    render.cadence.snapshot = sequence;
+    render.cadence.snapshotPublished = timeUs;
+    render.cadence.overlaySynchronized = true;
+}
+
+void motionqa::overlayUpdate() {
+    if (cadenceEnabled)
+        overlayRequests.fetch_add(1, std::memory_order_relaxed);
+}
+
+void motionqa::videoUpdate() {
+    if (cadenceEnabled)
+        videoRequests.fetch_add(1, std::memory_order_relaxed);
 }
 
 void motionqa::geometry(const QVector<DanmakuRenderInstance> &instances, int width, int height, qreal dpr) {
@@ -434,6 +533,23 @@ int motionqa::writeReport(int applicationStatus) {
         {"shutdown_to_ready_us", gui.shutdown ? gui.appExit - gui.shutdown : 0},
         {"shutdown_through_teardown_us", gui.shutdown ? done - gui.shutdown : 0},
     };
+    if (cadenceEnabled) {
+        QJsonArray frames;
+        for (const auto &f : std::as_const(render.cadenceFrames)) {
+            frames.append(QJsonArray{f.frame, f.begin, f.syncBegin, f.syncEnd, f.renderEnd, f.swap, f.mediaBegin,
+                                     f.mediaEnd, static_cast<qint64>(f.snapshot), f.snapshotPublished,
+                                     f.overlaySynchronized, static_cast<qint64>(f.overlayRequests),
+                                     static_cast<qint64>(f.videoRequests), f.workerRequest, f.workerAck, f.newVideo});
+        }
+        report.insert("cadence", QJsonObject{
+            {"schema", 1}, {"overflow", render.cadenceOverflow}, {"first_feed_clock_us", firstFeedClock},
+            {"worker_requested", qEnvironmentVariable("NICONEON_DANMAKU_WORKER")},
+            {"columns", QJsonArray{"frame", "begin", "sync_begin", "sync_end", "render_end", "swap", "media_begin",
+                                   "media_end", "snapshot", "snapshot_published", "overlay_synchronized",
+                                   "overlay_requests", "video_requests", "worker_request", "worker_ack", "new_video"}},
+            {"frames", frames},
+        });
+    }
     QSaveFile output(resultPath);
     if (!output.open(QIODevice::WriteOnly) || output.write(QJsonDocument(report).toJson(QJsonDocument::Compact)) < 0 ||
         !output.commit())

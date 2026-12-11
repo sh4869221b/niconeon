@@ -62,3 +62,26 @@ viewport and runtime agree, and the analyzer reports no errors. Even then the
 total submitted quad count can differ with frame pacing, so compare rendering
 and geometry separately. Differences in decoded frame count or observer overhead
 can affect pacing. Inspect both orders and keep incomplete pairs as diagnostics.
+
+## Cadence follow-up
+
+`-Cadence` adds bounded per-Qt-frame timestamps and render-publication metadata to each report. Use the same clip,
+`-Rate 400`, runtime, overlay dimensions, and isolated launch. Run the **same executables** in both worker modes and
+keep AB and BA outputs separate. `-WorkerOff` is diagnostic and disables motion worker traffic in both executables.
+It cannot be combined with cap replay.
+
+```powershell
+./run_windows_motion_ab.ps1 -Cadence -Order AB -Rate 400 -RuntimeArchive ./runtime.zip -Clip ./sm90001.mp4 -OutputDirectory ./on-ab
+./run_windows_motion_ab.ps1 -Cadence -WorkerOff -Order BA -Rate 400 -RuntimeArchive ./runtime.zip -Clip ./sm90001.mp4 -OutputDirectory ./off-ba
+python cadence.py ./on-ab
+python cadence.py --worker off ./off-ba
+```
+
+Repeat the opposite order for each mode. Check the original ID/admission/draw gate before interpreting phase data.
+The parser reproduces the original media-window series exactly and also reports a wall-clock window anchored to the first
+GUI media sample at the start of the feed. The phase rows distinguish time before Qt initiates the next frame, synchronization,
+after-sync CPU-side work and after-rendering-to-`frameSwapped`. Affected swaps can be joined to the last published overlay
+snapshot, sampled worker request/ack timestamps, GUI overlay/video update counters and whether libmpv submitted a
+new frame. These counts describe application scheduling. They do not establish DWM presentation, GPU execution time,
+scanout or displayed FPS. To distinguish the compositor, a separate PID/swapchain-filtered presentation trace with a
+correlated clock is needed on the test device. Do not compare worker-off timing to the earlier uninstrumented files.

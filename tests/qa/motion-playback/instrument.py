@@ -208,8 +208,20 @@ def main():
     change(root, "src/danmaku/DanmakuController.cpp", additions)
     change(root, "src/danmaku/DanmakuController.cpp", [
         ('#include <QDateTime>', '#include <QDateTime>\n#include <QScopeGuard>'),
+        ('    m_renderSnapshot = newSnapshot;', '''    motionqa::stampSnapshot(newSnapshot->qaSequence, newSnapshot->qaPublishedUs);
+    m_renderSnapshot = newSnapshot;'''),
+    ], include=False)
+    change(root, "src/danmaku/DanmakuRenderFrame.hpp", [
+        ('struct DanmakuRenderFrame {', '''struct DanmakuRenderFrame {
+    quint64 qaSequence = 0;
+    qint64 qaPublishedUs = 0;'''),
     ], include=False)
     change(root, "src/playback/MpvItem.cpp", [
+        ('    connect(m_state->notifier.get(), &MpvNotifier::updateRequested, this, &MpvItem::update, Qt::QueuedConnection);',
+         '''    connect(m_state->notifier.get(), &MpvNotifier::updateRequested, this, [this] {
+        motionqa::videoUpdate();
+        update();
+    }, Qt::QueuedConnection);'''),
         ('    mpv_set_option_string(m_mpv, "vo", "libmpv");', '''
     for (const auto *name : {"config", "load-scripts", "save-position-on-quit", "gpu-shader-cache", "icc-cache"}) {
         if (mpv_set_option_string(m_mpv, name, "no") < 0) {
@@ -229,6 +241,12 @@ def main():
         motionqa::video(infoResult >= 0 ? info.flags : 0, status, QOpenGLContext::currentContext());'''),
     ])
     overlay = [
+        ('        snapshot = m_controller->renderSnapshot();',
+         '''        snapshot = m_controller->renderSnapshot();
+        motionqa::synchronizedSnapshot(snapshot ? snapshot->qaSequence : 0, snapshot ? snapshot->qaPublishedUs : 0);'''),
+        ('void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {',
+         '''void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {
+    motionqa::overlayUpdate();'''),
         ('        const QVector<DanmakuRenderInstance> &instances = currentInstances();\n        ++m_frameSequence;',
          '        const QVector<DanmakuRenderInstance> &instances = currentInstances();\n'
          '        motionqa::geometry(instances, itemSize.width(), itemSize.height(), m_devicePixelRatio);\n'
