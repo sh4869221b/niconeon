@@ -120,6 +120,13 @@ cp "${linuxdeploy_qt_img}" "${tools_dir}/linuxdeploy-plugin-qt-x86_64.AppImage"
 export PATH="${tools_dir}:${PATH}"
 export QML_SOURCES_PATHS="${repo_root}/src/ui/qml"
 export EXTRA_QT_PLUGINS="sqldrivers"
+# linuxdeploy-qt defaults to XCB. Qt 6.12 has a consolidated Wayland
+# platform plugin, already built and covered by the verified Qt SDK.
+[[ -f "${qt_prefix}/plugins/platforms/libqwayland.so" ]] || {
+  echo "verified Qt SDK is missing the Wayland platform plugin" >&2
+  exit 1
+}
+export EXTRA_PLATFORM_PLUGINS="libqwayland.so"
 APPIMAGE_EXTRACT_AND_RUN=1 \
   "${linuxdeploy_img}" \
   --appdir "${app_dir}" \
@@ -128,6 +135,27 @@ APPIMAGE_EXTRACT_AND_RUN=1 \
   -i "${app_dir}/usr/share/icons/hicolor/256x256/apps/niconeon.png" \
   --plugin qt \
   --deploy-deps-only "${app_dir}/usr/bin"
+
+# Keep the prior X11 path and fail rather than publishing a Wayland
+# plugin that resolves QtWaylandClient only via the build SDK.
+for plugin in libqxcb.so libqwayland.so; do
+  [[ -f "${app_dir}/usr/plugins/platforms/${plugin}" ]] || {
+    echo "AppImage is missing the required Qt platform plugin: ${plugin}" >&2
+    exit 1
+  }
+done
+wayland_plugin="${app_dir}/usr/plugins/platforms/libqwayland.so"
+wayland_deps="$(env -u LD_PRELOAD LD_LIBRARY_PATH="${app_dir}/usr/lib:${app_dir}/usr/lib/x86_64-linux-gnu" ldd "${wayland_plugin}")"
+if grep -q '=> not found' <<<"$wayland_deps"; then
+  echo "AppImage Wayland platform plugin has missing libraries" >&2
+  printf '%s\n' "$wayland_deps" >&2
+  exit 1
+fi
+wayland_qt_client="$(awk '$1 ~ /^libQt6WaylandClient[.]so/ { print $3; exit }' <<<"$wayland_deps")"
+if [[ ! -f "$wayland_qt_client" || "$(readlink -f -- "$wayland_qt_client")" != "${app_dir}/usr/lib/"* ]]; then
+  echo "AppImage Wayland Qt client library must resolve inside the bundle" >&2
+  exit 1
+fi
 
 # Keep the loader-aware AppRun, even when a deployment tool replaces it.
 cp "${repo_root}/packaging/appimage/AppRun" "${app_dir}/AppRun"
