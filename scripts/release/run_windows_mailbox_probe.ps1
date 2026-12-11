@@ -2,13 +2,20 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Result,
-    [ValidateSet("g1", "sentinel", "unique400", "mixed400")][string]$Mode = "g1",
+    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high")][string]$Mode = "g1",
     [ValidateSet("control", "bounded")][string]$Worker = "bounded",
-    [string]$ExpectedFixtureSha256
+    [string]$ExpectedFixtureSha256,
+    [string]$CompareTo
 )
 $ErrorActionPreference = "Stop"
 if ($Mode -eq "sentinel" -and $Worker -ne "bounded") {
     throw "The sentinel tests the bounded worker and its return from fallback"
+}
+if ($Mode -eq "mixed400-high" -and -not $ExpectedFixtureSha256) {
+    throw "Pin the clip SHA-256 for the high workload"
+}
+if ($CompareTo -and $Mode -ne "mixed400-high") {
+    throw "CompareTo is for a paired mixed400-high run"
 }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $video = (Resolve-Path -LiteralPath $Fixture).Path
@@ -44,7 +51,7 @@ $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $video
 if ($Worker -eq "bounded") {
     $start.Environment["NICONEON_DANMAKU_WORKER"] = "bounded"
 }
-if ($Mode -in @("unique400", "mixed400")) {
+if ($Mode -in @("unique400", "mixed400", "mixed400-high")) {
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "48000"
 }
 Write-Host "fixture_sha256=$fixtureSha mode=$Mode worker=$Worker"
@@ -84,6 +91,28 @@ try {
         $observed.mode -ne $Mode -or $observed.bounded -ne ($Worker -eq "bounded") -or
         -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0) {
         throw "Mailbox QA or temporary-profile verification failed. Inspect the two JSON outputs."
+    }
+    if ($CompareTo) {
+        $prior = Get-Content -LiteralPath $CompareTo -Raw | ConvertFrom-Json
+        $priorLaunch = Get-Content -LiteralPath "$CompareTo.launch.json" -Raw | ConvertFrom-Json
+        $a = $prior.high_workload
+        $b = $observed.high_workload
+        if (-not $prior.success -or $prior.mode -ne $Mode -or $prior.bounded -eq $observed.bounded -or
+            $priorLaunch.process_exit -ne 0 -or -not $priorLaunch.isolated_store_observed -or
+            -not $priorLaunch.isolated_ini_observed -or -not $priorLaunch.isolated_profile_cleaned -or
+            $priorLaunch.fixture_sha256 -ne $fixtureSha -or $priorLaunch.executable_sha256 -ne $adapter.executable_sha256 -or
+            $prior.viewport_dpr -ne $observed.viewport_dpr -or
+            $a.overlay_width -ne $b.overlay_width -or $a.overlay_height -ne $b.overlay_height) {
+            throw "Comparison requires isolated opposite worker modes with the same executable, fixture and overlay"
+        }
+        [ordered]@{
+            same_admitted_ids = ($a.admitted_bitmap_sha256 -eq $b.admitted_bitmap_sha256)
+            same_activation_count = ($a.controller_activations -eq $b.controller_activations)
+            other_admitted = $a.admitted_unique_ids
+            current_admitted = $b.admitted_unique_ids
+            other_above_limit_frames = $a.rows_above_limit.frames
+            current_above_limit_frames = $b.rows_above_limit.frames
+        } | ConvertTo-Json | Set-Content -LiteralPath "$output.pair.json" -Encoding utf8
     }
     $observed | ConvertTo-Json -Depth 6
 }

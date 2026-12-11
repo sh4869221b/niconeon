@@ -258,7 +258,8 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
     bool appendedAny = false;
     bool queuedSpriteRaster = false;
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
-    const bool mixedFixture = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE") == QStringLiteral("mixed400");
+    const auto qaMode = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE");
+    const bool mixedFixture = qaMode == QStringLiteral("mixed400") || qaMode == QStringLiteral("mixed400-high");
 #endif
     for (const QVariant &entry : comments) {
         const QVariantMap map = entry.toMap();
@@ -301,6 +302,10 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
 
         const int row = acquireRow();
         m_items[row] = item;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (!m_workloadPrefix.isEmpty())
+            observeWorkloadAdmission(item.commentId, atMs);
+#endif
         appendedRows.push_back(row);
         LaneState &laneState = m_laneStates[item.lane];
         laneState.nextAvailableAtMs = std::max(laneState.nextAvailableAtMs, nowMs) + estimateLaneCooldownMs(item);
@@ -1695,6 +1700,34 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
 }
 
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+void DanmakuController::observeWorkloadAdmission(QStringView id, qint64 atMs) {
+    ++m_workloadRows.activations;
+    if (!id.startsWith(m_workloadPrefix) || atMs < 0 || atMs >= 30000) {
+        ++m_workloadRows.invalidIds;
+        return;
+    }
+    // The mixed generator alternates 2 and 3 ms steps. Round the fixture
+    // timestamp back to its sole possible ordinal and check the exact ID.
+    const auto second = atMs / 1000;
+    const auto index = ((atMs % 1000) * 400 + 999) / 1000;
+    id = id.sliced(m_workloadPrefix.size());
+    const bool large = id.endsWith(u"-qa-large");
+    if (large)
+        id.chop(9);
+    const auto separator = id.indexOf(u'-');
+    bool secondOk = false;
+    bool indexOk = false;
+    if (separator > 0) {
+        const auto idSecond = id.first(separator).toInt(&secondOk);
+        const auto idIndex = id.sliced(separator + 1).toInt(&indexOk);
+        if (secondOk && indexOk && idSecond == second && idIndex == index && index < 400 && large == (index % 4 == 2)) {
+            m_workloadRows.admitted.set(second * 400 + index);
+            return;
+        }
+    }
+    ++m_workloadRows.invalidIds;
+}
+
 int DanmakuController::probeFrameIndex(int rows) {
     return rows >= 4095 && rows <= 4097 ? rows - 4094 : 0;
 }
@@ -1726,6 +1759,18 @@ void DanmakuController::recordProbeFrame(qint64 started, int rows, bool usedFall
     record(m_probeFrames.front());
     if (const auto index = probeFrameIndex(rows))
         record(m_probeFrames.at(index));
+    if (!m_workloadPrefix.isEmpty()) {
+        const bool above = rows > BoundedRowLimit;
+        record(m_probeFrames.at(above ? 5 : 4));
+        if (above != (m_previousWorkloadRows > BoundedRowLimit)) {
+            if (m_workloadRows.crossingCount < qsizetype(m_workloadRows.crossings.size()))
+                m_workloadRows.crossings.at(m_workloadRows.crossingCount++) = {started, m_previousWorkloadRows, rows,
+                                                                               moving};
+            else
+                m_workloadRows.crossingOverflow = true;
+        }
+        m_previousWorkloadRows = rows;
+    }
     if (!usedFallback)
         m_probeFallbackStartNs = -1;
 }
@@ -1738,6 +1783,8 @@ void DanmakuController::recordProbeAck() {
     acknowledge(m_probeFrames.front());
     if (const auto index = probeFrameIndex(m_probeRowsInFlight))
         acknowledge(m_probeFrames.at(index));
+    if (!m_workloadPrefix.isEmpty())
+        acknowledge(m_probeFrames.at(m_probeRowsInFlight > BoundedRowLimit ? 5 : 4));
 }
 #endif
 

@@ -40,6 +40,9 @@ Result<PlaybackBatchResult> CommentTimeline::process(const QVector<PlaybackTick>
     qsizetype regexEvaluations = 0;
     const auto filterInterrupted = [&] { return interrupted() || ++regexEvaluations > 100000; };
     PlaybackBatchResult result;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    result.runtimeProfileUsed = profile;
+#endif
     auto cursor = m_cursor;
     auto lastPosition = m_lastPositionMs;
     std::set<std::tuple<qint64, QString, QString>> seen;
@@ -60,8 +63,12 @@ Result<PlaybackBatchResult> CommentTimeline::process(const QVector<PlaybackTick>
             auto hidden = filters.shouldHide(comment, filterInterrupted);
             if (!hidden)
                 return std::unexpected(hidden.error());
-            if (*hidden)
+            if (*hidden) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+                ++result.filteredComments;
+#endif
                 return {};
+            }
             if (profile.maxEmitPerTick > 0 && emittedThisTick >= profile.maxEmitPerTick) {
                 ++result.droppedComments;
                 result.emitOverBudget = true;

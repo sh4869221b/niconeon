@@ -168,3 +168,43 @@ time nor panel scanout. Exact-row sections include accepted ACK and full-sync
 counts. It retains no growing frame log. The probe fails on slow observer
 callbacks that exceed its polling cadence. Report misses/stalls and any
 fallback independently of whether telemetry closed successfully.
+
+### Native high-start mixed workload
+
+Use the separate high QA package and the existing 180-second synthetic file,
+with a Niconico ID in the filename (for example `sm90001.mp4`). The underlying
+mixed 400/s source, two raster sizes, 30-second dataset and 48-second process
+deadline match the earlier QA fixture. The QA overlay must reach 1280×720
+logical pixels at DPR 1 before this mode opens the clip. The player resizes
+its own window; change of overlay geometry during observation fails this mode.
+The included shorter 52-second Windows CI clip is a separate hosted fixture.
+
+```powershell
+$clip = 'D:\QA\sm90001.mp4'
+$sha = '08146bc284b6aaf0d6975ce6b38e47e38e991dce09895a3a521953e5c2cbdc16'
+& $run -Executable $exe -Mode mixed400-high -Worker control -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\high-control.json
+& $run -Executable $exe -Mode mixed400-high -Worker bounded -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\high-bounded.json -CompareTo .\high-control.json
+```
+
+Only this isolated mode starts from `high` (60 FPS target, cap 0 meaning
+unlimited, content coalescing disabled). The ordinary adaptive policy can
+change it during playback. The profile history describes the actual source
+worker configuration for delivered results. It includes position, elapsed
+time and the number emitted before each change. The launch gate checks the
+controller and source both started at the named profile. Offered dataset,
+QoS drops, same-content coalescing, service tick coalescing, GUI queue drops,
+GUI admission attempts and successful row activations have separate counters.
+A fixed 12,000-bit fixture map identifies the unique admitted set. The pair
+report compares its SHA-256 as well as actual activations, geometry, video
+and EXE. Different admitted sets are a valid adaptive-workload observation.
+Only matching sets and activations are eligible for same-work timing analysis.
+Row admission is observed at allocation, before rendering or presentation.
+
+The actual GUI frame boundary records crossings in either direction and
+separate callback totals/maxima below or above 4,096. The fixed-size swap
+histogram reports warmup through 1s, feed from 1s to 30s, and drain. Intervals
+crossing phase boundaries are excluded. Percentiles are rounded upward at
+1 ms granularity, and a percentile falling above 255 ms is left null with
+the overflow bucket count reported. These are frameSwapped wall intervals.
+A completed workload probe may show no boundary crossing or mismatched work.
+The unchanged earlier Windows package remains available for G1 and sentinel.

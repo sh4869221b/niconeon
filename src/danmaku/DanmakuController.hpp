@@ -19,6 +19,7 @@
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
 #include <QElapsedTimer>
 #include <array>
+#include <bitset>
 #endif
 
 class DanmakuUpdateWorker;
@@ -76,10 +77,34 @@ class DanmakuController : public QObject {
         qint64 longestFallbackSpanNs = 0;
         int peakRows = 0;
     };
+    struct WorkloadRows {
+        static constexpr int Count = 12000;
+        struct Crossing {
+            qint64 elapsedNs = 0;
+            int previousRows = 0;
+            int rows = 0;
+            bool moving = false;
+        };
+        std::bitset<Count> admitted;
+        qsizetype activations = 0;
+        qsizetype invalidIds = 0;
+        std::array<Crossing, 128> crossings{};
+        qsizetype crossingCount = 0;
+        bool crossingOverflow = false;
+    };
     void enablePlaybackProbe() {
         m_probeClock.start();
     }
     PlaybackProbeFrames playbackProbeFrames(int exactRows = 0) const;
+    PlaybackProbeFrames workloadBandFrames(bool above) const {
+        return m_probeFrames.at(above ? 5 : 4);
+    }
+    void enableWorkloadRows(const QString &videoId) {
+        m_workloadPrefix = videoId + QStringLiteral("-dummy-");
+    }
+    const WorkloadRows &workloadRows() const {
+        return m_workloadRows;
+    }
 #endif
 
     Q_INVOKABLE void setViewportSize(qreal width, qreal height);
@@ -310,7 +335,11 @@ class DanmakuController : public QObject {
     qint64 m_probeFallbackStartNs = -1;
     int m_probeRowsInFlight = 0;
     bool m_probeFullInFlight = false;
-    std::array<PlaybackProbeFrames, 4> m_probeFrames{};
+    std::array<PlaybackProbeFrames, 6> m_probeFrames{};
+    QString m_workloadPrefix;
+    WorkloadRows m_workloadRows;
+    int m_previousWorkloadRows = 0;
+    void observeWorkloadAdmission(QStringView id, qint64 atMs);
     void recordProbeFrame(qint64 started, int rows, bool usedFallback, bool moving);
     void recordProbeAck();
     static int probeFrameIndex(int rows);

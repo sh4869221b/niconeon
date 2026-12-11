@@ -44,6 +44,10 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
             restoreCommentsAt(m_player->positionMs());
     });
     connect(&m_service, &CommentService::commentsReady, this, [this](const PlaybackBatchResult &result) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (m_workloadProbe.clock.isValid())
+            observeWorkloadSource(result);
+#endif
         m_results += static_cast<int>(result.processedTicks);
         m_dropped += result.droppedComments;
         m_coalesced += result.coalescedComments;
@@ -52,12 +56,19 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         if (m_closing || !m_commentsVisible || m_waitingSeek)
             return;
         if (result.replacesOverlay) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            discardPendingWorkloadRows();
+#endif
             m_renderQueue.clear();
             m_danmaku.resetForSeek();
         }
         if (result.emitComments.isEmpty())
             return;
         if (m_renderQueue.size() >= 2) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            if (m_workloadProbe.clock.isValid())
+                m_workloadProbe.guiQueueDropped += result.emitComments.size();
+#endif
             m_dropped += result.emitComments.size();
             ++m_overBudget;
             return;
@@ -203,6 +214,9 @@ void ApplicationController::attachPlayer(MpvItem *player) {
         openVideo(autoPath);
 }
 void ApplicationController::resetComments() {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    discardPendingWorkloadRows();
+#endif
     m_renderQueue.clear();
     m_totalComments = 0;
     m_waitingSeek = false;
@@ -245,6 +259,9 @@ void ApplicationController::seek(qint64 positionMs) {
     // Do not restore from the requested timestamp: libmpv can land slightly
     // earlier, and the previous image may still be on screen.
     m_service.invalidatePlaybackTicks();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    discardPendingWorkloadRows();
+#endif
     m_renderQueue.clear();
     m_danmaku.resetForSeek();
     m_seekRequest = m_player->seek(target);
@@ -335,6 +352,9 @@ void ApplicationController::setCommentsVisible(bool visible) {
     m_commentsVisible = visible;
     m_settings.setValue("ui/commentsVisible", visible);
     m_service.invalidatePlaybackTicks();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    discardPendingWorkloadRows();
+#endif
     m_renderQueue.clear();
     m_danmaku.resetForSeek();
     if (visible && m_player && !m_waitingSeek)
@@ -421,6 +441,10 @@ void ApplicationController::drainRenderBatch() {
     }
     // Use the worker's position: the player clock can change while the batch
     // waits, and restored entries must be laid out against their own timestamp.
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    if (m_workloadProbe.clock.isValid())
+        m_workloadProbe.rowsOffered += comments.size();
+#endif
     m_danmaku.appendComments(comments, batch.positionMs);
     if (batch.offset == batch.comments.size())
         m_renderQueue.dequeue();
@@ -513,11 +537,52 @@ void ApplicationController::shutdown() {
     m_tickTimer.stop();
     m_renderTimer.stop();
     m_perfTimer.stop();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    discardPendingWorkloadRows();
+    if (m_workloadProbe.clock.isValid()) {
+        m_workloadProbe.serviceCoalescedTicks = m_service.coalescedTicks();
+        m_workloadProbe.serviceStaleResults = m_service.staleResults();
+    }
+#endif
     m_renderQueue.clear();
     m_danmaku.stopBoundedWorker();
     m_service.shutdown();
     maybeFinishShutdown();
 }
+
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+void ApplicationController::enableWorkloadProbe() {
+    m_workloadProbe.initial = m_profile;
+    m_workloadProbe.clock.start();
+}
+
+void ApplicationController::observeWorkloadSource(const PlaybackBatchResult &result) {
+    auto &probe = m_workloadProbe;
+    if (result.processedTicks && !probe.sourcePhaseOverflow &&
+        (probe.sourcePhaseCount == 0 ||
+         result.runtimeProfileUsed != probe.sourcePhases.at(probe.sourcePhaseCount - 1).profile)) {
+        if (probe.sourcePhaseCount == qsizetype(probe.sourcePhases.size())) {
+            probe.sourcePhaseOverflow = true;
+        } else {
+            probe.sourcePhases.at(probe.sourcePhaseCount++) = {result.runtimeProfileUsed, result.lastPositionMs,
+                                                               probe.clock.nsecsElapsed(), probe.sourceEmitted};
+        }
+    }
+    probe.sourceTicks += result.processedTicks;
+    probe.sourceDropped += result.droppedComments;
+    probe.sourceCoalesced += result.coalescedComments;
+    probe.sourceFiltered += result.filteredComments;
+    probe.sourceEmitted += result.emitComments.size();
+    if (m_closing || !m_commentsVisible || m_waitingSeek)
+        probe.guiDiscarded += result.emitComments.size();
+}
+
+void ApplicationController::discardPendingWorkloadRows() {
+    if (m_workloadProbe.clock.isValid())
+        for (const auto &batch : std::as_const(m_renderQueue))
+            m_workloadProbe.guiDiscarded += batch.comments.size() - batch.offset;
+}
+#endif
 
 void ApplicationController::maybeFinishShutdown() {
     if (!m_closing || m_quitNotified || !m_service.isStopped() || !m_danmaku.boundedWorkerStopped())

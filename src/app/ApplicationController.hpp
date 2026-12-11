@@ -91,6 +91,35 @@ class ApplicationController : public QObject {
     bool seekPending() const {
         return m_waitingSeek;
     }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    struct WorkloadProbe {
+        struct SourcePhase {
+            RuntimeProfileConfig profile;
+            qint64 positionMs = -1;
+            qint64 elapsedNs = 0;
+            qsizetype emittedBefore = 0;
+        };
+        QElapsedTimer clock;
+        RuntimeProfileConfig initial;
+        std::array<SourcePhase, 64> sourcePhases{};
+        qsizetype sourcePhaseCount = 0;
+        bool sourcePhaseOverflow = false;
+        qsizetype sourceTicks = 0;
+        qsizetype sourceEmitted = 0;
+        qsizetype sourceDropped = 0;
+        qsizetype sourceCoalesced = 0;
+        qsizetype sourceFiltered = 0;
+        qsizetype guiQueueDropped = 0;
+        qsizetype guiDiscarded = 0;
+        qsizetype rowsOffered = 0;
+        qsizetype serviceCoalescedTicks = 0;
+        qsizetype serviceStaleResults = 0;
+    };
+    void enableWorkloadProbe();
+    const WorkloadProbe &workloadProbe() const {
+        return m_workloadProbe;
+    }
+#endif
 
   signals:
     void changed();
@@ -112,6 +141,11 @@ class ApplicationController : public QObject {
     void drainRenderBatch();
     void maybeFinishShutdown();
     void performanceWindow();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    void observeWorkloadSource(const PlaybackBatchResult &result);
+    void discardPendingWorkloadRows();
+    WorkloadProbe m_workloadProbe;
+#endif
     bool degradeQos();
     bool recoverQos();
     double nearestPreset(double value) const;

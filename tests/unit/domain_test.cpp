@@ -1,3 +1,4 @@
+#include "comments/CommentTimeline.hpp"
 #include "comments/SyntheticComments.hpp"
 #include "domain/Domain.hpp"
 
@@ -61,6 +62,34 @@ class DomainTest : public QObject {
         QCOMPARE(commentSourceName(CommentSource::Cache), QStringLiteral("cache"));
         QCOMPARE(profileName(RuntimeProfile::LowSpec), QStringLiteral("low_spec"));
     }
+
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    void recordsTheSourceProfileAndSeparatesDropFromCoalescing() {
+        const CommentList comments{{"first", 1, "user", "shared"},
+                                   {"second", 1, "user", "shared"},
+                                   {"cap", 2, "user", "other"},
+                                   {"filtered", 3, "hidden", "other"}};
+        FilterEngine filter;
+        QVERIFY(filter.addNgUser(QStringLiteral("hidden")));
+        const auto high = makeRuntimeProfile(RuntimeProfile::High);
+        CommentTimeline highTimeline("high", comments);
+        const auto full = highTimeline.process({{4, false, false}}, filter, high);
+        QVERIFY(full);
+        QVERIFY(full->runtimeProfileUsed == high);
+        QCOMPARE(full->emitComments.size(), qsizetype(3));
+        QCOMPARE(full->filteredComments, qsizetype(1));
+
+        const auto capped = makeRuntimeProfile(RuntimeProfile::Balanced, {60, 2, true});
+        CommentTimeline limited("limited", comments);
+        const auto subset = limited.process({{4, false, false}}, filter, capped);
+        QVERIFY(subset);
+        QVERIFY(subset->runtimeProfileUsed == capped);
+        QCOMPARE(subset->emitComments.size(), qsizetype(1));
+        QCOMPARE(subset->coalescedComments, qsizetype(1));
+        QCOMPARE(subset->droppedComments, qsizetype(1));
+        QCOMPARE(subset->filteredComments, qsizetype(1));
+    }
+#endif
 
     void validatesCountTextUserAndPayloadBounds() {
         CommentList comments{{QStringLiteral("日本語-id"), 0, QStringLiteral("user"), QStringLiteral("こんにちは😄")}};

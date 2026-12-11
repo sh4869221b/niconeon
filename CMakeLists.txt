@@ -71,7 +71,7 @@ if(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE)
 endif()
 if(NICONEON_BUILD_UPDATE_MAILBOX_PACKAGE_QA)
   target_compile_definitions(niconeon_render PUBLIC NICONEON_UPDATE_MAILBOX_PACKAGE_QA=1)
-  target_compile_definitions(niconeon_domain PRIVATE NICONEON_UPDATE_MAILBOX_PACKAGE_QA=1)
+  target_compile_definitions(niconeon_domain PUBLIC NICONEON_UPDATE_MAILBOX_PACKAGE_QA=1)
 endif()
 
 function(niconeon_license_resources target)

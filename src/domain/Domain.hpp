@@ -50,6 +50,16 @@ struct PlaybackTick {
     bool paused = false;
     bool isSeek = false;
 };
+enum class RuntimeProfile { High, Balanced, LowSpec };
+struct RuntimeProfileConfig {
+    RuntimeProfile profile = RuntimeProfile::Balanced;
+    int targetFps = 60;
+    qsizetype maxEmitPerTick = 96;
+    bool coalesceSameContent = false;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    bool operator==(const RuntimeProfileConfig &) const = default;
+#endif
+};
 struct PlaybackBatchResult {
     CommentList emitComments;
     qsizetype processedTicks = 0;
@@ -59,13 +69,10 @@ struct PlaybackBatchResult {
     bool emitOverBudget = false;
     // Only single-tick playback results can replace the visible overlay.
     bool replacesOverlay = false;
-};
-enum class RuntimeProfile { High, Balanced, LowSpec };
-struct RuntimeProfileConfig {
-    RuntimeProfile profile = RuntimeProfile::Balanced;
-    int targetFps = 60;
-    qsizetype maxEmitPerTick = 96;
-    bool coalesceSameContent = false;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    RuntimeProfileConfig runtimeProfileUsed{};
+    qsizetype filteredComments = 0;
+#endif
 };
 struct RuntimeProfileOverrides {
     std::optional<int> targetFps;

@@ -39,6 +39,9 @@ int main(int argc, char *argv[]) {
         return 2;
 #endif
     niconeon::ApplicationController controller(options);
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    probe.armHighWorkload(controller);
+#endif
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("application"), &controller);
     // Main.qml vetoes the initial close while the worker drains. quit() would

@@ -19,7 +19,8 @@ bool syntheticCommentModeEnabled() {
 
 Result<CommentList> generateSyntheticComments(const QString &videoId) {
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
-    const bool mixed = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE") == QStringLiteral("mixed400");
+    const auto qaMode = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE");
+    const bool mixed = qaMode == QStringLiteral("mixed400") || qaMode == QStringLiteral("mixed400-high");
 #endif
     const auto duration = std::clamp<qint64>(environmentInteger("NICONEON_SYNTHETIC_DURATION_SEC", 120), 1, 3600);
     const auto base = std::clamp<qint64>(environmentInteger("NICONEON_SYNTHETIC_BASE_PER_SEC", 1), 1, 500);
