@@ -1040,6 +1040,13 @@ void DanmakuController::releaseRow(int row) {
         return;
     }
 
+    static const bool traceAtlasRelease = qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") == 1;
+    if (traceAtlasRelease && m_commentTimingDiagnostics.enabled) {
+        if (m_commentTimingDiagnostics.released.size() < DanmakuCommentTimingBatch::CommentCapacity)
+            m_commentTimingDiagnostics.released.append({item.commentId, item.spriteId, diagnosticNowNs()});
+        else
+            ++m_commentTimingDiagnostics.droppedComments;
+    }
     item.active = false;
     item.frozen = false;
     item.dragging = false;
@@ -1186,6 +1193,7 @@ DanmakuCommentTimingBatch DanmakuController::takeCommentTimingDiagnostics() {
     if (!batch.enabled)
         return batch;
     batch.records.swap(m_commentTimingDiagnostics.records);
+    batch.released.swap(m_commentTimingDiagnostics.released);
     batch.recordedComments = m_commentTimingDiagnostics.recordedComments;
     batch.droppedComments = m_commentTimingDiagnostics.droppedComments;
     batch.pending.reserve(m_pendingComments.size());

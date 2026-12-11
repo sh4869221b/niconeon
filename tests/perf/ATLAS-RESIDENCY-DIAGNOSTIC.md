@@ -110,3 +110,39 @@ original dedicated and normal-app gates remain in the raw reports and are
 unmodified. Stage granularity and observer overhead restrict this trace to
 diagnosis. Compare actual ID populations before interpreting a paired timing
 result.
+
+### Pinned Windows handoff
+
+Use the outer GitHub Actions ZIP 16504855750 from run 48750360009 as
+`candidate.zip`, the original 180-second MP4 as `sm90001.mp4`, and extract
+the diagnostic kit into a fresh directory. The kit does not contain nor
+replace the production runtime. It verifies the candidate ZIP, matching DLLs,
+fixture and its own executable before starting.
+
+```powershell
+py -3 .\run_windows_atlas_stages.py --candidate-archive .\candidate.zip --video .\sm90001.mp4 --output .\stage-400
+```
+
+Use 96 DPI, the same monitor, font, driver and normal-app window as the archived
+control. When its Qt overlay size is available, pass `--overlay WIDTHxHEIGHT`.
+Do not use the dedicated harness's 1280×720 requirement as a substitute for an
+unrecorded normal-app overlay size. The wrapper reports actual Intel OpenGL,
+Qt overlay dimensions and Windows native client geometry. The ready-to-run mode
+feeds 400 unique comments/s for 30 media seconds, uses the original eight-page
+atlas, and ends after 48,000 ms of wall time. A fresh isolated profile is
+observed during startup and checked for cleanup.
+
+The report accounts for offered, pre-admission exclusion, admission, IDs
+without first sync, app-side releases without an observed sync, active-set
+departure, unsubmitted IDs still in the last observed sync, and actual first
+GL submissions. The original strict result and app exit code remain separate
+from successful diagnostic collection. A timestamp after the last observed
+sync cannot establish an actual exposure opportunity.
+
+A last observed unplaced ID is assigned the same sync's area/allocator reason.
+`active_area_over_budget` proves that the known active group did not
+simultaneously fit eight pages. It does not identify which ID must lose.
+`no_fit_at_page_limit` means the current shelves/repack left tiles unplaced
+while using all pages and without an arithmetic area-overflow witness. This
+is not proof that another packing could fit them. Otherwise the reason is
+`unknown`. The trace stores no per-frame, per-ID event log.

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QHash>
+#include <QSize>
 #include <QString>
 #include <QVector>
 #include <QtGlobal>
+#include <algorithm>
 #include <utility>
 
 // Bench-only trace for a fixed no-seek, one-node, unique-sprite trial. A changed
@@ -11,6 +13,7 @@
 class DanmakuAtlasStageTrace {
   public:
     enum class Stage { ImageAbsent, WaitingForPlacement, Placed, OtherBackend };
+    enum class Pressure { Unknown, ActiveAreaOverBudget, NoFitAtPageLimit };
     struct Entry {
         quint32 sprite = 0;
         quint64 node = 0;
@@ -24,6 +27,7 @@ class DanmakuAtlasStageTrace {
         qint64 lastUnplacedAt = 0;
         qint64 submittedAt = 0;
         Stage lastStage = Stage::ImageAbsent;
+        Pressure lastPressure = Pressure::Unknown;
     };
     struct Result {
         bool enabled = false;
@@ -31,6 +35,13 @@ class DanmakuAtlasStageTrace {
         quint64 invalid = 0;
         quint64 dropped = 0;
         quint64 fallbackPasses = 0;
+        qint64 cutoffAt = 0;
+        QSize viewport;
+        qreal dpr = 0;
+        QString glVendor;
+        QString glRenderer;
+        QString glVersion;
+        quint64 maxActiveTilePixels = 0;
         QVector<qint64> syncTimes;
         QHash<QString, Entry> rows;
     };
@@ -55,7 +66,7 @@ class DanmakuAtlasStageTrace {
     }
 
     void observe(qsizetype sync, quint64 node, const QString &id, quint32 sprite, Stage stage, qint64 queued,
-                 qint64 handed, qint64 received) {
+                 qint64 handed, qint64 received, Pressure pressure = Pressure::Unknown) {
         if (m_finished || !sync)
             return;
         if (id.isEmpty() || !sprite) {
@@ -95,7 +106,28 @@ class DanmakuAtlasStageTrace {
             if (!entry->firstUnplacedAt)
                 entry->firstUnplacedAt = now;
             entry->lastUnplacedAt = now;
+            entry->lastPressure = pressure;
         }
+    }
+
+    void describeSync(QSize viewport, qreal dpr, quint64 activeTilePixels) {
+        if (m_finished)
+            return;
+        if (m_result.viewport.isEmpty()) {
+            m_result.viewport = viewport;
+            m_result.dpr = dpr;
+        } else if (m_result.viewport != viewport || m_result.dpr != dpr) {
+            ++m_result.invalid;
+        }
+        m_result.maxActiveTilePixels = std::max(m_result.maxActiveTilePixels, activeTilePixels);
+    }
+
+    void describeGl(QString vendor, QString renderer, QString version) {
+        if (m_finished)
+            return;
+        m_result.glVendor = std::move(vendor);
+        m_result.glRenderer = std::move(renderer);
+        m_result.glVersion = std::move(version);
     }
 
     void submit(const QString &id, quint32 sprite, qint64 at) {
@@ -121,8 +153,9 @@ class DanmakuAtlasStageTrace {
             ++m_result.dropped;
     }
 
-    Result finish() {
+    Result finish(qint64 at = 0) {
         m_finished = true;
+        m_result.cutoffAt = at;
         return std::move(m_result);
     }
 

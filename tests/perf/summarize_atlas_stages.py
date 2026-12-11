@@ -30,7 +30,7 @@ def distribution(values):
 
 def inspect(profile):
     trace = profile["atlas_residency_trace"]["stages"]
-    if (trace["schema"], trace["base"], trace["nodes"]) != (1, BASE, 1):
+    if trace["schema"] not in (1, 2) or (trace["base"], trace["nodes"]) != (BASE, 1):
         raise ValueError("not the fixed one-node baseline")
     if trace["invalid"] or trace["dropped"] or trace["fallback_passes"] or profile["atlas_residency_trace"]["dropped_observations"]:
         raise ValueError("observations incomplete, changed identity, or used fallback")
@@ -51,6 +51,12 @@ def inspect(profile):
     if set(timing) != admitted or set(stages) - admitted or set(legacy) - admitted:
         raise ValueError("stage, admission or legacy GL ledgers disagree")
     activated = {name: row for name, row in timing.items() if row["outcome"] == "activated"}
+    released = indexed(timed.get("released", []), "release")
+    if set(released) - activated.keys():
+        raise ValueError("controller released an unactivated identity")
+    cutoff = trace.get("cutoff_ns")
+    last_sync = max((row["last_present_sync_ns"] for row in stages.values()), default=None)
+    last_observed_sync = trace.get("last_sync_ns")
     if set(stages) - activated.keys():
         raise ValueError("render observed a non-activated comment")
     sprite_keys = [row["sprite_id"] for row in activated.values()]
@@ -66,11 +72,17 @@ def inspect(profile):
     raster_preceded_admission = 0
     ever_unplaced = 0
     placement_cohorts = defaultdict(list)
+    placement_wait_last = Counter()
+    before_first_sync = Counter()
     for cid, meta in timing.items():
         row = stages.get(cid, {})
         outcome = meta["outcome"]
         if row and meta["sprite_id"] != row["sprite_id"]:
             raise ValueError(f"sprite changed for {cid}")
+        release = released.get(cid)
+        if release and (release["sprite_id"] != meta["sprite_id"] or
+                        release["elapsed_ns"] < meta["resolved_elapsed_ns"]):
+            raise ValueError(f"controller release does not match activation for {cid}")
         # A stage can precede the first synced active snapshot. Report a
         # censored bound rather than requiring snapshot/preparation order.
         times = dict(admitted=meta["admitted_elapsed_ns"], raster=meta["raster_completed_elapsed_ns"],
@@ -84,6 +96,7 @@ def inspect(profile):
             raster_preceded_admission += 1
         if row.get("first_unplaced_ns") is not None:
             ever_unplaced += 1
+            placement_wait_last[row.get("last_unplaced_reason", "unknown")] += 1
         if cid in actual and (legacy[cid]["sprite_id"] != row["sprite_id"] or
                               not legacy[cid]["atlas_page_mask"] or legacy[cid]["elapsed_ns"] < times["gl"]):
             raise ValueError(f"mismatched GL receipt for {cid}")
@@ -108,8 +121,18 @@ def inspect(profile):
         last_sync = row.get("last_present_sync_ns")
         if outcome != "activated":
             reason = f"{outcome}:{meta['expiry_origin']}:{meta['cancellation_reason']}"
+            before_first_sync["not_activated"] += 1
         elif not row:
-            reason = "activated_never_observed_in_sync"
+            activation = meta["resolved_elapsed_ns"]
+            if cutoff is not None and activation > cutoff:
+                reason = "activation_after_trace_cutoff"
+            elif release and cutoff is not None and release["elapsed_ns"] <= cutoff:
+                reason = "controller_released_without_observed_sync"
+            elif last_observed_sync is not None and activation > last_observed_sync:
+                reason = "activation_after_last_observed_sync"
+            else:
+                reason = "activated_never_observed_in_sync"
+            before_first_sync[reason] += 1
         else:
             boundary = "departed" if absent is not None else "at_cutoff"
             reason = f"{boundary}:{row['last_sync_stage']}"
@@ -118,6 +141,8 @@ def inspect(profile):
         totals[reason] += 1
         missing.append({"id": cid, "sprite_id": meta["sprite_id"], "reason": reason, "times_ns": times,
                         "last_present_sync_ns": last_sync, "first_absent_sync_ns": absent,
+                        "controller_release_ns": release["elapsed_ns"] if release else None,
+                        "last_unplaced_reason": row.get("last_unplaced_reason"),
                         "unplaced_observation_span_ns": lower, "node_to_last_sync_ns": tail})
     if sum(totals.values()) != len(admitted):
         raise ValueError("terminal accounting does not close")
@@ -132,6 +157,18 @@ def inspect(profile):
         "activated": len(activated),
         "observed_in_sync": len(stages),
         "actual_gl": len(actual),
+        "excluded_before_first_sync": len(admitted) - len(stages),
+        "without_first_sync": dict(sorted(before_first_sync.items())),
+        "still_in_last_observed_sync_without_gl": sum(
+            row["reason"].startswith("at_cutoff:") for row in missing),
+        "trace_cutoff_ns": cutoff,
+        "last_observed_sync_ns": last_observed_sync,
+        "last_nonempty_sync_ns": last_sync,
+        "atlas_capacity_pixels": profile["atlas_residency_trace"].get("atlas_capacity_pixels"),
+        "geometry": {key: trace.get(key) for key in ("overlay_width", "overlay_height", "device_pixel_ratio",
+                                                     "gl_vendor", "gl_renderer", "gl_version",
+                                                     "max_active_tile_pixels")},
+        "last_pressure_among_ids_observed_unplaced": dict(sorted(placement_wait_last.items())),
         "raster_completion_preceded_admission": raster_preceded_admission,
         "ever_observed_unplaced_at_sync": ever_unplaced,
         "strict_quality_gate": profile["success"],

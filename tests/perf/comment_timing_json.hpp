@@ -79,16 +79,22 @@ template <class Controller> QJsonObject commentTimingJson(Controller &controller
         const auto batch = controller.takeCommentTimingDiagnostics();
         QJsonArray records;
         QJsonArray pending;
+        QJsonArray released;
         for (const auto &record : batch.records)
             records.append(commentTimingRecordJson(record, epoch));
         for (const auto &record : batch.pending)
             pending.append(commentTimingRecordJson(record, epoch));
+        for (const auto &event : batch.released)
+            released.append(QJsonObject{{"comment_id", event.commentId},
+                                        {"sprite_id", qint64(event.spriteId)},
+                                        {"elapsed_ns", relativeTimestamp(event.elapsedAtNs, epoch)}});
         return {{"available", true},
                 {"enabled", batch.enabled},
                 {"overflow", static_cast<qint64>(batch.droppedComments)},
                 {"recorded_comments", static_cast<qint64>(batch.recordedComments)},
                 {"records", records},
                 {"pending", pending},
+                {"released", released},
                 {"timestamp_note", "null means unavailable; completion/readiness may precede admission"},
                 {"raster_wait_note", "post-admission wait includes mailbox/order/NG delay, not only CPU painting"}};
     }

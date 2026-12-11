@@ -385,6 +385,7 @@ jobs:
       actions: read
       contents: read
     env:
+      RASTER_STAGE_ONLY: ${{ github.ref == 'refs/heads/codex/windows-raster-comparison' && contains(github.event.head_commit.message, '[atlas-stage-qa]') }}
       RASTER_DIAGNOSTIC_ONLY: ${{ github.ref == 'refs/heads/codex/windows-raster-comparison' && contains(github.event.head_commit.message, '[raster-diagnostic-only]') }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -447,11 +448,12 @@ jobs:
           printf 'Windows QtBase: official MSYS2 package (%ss, including source and signature checks)\n' "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
       # Use the same synced package DB, without refreshing or upgrading Qt.
       - name: Install Windows media dependencies
+        if: env.RASTER_STAGE_ONLY != 'true'
         shell: msys2 {0}
         run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
       - name: Fingerprint the complete Windows media toolchain
         id: mpv-key
-        if: inputs.source_ref == '' && !inputs.package
+        if: inputs.source_ref == '' && !inputs.package && env.RASTER_STAGE_ONLY != 'true'
         shell: msys2 {0}
         env:
           RECIPE: ${{ hashFiles('scripts/deps/build_mpv.sh', 'scripts/deps/mpv-static-libplacebo.patch', 'scripts/deps/windows_mpv_cache.py', 'scripts/deps/install_windows_qt_prebuilt.sh', 'scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
@@ -473,6 +475,7 @@ jobs:
           path: build/windows-mpv-cache.zip
           key: ${{ steps.mpv-key.outputs.key }}
       - name: Install verified Windows libmpv or build from source
+        if: env.RASTER_STAGE_ONLY != 'true'
         shell: msys2 {0}
         env:
           MPV_KEY: ${{ steps.mpv-key.outputs.key }}
@@ -497,7 +500,7 @@ jobs:
           fi
           echo "Windows libmpv: $mode (${SECONDS}s including verification)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8.0.2
-        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && env.RASTER_STAGE_ONLY != 'true'
         with:
           artifact-ids: '16504855750'
           run-id: '48750360009'
@@ -505,7 +508,7 @@ jobs:
           digest-mismatch: error
           path: dist
       - name: Build diagnostic executables and atlas tests
-        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && env.RASTER_STAGE_ONLY != 'true'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -547,6 +550,57 @@ jobs:
         if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Get the exact candidate runtime and stage smoke encoder
+        if: env.RASTER_STAGE_ONLY == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16504855750/zip"
+          Invoke-WebRequest -Uri $url -Headers $headers -OutFile dist/original-candidate.zip
+          if ((Get-FileHash dist/original-candidate.zip).Hash -ine '40757536a1290a9cfb0dc829f3494eee613adaa682c2cef38ecc80c398583df0') {
+            throw 'Original Windows candidate archive digest mismatch'
+          }
+      - name: Build the atlas stage app against the verified candidate runtime
+        if: env.RASTER_STAGE_ONLY == 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 206769224e6a85945c4358222665c9cc5a4f9d68 HEAD
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-ffmpeg
+          unzip -p dist/original-candidate.zip niconeon-raster-candidate-binaries.zip > dist/niconeon-raster-candidate-binaries.zip
+          unzip -q dist/niconeon-raster-candidate-binaries.zip -d dist/runtime
+          runtime="$(pwd)/dist/runtime/niconeon-raster-candidate"
+          mkdir -p dist/atlas-residency
+          printf '%s\n' 'aac048168bca0c1b759eb079e27a117a944a6c4f460ae5e730705b5641b1db50 *libmpv-2.dll' \
+            'df38c27c5b866fa7601c9621a34fd0b446507c2b857060ab86e70fd5a84e7676 *Qt6Core.dll' > dist/runtime-pins.txt
+          (cd "$runtime" && sha256sum -c ../../runtime-pins.txt && sha256sum *.dll | LC_ALL=C sort) > dist/runtime-checks.log
+          tail -n +3 dist/runtime-checks.log > dist/atlas-residency/runtime-sha256.txt
+          (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > dist/compiler-qt.sha256
+          (cd "$runtime" && sha256sum -c ../../compiler-qt.sha256)
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o dist/mpv-0.42.0.tar.gz
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd \
+            dist/mpv-0.42.0.tar.gz | sha256sum -c
+          tar -xzf dist/mpv-0.42.0.tar.gz -C dist
+          cmake --preset windows-release -DNICONEON_BUILD_PERF_TOOLS=ON \
+            -DMPV_INCLUDE_DIR="$(cygpath -am dist/mpv-0.42.0/include)" \
+            -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          cmake --build --preset windows-release --target niconeon real_render_profile \
+            atlas_stage_trace_test danmaku_raster_pipeline_test danmaku_atlas_repack_test --parallel 4
+          ctest --preset windows-release -R '^(atlas_stage_trace_test|danmaku_raster_pipeline_test|danmaku_atlas_repack_test|real_render_profile_analysis_test)$' \
+            --output-on-failure --output-junit tests-diagnostic.xml
+          cp build/windows-release/real_render_profile.exe tests/perf/{summarize_atlas_stages.py,run_windows_atlas_stages.py,ATLAS-RESIDENCY-DIAGNOSTIC.md} \
+            LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt dist/atlas-residency/
+          cp build/windows-release/niconeon.exe dist/atlas-residency/niconeon-atlas-diagnostic.exe
+          printf '{"head":"%s","tree":"%s","candidate":"acec664fa976f0bad1d456ff190b0daa91396b4b","runtime_artifact":16504855750}\n' \
+            "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" > dist/atlas-residency/source.json
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,qt6-tools} > dist/atlas-residency/toolchain.txt
+          (cd dist/atlas-residency && sha256sum *.exe *.py *.md THIRD_PARTY_NOTICES.txt runtime-sha256.txt toolchain.txt source.json > SHA256SUMS)
       - name: Prepare the diagnostic smoke fixture
         if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
         shell: msys2 {0}
@@ -554,7 +608,7 @@ jobs:
           /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
             -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
       - name: Verify both diagnostic executables in the existing candidate bundle
-        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && env.RASTER_STAGE_ONLY != 'true'
         shell: pwsh
         run: |
           & scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace `
@@ -563,8 +617,45 @@ jobs:
             -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
             -Archive "dist/niconeon-raster-candidate-binaries.zip" `
             -LogPath "dist/raster-diagnostic-startup.log"
+      - name: Verify the stage receipts with the existing startup smoke
+        if: env.RASTER_STAGE_ONLY == 'true'
+        shell: pwsh
+        run: |
+          & scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace -AtlasStageTrace `
+            -RasterFixture "dist/raster-smoke-sm90001.mp4" `
+            -ProfilerOverride "dist/atlas-residency/real_render_profile.exe" `
+            -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
+            -Archive "dist/niconeon-raster-candidate-binaries.zip" `
+            -LogPath "dist/raster-stage-startup.log"
+      - name: Verify app and dedicated stage ledgers
+        if: env.RASTER_STAGE_ONLY == 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          for mode in app profiler; do
+            /usr/bin/python3 tests/perf/summarize_atlas_stages.py "dist/raster-stage-startup.log.$mode.json" \
+              > "dist/stage-$mode-summary.json"
+          done
       - uses: actions/upload-artifact@v7.0.2
-        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && success()
+        if: env.RASTER_STAGE_ONLY == 'true' && success()
+        with:
+          name: windows-atlas-stage-receipts
+          path: dist/atlas-residency/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.RASTER_STAGE_ONLY == 'true' && !cancelled()
+        with:
+          name: windows-atlas-stage-smoke-evidence
+          path: |
+            dist/raster-stage-startup.log*
+            dist/stage-*-summary.json
+            dist/runtime-checks.log
+            build/windows-release/tests-diagnostic.xml
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && env.RASTER_STAGE_ONLY != 'true' && success()
         with:
           name: windows-raster-residency-app-and-helper
           path: dist/atlas-residency/

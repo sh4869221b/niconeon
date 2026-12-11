@@ -271,6 +271,14 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             return;
         }
         ensureGlFunctionsInitialized(ctx);
+        if (auto *trace = stageTrace(); trace && !m_stageGlDescribed) {
+            const auto stringFor = [&](GLenum name) {
+                return QString::fromLatin1(reinterpret_cast<const char *>(glGetString(name)));
+            };
+            QMutexLocker locker(&m_diagnostics->residencyMutex);
+            trace->describeGl(stringFor(GL_VENDOR), stringFor(GL_RENDERER), stringFor(GL_VERSION));
+            m_stageGlDescribed = true;
+        }
 
         const QMatrix4x4 *projection = state ? state->projectionMatrix() : nullptr;
         if (!projection) {
@@ -1268,6 +1276,15 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             return;
         QMutexLocker locker(&m_diagnostics->residencyMutex);
         const auto sync = trace->beginSync(m_stageNode, diagnosticNowNs());
+        constexpr quint64 maxArea = quint64(kMaxAtlasPages) * kAtlasPagePixelSize * kAtlasPagePixelSize;
+        const auto &placement = m_frameDiagnostics.residencyTrace;
+        if (!instances.isEmpty())
+            trace->describeSync(m_itemSize, m_devicePixelRatio, placement.activeTilePixels);
+        using Pressure = DanmakuAtlasStageTrace::Pressure;
+        const auto pressure = placement.activeTilePixels > maxArea ? Pressure::ActiveAreaOverBudget :
+                              placement.allocationAttempted && m_atlasPages.size() == kMaxAtlasPages &&
+                                      placement.unplacedTilesAfterRepack > 0 ? Pressure::NoFitAtPageLimit :
+                              Pressure::Unknown;
         for (const auto &instance : instances) {
             const auto sprite = m_sprites.constFind(instance.spriteId);
             using Stage = DanmakuAtlasStageTrace::Stage;
@@ -1275,7 +1292,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             const auto stage = !atlas ? Stage::OtherBackend : !image ? Stage::ImageAbsent :
                                fullyResident(*sprite) ? Stage::Placed : Stage::WaitingForPlacement;
             trace->observe(sync, m_stageNode, instance.commentId, instance.spriteId, stage,
-                           image ? sprite->mailboxAt : 0, image ? sprite->handedAt : 0, image ? sprite->receivedAt : 0);
+                           image ? sprite->mailboxAt : 0, image ? sprite->handedAt : 0, image ? sprite->receivedAt : 0,
+                           pressure);
         }
     }
 
@@ -1577,6 +1595,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     QHash<QString, StageBatch> m_stageBatches;
     quint64 m_stageNode = 0;
     bool m_stageBatchOverflow = false;
+    bool m_stageGlDescribed = false;
     QHash<DanmakuSpriteId, SpriteRecord> m_sprites;
     QVector<AtlasPage> m_atlasPages;
     QVector<QVector<InstanceData>> m_pageInstances;
@@ -1670,7 +1689,7 @@ DanmakuRenderNodeItem::finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *
     QMutexLocker locker(&m_diagnostics->residencyMutex);
     if (batch)
         *batch = takeRenderDiagnostics();
-    return m_diagnostics->residency->finish();
+    return m_diagnostics->residency->finish(diagnosticNowNs());
 }
 
 DanmakuController *DanmakuRenderNodeItem::controller() const {

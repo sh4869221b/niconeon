@@ -94,6 +94,10 @@ inline QJsonObject atlasResidencyJson(const QVector<DanmakuRenderFrameDiagnostic
             const auto stage = row.lastStage == Stage::ImageAbsent ? "image_absent" :
                                row.lastStage == Stage::WaitingForPlacement ? "unplaced" :
                                row.lastStage == Stage::Placed ? "placed" : "other_backend";
+            using Pressure = DanmakuAtlasStageTrace::Pressure;
+            const auto pressure = row.lastPressure == Pressure::ActiveAreaOverBudget ? "active_area_over_budget" :
+                                  row.lastPressure == Pressure::NoFitAtPageLimit ? "no_fit_at_page_limit" :
+                                  "unknown";
             const qint64 departure = row.lastSync < stages.syncTimes.size() ? stages.syncTimes[row.lastSync] : 0;
             receipts.append(QJsonObject{{"comment_id", id},
                                         {"sprite_id", qint64(row.sprite)},
@@ -108,16 +112,27 @@ inline QJsonObject atlasResidencyJson(const QVector<DanmakuRenderFrameDiagnostic
                                         {"first_gl_ns", time(row.submittedAt)},
                                         {"last_present_sync_ns", time(stages.syncTimes[row.lastSync - 1])},
                                         {"first_absent_sync_ns", time(departure)},
+                                        {"last_unplaced_reason", QString::fromLatin1(pressure)},
                                         {"last_sync_stage", QString::fromLatin1(stage)}});
         }
         if (stages.nodes != 1 || stages.invalid || stages.dropped || stages.fallbackPasses)
             errors.append(QStringLiteral("Atlas stage trace is incomplete or outside the one-node atlas workload"));
-        result["stages"] = QJsonObject{{"schema", 1},
+        result["stages"] = QJsonObject{{"schema", 2},
                                        {"base", "643e685faede592f2db38f6d8d00cedd0f63deeb"},
                                        {"nodes", qint64(stages.nodes)},
                                        {"invalid", qint64(stages.invalid)},
                                        {"dropped", qint64(stages.dropped)},
                                        {"fallback_passes", qint64(stages.fallbackPasses)},
+                                       {"cutoff_ns", relativeTimestamp(stages.cutoffAt, epoch)},
+                                       {"last_sync_ns", relativeTimestamp(stages.syncTimes.isEmpty() ? 0 :
+                                                                            stages.syncTimes.constLast(), epoch)},
+                                       {"overlay_width", stages.viewport.width()},
+                                       {"overlay_height", stages.viewport.height()},
+                                       {"device_pixel_ratio", stages.dpr},
+                                       {"gl_vendor", stages.glVendor},
+                                       {"gl_renderer", stages.glRenderer},
+                                       {"gl_version", stages.glVersion},
+                                       {"max_active_tile_pixels", qint64(stages.maxActiveTilePixels)},
                                        {"sync_count", stages.syncTimes.size()},
                                        {"receipts", receipts}};
     }

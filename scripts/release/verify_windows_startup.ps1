@@ -6,7 +6,8 @@ param(
     [string]$RasterFixture,
     [string]$ProfilerOverride,
     [string]$AppResidencyOverride,
-    [switch]$AtlasResidencyTrace
+    [switch]$AtlasResidencyTrace,
+    [switch]$AtlasStageTrace
 )
 $ErrorActionPreference = "Stop"
 # A fresh child directory prevents an earlier extraction from satisfying missing
@@ -66,7 +67,7 @@ try {
                          "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
                          "NICONEON_AUTO_VIDEO_PATH",
                          "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_AUTO_PERF_LOG", "NICONICO_COOKIE",
-                         "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE")) {
+                         "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE", "NICONEON_ATLAS_STAGE_TRACE")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -89,6 +90,10 @@ try {
         if ($AppResidencyOverride) {
             $start.Environment["NICONEON_APP_ATLAS_RESIDENCY_TRACE"] = "1"
             $start.Environment["NICONEON_DANMAKU_RENDERER"] = "atlas"
+        }
+        if ($AtlasStageTrace) {
+            if (-not $AtlasResidencyTrace -or -not $AppResidencyOverride) { throw "Stage trace requires isolated app and profiler" }
+            $start.Environment["NICONEON_ATLAS_STAGE_TRACE"] = "1"
         }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -134,6 +139,9 @@ try {
     if ($RasterPerf) {
         if ($text -notmatch "Niconeon perf profile: temporary") {
             throw "Packaged application did not use its isolated performance profile"
+        }
+        if ($AtlasStageTrace) {
+            Copy-Item -LiteralPath $profileResult -Destination "$LogPath.app.json"
         }
         $profile = Get-Content -LiteralPath $profileResult -Raw | ConvertFrom-Json
         if (-not $profile.success -or -not $profile.exact_admission_ids -or $profile.summary.admitted -ne 15) {

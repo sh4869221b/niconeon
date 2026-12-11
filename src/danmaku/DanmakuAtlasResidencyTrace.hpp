@@ -145,7 +145,7 @@ class DanmakuAtlasResidencyTrace {
         comment.submittedByTraceEnd |= drewBefore || fallbackDraw || observation == Observation::Submitted;
     }
 
-    Result finish() {
+    Result finish(qint64 at = 0) {
         m_finished = true;
         for (auto &comment : m_result.comments) {
             if (comment.episodeOpen && comment.lastUnresidentPass != m_result.renderPasses) {
@@ -154,7 +154,7 @@ class DanmakuAtlasResidencyTrace {
             }
         }
         if (m_stages)
-            m_result.stages = m_stages->finish();
+            m_result.stages = m_stages->finish(at);
         return std::move(m_result);
     }
 

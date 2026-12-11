@@ -36,10 +36,16 @@ struct DanmakuCommentTimingRecord {
 };
 
 struct DanmakuCommentTimingBatch {
+    struct Release {
+        QString commentId;
+        DanmakuSpriteId spriteId;
+        qint64 elapsedAtNs;
+    };
     bool enabled = false;
     QVector<DanmakuCommentTimingRecord> records;
     // Non-consuming snapshot, never add these to terminal outcome totals.
     QVector<DanmakuCommentTimingRecord> pending;
+    QVector<Release> released;
     quint64 recordedComments = 0;
     quint64 droppedComments = 0;
     static constexpr int CommentCapacity = 65536;
