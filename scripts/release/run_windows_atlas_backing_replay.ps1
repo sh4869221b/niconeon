@@ -47,6 +47,7 @@ try {
             $start.Environment['QT_QPA_PLATFORM'] = 'windows'
             $start.Environment['QT_SCALE_FACTOR'] = '1'
             $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
+            $start.Environment['QT_LOGGING_RULES'] = 'qt.qpa.gl=true;qt.scenegraph.general=true'
             $start.Environment['QT_HASH_SEED'] = '0'
             $start.ArgumentList.Add($mode)
             $start.ArgumentList.Add($phase)
@@ -63,7 +64,11 @@ try {
                     $failures += "$name exit $($process.ExitCode)"
                 }
                 $stdout.GetAwaiter().GetResult() | Set-Content -Encoding utf8 -LiteralPath (Join-Path $result "$name.stdout.log")
-                $stderr.GetAwaiter().GetResult() | Set-Content -Encoding utf8 -LiteralPath (Join-Path $result "$name.stderr.log")
+                $errors = $stderr.GetAwaiter().GetResult()
+                $errors | Set-Content -Encoding utf8 -LiteralPath (Join-Path $result "$name.stderr.log")
+                if ($process.ExitCode -ne 0) {
+                    $errors -split '\r?\n' | Select-Object -Last 18 | Write-Host
+                }
             } finally {
                 $process.Dispose()
             }

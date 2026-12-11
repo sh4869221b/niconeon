@@ -1,4 +1,5 @@
 #include "danmaku/DanmakuRenderNodeItem.hpp"
+#include "playback/GraphicsEnvironment.hpp"
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -112,6 +113,7 @@ int replay(const QString &mode, bool pixels, const QString &output) {
     };
     const auto vendor = glString(GL_VENDOR);
     const auto renderer = glString(GL_RENDERER);
+    qInfo().noquote() << "Atlas replay OpenGL:" << vendor << renderer;
     QOpenGLFramebufferObject target(Viewport, QOpenGLFramebufferObject::CombinedDepthStencil);
     if (!target.isValid())
         return 2;
@@ -295,11 +297,12 @@ int replay(const QString &mode, bool pixels, const QString &output) {
 } // namespace
 
 int main(int argc, char **argv) {
+    niconeon::configureGraphicsEnvironment();
     qputenv("NICONEON_RENDER_DIAGNOSTICS", "1");
     qputenv("NICONEON_DANMAKU_RENDERER", "atlas");
     qputenv("NICONEON_RENDER_GPU_TIMING", "1");
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     QGuiApplication app(argc, argv);
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     const auto args = app.arguments();
     if (args.size() != 4 || (args[1] != "full" && args[1] != "delta") || (args[2] != "pixels" && args[2] != "timing")) {
         qCritical("Usage: atlas_backing_replay full|delta pixels|timing output.json");
