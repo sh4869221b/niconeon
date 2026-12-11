@@ -26,8 +26,10 @@ done
 (cd "$work" && sha256sum --check "$evidence/published-package.sha256")
 sed -E '/^[[:space:]#]*LocalFileSigLevel[[:space:]]*=/d; /^\[options\][[:space:]]*$/a LocalFileSigLevel = Required TrustedOnly' \
   /etc/pacman.conf > "$work/pacman.conf"
-[[ $(pacman-conf --config "$work/pacman.conf" LocalFileSigLevel | paste -sd ' ' -) == 'Required TrustedOnly' ]] || {
-  echo 'local signature policy was not set to Required TrustedOnly' >&2
+# pacman-conf prints per-package names, not the alias used in pacman.conf.
+effective_siglevel=$(pacman-conf --config "$work/pacman.conf" LocalFileSigLevel | tr -d '\r' | paste -sd ' ' -)
+[[ $effective_siglevel == 'PackageRequired PackageTrustedOnly' ]] || {
+  printf 'Unexpected local package signature policy: %s\n' "$effective_siglevel" >&2
   exit 1
 }
 pacman-key --verify "$work/$binary.sig" "$work/$binary" 2>&1 | tee "$evidence/signature-verification.log"
