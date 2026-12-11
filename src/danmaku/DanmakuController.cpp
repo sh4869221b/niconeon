@@ -272,7 +272,7 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     const auto qaMode = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE");
     const bool mixedFixture = qaMode == QStringLiteral("mixed400") || qaMode == QStringLiteral("mixed400-high") ||
-                              qaMode == QStringLiteral("mixed400-fixed");
+                              qaMode == QStringLiteral("mixed400-fixed") || qaMode == QStringLiteral("mixed400-serial");
 #endif
     for (const QVariant &entry : comments) {
         const QVariantMap map = entry.toMap();
@@ -1773,7 +1773,9 @@ void DanmakuController::observeWorkloadAdmission(QStringView id, qint64 atMs) {
         const auto idSecond = id.first(separator).toInt(&secondOk);
         const auto idIndex = id.sliced(separator + 1).toInt(&indexOk);
         if (secondOk && indexOk && idSecond == second && idIndex == index && index < 400 && large == (index % 4 == 2)) {
-            m_workloadRows.admitted.set(second * 400 + index);
+            const auto ordinal = second * 400 + index;
+            m_workloadRows.outOfOrderIds += ordinal != m_workloadRows.activations - 1;
+            m_workloadRows.admitted.set(ordinal);
             return;
         }
     }

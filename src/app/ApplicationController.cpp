@@ -64,7 +64,13 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         }
         if (result.emitComments.isEmpty())
             return;
-        if (m_renderQueue.size() >= 2) {
+        bool serialOverflow = false;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        serialOverflow = m_workloadProbe.serialHandoff &&
+                         (!m_renderQueue.isEmpty() || result.emitComments.size() > WorkloadProbe::SerialRowLimit);
+        m_workloadProbe.serialBoundFailed |= serialOverflow;
+#endif
+        if (m_renderQueue.size() >= 2 || serialOverflow) {
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
             if (m_workloadProbe.clock.isValid())
                 m_workloadProbe.guiQueueDropped += result.emitComments.size();
@@ -74,6 +80,16 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
             return;
         }
         m_renderQueue.enqueue({result.emitComments, 0, result.lastPositionMs});
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (m_workloadProbe.clock.isValid()) {
+            m_renderQueue.back().enqueuedAtNs = m_workloadProbe.clock.nsecsElapsed();
+            qsizetype pending = 0;
+            for (const auto &batch : std::as_const(m_renderQueue))
+                pending += batch.comments.size() - batch.offset;
+            m_workloadProbe.peakGuiPendingRows = std::max(m_workloadProbe.peakGuiPendingRows, pending);
+            m_workloadProbe.peakGuiPendingBatches = std::max(m_workloadProbe.peakGuiPendingBatches, m_renderQueue.size());
+        }
+#endif
         drainRenderBatch();
     });
     connect(&m_service, &CommentService::filtersChanged, this, [this](const FilterSnapshot &snapshot) {
@@ -284,6 +300,10 @@ void ApplicationController::reconcileSeek(qint64 positionMs) {
 }
 void ApplicationController::restoreCommentsAt(qint64 positionMs) {
     m_seekFallbackPosition = positionMs;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    if (m_workloadProbe.serialHandoff)
+        return;
+#endif
     m_service.requestTick(positionMs, m_player->paused(), true);
     ++m_sent;
 }
@@ -423,10 +443,51 @@ void ApplicationController::toast(const QString &text, const QString &action) {
 void ApplicationController::playbackTick() {
     if (!m_player || m_closing || m_waitingSeek || !m_commentsVisible)
         return;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    auto &probe = m_workloadProbe;
+    if (probe.clock.isValid()) {
+        const auto now = probe.clock.nsecsElapsed();
+        if (probe.lastPlaybackCallbackNs >= 0)
+            probe.maxPlaybackCallbackIntervalNs = std::max(probe.maxPlaybackCallbackIntervalNs,
+                                                            now - probe.lastPlaybackCallbackNs);
+        probe.lastPlaybackCallbackNs = now;
+    }
+    if (probe.serialHandoff) {
+        const auto media = m_player->positionMs();
+        const auto next = probe.serialRequestedPositionMs + 200;
+        if (m_player->paused() || media < next || next > 30000)
+            return;
+        probe.maxSerialLagMs = std::max(probe.maxSerialLagMs, media - next);
+        if (!m_renderQueue.isEmpty()) {
+            ++probe.serialDeferredForGui;
+            return;
+        }
+        if (!m_service.requestQaTickIfIdle(next)) {
+            ++probe.serialDeferredForService;
+            return;
+        }
+        probe.serialRequestedPositionMs = next;
+        probe.lastSourceRequestNs = probe.clock.nsecsElapsed();
+        ++m_sent;
+        return;
+    }
+    if (probe.clock.isValid() && m_totalComments > 0 && probe.lastSourceRequestNs < 0)
+        probe.lastSourceRequestNs = probe.clock.nsecsElapsed();
+#endif
     m_service.requestTick(m_player->positionMs(), m_player->paused(), false);
     ++m_sent;
 }
 void ApplicationController::drainRenderBatch() {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    auto &probe = m_workloadProbe;
+    if (probe.clock.isValid()) {
+        const auto now = probe.clock.nsecsElapsed();
+        if (probe.lastDrainCallbackNs >= 0)
+            probe.maxDrainCallbackIntervalNs = std::max(probe.maxDrainCallbackIntervalNs,
+                                                         now - probe.lastDrainCallbackNs);
+        probe.lastDrainCallbackNs = now;
+    }
+#endif
     if (!m_commentsVisible || m_renderQueue.isEmpty())
         return;
     auto &batch = m_renderQueue.head();
@@ -446,8 +507,17 @@ void ApplicationController::drainRenderBatch() {
         m_workloadProbe.rowsOffered += comments.size();
 #endif
     m_danmaku.appendComments(comments, batch.positionMs);
-    if (batch.offset == batch.comments.size())
+    if (batch.offset == batch.comments.size()) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (probe.clock.isValid())
+            probe.maxGuiBatchWaitNs = std::max(probe.maxGuiBatchWaitNs, probe.clock.nsecsElapsed() - batch.enqueuedAtNs);
+#endif
         m_renderQueue.dequeue();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (probe.serialHandoff)
+            playbackTick();
+#endif
+    }
 }
 bool ApplicationController::degradeQos() {
     auto next = m_profile;
@@ -555,14 +625,21 @@ void ApplicationController::shutdown() {
 }
 
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
-void ApplicationController::enableWorkloadProbe(bool fixedProfile) {
+void ApplicationController::enableWorkloadProbe(bool fixedProfile, bool serialHandoff) {
     m_workloadProbe.initial = m_profile;
     m_workloadProbe.fixedProfile = fixedProfile;
+    m_workloadProbe.serialHandoff = serialHandoff;
     m_workloadProbe.clock.start();
 }
 
 void ApplicationController::observeWorkloadSource(const PlaybackBatchResult &result) {
     auto &probe = m_workloadProbe;
+    if (probe.lastSourceRequestNs >= 0) {
+        probe.maxSourceRoundTripNs = std::max(probe.maxSourceRoundTripNs,
+                                              probe.clock.nsecsElapsed() - probe.lastSourceRequestNs);
+        probe.lastSourceRequestNs = -1;
+    }
+    probe.peakIncomingRows = std::max(probe.peakIncomingRows, result.emitComments.size());
     if (result.processedTicks && !probe.sourcePhaseOverflow &&
         (probe.sourcePhaseCount == 0 ||
          result.runtimeProfileUsed != probe.sourcePhases.at(probe.sourcePhaseCount - 1).profile)) {

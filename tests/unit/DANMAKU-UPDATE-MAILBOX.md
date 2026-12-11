@@ -283,6 +283,26 @@ versus `envelope` for the earlier worker path. Hash and renderer geometry
 must match. Pair equality describes admitted simulation rows; the frame
 samples do not certify per-ID physical display or GPU execution time.
 
+Use `mixed400-serial` in a separate pair when comparing the complete work
+with bounded source handoff. The same source produces the same 12,000 IDs
+in 200 ms slices no earlier than the real media clock. The next tick is
+issued only after the service finishes the prior tick and the GUI drains
+its batch. The existing 64-row GUI drain, rasterization and natural expiry
+still apply. The QA gate checks a single pending batch capped at 512 rows,
+every activation in source order, no drops, complete source progress and
+natural expiry. It reports deferred ticks, actual source-clock lag, peak
+incoming and pending rows/batches, callback intervals and the wait from
+GUI enqueue to last append. Use these alongside live rows and frame timing.
+The serial mode allows up to 54 wall-clock seconds to observe departure
+after a delayed handoff, with the same 30 seconds of source comments. The
+ordinary fixed-workload result keeps its 48-second deadline and can fail
+strict admission on a slow host.
+
+```powershell
+& $run -Executable $exe -Mode mixed400-serial -Worker bounded -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\serial-bounded.json
+& $run -Executable $exe -Mode mixed400-serial -Worker envelope -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\serial-envelope.json -CompareTo .\serial-bounded.json
+```
+
 ### Independent PID audio meter
 
 Use the bundled 52-second AAC clip with `-AudioProbe` in a separate pair.
@@ -293,6 +313,7 @@ child PID and verifies its EXE SHA-256, then waits for the sampler to be
 ready before playback. The meter samples only single-owner sessions for
 that PID on the default multimedia output. It does not read the endpoint
 mix or change volume, routing or playback device settings.
+Either fixed source mode can be used consistently across an audio pair.
 
 ```powershell
 & $run -Executable $exe -Mode mixed400-fixed -Worker bounded -Fixture $clip -ExpectedFixtureSha256 $sha -AudioProbe -Result .\tone-bounded.json

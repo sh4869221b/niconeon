@@ -89,7 +89,7 @@ class MailboxPlaybackProbe {
     void armHighWorkload(ApplicationController &controller) {
         if (!isHighWorkload())
             return;
-        controller.enableWorkloadProbe(isFixedWorkload());
+        controller.enableWorkloadProbe(isFixedWorkload(), isSerialWorkload());
         controller.danmaku()->enableWorkloadRows(*extractVideoId(m_highVideo));
     }
 
@@ -268,7 +268,10 @@ class MailboxPlaybackProbe {
         return m_mode == "mixed400-high" || isFixedWorkload();
     }
     bool isFixedWorkload() const {
-        return m_mode == "mixed400-fixed";
+        return m_mode == "mixed400-fixed" || isSerialWorkload();
+    }
+    bool isSerialWorkload() const {
+        return m_mode == "mixed400-serial";
     }
 
     bool isWorkload() const {
@@ -288,14 +291,14 @@ class MailboxPlaybackProbe {
             m_phase.store(position < 30000 ? 1 : 2);
         if (!isFixedWorkload())
             return;
-        if (position >= 30000 && m_overlay->workloadRows().activations == DanmakuController::WorkloadRows::Count &&
-            !m_player->paused()) {
+        if (position >= 30000 && m_app->workloadProbe().lastSourcePositionMs >= 30000 &&
+            m_overlay->workloadRows().activations && m_app->workloadQueueEmpty() && !m_player->paused()) {
             const auto snapshot = m_overlay->renderSnapshot();
             if (snapshot && snapshot->instances.isEmpty() && m_fixedDrainedAtMs < 0)
                 m_fixedDrainedAtMs = position;
         }
 #ifdef Q_OS_WIN
-        if (m_audioFrequency && !m_player->paused()) {
+        if (m_audioFrequency && position <= 31000 && !m_player->paused()) {
             LARGE_INTEGER stamp{};
             if (m_audioClockCount < qsizetype(m_audioClock.size()) && QueryPerformanceCounter(&stamp))
                 m_audioClock.at(m_audioClockCount++) = {stamp.QuadPart, position};
@@ -353,7 +356,11 @@ class MailboxPlaybackProbe {
         });
         const bool returned = entered != crossings.end() && std::ranges::any_of(entered + 1, crossings.end(),
             [](const auto &event) { return event.moving && event.rows <= DanmakuController::BoundedRowLimit; });
-        return source.fixedProfile && source.sourcePhaseCount == 1 && !source.sourceDropped &&
+        const bool serialComplete = !isSerialWorkload() ||
+            (!source.serialBoundFailed && source.peakGuiPendingBatches == 1 &&
+             source.peakGuiPendingRows <= ApplicationController::WorkloadProbe::SerialRowLimit &&
+             source.serialRequestedPositionMs == 30000 && !source.serviceCoalescedTicks && !rows.outOfOrderIds);
+        return serialComplete && source.fixedProfile && source.sourcePhaseCount == 1 && !source.sourceDropped &&
                !source.sourceCoalesced && !source.sourceFiltered && !source.guiDiscarded && !source.guiQueueDropped &&
                rows.admitted.all() && returned && m_fixedDrainedAtMs >= 30000;
     }
@@ -415,6 +422,20 @@ class MailboxPlaybackProbe {
                 {"controller_initial_profile", configJson(source.initial)},
                 {"fixed_qa_profile", source.fixedProfile},
                 {"natural_drain_media_ms", m_fixedDrainedAtMs},
+                {"serial_handoff", source.serialHandoff},
+                {"serial_row_bound_failed", source.serialBoundFailed},
+                {"serial_requests_through_media_ms", source.serialRequestedPositionMs},
+                {"serial_deferred_for_gui", source.serialDeferredForGui},
+                {"serial_deferred_for_service", source.serialDeferredForService},
+                {"max_serial_ahead_of_request_media_ms", source.maxSerialLagMs},
+                {"peak_incoming_rows", source.peakIncomingRows},
+                {"peak_gui_pending_rows", source.peakGuiPendingRows},
+                {"peak_gui_pending_batches", source.peakGuiPendingBatches},
+                {"max_first_unanswered_source_request_to_gui_ns", source.maxSourceRoundTripNs},
+                {"max_playback_poll_callback_interval_ns", source.maxPlaybackCallbackIntervalNs},
+                {"max_gui_drain_callback_interval_ns", source.maxDrainCallbackIntervalNs},
+                {"max_gui_batch_enqueue_to_last_append_ns", source.maxGuiBatchWaitNs},
+                {"out_of_order_activation_ids", rows.outOfOrderIds},
                 {"actual_source_profile_phases", phases},
                 {"source_profile_overflow", source.sourcePhaseOverflow},
                 {"source_ticks", source.sourceTicks},

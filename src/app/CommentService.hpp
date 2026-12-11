@@ -35,6 +35,9 @@ class CommentService : public QObject {
     void clearSession();
     void invalidatePlaybackTicks();
     void requestTick(qint64 positionMs, bool paused, bool seek);
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    bool requestQaTickIfIdle(qint64 positionMs);
+#endif
     bool setRuntimeProfile(const RuntimeProfileConfig &profile);
     bool addNgUser(const QString &userId);
     bool removeNgUser(const QString &userId);

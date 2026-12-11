@@ -347,6 +347,14 @@ void CommentService::requestTick(qint64 positionMs, bool paused, bool seek) {
     m_pendingTick = PlaybackTick{positionMs, paused, seek};
     pumpTick();
 }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+bool CommentService::requestQaTickIfIdle(qint64 positionMs) {
+    if (!m_sessionReady || m_control->stopping.load() || m_tickInFlight || m_pendingTick || m_pendingProfile)
+        return false;
+    requestTick(positionMs, false, false);
+    return true;
+}
+#endif
 void CommentService::pumpTick() {
     if (m_tickInFlight || !m_pendingTick || m_pendingProfile || m_control->stopping.load())
         return;

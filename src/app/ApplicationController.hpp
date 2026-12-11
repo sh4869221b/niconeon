@@ -93,6 +93,7 @@ class ApplicationController : public QObject {
     }
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     struct WorkloadProbe {
+        static constexpr qsizetype SerialRowLimit = 512;
         struct SourcePhase {
             RuntimeProfileConfig profile;
             qint64 positionMs = -1;
@@ -102,6 +103,22 @@ class ApplicationController : public QObject {
         QElapsedTimer clock;
         RuntimeProfileConfig initial;
         bool fixedProfile = false;
+        bool serialHandoff = false;
+        bool serialBoundFailed = false;
+        qint64 serialRequestedPositionMs = -200;
+        qint64 lastSourceRequestNs = -1;
+        qint64 maxSourceRoundTripNs = 0;
+        qint64 lastPlaybackCallbackNs = -1;
+        qint64 maxPlaybackCallbackIntervalNs = 0;
+        qint64 lastDrainCallbackNs = -1;
+        qint64 maxDrainCallbackIntervalNs = 0;
+        qint64 maxGuiBatchWaitNs = 0;
+        qint64 maxSerialLagMs = 0;
+        qsizetype peakIncomingRows = 0;
+        qsizetype peakGuiPendingRows = 0;
+        qsizetype peakGuiPendingBatches = 0;
+        qsizetype serialDeferredForGui = 0;
+        qsizetype serialDeferredForService = 0;
         std::array<SourcePhase, 64> sourcePhases{};
         qsizetype sourcePhaseCount = 0;
         bool sourcePhaseOverflow = false;
@@ -117,7 +134,10 @@ class ApplicationController : public QObject {
         qsizetype serviceCoalescedTicks = 0;
         qsizetype serviceStaleResults = 0;
     };
-    void enableWorkloadProbe(bool fixedProfile = false);
+    void enableWorkloadProbe(bool fixedProfile = false, bool serialHandoff = false);
+    bool workloadQueueEmpty() const {
+        return m_renderQueue.isEmpty();
+    }
     const WorkloadProbe &workloadProbe() const {
         return m_workloadProbe;
     }
@@ -133,6 +153,9 @@ class ApplicationController : public QObject {
         CommentList comments;
         qsizetype offset = 0;
         qint64 positionMs = 0;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        qint64 enqueuedAtNs = 0;
+#endif
     };
     void toast(const QString &text, const QString &action = {});
     void applyProfile(RuntimeProfileConfig profile, bool persist);

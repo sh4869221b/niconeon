@@ -116,6 +116,7 @@ class DanmakuController : public QObject {
         std::bitset<Count> admitted;
         qsizetype activations = 0;
         qsizetype invalidIds = 0;
+        qsizetype outOfOrderIds = 0;
         std::array<Crossing, 128> crossings{};
         qsizetype crossingCount = 0;
         bool crossingOverflow = false;

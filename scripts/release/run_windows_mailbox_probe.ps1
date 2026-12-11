@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Result,
-    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high", "sustained-envelope", "mixed400-fixed")][string]$Mode = "g1",
+    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high", "sustained-envelope", "mixed400-fixed", "mixed400-serial")][string]$Mode = "g1",
     [ValidateSet("control", "bounded", "envelope")][string]$Worker = "bounded",
     [string]$ExpectedFixtureSha256,
     [string]$CompareTo,
@@ -12,14 +12,15 @@ $ErrorActionPreference = "Stop"
 if ($Mode -eq "sentinel" -and $Worker -ne "bounded") {
     throw "The sentinel tests the bounded worker and its return from fallback"
 }
-if ($Mode -in @("mixed400-high", "sustained-envelope", "mixed400-fixed") -and -not $ExpectedFixtureSha256) {
+$fixedWorkloads = @("mixed400-fixed", "mixed400-serial")
+if (($Mode -in $fixedWorkloads -or $Mode -in @("mixed400-high", "sustained-envelope")) -and -not $ExpectedFixtureSha256) {
     throw "Pin the clip SHA-256 for the high workload"
 }
-if ($CompareTo -and $Mode -notin @("mixed400-high", "sustained-envelope", "mixed400-fixed")) {
+if ($CompareTo -and $Mode -notin $fixedWorkloads -and $Mode -notin @("mixed400-high", "sustained-envelope")) {
     throw "CompareTo is for a paired workload"
 }
-if ($AudioProbe -and (-not $IsWindows -or $Mode -ne "mixed400-fixed")) {
-    throw "AudioProbe requires Windows PowerShell 7 and mixed400-fixed"
+if ($AudioProbe -and (-not $IsWindows -or $Mode -notin $fixedWorkloads)) {
+    throw "AudioProbe requires Windows PowerShell 7 and a fixed workload"
 }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $video = (Resolve-Path -LiteralPath $Fixture).Path
@@ -63,8 +64,8 @@ if ($Worker -eq "bounded") {
 if ($Worker -eq "envelope") {
     $start.Environment["NICONEON_DANMAKU_WORKER"] = "bounded-4608"
 }
-if ($Mode -in @("unique400", "mixed400", "mixed400-high", "mixed400-fixed")) {
-    $start.Environment["NICONEON_AUTO_EXIT_MS"] = "48000"
+if ($Mode -in @("unique400", "mixed400", "mixed400-high") -or $Mode -in $fixedWorkloads) {
+    $start.Environment["NICONEON_AUTO_EXIT_MS"] = if ($Mode -eq "mixed400-serial") { "54000" } else { "48000" }
 }
 if ($AudioProbe) {
     $start.Environment["NICONEON_MAILBOX_QA_AUDIO_READY"] = $audioReady
@@ -124,7 +125,7 @@ try {
     if ($child.ExitCode -ne 0 -or $observed.schema -ne 1 -or -not $observed.success -or
         $observed.mode -ne $Mode -or $observed.bounded_worker_row_limit -ne $expectedLimit -or
         -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0) {
-        if ($Mode -in @("sustained-envelope", "mixed400-fixed")) {
+        if ($Mode -eq "sustained-envelope" -or $Mode -in $fixedWorkloads) {
             $observed | Select-Object success, media_errors, opengl_scenegraph, bounded_worker_finished,
                 probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained, high_workload |
                 ConvertTo-Json -Depth 6 | Write-Host
@@ -166,7 +167,7 @@ try {
         } else {
             $sameIds = $a.admitted_bitmap_sha256 -eq $b.admitted_bitmap_sha256
             $sameActivations = $a.controller_activations -eq $b.controller_activations
-            if ($Mode -eq "mixed400-fixed" -and (-not $sameIds -or -not $sameActivations -or
+            if ($Mode -in $fixedWorkloads -and (-not $sameIds -or -not $sameActivations -or
                 $a.natural_drain_media_ms -lt 30000 -or $b.natural_drain_media_ms -lt 30000)) {
                 throw "Fixed playback requires the same admitted IDs and natural departure"
             }

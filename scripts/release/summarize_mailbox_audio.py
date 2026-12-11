@@ -13,7 +13,7 @@ def summarize(playback, launch, meter, floor):
     clock = playback["audio_clock"]
     pid = launch["child_pid"]
     frequency = clock["qpc_frequency"]
-    if (not playback["success"] or playback["mode"] != "mixed400-fixed" or launch["process_exit"] != 0
+    if (not playback["success"] or playback["mode"] not in ("mixed400-fixed", "mixed400-serial") or launch["process_exit"] != 0
             or not launch["audio_requested"] or not meter["child_exited"] or not launch["isolated_profile_cleaned"]
             or not launch["isolated_ini_observed"] or not launch["isolated_store_observed"]
             or pid != clock["process_id"] or pid != meter["child_pid"] or meter["schema"] != 1
