@@ -5,6 +5,8 @@ WASAPI render endpoint. It does not build or start Niconeon. It launches a fixed
 sibling renderer with an in-memory 12-second, 48 kHz stereo tone and two markers.
 Application Loopback captures only the suspended child's process tree after the
 observer starts. No other process selector, microphone or device-wide capture is used.
+The renderer has no console subsystem. The initial hosted control recorded a
+console host in the Job, and the one-process requirement stays in place.
 The binaries only write numerical statistics and Job metadata. PCM is never saved
 by the Windows reference probe.
 

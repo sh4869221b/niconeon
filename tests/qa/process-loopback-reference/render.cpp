@@ -110,8 +110,8 @@ void render(std::ostream &log) {
 }
 } // namespace
 
-int wmain(int argc, wchar_t **) {
-    if (argc != 1)
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
+    if (!arguments || *arguments)
         return 2;
     constexpr std::wstring_view expected = L"synthetic-process-loopback-reference";
     wchar_t guard[64]{};
