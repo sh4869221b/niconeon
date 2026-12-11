@@ -102,15 +102,6 @@ jobs:
             cmake --build "build/zero-$arm" --target zero_first_playback_qa --parallel 4
             cp "build/zero-$arm/zero_first_playback_qa.exe" "zero-playback-artifact/$arm.exe"
           done
-          # Standard tests link the uninstrumented renderer. Both QA
-          # executables and their diagnostic source hashes are already copied.
-          source="$temp/zero-playback-candidate"
-          git -C "$source" restore -- CMakeLists.txt src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp
-          git -C "$source" diff --exit-code "$CANDIDATE"
-          cmake -S "$(cygpath -am "$source")" -B build/zero-candidate
-          cmake --build build/zero-candidate --target application_controller_test comment_timeline_test --parallel 4
-          PATH="$runtime:$PATH" NICONEON_MPV_AO=null ctest --test-dir build/zero-candidate \
-            -R '^(application_controller_test|comment_timeline_test)$' --output-on-failure
           # Qt binaries verified against the signed build packages, libmpv pinned by
           # the full runtime archive used both for link and execution.
           (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > zero-playback-artifact/runtime-sha256.txt
@@ -128,6 +119,7 @@ jobs:
           sha256sum tests/qa/zero-first-playback/{main.cpp,draw_receipts.hpp,instrument.py,run-windows.ps1} \
             tests/support/MockHttpServer.hpp > zero-playback-artifact/harness-source.sha256
       - uses: actions/upload-artifact@v7.0.2
+        id: package
         with:
           name: zero-first-playback-windows-qa
           path: zero-playback-artifact/
@@ -146,3 +138,19 @@ jobs:
           path: zero-playback-results/
           if-no-files-found: error
           retention-days: 14
+      - name: Run standard timeline and controller regressions on uninstrumented source
+        if: always() && steps.package.outcome == 'success'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          runtime="$temp/zero-playback-media/runtime/niconeon-windows-x86_64"
+          # Standard tests link the uninstrumented renderer. Both QA
+          # executables and their diagnostic source hashes are already copied.
+          source="$temp/zero-playback-candidate"
+          git -C "$source" restore -- CMakeLists.txt src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp
+          git -C "$source" diff --exit-code "$CANDIDATE"
+          cmake -S "$(cygpath -am "$source")" -B build/zero-candidate
+          cmake --build build/zero-candidate --target application_controller_test comment_timeline_test --parallel 4
+          PATH="$runtime:$PATH" NICONEON_MPV_AO=null QT_FORCE_STDERR_LOGGING=1 ctest --test-dir build/zero-candidate -V \
+            -R '^(application_controller_test|comment_timeline_test)$' --output-on-failure
