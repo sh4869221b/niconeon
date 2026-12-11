@@ -1,5 +1,6 @@
 #pragma once
 
+#include "playback/MpvSeekTracker.hpp"
 #include <QQuickFramebufferObject>
 #include <QTimer>
 #include <memory>
@@ -25,10 +26,10 @@ class MpvItem : public QQuickFramebufferObject {
     Q_INVOKABLE bool openFile(const QString &path);
     Q_INVOKABLE void togglePause();
     Q_INVOKABLE void setPaused(bool paused);
-    Q_INVOKABLE quint64 seek(qint64 ms);
+    Q_INVOKABLE virtual quint64 seek(qint64 ms);
 
-    qint64 positionMs() const;
-    qint64 durationMs() const;
+    virtual qint64 positionMs() const;
+    virtual qint64 durationMs() const;
     bool paused() const;
     double volume() const;
     double speed() const;
@@ -47,6 +48,7 @@ class MpvItem : public QQuickFramebufferObject {
     void videoFpsChanged();
     void errorOccurred(const QString &message);
     void seekFailed(quint64 requestId);
+    void seekLanded(quint64 requestId, qint64 positionMs);
 
   private slots:
     void pollProperties();
@@ -64,6 +66,7 @@ class MpvItem : public QQuickFramebufferObject {
     QTimer m_pollTimer;
 
     quint64 m_seekSerial = 0;
+    MpvSeekTracker m_seekTracker;
     qint64 m_positionMs = 0;
     qint64 m_durationMs = 0;
     bool m_paused = true;

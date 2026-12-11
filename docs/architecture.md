@@ -62,9 +62,12 @@ cursor unchanged and discard partial output. NG-user filtering still short-circu
 - A seek advances the tick revision, invalidates already queued output, resets visible renderer state
 - Newest navigation is retained under queue saturation; stale HTTP/parser output cannot commit
 - Pending render preparation is cleared on seek/hide/video switch
-- Failed mpv seeks are correlated by request ID; stale failures cannot cancel a newer seek.
-  One replaceable 5-second timer reconciles comments to the observed media clock if
-  a demuxer never lands within the position tolerance; file changes and shutdown cancel it.
+- An absolute seek restores comments at the fresh `time-pos` sampled after the latest
+  request's successful libmpv command reply, seek start, and playback restart, in that order.
+  Only a matching request ID can reconcile the overlay. One replaceable 5-second timer
+  restores from the observed clock when completion is unavailable. A later completion of
+  that request can replace the fallback if the landing differs. File changes and shutdown
+  retire pending reconciliation.
 - Existing renderer DPR/font/resource invalidation remains part of #65/#78 qualification;
   this document does not claim those old queues are fully bounded or async-raster compliant
 
