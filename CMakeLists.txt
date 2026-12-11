@@ -50,6 +50,10 @@ if(WIN32)
 endif()
 
 option(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE "Build isolated simulation mailbox QA" OFF)
+option(NICONEON_BUILD_UPDATE_MAILBOX_PACKAGE_QA "Build the isolated mailbox playback observer" OFF)
+if(NICONEON_BUILD_UPDATE_MAILBOX_PACKAGE_QA AND NOT NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE)
+  message(FATAL_ERROR "Mailbox playback QA requires the mailbox prototype")
+endif()
 add_library(niconeon_render STATIC
   src/danmaku/DanmakuAtlasPacker.cpp
   src/danmaku/DanmakuController.cpp
@@ -64,6 +68,10 @@ target_link_libraries(niconeon_render PUBLIC Qt6::Core Qt6::Gui Qt6::OpenGL Qt6:
 target_link_libraries(niconeon_render PRIVATE Qt6::GuiPrivate)
 if(NICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE)
   target_compile_definitions(niconeon_render PRIVATE NICONEON_UPDATE_MAILBOX_QA=1)
+endif()
+if(NICONEON_BUILD_UPDATE_MAILBOX_PACKAGE_QA)
+  target_compile_definitions(niconeon_render PUBLIC NICONEON_UPDATE_MAILBOX_PACKAGE_QA=1)
+  target_compile_definitions(niconeon_domain PRIVATE NICONEON_UPDATE_MAILBOX_PACKAGE_QA=1)
 endif()
 
 function(niconeon_license_resources target)

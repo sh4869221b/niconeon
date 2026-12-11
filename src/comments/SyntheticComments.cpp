@@ -18,6 +18,9 @@ bool syntheticCommentModeEnabled() {
 }
 
 Result<CommentList> generateSyntheticComments(const QString &videoId) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    const bool mixed = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE") == QStringLiteral("mixed400");
+#endif
     const auto duration = std::clamp<qint64>(environmentInteger("NICONEON_SYNTHETIC_DURATION_SEC", 120), 1, 3600);
     const auto base = std::clamp<qint64>(environmentInteger("NICONEON_SYNTHETIC_BASE_PER_SEC", 1), 1, 500);
     const auto ramp = std::clamp<qint64>(environmentInteger("NICONEON_SYNTHETIC_RAMP_PER_SEC", 1), 0, 100);
@@ -35,6 +38,19 @@ Result<CommentList> generateSyntheticComments(const QString &videoId) {
     for (qint64 second = 0; second < duration; ++second) {
         const auto perSecond = std::min(base + second * ramp, maximum);
         for (qint64 index = 0; index < perSecond; ++index) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            if (mixed && index % 4 != 3) {
+                comments.append({QStringLiteral("%1-dummy-%2-%3%4")
+                                     .arg(videoId)
+                                     .arg(second)
+                                     .arg(index)
+                                     .arg(index % 4 == 2 ? "-qa-large" : ""),
+                                 second * 1000 + index * 1000 / perSecond,
+                                 QStringLiteral("dummy-user-%1").arg((second * 31 + index) % userSpan),
+                                 QStringLiteral("shared atlas text %1 / %2cps").arg(second).arg(perSecond)});
+                continue;
+            }
+#endif
             comments.append({QStringLiteral("%1-dummy-%2-%3").arg(videoId).arg(second).arg(index),
                              second * 1000 + index * 1000 / perSecond,
                              QStringLiteral("dummy-user-%1").arg((second * 31 + index) % userSpan),

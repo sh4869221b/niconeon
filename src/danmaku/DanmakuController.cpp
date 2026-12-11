@@ -1,4 +1,7 @@
 #include "danmaku/DanmakuController.hpp"
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+#include <QScopeGuard>
+#endif
 
 #include "danmaku/DanmakuRenderStyle.hpp"
 #include "danmaku/DanmakuSimdUpdater.hpp"
@@ -254,6 +257,9 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
     appendedRows.reserve(comments.size());
     bool appendedAny = false;
     bool queuedSpriteRaster = false;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    const bool mixedFixture = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE") == QStringLiteral("mixed400");
+#endif
     for (const QVariant &entry : comments) {
         const QVariantMap map = entry.toMap();
         Item item;
@@ -266,8 +272,13 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
         observeGlyphText(item.text);
 
         const qint64 atMs = map.value("at_ms").toLongLong();
+        int rasterFontPixels = DanmakuRenderStyle::kTextPixelSize;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (mixedFixture && item.commentId.endsWith(QStringLiteral("-qa-large")))
+            rasterFontPixels += 4;
+#endif
         const DanmakuTextSpriteCache::EnsureResult spriteResult =
-            m_textSpriteCache.ensureSprite(item.text, DanmakuRenderStyle::kTextPixelSize, m_renderDevicePixelRatio);
+            m_textSpriteCache.ensureSprite(item.text, rasterFontPixels, m_renderDevicePixelRatio);
         item.spriteId = spriteResult.spriteId;
         item.widthEstimate = spriteResult.widthEstimate;
         if (spriteResult.queuedRaster) {
@@ -674,6 +685,16 @@ void DanmakuController::onFrame() {
     if (elapsedMs <= 0) {
         return;
     }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    const qint64 started = m_probeClock.isValid() ? m_probeClock.nsecsElapsed() : -1;
+    int measuredRows = 0;
+    bool usedFallback = false;
+    const bool moving = !m_playbackPaused;
+    const auto recordFrame = qScopeGuard([&] {
+        if (started >= 0)
+            recordProbeFrame(started, measuredRows, usedFallback, moving);
+    });
+#endif
     if (m_perfLogEnabled) {
         ++m_perfLogFrameCount;
         m_perfFrameSamplesMs.push_back(elapsedMs);
@@ -683,6 +704,9 @@ void DanmakuController::onFrame() {
     rasterizePendingSpritesWithinBudget();
 
     const int active = activeItemCount();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    measuredRows = active;
+#endif
     if (active == 0) {
         if (m_workerControl && (m_boundedWorkerReset || !m_boundedWorkerEdits.isEmpty()))
             scheduleWorkerFrame(0, now);
@@ -697,6 +721,9 @@ void DanmakuController::onFrame() {
                 m_boundedWorkerGuiFallback = true;
                 ++m_boundedWorkerStats.guiFallbacks;
             }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            usedFallback = true;
+#endif
             runFrameSingleThread(elapsedMs, now);
             return;
         }
@@ -1547,6 +1574,10 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
             m_boundedWorkerStats.requestBytesHighWater = std::max(m_boundedWorkerStats.requestBytesHighWater, bytes);
             ++m_boundedWorkerStats.dispatched;
             m_boundedWorkerStats.fullSyncs += fullReset;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            m_probeRowsInFlight = active;
+            m_probeFullInFlight = fullReset;
+#endif
             m_boundedWorkerEdits.clear();
             m_boundedWorkerReset = false;
         } else {
@@ -1577,6 +1608,10 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
             ++m_boundedWorkerStats.stale;
             return;
         }
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (m_probeClock.isValid())
+            recordProbeAck();
+#endif
     }
     m_workerBusy = false;
     if (!frame) {
@@ -1658,6 +1693,53 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
     m_workerPendingRemovedRows.clear();
     reclaimFrame(frame);
 }
+
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+int DanmakuController::probeFrameIndex(int rows) {
+    return rows >= 4095 && rows <= 4097 ? rows - 4094 : 0;
+}
+
+DanmakuController::PlaybackProbeFrames DanmakuController::playbackProbeFrames(int exactRows) const {
+    return m_probeFrames.at(probeFrameIndex(exactRows));
+}
+
+void DanmakuController::recordProbeFrame(qint64 started, int rows, bool usedFallback, bool moving) {
+    const auto ended = m_probeClock.nsecsElapsed();
+    const auto interval = m_probeLastFrameNs < 0 ? 0 : started - m_probeLastFrameNs;
+    m_probeLastFrameNs = started;
+    if (usedFallback && m_probeFallbackStartNs < 0)
+        m_probeFallbackStartNs = started;
+    const auto record = [&](PlaybackProbeFrames &frames) {
+        ++frames.frames;
+        frames.movingFrames += moving;
+        frames.peakRows = std::max(frames.peakRows, rows);
+        frames.worstIntervalNs = std::max(frames.worstIntervalNs, interval);
+        frames.worstCallbackNs = std::max(frames.worstCallbackNs, ended - started);
+        if (usedFallback) {
+            ++frames.fallbackFrames;
+            frames.movingFallbackFrames += moving;
+            frames.fallbackTotalNs += ended - started;
+            frames.worstFallbackNs = std::max(frames.worstFallbackNs, ended - started);
+            frames.longestFallbackSpanNs = std::max(frames.longestFallbackSpanNs, ended - m_probeFallbackStartNs);
+        }
+    };
+    record(m_probeFrames.front());
+    if (const auto index = probeFrameIndex(rows))
+        record(m_probeFrames.at(index));
+    if (!usedFallback)
+        m_probeFallbackStartNs = -1;
+}
+
+void DanmakuController::recordProbeAck() {
+    const auto acknowledge = [&](PlaybackProbeFrames &frames) {
+        ++frames.acceptedAcks;
+        frames.acceptedFullAcks += m_probeFullInFlight;
+    };
+    acknowledge(m_probeFrames.front());
+    if (const auto index = probeFrameIndex(m_probeRowsInFlight))
+        acknowledge(m_probeFrames.at(index));
+}
+#endif
 
 void DanmakuController::invalidateWorkerGeneration() {
     if (!m_workerEnabled) {

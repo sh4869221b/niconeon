@@ -3,6 +3,9 @@
 #include "playback/GraphicsEnvironment.hpp"
 #include "playback/MpvItem.hpp"
 #include "ui/LicenseProvider.hpp"
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+#include "app/MailboxPlaybackProbe.hpp"
+#endif
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -30,6 +33,11 @@ int main(int argc, char *argv[]) {
     options.fetch.cookie = qgetenv("NICONICO_COOKIE");
     if (options.fetch.cookie.isEmpty())
         options.fetch.cookie = qgetenv("NICONEON_NICONICO_COOKIE");
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    niconeon::qa::MailboxPlaybackProbe probe;
+    if (!probe.configure(options))
+        return 2;
+#endif
     niconeon::ApplicationController controller(options);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("application"), &controller);
@@ -41,11 +49,18 @@ int main(int argc, char *argv[]) {
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app, [&controller] { controller.shutdown(); },
         Qt::QueuedConnection);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Niconeon/Main.qml")));
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    probe.start(controller, engine.rootObjects());
+#endif
     bool exitOk = false;
     const int exitMs = qEnvironmentVariableIntValue("NICONEON_AUTO_EXIT_MS", &exitOk);
     if (exitOk && exitMs > 0)
         QTimer::singleShot(exitMs, &controller, &niconeon::ApplicationController::shutdown);
     const bool loadFailed = engine.rootObjects().isEmpty();
     const int exitCode = app.exec();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    if (!probe.finish())
+        return 3;
+#endif
     return loadFailed ? 1 : exitCode;
 }

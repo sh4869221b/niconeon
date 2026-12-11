@@ -103,3 +103,67 @@ controller contract. The G1 rendered text/position, real video/source switches,
 resize/DPR, NG/Undo, and clean close/restart checks still require the final
 native application artifact and hardware owner. Production admission remains
 a separate decision after #65 and full #78 qualification.
+
+## Packaged Windows playback QA
+
+Use the QA artifact's `SHA256SUMS`, `source-sha.txt` and toolchain manifest.
+Extract `niconeon-mailbox-qa-binaries.zip` and keep the packaged DLLs next to
+its EXE. The runner uses a fresh child-only temporary profile for each process,
+observes both SQLite files and the INI, and verifies cleanup. It writes an
+application JSON and a second `.launch.json` naming the fixture and EXE digests.
+It leaves Windows display and driver settings to the hardware owner.
+
+```powershell
+$exe = 'D:\QA\niconeon-mailbox-qa\niconeon.exe'
+$run = '.\run_windows_mailbox_probe.ps1'
+& $run -Executable $exe -Mode g1 -Worker control -Fixture $firstG1Clip -Result .\g1-control.json
+& $run -Executable $exe -Mode g1 -Worker bounded -Fixture $firstG1Clip -Result .\g1-bounded.json
+& $run -Executable $exe -Mode sentinel -Worker bounded -Fixture $boundaryClip -Result .\sentinel.json
+$fixtureSha = '08146bc284b6aaf0d6975ce6b38e47e38e991dce09895a3a521953e5c2cbdc16'
+& $run -Executable $exe -Mode unique400 -Worker bounded -Fixture $longClip -ExpectedFixtureSha256 $fixtureSha -Result .\unique400.json
+& $run -Executable $exe -Mode mixed400 -Worker bounded -Fixture $longClip -ExpectedFixtureSha256 $fixtureSha -Result .\mixed400.json
+```
+
+For matched comparison use the same EXE, clip SHA, viewport/DPR, Windows
+graphics settings and font. Add equivalent `-Worker control` 400/s runs.
+The control is the ordinary pre-existing simulation worker. It leaves the
+bounded worker variable unset; hardware/SIMD preferences remain paired.
+
+- **G1** takes two local synthetic clips with different video IDs
+  (for example `sm90001.mp4` and `sm90002.mp4`), with audible tracks. Make
+  the window and audio observations yourself. In each mode confirm automatic
+  playback and readable comments, pause at the same points and seek forward
+  and back (including short, same-position and zero), resume and listen for
+  audio, hide/show comments, then switch A→B→A rapidly and confirm the final
+  source and overlay. Close normally. Record expected and actual positions,
+  stale ID evidence if visible, audio, backend, GPU/driver and OS. The JSON
+  requires pause/resume, at least two seek landings, two visibility changes,
+  two source switches and active comments. These coarse event counts do not
+  validate physical audio, presented text, or exact individual seek landings.
+- **Sentinel** takes a copy of a playable clip named `mailbox-boundary.mp4`
+  (no Niconico ID). The ordinary player opens an empty timeline. The QA source
+  appends shared-image, distinct-ID rows at most 32 per 25 ms, with exact
+  count/identity and worker replies verified at 4,095 and 4,096. At 4,097 it
+  verifies fallback, then plays through at least five moving fallback frames.
+  It fades only the last QA row and waits for the 4,096-row full worker ACK
+  and exact IDs. A separate real-controller test drives natural expiry while
+  moving and checks for one authoritative resync, old ACK rejection, and
+  consecutive updated frames without repeat snapshots.
+- **400/s** uses the original hash-pinned 180-second clip with a video ID,
+  12,000 offered source comments over 30 seconds and 48 seconds wall time.
+  `unique400` is the existing all-unique source. `mixed400` reproduces the
+  #65 mixed text and two raster sizes, in the #78 renderer and simulation
+  base. The mixed trace is the better sustained boundary witness. Check
+  actual peak active rows and moving fallback frames in each arm. The JSON
+  tracks dataset size, not exact per-ID acceptance or GL submission.
+  `workload_no_row_fallback` is false if synchronous fallback occurred;
+  `success` confirms the probe completed, and never qualifies a fallback
+  workload for production.
+
+The fixed-size observer records GUI frame callback time (monotonic wall time),
+fallback callbacks and cumulative/longest fallback time, worst GUI callback
+and interval, and worst frameSwapped interval. These are neither CPU execution
+time nor panel scanout. Exact-row sections include accepted ACK and full-sync
+counts. It retains no growing frame log. The probe fails on slow observer
+callbacks that exceed its polling cadence. Report misses/stalls and any
+fallback independently of whether telemetry closed successfully.

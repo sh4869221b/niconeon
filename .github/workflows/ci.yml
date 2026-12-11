@@ -498,12 +498,69 @@ jobs:
           set -euo pipefail
           g++ --version
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base}
-          cmake --preset windows-release -DNICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE=ON -DNICONEON_BUILD_APP=ON
+          cmake --preset windows-release -DNICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE=ON \
+            -DNICONEON_BUILD_UPDATE_MAILBOX_PACKAGE_QA=ON -DNICONEON_BUILD_APP=ON
           cmake --build --preset windows-release --target danmaku_update_mailbox_prototype_test \
             danmaku_update_mailbox_controller_test application_controller_test --parallel 4
           ctest --preset windows-release -R '^(danmaku_update_mailbox_(prototype|controller)_test|application_controller(_bounded_worker)?_test)$' \
             --output-junit tests.xml -V
           ctest --preset windows-release -R '^danmaku_update_mailbox_(prototype|controller)_test$' --repeat until-fail:30
+      - name: Build and package the isolated Windows mailbox QA application
+        if: env.UPDATE_MAILBOX_QA == 'true'
+        shell: msys2 {0}
+        env:
+          NICONEON_RELEASE_BASENAME: niconeon-mailbox-qa
+          NICONEON_BUILD_DIR: build/windows-release
+          NICONEON_MPV_SOURCE_DIR: /ucrt64/share/niconeon/libmpv-source
+        run: |
+          set -euo pipefail
+          cmake --build --preset windows-release --target niconeon --parallel 4
+          scripts/release/package_windows_msys2.sh qa
+          scripts/release/verify_binary_artifact_licenses.sh dist/niconeon-mailbox-qa-binaries.zip
+          mkdir -p dist/mailbox-qa
+          mv dist/niconeon-mailbox-qa-binaries.zip dist/mailbox-qa/
+          cp scripts/release/run_windows_mailbox_probe.ps1 tests/unit/DANMAKU-UPDATE-MAILBOX.md dist/mailbox-qa/
+          printf '%s\n' "$GITHUB_SHA" > dist/mailbox-qa/source-sha.txt
+          /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'testsrc2=s=320x180:r=30:d=12' \
+            -f lavfi -i 'sine=frequency=440:duration=12' -c:v libx264 -threads 1 -pix_fmt yuv420p \
+            -c:a aac -shortest dist/mailbox-boundary.mp4
+          (
+            cd dist/mailbox-qa
+            sha256sum niconeon-mailbox-qa-binaries.zip run_windows_mailbox_probe.ps1 > SHA256SUMS
+            cat SHA256SUMS
+            {
+              g++ --version
+              pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv}
+              printf 'libmpv_source=0.42.0\n'
+              sha256sum /ucrt64/bin/Qt6Core.dll /ucrt64/bin/libmpv-2.dll ../mailbox-boundary.mp4
+            } > windows-mailbox-toolchain.txt
+          )
+      - name: Smoke the packaged application and the 4095 through 4097 playback sentinel
+        if: env.UPDATE_MAILBOX_QA == 'true'
+        shell: pwsh
+        run: |
+          $archive = "dist/mailbox-qa/niconeon-mailbox-qa-binaries.zip"
+          & scripts/release/verify_windows_startup.ps1 -Archive $archive -LogPath "dist/mailbox-startup.log"
+          $extract = Join-Path $env:RUNNER_TEMP "niconeon-mailbox-qa"
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract
+          & scripts/release/run_windows_mailbox_probe.ps1 -Executable "$extract/niconeon-mailbox-qa/niconeon.exe" `
+            -Mode sentinel -Worker bounded -Fixture "dist/mailbox-boundary.mp4" -Result "dist/mailbox-sentinel.json"
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.UPDATE_MAILBOX_QA == 'true' && success()
+        with:
+          name: windows-update-mailbox-g1-qa
+          path: dist/mailbox-qa/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && env.UPDATE_MAILBOX_QA == 'true'
+        with:
+          name: windows-update-mailbox-playback-results
+          path: |
+            dist/mailbox-startup.log
+            dist/mailbox-sentinel.json*
+          retention-days: 14
       - name: Build and test single C++23 application
         if: env.UPDATE_MAILBOX_QA != 'true'
         shell: msys2 {0}

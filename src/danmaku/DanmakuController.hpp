@@ -16,6 +16,10 @@
 #include <QVariantList>
 #include <QVector>
 #include <memory>
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+#include <QElapsedTimer>
+#include <array>
+#endif
 
 class DanmakuUpdateWorker;
 
@@ -57,6 +61,26 @@ class DanmakuController : public QObject {
     }
     static constexpr qsizetype BoundedEditLimit = 512;
     static constexpr qsizetype BoundedRowLimit = 4096;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    struct PlaybackProbeFrames {
+        quint64 frames = 0;
+        quint64 movingFrames = 0;
+        quint64 fallbackFrames = 0;
+        quint64 movingFallbackFrames = 0;
+        quint64 acceptedAcks = 0;
+        quint64 acceptedFullAcks = 0;
+        qint64 fallbackTotalNs = 0;
+        qint64 worstFallbackNs = 0;
+        qint64 worstCallbackNs = 0;
+        qint64 worstIntervalNs = 0;
+        qint64 longestFallbackSpanNs = 0;
+        int peakRows = 0;
+    };
+    void enablePlaybackProbe() {
+        m_probeClock.start();
+    }
+    PlaybackProbeFrames playbackProbeFrames(int exactRows = 0) const;
+#endif
 
     Q_INVOKABLE void setViewportSize(qreal width, qreal height);
     Q_INVOKABLE void setLaneMetrics(int fontPx, int laneGap);
@@ -280,6 +304,17 @@ class DanmakuController : public QObject {
     BoundedWorkerStats m_boundedWorkerStats;
     bool m_boundedWorkerReset = false;
     bool m_boundedWorkerGuiFallback = false;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    QElapsedTimer m_probeClock;
+    qint64 m_probeLastFrameNs = -1;
+    qint64 m_probeFallbackStartNs = -1;
+    int m_probeRowsInFlight = 0;
+    bool m_probeFullInFlight = false;
+    std::array<PlaybackProbeFrames, 4> m_probeFrames{};
+    void recordProbeFrame(qint64 started, int rows, bool usedFallback, bool moving);
+    void recordProbeAck();
+    static int probeFrameIndex(int rows);
+#endif
     bool m_boundedWorkerFinished = false;
     qint64 m_boundedWorkerInFlightSeq = 0;
     QString m_simdModeName = QStringLiteral("auto");

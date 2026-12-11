@@ -148,6 +148,43 @@ class UpdateMailboxControllerTest : public QObject {
         QCOMPARE(controller.renderSnapshot()->instances.first().x, origin - speed * 0.1);
     }
 
+    void playingExpiryCrossesBackIntoWorkerOnceAndKeepsAllLiveIds() {
+        DanmakuController controller;
+        controller.m_frameTimer.stop();
+        controller.setViewportSize(1280, 720);
+        controller.setPlaybackPaused(false);
+        controller.appendComments(comments("live-", controller.BoundedRowLimit), 0);
+        controller.scheduleWorkerFrame(16, 0);
+        controller.appendComments(comments("expire-", 1), 0);
+        const auto excess = controller.m_items.size() - 1;
+        controller.m_items[excess].x = -2000;
+        const auto tick = [&] {
+            controller.m_lastTickMs = QDateTime::currentMSecsSinceEpoch() - 16;
+            controller.onFrame();
+        };
+        tick();
+        QCOMPARE(controller.boundedWorkerStats().guiFallbacks, quint64(1));
+        QCOMPARE(controller.renderSnapshot()->instances.size(), controller.BoundedRowLimit);
+        QTRY_COMPARE(controller.boundedWorkerStats().stale, quint64(1));
+        const auto before = controller.renderSnapshot()->instances;
+        tick();
+        QTRY_COMPARE(controller.boundedWorkerStats().acknowledged, quint64(2));
+        QCOMPARE(controller.boundedWorkerStats().fullSyncs, quint64(2));
+        for (int i = 0; i < 3; ++i) {
+            tick();
+            QTRY_COMPARE(controller.boundedWorkerStats().acknowledged, quint64(3 + i));
+        }
+        QCOMPARE(controller.boundedWorkerStats().guiFallbacks, quint64(1));
+        QCOMPARE(controller.boundedWorkerStats().fullSyncs, quint64(2));
+        const auto after = controller.renderSnapshot()->instances;
+        QCOMPARE(after.size(), before.size());
+        for (qsizetype i = 0; i < after.size(); ++i) {
+            QCOMPARE(after.at(i).commentId, before.at(i).commentId);
+            QVERIFY(after.at(i).commentId.startsWith(QStringLiteral("live-")));
+            QVERIFY(after.at(i).x < before.at(i).x);
+        }
+    }
+
     void pauseRateAndFadeUseTheLatestEpoch() {
         DanmakuController controller;
         controller.m_frameTimer.stop();
