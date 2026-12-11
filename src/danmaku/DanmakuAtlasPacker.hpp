@@ -43,6 +43,12 @@ struct DanmakuAtlasRepackPlan {
     bool canCommit = false;
 };
 
+// Experimental fallback after a protected-first plan fails. Every protected
+// tile must still fit at its original size before this plan can be committed.
+DanmakuAtlasRepackPlan planDanmakuAtlasJointRepack(const QSize &pageSize,
+                                                   QVector<DanmakuAtlasRepackCandidate> protectedSprites,
+                                                   const QVector<DanmakuAtlasRepackCandidate> &pendingSprites);
+
 // Pure, transactional planning: every protected sprite must fit before any new
 // sprite is admitted. Each unique pending ID is tried once, in descending size
 // order. An uncommittable plan must never replace the caller's current page.

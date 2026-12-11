@@ -265,6 +265,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn('GL timestamp', report['reason'])
         self.assertFalse(report['cases'][0]['metrics'])
 
+    def test_atlas_trace_does_not_qualify_or_override_unresident_failure(self):
+        self.alter_raw(lambda raw: raw['metadata'].__setitem__('atlas_residency_trace_requested', True))
+        report = self.analyze()
+        self.assertEqual(report['status'], 'inconclusive', report)
+        self.assertIn('Atlas residency trace', report['reason'])
+        self.assertFalse(report['cases'][0]['metrics'])
+        self.alter_raw(lambda raw: raw['summary'].__setitem__('unresident_observations', 1))
+        self.assert_invalid()
+
     def test_low_samples_and_replicates_are_inconclusive(self):
         self.options.min_pairs = 10
         report = self.analyze()

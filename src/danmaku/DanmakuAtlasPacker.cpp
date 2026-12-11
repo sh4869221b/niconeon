@@ -4,6 +4,16 @@
 #include <algorithm>
 #include <utility>
 
+namespace {
+bool largerFirst(const DanmakuAtlasRepackCandidate &lhs, const DanmakuAtlasRepackCandidate &rhs) {
+    if (lhs.size.height() != rhs.size.height())
+        return lhs.size.height() > rhs.size.height();
+    if (lhs.size.width() != rhs.size.width())
+        return lhs.size.width() > rhs.size.width();
+    return lhs.spriteId < rhs.spriteId;
+}
+} // namespace
+
 DanmakuAtlasPacker::DanmakuAtlasPacker(const QSize &pageSize) {
     reset(pageSize);
 }
@@ -60,15 +70,8 @@ DanmakuAtlasRepackPlan planDanmakuAtlasRepack(const QSize &pageSize,
                                               QVector<DanmakuAtlasRepackCandidate> pendingSprites) {
     if (pageSize.isEmpty())
         return {};
-    const auto sizeOrder = [](const auto &lhs, const auto &rhs) {
-        if (lhs.size.height() != rhs.size.height())
-            return lhs.size.height() > rhs.size.height();
-        if (lhs.size.width() != rhs.size.width())
-            return lhs.size.width() > rhs.size.width();
-        return lhs.spriteId < rhs.spriteId;
-    };
-    std::sort(protectedSprites.begin(), protectedSprites.end(), sizeOrder);
-    std::sort(pendingSprites.begin(), pendingSprites.end(), sizeOrder);
+    std::sort(protectedSprites.begin(), protectedSprites.end(), largerFirst);
+    std::sort(pendingSprites.begin(), pendingSprites.end(), largerFirst);
     DanmakuAtlasRepackPlan plan;
     plan.packer.reset(pageSize);
     plan.placements.reserve(protectedSprites.size() + pendingSprites.size());
@@ -92,6 +95,43 @@ DanmakuAtlasRepackPlan planDanmakuAtlasRepack(const QSize &pageSize,
             continue;
         plan.placements.push_back({candidate.spriteId, rect});
         ++plan.admittedSprites;
+    }
+    plan.canCommit = plan.admittedSprites > 0;
+    return plan;
+}
+
+DanmakuAtlasRepackPlan planDanmakuAtlasJointRepack(const QSize &pageSize,
+                                                   QVector<DanmakuAtlasRepackCandidate> protectedSprites,
+                                                   const QVector<DanmakuAtlasRepackCandidate> &pendingSprites) {
+    if (pageSize.isEmpty() || protectedSprites.isEmpty() || pendingSprites.isEmpty())
+        return {};
+    QSet<quint64> required;
+    for (const auto &candidate : std::as_const(protectedSprites)) {
+        if (!candidate.spriteId || required.contains(candidate.spriteId))
+            return {};
+        required.insert(candidate.spriteId);
+    }
+    auto seen = required;
+    for (const auto &candidate : pendingSprites) {
+        if (candidate.spriteId && !seen.contains(candidate.spriteId)) {
+            seen.insert(candidate.spriteId);
+            protectedSprites.push_back(candidate);
+        }
+    }
+    std::sort(protectedSprites.begin(), protectedSprites.end(), largerFirst);
+    DanmakuAtlasRepackPlan plan;
+    plan.packer.reset(pageSize);
+    plan.placements.reserve(protectedSprites.size());
+    for (const auto &candidate : std::as_const(protectedSprites)) {
+        const bool mustPlace = required.contains(candidate.spriteId);
+        const QRect rect = plan.packer.insert(candidate.size);
+        if (!rect.isValid()) {
+            if (mustPlace)
+                return {};
+            continue;
+        }
+        plan.placements.push_back({candidate.spriteId, rect});
+        plan.admittedSprites += !mustPlace;
     }
     plan.canCommit = plan.admittedSprites > 0;
     return plan;

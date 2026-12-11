@@ -1,5 +1,6 @@
 #include "../perf/bilinear_reference.hpp"
 #include "danmaku/DanmakuAtlasPacker.hpp"
+#include "danmaku/DanmakuAtlasResidencyTrace.hpp"
 
 #include <QPainter>
 #include <QRegion>
@@ -25,6 +26,86 @@ void verifyPlacements(const DanmakuAtlasRepackPlan &plan, const QSize &pageSize)
 class DanmakuAtlasRepackTest : public QObject {
     Q_OBJECT
   private slots:
+    void jointOrderRescuesShapeIncompatibleProtectedFirstShelves() {
+        const QSize page(100, 100);
+        const QVector<DanmakuAtlasRepackCandidate> active{{1, {70, 30}}, {2, {80, 25}}};
+        const QVector<DanmakuAtlasRepackCandidate> pending{{3, {20, 60}}};
+        QVERIFY(!planDanmakuAtlasRepack(page, active, pending).canCommit);
+        const auto alternative = planDanmakuAtlasJointRepack(page, active, pending);
+        QVERIFY(alternative.canCommit);
+        QCOMPARE(alternative.admittedSprites, 1);
+        QCOMPARE(alternative.placements.size(), 3);
+        verifyPlacements(alternative, page);
+        for (const auto &piece : alternative.placements) {
+            const QSize original = piece.spriteId == 3 ? pending.front().size : active.at(piece.spriteId - 1).size;
+            QCOMPARE(piece.rect.size(), original);
+        }
+        QVERIFY(!planDanmakuAtlasJointRepack(page, {{1, {100, 70}}}, {{2, {100, 40}}, {3, {100, 35}}}).canCommit);
+    }
+    void traceSeparatesInitialWaitRecoveryReappearanceAndExit() {
+        using Trace = DanmakuAtlasResidencyTrace;
+        using Observation = Trace::Observation;
+        const auto drawing = QStringLiteral("drawn");
+        const auto hidden = QStringLiteral("hidden");
+        const auto waiting = QStringLiteral("waiting");
+        Trace trace;
+        QCOMPARE(trace.beginPass(), 1u);
+        trace.observe(drawing, Observation::Unresident, false, 10);
+        trace.observe(hidden, Observation::Unresident, false, 10);
+        trace.observe(waiting, Observation::Unresident, false, 10);
+        QCOMPARE(trace.beginPass(), 2u); // May be another draw of the same snapshot.
+        trace.observe(drawing, Observation::Unresident, false, 20);
+        trace.observe(waiting, Observation::PlacedWithoutDraw, false, 20);
+        QCOMPARE(trace.beginPass(), 3u);
+        trace.observe(drawing, Observation::Submitted, false, 35);
+        QCOMPARE(trace.beginPass(), 4u);
+        trace.observe(drawing, Observation::Unresident, true, 40);
+        trace.observe(hidden, Observation::Unresident, false, 40);
+        QCOMPARE(trace.beginPass(), 5u);
+        trace.observe(drawing, Observation::Submitted, true, 60);
+        trace.observe(hidden, Observation::Unresident, false, 60);
+        const auto fallback = QStringLiteral("fallback");
+        trace.observe(fallback, Observation::UnresidentWithFallbackDraw, false, 60);
+        const auto result = trace.finish();
+        const auto received = result.comments.value(drawing);
+        QCOMPARE(received.framesBeforeFirstDraw, 2);
+        QCOMPARE(received.framesAfterFirstDraw, 1);
+        QCOMPARE(received.episodesBeforeFirstDraw, 1);
+        QCOMPARE(received.episodesAfterFirstDraw, 1);
+        QCOMPARE(received.drewOnNextObservation, 2);
+        QCOMPARE(received.maxUnresidentSpanNs, 10);
+        const auto disappeared = result.comments.value(hidden);
+        QCOMPARE(disappeared.episodesBeforeFirstDraw, 2);
+        QCOMPARE(disappeared.leftActive, 1);
+        QVERIFY(disappeared.episodeOpen);
+        QCOMPARE(disappeared.drewOnNextObservation, 0);
+        QCOMPARE(result.comments.value(waiting).otherWaitOnNextObservation, 1);
+        const auto drawnWithFallback = result.comments.value(fallback);
+        QCOMPARE(drawnWithFallback.framesBeforeFirstDraw, 1);
+        QCOMPARE(drawnWithFallback.drewThroughFallback, 1);
+        QVERIFY(drawnWithFallback.submittedByTraceEnd);
+        QVERIFY(!drawnWithFallback.episodeOpen);
+        QCOMPARE(trace.beginPass(), 0u);
+    }
+    void tracePressurePeakAndOverflowRemainExplicit() {
+        using Trace = DanmakuAtlasResidencyTrace;
+        Trace trace(1);
+        QCOMPARE(trace.beginPass(), 1u);
+        trace.observe(QStringLiteral("first"), Trace::Observation::Unresident, false, 10);
+        trace.observe(QStringLiteral("duplicate"), Trace::Observation::Unresident, false, 10);
+        trace.observe(QStringLiteral("first"), Trace::Observation::Unresident, false, 10);
+        auto *peak = trace.replacePeakPressure(5, 2, 1);
+        QVERIFY(peak);
+        peak->activeTiles.push_back({1, QSize(11, 12), -1, {}});
+        QVERIFY(!trace.replacePeakPressure(6, 2, 1)); // Never replaces a peak on another observation of a tie.
+        QVERIFY(!trace.replacePeakPressure(7, 3, Trace::PressureTileCapacity + 1));
+        const auto result = trace.finish();
+        QCOMPARE(result.droppedObservations, 3u);
+        QCOMPARE(result.peakPressure.snapshotSequence, 7u);
+        QCOMPARE(result.peakPressure.unplacedTiles, 3);
+        QVERIFY(result.peakPressure.activeTiles.isEmpty());
+        QCOMPARE(result.comments.size(), 1);
+    }
     void bilinearReferenceUsesPhysicalPixelCenters() {
         for (const qreal dpr : {1.0, 1.5, 2.0}) {
             QImage source(4, 4, QImage::Format_RGBA8888_Premultiplied);

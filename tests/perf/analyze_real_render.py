@@ -582,6 +582,12 @@ def analyze(manifest_path: Path, args: argparse.Namespace) -> dict[str, Any]:
         for case in report["cases"]:
             case["status"] = "diagnostic_only"
         return report
+    if any(run["metadata"].get("atlas_residency_trace_requested") is True for run in by_key.values()):
+        report["status"] = "inconclusive"
+        report["reason"] = "Atlas residency trace runs are diagnostic only, not frame-time qualification"
+        for case in report["cases"]:
+            case["status"] = "diagnostic_only"
+        return report
     threshold = 1 + args.noninferiority_percent / 100
     report["noninferiority_ratio_threshold"] = threshold
     for case in report["cases"]:

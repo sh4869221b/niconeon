@@ -42,6 +42,7 @@
 #include <functional>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <type_traits>
 
 // This source is intentionally compatible with the pre-raster-worker controller.
@@ -261,6 +262,77 @@ QJsonArray renderSamplesJson(const Diagnostics &diagnostics, qint64 epoch) {
                                   {"submitted_instances", frame.submittedInstances},
                                   {"draw_calls", frame.drawCalls}});
     return output;
+}
+QJsonObject atlasResidencyJson(const Diagnostics &diagnostics, const DanmakuAtlasResidencyTrace::Result &trace,
+                               qint64 epoch, QStringList &errors) {
+    QJsonArray frames;
+    for (const auto &frame : diagnostics.frames) {
+        const auto &sample = frame.residencyTrace;
+        if (!sample.renderSequence)
+            continue;
+        if (frame.unresidentUnique != sample.unresidentSpritesBeforeFirstDraw + sample.unresidentSpritesAfterFirstDraw +
+                                          sample.unresidentSpritesMixed &&
+            !errors.contains(QStringLiteral("Atlas trace does not partition the legacy unresident count")))
+            errors.append(QStringLiteral("Atlas trace does not partition the legacy unresident count"));
+        frames.append(QJsonObject{{"render_sequence", qint64(sample.renderSequence)},
+                                  {"snapshot_sequence", qint64(frame.frameSequence)},
+                                  {"elapsed_ns", frame.capturedAtNs - epoch},
+                                  {"unresident_sprites_before_first_draw", sample.unresidentSpritesBeforeFirstDraw},
+                                  {"unresident_sprites_after_first_draw", sample.unresidentSpritesAfterFirstDraw},
+                                  {"unresident_sprites_mixed", sample.unresidentSpritesMixed},
+                                  {"unresident_comments_before_first_draw", sample.unresidentCommentsBeforeFirstDraw},
+                                  {"unresident_comments_after_first_draw", sample.unresidentCommentsAfterFirstDraw},
+                                  {"missing_image_comments", sample.missingImageComments},
+                                  {"placed_without_draw_comments", sample.placedWithoutDrawComments},
+                                  {"fallback_draws_while_unresident", sample.fallbackDrawsWhileUnresident},
+                                  {"allocation_attempted", sample.allocationAttempted},
+                                  {"active_image_tile_pixels", qint64(sample.activeTilePixels)},
+                                  {"unplaced_tiles_before_repack", sample.unplacedTilesBeforeRepack},
+                                  {"reclaimable_pages", sample.reclaimablePages},
+                                  {"unplaced_tiles_after_repack", sample.unplacedTilesAfterRepack},
+                                  {"joint_repack_attempts", sample.jointRepackAttempts},
+                                  {"joint_repack_successes", sample.jointRepackSuccesses}});
+    }
+    QJsonArray comments;
+    auto ids = trace.comments.keys();
+    std::sort(ids.begin(), ids.end());
+    for (const auto &id : std::as_const(ids)) {
+        const auto &entry = *trace.comments.constFind(id);
+        comments.append(QJsonObject{{"comment_id", id},
+                                    {"first_unresident_elapsed_ns", entry.firstUnresidentNs - epoch},
+                                    {"last_unresident_elapsed_ns", entry.lastUnresidentNs - epoch},
+                                    {"max_consecutive_unresident_observation_span_ns", entry.maxUnresidentSpanNs},
+                                    {"unresident_passes_before_first_draw", entry.framesBeforeFirstDraw},
+                                    {"unresident_passes_after_first_draw", entry.framesAfterFirstDraw},
+                                    {"episodes_before_first_draw", entry.episodesBeforeFirstDraw},
+                                    {"episodes_after_first_draw", entry.episodesAfterFirstDraw},
+                                    {"episodes_ended_by_next_draw", entry.drewOnNextObservation},
+                                    {"episodes_ended_by_fallback_draw", entry.drewThroughFallback},
+                                    {"episodes_ended_by_other_wait", entry.otherWaitOnNextObservation},
+                                    {"episodes_ended_by_active_exit", entry.leftActive},
+                                    {"episode_open_at_trace_end", entry.episodeOpen},
+                                    {"submitted_by_trace_end", entry.submittedByTraceEnd}});
+    }
+    if (frames.isEmpty() || trace.droppedObservations)
+        errors.append(QStringLiteral("Atlas residency trace unavailable or incomplete"));
+    QJsonArray peakTiles;
+    auto tiles = trace.peakPressure.activeTiles;
+    std::sort(tiles.begin(), tiles.end(), [](const auto &a, const auto &b) { return a.key < b.key; });
+    for (const auto &tile : std::as_const(tiles))
+        peakTiles.append(QJsonObject{{"tile_key", qint64(tile.key)},
+                                     {"width", tile.size.width()},
+                                     {"height", tile.size.height()},
+                                     {"page", tile.page},
+                                     {"x", tile.pixels.x()},
+                                     {"y", tile.pixels.y()}});
+    return {{"render_passes_including_warmup", qint64(trace.renderPasses)},
+            {"dropped_observations", qint64(trace.droppedObservations)},
+            {"atlas_capacity_pixels", qint64(8) * 2048 * 2048},
+            {"peak_pressure", QJsonObject{{"snapshot_sequence", qint64(trace.peakPressure.snapshotSequence)},
+                                          {"unplaced_tiles", trace.peakPressure.unplacedTiles},
+                                          {"active_tiles", peakTiles}}},
+            {"frames", frames},
+            {"comments", comments}};
 }
 QJsonArray submissionsJson(const Diagnostics &diagnostics, qint64 epoch) {
     QJsonArray output;
@@ -1023,6 +1095,8 @@ int main(int argc, char **argv) {
                             "timing"),
          QCommandLineOption(QStringList{"worker"}, "Simulation worker on or off", "mode", "on"),
          QCommandLineOption(QStringList{"renderer"}, "atlas or frame_image", "mode", "atlas"),
+         QCommandLineOption(QStringList{"atlas-residency-trace"}, "Extra atlas diagnostics; timing is diagnostic only"),
+         QCommandLineOption(QStringList{"atlas-joint-repack"}, "Try joint size order after failed repack"),
          QCommandLineOption(QStringList{"pixel-suite"},
                             "basic, wide, atlas-pressure, active-capacity, appearance, or all", "suite", "basic"),
          QCommandLineOption(QStringList{"expected-dpr"}, "Require the actual window DPR (0 means unrestricted)",
@@ -1034,6 +1108,8 @@ int main(int argc, char **argv) {
     const QString worker = parser.value("worker");
     const QString renderer = parser.value("renderer");
     const QString pixelSuite = parser.value("pixel-suite");
+    const bool traceResidency = parser.isSet("atlas-residency-trace");
+    const bool tryJointRepack = parser.isSet("atlas-joint-repack");
     bool dprOk = false;
     const double expectedDpr = parser.value("expected-dpr").toDouble(&dprOk);
     bool cpsOk = false, durationOk = false, tailOk = false;
@@ -1043,7 +1119,9 @@ int main(int argc, char **argv) {
     if (outputPath.isEmpty() || !cpsOk || cps < 1 || cps > 2000 || !durationOk || durationMs < 1000 ||
         durationMs > 180000 || !tailOk || tailMs < 1000 || tailMs > 60000 || qint64(cps) * durationMs / 1000 > 60000 ||
         (textMode != "unique" && textMode != "warm") || (sampleMode != "timing" && sampleMode != "pixels") ||
-        (worker != "on" && worker != "off") || (renderer != "atlas" && renderer != "frame_image") || !dprOk ||
+        (worker != "on" && worker != "off") || (renderer != "atlas" && renderer != "frame_image") ||
+        (traceResidency && (sampleMode != "timing" || renderer != "atlas")) ||
+        (tryJointRepack && (renderer != "atlas" || (sampleMode == "timing" && !traceResidency))) || !dprOk ||
         !std::isfinite(expectedDpr) || expectedDpr < 0 || expectedDpr > 4 ||
         !QStringList{"basic", "wide", "atlas-pressure", "active-capacity", "appearance", "all"}.contains(pixelSuite)) {
         fprintf(stderr, "invalid/unsafe profile options; use --help\n");
@@ -1094,6 +1172,10 @@ int main(int argc, char **argv) {
                          {"height", height},
                          {"frame_metric", "QQuickWindow::frameSwapped interval; not physical scanout"},
                          {"completion_metric", "distinct IDs submitted to successful GL draw path"}};
+    if (traceResidency)
+        metadata["atlas_residency_trace_requested"] = true;
+    if (tryJointRepack)
+        metadata["atlas_joint_repack_experiment"] = true;
     std::atomic<int> phase = 0;
     const qint64 epoch = monotonicNs();
     std::mutex sampleMutex;
@@ -1119,6 +1201,8 @@ int main(int argc, char **argv) {
     controller.setPlaybackPaused(true);
     controller.setGlyphWarmupEnabled(true);
     auto *overlay = new DanmakuRenderNodeItem(window.contentItem());
+    if (traceResidency || tryJointRepack)
+        overlay->configureAtlasDiagnostics(traceResidency, tryJointRepack);
     overlay->setSize(QSizeF(width, height));
     overlay->setClip(true);
     overlay->setZ(1);
@@ -1195,6 +1279,7 @@ int main(int argc, char **argv) {
     QJsonObject summary;
     QJsonArray pixels;
     Diagnostics diagnostics;
+    std::optional<DanmakuAtlasResidencyTrace::Result> residencyTrace;
     int expected = cps * durationMs / 1000;
     int offered = 0;
     int accepted = 0;
@@ -1308,6 +1393,8 @@ int main(int argc, char **argv) {
             deadline.stop();
             controller.setPlaybackPaused(true);
             player->setPaused(true);
+            if (traceResidency)
+                residencyTrace = overlay->finishAtlasResidencyTrace();
             collectDiagnostics(*overlay, diagnostics);
             for (const auto &batch : queue)
                 sourcePending += batch.comments.size();
@@ -1388,6 +1475,12 @@ int main(int argc, char **argv) {
     summary["sample_overflow"] = sampleOverflow;
     summary["frame_count"] = frames.size();
     summary["heartbeat_count"] = heartbeat.size();
+    QJsonObject residency;
+    if (traceResidency) {
+        if (!residencyTrace)
+            residencyTrace = overlay->finishAtlasResidencyTrace();
+        residency = atlasResidencyJson(diagnostics, *residencyTrace, epoch, errors);
+    }
     QJsonObject result{{"format_version", 1},
                        {"metadata", metadata},
                        {"success", errors.isEmpty()},
@@ -1403,6 +1496,8 @@ int main(int argc, char **argv) {
                        {"mpv_samples", mpvSamples},
                        {"mpv_diagnostics_enabled", mpvTrace.enabled},
                        {"mpv_overflow", static_cast<qint64>(mpvTrace.overflow)}};
+    if (traceResidency)
+        result["atlas_residency_trace"] = residency;
     QSaveFile output(outputPath);
     if (!output.open(QIODevice::WriteOnly) || output.write(QJsonDocument(result).toJson()) < 0 || !output.commit()) {
         fprintf(stderr, "cannot write benchmark JSON\n");

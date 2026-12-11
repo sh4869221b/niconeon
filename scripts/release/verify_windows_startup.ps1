@@ -3,7 +3,9 @@ param(
     [string]$Destination = "dist/windows-runtime-smoke",
     [string]$LogPath = "dist/windows-runtime-smoke.log",
     [switch]$RasterPerf,
-    [string]$RasterFixture
+    [string]$RasterFixture,
+    [string]$ProfilerOverride,
+    [switch]$AtlasResidencyTrace
 )
 $ErrorActionPreference = "Stop"
 # A fresh child directory prevents an earlier extraction from satisfying missing
@@ -129,12 +131,18 @@ try {
             throw "Packaged application did not complete the isolated 15-comment smoke test"
         }
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
+        if ($ProfilerOverride) {
+            Copy-Item -LiteralPath $ProfilerOverride -Destination $start.FileName -Force
+        }
         $probeResult = Join-Path $smokeDirectory "real-render.json"
         foreach ($argument in @("--video", $fixture, "--output", $probeResult, "--cps", "5",
                                 "--duration-ms", "1500", "--tail-ms", "2500",
                                 "--text-mode", "unique", "--sample-mode", "timing",
                                 "--worker", "on", "--renderer", "atlas", "--expected-dpr", "1")) {
             $start.ArgumentList.Add($argument)
+        }
+        if ($AtlasResidencyTrace) {
+            $start.ArgumentList.Add("--atlas-residency-trace")
         }
         $probe = [System.Diagnostics.Process]::Start($start)
         $probeOut = $probe.StandardOutput.ReadToEndAsync()
@@ -183,6 +191,10 @@ try {
         Write-Host $identity
         if ($probe.ExitCode -ne 0 -or -not $capture.success -or $capture.summary.submitted_unique -ne 7) {
             throw "Packaged profiler did not record all seven GL submissions"
+        }
+        if ($AtlasResidencyTrace -and (-not $capture.metadata.atlas_residency_trace_requested -or
+            -not $capture.atlas_residency_trace.frames.Count -or $capture.atlas_residency_trace.dropped_observations)) {
+            throw "Isolated profiler did not produce a complete residency trace"
         }
     }
 } finally {

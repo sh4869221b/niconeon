@@ -381,6 +381,11 @@ jobs:
   windows-ucrt64:
     if: ${{ github.ref != 'refs/heads/codex/windows-raster-comparison' || !contains(github.event.head_commit.message, '[raster-smoke-only]') }}
     runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    env:
+      RASTER_DIAGNOSTIC_ONLY: ${{ github.ref == 'refs/heads/codex/windows-raster-comparison' && contains(github.event.head_commit.message, '[raster-diagnostic-only]') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -491,6 +496,60 @@ jobs:
             fi
           fi
           echo "Windows libmpv: $mode (${SECONDS}s including verification)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build only the diagnostic helper and atlas tests
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          printf '%s\n' \
+            'df38c27c5b866fa7601c9621a34fd0b446507c2b857060ab86e70fd5a84e7676 */ucrt64/bin/Qt6Core.dll' \
+            '21cbbec7787753706f1552960c9160cd81bc5cf1586dfcce748e832f77c99e1d */ucrt64/bin/libmpv-2.dll' | sha256sum -c
+          cmake --preset windows-release -DNICONEON_BUILD_PERF_TOOLS=ON
+          cmake --build --preset windows-release --target real_render_profile danmaku_atlas_repack_test --parallel 4
+          mkdir -p dist/atlas-residency
+          ctest --preset windows-release -R '^(danmaku_atlas_repack_test|real_render_profile_analysis_test)$' \
+            --output-on-failure --output-junit tests-diagnostic.xml
+          cp build/windows-release/real_render_profile.exe tests/perf/summarize_atlas_residency.py \
+            tests/perf/ATLAS-RESIDENCY-DIAGNOSTIC.md dist/atlas-residency/
+          (
+            cd dist/atlas-residency
+            git rev-parse HEAD > source-sha.txt
+            sha256sum real_render_profile.exe summarize_atlas_residency.py > SHA256SUMS
+          )
+      - uses: actions/download-artifact@v8.0.2
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        with:
+          artifact-ids: '16504855750'
+          run-id: '48750360009'
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: dist
+      - name: Configure the desktop for the diagnostic helper
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Prepare the diagnostic smoke fixture
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        shell: msys2 {0}
+        run: |
+          /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
+            -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
+      - name: Verify the helper in the existing candidate bundle
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true'
+        shell: pwsh
+        run: |
+          & scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace `
+            -RasterFixture "dist/raster-smoke-sm90001.mp4" `
+            -ProfilerOverride "dist/atlas-residency/real_render_profile.exe" `
+            -Archive "dist/niconeon-raster-candidate-binaries.zip" `
+            -LogPath "dist/raster-diagnostic-startup.log"
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.RASTER_DIAGNOSTIC_ONLY == 'true' && success()
+        with:
+          name: windows-raster-residency-helper
+          path: dist/atlas-residency/
+          if-no-files-found: error
+          retention-days: 14
       - name: Build and test single C++23 application
         if: github.ref != 'refs/heads/codex/windows-raster-comparison'
         shell: msys2 {0}
@@ -515,7 +574,7 @@ jobs:
         shell: pwsh
         run: scripts/release/verify_windows_startup.ps1 -Archive dist/niconeon-windows-x86_64-binaries.zip
       - name: Build and package both raster comparison arms
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && env.RASTER_DIAGNOSTIC_ONLY != 'true'
         shell: msys2 {0}
         run: scripts/release/build_windows_raster_comparison.sh
       - name: Save verified Windows libmpv SDK (main only)
@@ -542,7 +601,7 @@ jobs:
           compression-level: 0
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && success()
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && env.RASTER_DIAGNOSTIC_ONLY != 'true' && success()
         with:
           name: windows-raster-baseline
           path: dist/niconeon-raster-baseline-binaries.zip
@@ -550,7 +609,7 @@ jobs:
           compression-level: 0
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && success()
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && env.RASTER_DIAGNOSTIC_ONLY != 'true' && success()
         with:
           name: windows-raster-candidate
           path: dist/niconeon-raster-candidate-binaries.zip
@@ -558,7 +617,7 @@ jobs:
           compression-level: 0
           retention-days: 14
       - name: Configure the hosted desktop for the strict raster smoke
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && env.RASTER_DIAGNOSTIC_ONLY != 'true'
         shell: powershell
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
@@ -569,13 +628,13 @@ jobs:
             throw "Hosted desktop has insufficient work area for a decorated 1280x720 window"
           }
       - name: Generate a seekable fixture for the packaged smoke test
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && env.RASTER_DIAGNOSTIC_ONLY != 'true'
         shell: msys2 {0}
         run: |
           /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
             -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
       - name: Verify both packages with an isolated synthetic smoke test
-        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && env.RASTER_DIAGNOSTIC_ONLY != 'true'
         shell: pwsh
         run: |
           $failures = @()
@@ -599,6 +658,7 @@ jobs:
             dist/raster-*-startup.log
             dist/raster-*-startup.log.profiler.json
             dist/niconeon-raster-*-dependency-report.txt
+            build/windows-release/tests-diagnostic.xml
 
   windows-raster-recheck:
     if: github.ref == 'refs/heads/codex/windows-raster-comparison' && contains(github.event.head_commit.message, '[raster-smoke-only]')

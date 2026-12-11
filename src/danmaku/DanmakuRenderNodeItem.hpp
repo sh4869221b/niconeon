@@ -1,5 +1,7 @@
 #pragma once
 
+#include "danmaku/DanmakuAtlasResidencyTrace.hpp"
+
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickItem>
@@ -61,6 +63,7 @@ struct DanmakuRenderFrameDiagnostics {
     int submittedInstances = 0;
     int submittedQuads = 0;
     int drawCalls = 0;
+    DanmakuAtlasResidencyFrameTrace residencyTrace;
 };
 
 struct DanmakuRenderSubmissionEvent {
@@ -97,6 +100,9 @@ class DanmakuRenderNodeItem : public QQuickItem {
     // GUI-thread drain. Enable before item creation with NICONEON_RENDER_DIAGNOSTICS=1.
     // One event per distinct comment ID that reached a draw call, not pixel/presentation proof.
     DanmakuRenderDiagnosticsBatch takeRenderDiagnostics();
+    // Benchmark-only opt-in before the item can synchronize with the render thread.
+    void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack);
+    DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace();
 
   signals:
     void controllerChanged();
