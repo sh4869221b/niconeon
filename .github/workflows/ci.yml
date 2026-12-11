@@ -423,58 +423,19 @@ jobs:
       - name: Test Windows Qt source verification in MSYS
         shell: msys2 {0}
         run: /usr/bin/python3 tests/packaging/windows_qt_source_test.py
-      - name: Fingerprint the Qt build environment
-        id: qt-build-env
-        shell: msys2 {0}
-        run: |
-          inventory=$(pacman -Q | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
-          echo "inventory=$inventory" >> "$GITHUB_OUTPUT"
-      - name: Restore verified Windows Qt build inputs
-        id: windows-qt-cache
-        uses: actions/cache/restore@v6.1.0
+      - name: Restore pinned Windows Qt downloads
+        uses: actions/cache@v6.1.0
         with:
-          path: |
-            C:/nqt/packages
-            C:/nqt/source
-            C:/nqt/packages.sha256
-            C:/nqt/complete
-          key: windows-ucrt64-qt-v1-${{ steps.qt-build-env.outputs.inventory }}-${{ hashFiles('scripts/deps/build_windows_qt.sh', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/qt-sources.sha256') }}
-      - name: Build and install QtBase with official security fixes
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify and install published MSYS2 QtBase
         shell: msys2 {0}
         env:
-          NICONEON_WINDOWS_QT_WORK_DIR: /c/nqt
-          CMAKE_BUILD_PARALLEL_LEVEL: '3'
-          MAKEFLAGS: '-j3'
-          QT_CACHE_HIT: ${{ steps.windows-qt-cache.outputs.cache-hit }}
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
         run: |
           set -euo pipefail
-          scripts/deps/build_windows_qt.sh
-          if [[ "$QT_CACHE_HIT" == true ]]; then mode='verified cache hit'; else mode='source rebuild'; fi
-          printf 'Windows QtBase: %s (%ss, including install and verification)\n' "$mode" "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
-      - name: Retain failed Qt build diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: windows-qt-build-diagnostics
-          path: |
-            C:/nqt/source/
-            C:/nqt/packages/
-            C:/nqt/packages.sha256
-            C:/nqt/attempt.*/source/
-            C:/nqt/attempt.*/packages/
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Save verified Windows Qt package cache
-        if: steps.windows-qt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
-        with:
-          path: |
-            C:/nqt/packages
-            C:/nqt/source
-            C:/nqt/packages.sha256
-            C:/nqt/complete
-          key: windows-ucrt64-qt-v1-${{ steps.qt-build-env.outputs.inventory }}-${{ hashFiles('scripts/deps/build_windows_qt.sh', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/qt-sources.sha256') }}
-      # Keep mpv's codec dependencies out of the actual Qt build environment.
+          scripts/deps/install_windows_qt_prebuilt.sh
+          printf 'Windows QtBase: official MSYS2 package (%ss, including source and signature checks)\n' "$SECONDS" >> "$GITHUB_STEP_SUMMARY"
       # Use the same synced package DB, without refreshing or upgrading Qt.
       - name: Install Windows media dependencies
         shell: msys2 {0}
@@ -484,7 +445,7 @@ jobs:
         if: inputs.source_ref == '' && !inputs.package
         shell: msys2 {0}
         env:
-          RECIPE: ${{ hashFiles('scripts/deps/build_mpv.sh', 'scripts/deps/mpv-static-libplacebo.patch', 'scripts/deps/windows_mpv_cache.py', 'scripts/deps/build_windows_qt.sh', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/qt-sources.sha256') }}
+          RECIPE: ${{ hashFiles('scripts/deps/build_mpv.sh', 'scripts/deps/mpv-static-libplacebo.patch', 'scripts/deps/windows_mpv_cache.py', 'scripts/deps/install_windows_qt_prebuilt.sh', 'scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
         run: |
           set -euo pipefail
           # Native prefix can be embedded in mpv.pc and the DLL. Include all

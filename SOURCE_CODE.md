@@ -51,12 +51,12 @@ packaging refuses an unverified or mismatched runtime. FFmpeg also links the sam
 private static libplacebo, whose source bundle is retained separately.
 Other system libraries retain their own distributor license/source obligations.
 
-## Windows QtBase security rebuild
+## Windows QtBase
 
-Windows bundles retain `windows-qt-source`: the exact official MSYS2 QtBase
-6.12.0-1 recipe and platform patches, upstream QtBase archive, the three official
-CVE-2026-105924/CVE-2026-116337 patches, original/modified recipes, license texts,
-build configuration/log, package inventory and pristine installed DLL hashes.
-This is a local UCRT64 security rebuild, not a binary published by MSYS2. The
-matching QtDeclarative/Tools packages remain unchanged; the fixes affect QtCore
-and private QtNetwork internals without changing their public ABI.
+Windows bundles retain the pinned MSYS2 QtBase 6.12.1-2 recipe and platform
+patches, upstream QtBase source, license texts, package inventory and pristine
+installed DLL hashes under `windows-qt-source`. Qt 6.12.1 incorporates the fixes
+for CVE-2026-105924 and CVE-2026-116337. Normal Windows CI uses the signed
+official MSYS2 binary and retains its digest, detached signature, effective
+signature policy, install log and signed `.BUILDINFO` recipe hash. Matching
+MSYS2 QtDeclarative and QtTools packages remain in use.

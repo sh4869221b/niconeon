@@ -52,7 +52,7 @@ Native Runtime Components
 - Qt 6 Runtime
   License: LGPL-3.0-only OR GPL-3.0-only OR Commercial (component dependent)
   Source: https://www.qt.io/licensing/
-  Notes: Deployed as shared runtime libraries. Linux uses Qt 6.12.0 with the applicable official CVE-2026-105924 and CVE-2026-116337 fixes; qt-source retains original archives, patches, build configuration, license texts and checked runtime hashes. Windows rebuilds matching MSYS2 QtBase with the same official security fixes and retains recipe/source/runtime evidence under windows-qt-source before windeployqt.
+  Notes: Deployed as shared runtime libraries. Linux uses Qt 6.12.0 with the applicable official CVE-2026-105924 and CVE-2026-116337 fixes; qt-source retains original archives, patches, build configuration, license texts and checked runtime hashes. Windows uses the signed official MSYS2 QtBase 6.12.1-2 package, which includes the same fixes, and retains recipe/source/runtime evidence under windows-qt-source before windeployqt.
 
 - SQLite (via Qt SQL)
   License: Public-Domain

@@ -108,9 +108,17 @@ for pattern in libmd4c.dll libdouble-conversion.dll libicu*.dll; do
   done
 done
 
+# Qt 6.12.1 adds an implicit third-party DLL scan. Keep third-party
+# deployment with this packager's existing controlled PE import closure.
+windeployqt_help=$("${windeployqt_bin}" --help)
+windeployqt_third_party=()
+if [[ $windeployqt_help == *--no-third-party-libraries* ]]; then
+  windeployqt_third_party+=(--no-third-party-libraries)
+fi
 "${windeployqt_bin}" \
   --release \
   --no-translations \
+  "${windeployqt_third_party[@]}" \
   --qmldir "${repo_root}/src/ui/qml" \
   "${staging}/${base}/niconeon.exe"
 
