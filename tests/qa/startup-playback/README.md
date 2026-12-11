@@ -45,6 +45,10 @@ INI, registry-backed QSettings or comment database is opened by the fixture.
 Driver-managed caches beyond the Qt/mpv settings are outside its observations.
 Hosted `-Smoke` uses a separate 640×360 viewport, software OpenGL and null audio.
 It covers no-comment and 24-comment-at-zero cases in all three arms.
+The fixture has a separate 10-second startup watchdog and always observes
+3.2 seconds after the first new video swap, with a 14.5-second total watchdog.
+These watchdogs bound test execution. The measured startup latency is reported
+independently, including late startup on the hosted software renderer.
 
 ## Compare
 

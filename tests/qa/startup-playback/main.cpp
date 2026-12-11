@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
     qint64 admittedTotal = 0;
     qint64 dropped = 0;
     qint64 coalesced = 0;
-    bool timedOut = false;
+    QString timeoutPhase;
     QObject::connect(player, &MpvItem::errorOccurred, &window, [&](const QString &error) { errors.append(error); });
     auto tick = [&] {
         const auto sampled = player->positionMs();
@@ -176,15 +176,23 @@ int main(int argc, char **argv) {
         }
         retiredIds.unite(liveIds - updated);
         liveIds = std::move(updated);
-        if (startupqa::firstVideoSwap() && startupqa::nowUs() - startupqa::firstVideoSwap() >= 3200000)
+        const auto firstSwapUs = startupqa::firstVideoSwap();
+        if (firstSwapUs && startupqa::nowUs() - firstSwapUs >= 3200000)
             app.quit();
     };
 
     QTimer ticker;
     ticker.setInterval(8);
     QObject::connect(&ticker, &QTimer::timeout, &window, tick);
-    QTimer::singleShot(10000, &window, [&] {
-        timedOut = true;
+    QTimer::singleShot(10000, Qt::PreciseTimer, &window, [&] {
+        if (startupqa::firstVideoSwap())
+            return;
+        timeoutPhase = QStringLiteral("first_video_swap");
+        app.quit();
+    });
+    // A late but in-budget startup still needs the full observation window.
+    QTimer::singleShot(14500, Qt::PreciseTimer, &window, [&] {
+        timeoutPhase = QStringLiteral("observation");
         app.quit();
     });
     window.show();
@@ -208,6 +216,8 @@ int main(int argc, char **argv) {
     ticker.start();
     app.exec();
     ticker.stop();
+    if (startupqa::firstVideoSwap() - startUs > 10000000)
+        timeoutPhase = QStringLiteral("first_video_swap");
     const auto observed = window.size();
     const auto dpr = window.effectiveDevicePixelRatio();
     const auto finalPosition = player->positionMs();
@@ -238,7 +248,8 @@ int main(int argc, char **argv) {
     report.insert("controller_admitted_ids", QJsonArray::fromStringList(firstAdmitted.values()));
     report.insert("retired_instance_ids", QJsonArray::fromStringList(retiredIds.values()));
     report.insert("errors", errors);
-    report.insert("timed_out", timedOut);
+    report.insert("timed_out", !timeoutPhase.isEmpty());
+    report.insert("timeout_phase", timeoutPhase);
 #ifdef ARM_CANDIDATE
     report.insert("arm", "candidate");
     report.insert("prepared_worker_complete_relative_us", proof.workerPostedTime());
@@ -253,8 +264,9 @@ int main(int argc, char **argv) {
     if (!save.open(QIODevice::WriteOnly) || save.write(QJsonDocument(report).toJson(QJsonDocument::Compact)) < 0 ||
         !save.commit())
         return 67;
-    const bool ok = !timedOut && errors.isEmpty() && !startupqa::hasMpvOptionsError() && startupqa::firstVideoSwap() &&
-                    observed == viewport && qFuzzyCompare(dpr, 1.0) && admittedTotal == events.size() &&
-                    firstAdmitted.size() == events.size() && report.value("trace_overflow").toInt() == 0;
+    const bool ok = timeoutPhase.isEmpty() && errors.isEmpty() && !startupqa::hasMpvOptionsError() &&
+                    startupqa::firstVideoSwap() && observed == viewport && qFuzzyCompare(dpr, 1.0) &&
+                    admittedTotal == events.size() && firstAdmitted.size() == events.size() &&
+                    report.value("trace_overflow").toInt() == 0;
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
