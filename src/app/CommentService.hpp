@@ -33,6 +33,7 @@ class CommentService : public QObject {
     ~CommentService() override;
     quint64 openVideo(const QString &path, const QString &videoId);
     void clearSession();
+    void invalidatePlaybackTicks();
     void requestTick(qint64 positionMs, bool paused, bool seek);
     bool setRuntimeProfile(const RuntimeProfileConfig &profile);
     bool addNgUser(const QString &userId);

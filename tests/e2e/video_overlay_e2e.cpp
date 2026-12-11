@@ -231,15 +231,27 @@ class VideoOverlayE2E : public QObject {
         }
 
         player->setPaused(true);
-        for (const qint64 position : {qint64{0}, qint64{900}, qint64{0}}) {
-            player->seek(position);
-            QTRY_VERIFY_WITH_TIMEOUT(std::abs(player->positionMs() - position) <= 100, 5000);
+        QSignalSpy landed(player, &MpvItem::seekLanded);
+        for (const qint64 position : {0, 900, 1050, 900, 900, 0}) {
+            landed.clear();
+            const auto request = player->seek(position);
+            QVERIFY(request != 0);
+            QTRY_COMPARE_WITH_TIMEOUT(landed.size(), 1, 5000);
+            QCOMPARE(landed.first().first().toULongLong(), request);
+            QVERIFY(std::abs(landed.first().last().toLongLong() - position) <= 100);
             for (int frame = 0; frame < 3; ++frame) {
                 const auto image = capture(window, *player);
                 QVERIFY2(isCleanGray(image),
                          qPrintable(failureDiagnostic(QStringLiteral("seek-%1").arg(position), backend, image)));
             }
         }
+        landed.clear();
+        QVERIFY(player->seek(1050) != 0);
+        const auto latest = player->seek(900);
+        QVERIFY(latest != 0);
+        QTRY_COMPARE_WITH_TIMEOUT(landed.size(), 1, 5000);
+        QCOMPARE(landed.first().first().toULongLong(), latest);
+        QVERIFY(std::abs(landed.first().last().toLongLong() - 900) <= 100);
         QVERIFY(errors.isEmpty());
         window.close();
     }

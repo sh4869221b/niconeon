@@ -330,6 +330,11 @@ void CommentService::pumpOpen() {
 void CommentService::clearSession() {
     openVideo({}, {});
 }
+void CommentService::invalidatePlaybackTicks() {
+    ++m_control->revision;
+    m_pendingTick.reset();
+}
+
 void CommentService::requestTick(qint64 positionMs, bool paused, bool seek) {
     if (!m_sessionReady || m_control->stopping.load())
         return;

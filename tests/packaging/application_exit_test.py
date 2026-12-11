@@ -9,7 +9,7 @@ import tempfile
 with tempfile.TemporaryDirectory(prefix="niconeon-exit-test-") as directory:
     root = Path(directory)
     environment = os.environ.copy()
-    for key in ["NICONEON_AUTO_VIDEO_PATH", "NICONEON_NICONICO_COOKIE", "NICONICO_COOKIE", "NICONEON_AUTO_PERF_LOG", "NICONEON_SYNTHETIC_COMMENTS"]:
+    for key in ["NICONEON_AUTO_VIDEO_PATH", "NICONEON_NICONICO_COOKIE", "NICONICO_COOKIE", "NICONEON_AUTO_PERF_LOG", "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_QA_PROFILE"]:
         environment.pop(key, None)
     environment.update({
         "QT_QPA_PLATFORM": "offscreen",
@@ -37,3 +37,17 @@ with tempfile.TemporaryDirectory(prefix="niconeon-exit-test-") as directory:
         else:
             assert "NICONEON_MPV_SCALE" not in result.stderr
         print(f"Full application entered and exited its QML event loop: scale={mode or '<empty>'}")
+
+    def regular_files():
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    ordinary = regular_files()
+    environment["NICONEON_MPV_SCALE"] = "default"
+    for mode, code in [("temporary", 0), ("misspelled", 2)]:
+        environment["NICONEON_QA_PROFILE"] = mode
+        result = subprocess.run([sys.argv[1]], env=environment, timeout=15,
+                                text=True, capture_output=True)
+        print(result.stderr, end="", file=sys.stderr)
+        assert result.returncode == code, result
+        assert ("Niconeon QA profile: temporary" in result.stderr) == (code == 0)
+        assert regular_files() == ordinary, "QA run changed the normal data or settings"
