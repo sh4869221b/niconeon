@@ -42,6 +42,54 @@ class DanmakuAtlasRepackTest : public QObject {
         }
         QVERIFY(!planDanmakuAtlasJointRepack(page, {{1, {100, 70}}}, {{2, {100, 40}}, {3, {100, 35}}}).canCommit);
     }
+    void fullShelvesLeaveAPhysicalGapWithoutMovingResidents() {
+        const QSize pageSize(2048, 2048), request(1020, 996);
+        QVector<DanmakuAtlasPacker> pages(8, DanmakuAtlasPacker(pageSize));
+        QVector<QRect> occupied;
+        for (auto &page : pages) {
+            const QVector<QRect> placed{page.insert({1024, 1500}), page.insert({1024, 500}),
+                                        page.insert({1024, 548}), page.insert({1024, 548})};
+            QCOMPARE(placed, (QVector<QRect>{{0, 0, 1024, 1500}, {1024, 0, 1024, 500},
+                                            {0, 1500, 1024, 548}, {1024, 1500, 1024, 548}}));
+            QVERIFY(!page.insert(request).isValid()); // The ordinary eight-page path has no slot.
+            occupied = placed;
+        }
+        auto &page = pages.front();
+        const QRect gap = page.findShortColumnGap(request, occupied);
+        QCOMPARE(gap, QRect(1026, 502, 1020, 996));
+        auto reversed = occupied;
+        std::reverse(reversed.begin(), reversed.end());
+        QCOMPARE(page.findShortColumnGap(request, reversed), gap);
+        QVERIFY(!page.findShortColumnGap({1021, 996}, occupied).isValid());
+        QVERIFY(!page.findShortColumnGap({1020, 997}, occupied).isValid());
+        QVERIFY(!page.findShortColumnGap(request, QVector<QRect>(4097, occupied.front())).isValid());
+
+        QImage pageImage(pageSize, QImage::Format_RGBA8888_Premultiplied);
+        pageImage.fill(QColor(23, 89, 46, 255)); // Include dirty, unmapped former pixels.
+        QImage tile(request, pageImage.format());
+        tile.fill(QColor(244, 19, 229, 123));
+        tile.setPixelColor(0, 0, Qt::transparent);
+        const QRect guard = gap.adjusted(-1, -1, 1, 1);
+        auto expected = pageImage;
+        for (int y = guard.top(); y <= guard.bottom(); ++y)
+            for (int x = guard.left(); x <= guard.right(); ++x)
+                expected.setPixel(x, y, gap.contains(x, y) ? tile.pixel(x - gap.x(), y - gap.y()) : 0);
+        paintDanmakuAtlasGap(pageImage, gap, tile, tile.rect());
+        QCOMPARE(pageImage, expected);
+        for (const auto &rect : occupied)
+            QVERIFY(!guard.adjusted(-1, -1, 1, 1).intersects(rect));
+
+        occupied.push_back(gap);
+        QVERIFY(!page.findShortColumnGap(request, occupied).isValid());
+        QVERIFY(!page.insert(request).isValid()); // Search never mutates the shelf cursor.
+        occupied.removeLast();
+        QCOMPARE(page.findShortColumnGap(request, occupied), gap); // Reuse after retirement.
+
+        const auto repack = planDanmakuAtlasRepack(pageSize, {{41, request}}, {{42, {8, 8}}});
+        QVERIFY(repack.canCommit);
+        QCOMPARE(repack.placements.first().spriteId, quint64(41)); // Ordinary repack retains a protected gap tile.
+        verifyPlacements(repack, pageSize);
+    }
     void traceSeparatesInitialWaitRecoveryReappearanceAndExit() {
         using Trace = DanmakuAtlasResidencyTrace;
         using Observation = Trace::Observation;

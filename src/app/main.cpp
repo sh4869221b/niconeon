@@ -35,6 +35,20 @@ int main(int argc, char *argv[]) {
         qCritical("Application atlas diagnostics require an isolated profile, atlas renderer, and render observer");
         return 2;
     }
+    using AtlasQaMode = DanmakuRenderNodeItem::AtlasQaMode;
+    AtlasQaMode atlasQaMode = AtlasQaMode::Control;
+    if (qEnvironmentVariableIsSet("NICONEON_QA_ATLAS_MODE")) {
+        const auto mode = qEnvironmentVariable("NICONEON_QA_ATLAS_MODE");
+        if (mode == QStringLiteral("cap12"))
+            atlasQaMode = AtlasQaMode::Cap12;
+        else if (mode == QStringLiteral("shelf-gap8"))
+            atlasQaMode = AtlasQaMode::ShelfGap8;
+        if (atlasQaMode == AtlasQaMode::Control || !atlasResidencyTrace ||
+            qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") != 1) {
+            qCritical("Atlas QA mode requires the isolated stage observer and a single valid mode");
+            return 2;
+        }
+    }
     if (temporaryProfile) {
         const QFileInfo video(qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"));
         if (qEnvironmentVariable("NICONEON_PERF_TEMP_PROFILE") != QStringLiteral("1") ||
@@ -114,7 +128,7 @@ int main(int argc, char *argv[]) {
         QTimer::singleShot(exitMs, &controller, &niconeon::ApplicationController::shutdown);
     const bool loadFailed = engine.rootObjects().isEmpty();
 #ifdef NICONEON_APP_PROFILE
-    niconeon::perf::AppProfile profile(engine.rootObjects(), atlasResidencyTrace);
+    niconeon::perf::AppProfile profile(engine.rootObjects(), atlasResidencyTrace, atlasQaMode);
 #endif
     const int exitCode = app.exec();
 #ifdef NICONEON_APP_PROFILE

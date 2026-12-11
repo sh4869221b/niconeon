@@ -15,6 +15,9 @@ class DanmakuAtlasPacker {
     QRect insert(const QSize &size);
     QSize pageSize() const;
 
+    // QA fallback for one pending tile. The established shelf cursors are unchanged.
+    QRect findShortColumnGap(const QSize &size, const QVector<QRect> &residents) const;
+
   private:
     struct Shelf {
         int y = 0;
@@ -25,6 +28,9 @@ class DanmakuAtlasPacker {
     QSize m_pageSize;
     QVector<Shelf> m_shelves;
 };
+
+// Write the recovered tile and its transparent edge without touching old tile pixels.
+void paintDanmakuAtlasGap(QImage &page, const QRect &target, const QImage &image, const QRect &source);
 
 struct DanmakuAtlasRepackCandidate {
     quint64 spriteId = 0;

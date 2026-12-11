@@ -76,7 +76,7 @@ inline QJsonObject atlasResidencyJson(const QVector<DanmakuRenderFrameDiagnostic
                                      {"y", tile.pixels.y()}});
     QJsonObject result{{"render_passes_including_warmup", qint64(trace.renderPasses)},
             {"dropped_observations", qint64(trace.droppedObservations)},
-            {"atlas_capacity_pixels", qint64(8) * 2048 * 2048},
+            {"atlas_capacity_pixels", qint64(trace.stages.atlasPageLimit) * 2048 * 2048},
             {"peak_pressure", QJsonObject{{"snapshot_sequence", qint64(trace.peakPressure.snapshotSequence)},
                                           {"unplaced_tiles", trace.peakPressure.unplacedTiles},
                                           {"active_tiles", peakTiles}}},
@@ -133,6 +133,11 @@ inline QJsonObject atlasResidencyJson(const QVector<DanmakuRenderFrameDiagnostic
                                        {"gl_renderer", stages.glRenderer},
                                        {"gl_version", stages.glVersion},
                                        {"max_active_tile_pixels", qint64(stages.maxActiveTilePixels)},
+                                       {"atlas_page_limit", stages.atlasPageLimit},
+                                       {"peak_atlas_pages", qint64(stages.peakAtlasPages)},
+                                       {"peak_atlas_cpu_backing_bytes", qint64(stages.peakAtlasBackingBytes)},
+                                       {"shelf_gap_attempts", qint64(stages.shelfGapAttempts)},
+                                       {"shelf_gap_placements", qint64(stages.shelfGapPlacements)},
                                        {"sync_count", stages.syncTimes.size()},
                                        {"receipts", receipts}};
     }

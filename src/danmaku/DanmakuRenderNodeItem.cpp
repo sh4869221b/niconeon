@@ -55,6 +55,7 @@ struct DanmakuRenderDiagnosticsState {
     QMutex residencyMutex;
     std::unique_ptr<DanmakuAtlasResidencyTrace> residency;
     bool tryJointRepack = false;
+    DanmakuRenderNodeItem::AtlasQaMode atlasQaMode = DanmakuRenderNodeItem::AtlasQaMode::Control;
 
     DanmakuRenderDiagnosticsState() {
         pending.enabled = true;
@@ -66,7 +67,8 @@ struct DanmakuRenderDiagnosticsState {
 
 namespace {
 constexpr int kAtlasPagePixelSize = 2048;
-constexpr int kMaxAtlasPages = 8;
+constexpr int kDefaultAtlasPages = 8;
+constexpr int kMaxAtlasPages = 12; // QA draw timestamps and receipt mask storage, never a default.
 constexpr qint64 kPerfLogWindowMs = 2000;
 using DiagnosticClock = std::chrono::steady_clock;
 qint64 diagnosticNowNs() {
@@ -1027,6 +1029,12 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
     }
 
+    int atlasPageLimit() const {
+        return m_diagnostics && m_diagnostics->atlasQaMode == DanmakuRenderNodeItem::AtlasQaMode::Cap12 ?
+                   kMaxAtlasPages :
+                   kDefaultAtlasPages;
+    }
+
     void ensureActiveSpritesResident() {
         const bool tracing = m_diagnostics && m_diagnostics->residency;
         auto &trace = m_frameDiagnostics.residencyTrace;
@@ -1060,7 +1068,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     placed = true;
                     break;
                 }
-                if (!placed && m_atlasPages.size() < kMaxAtlasPages) {
+                if (!placed && m_atlasPages.size() < atlasPageLimit()) {
                     createAtlasPage();
                     const auto rect = m_atlasPages.last().packer.insert(size);
                     if (rect.isValid()) {
@@ -1105,6 +1113,30 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             if (pending.empty())
                 break;
         }
+        if (!pending.isEmpty() && m_diagnostics &&
+            m_diagnostics->atlasQaMode == DanmakuRenderNodeItem::AtlasQaMode::ShelfGap8 &&
+            m_atlasPages.size() == atlasPageLimit()) {
+            ++m_shelfGapAttempts;
+            const auto candidate = pending.first();
+            for (int pageIndex = 0; pageIndex < m_atlasPages.size(); ++pageIndex) {
+                const auto &page = m_atlasPages[pageIndex];
+                if (page.residents.size() > 4096)
+                    continue;
+                QVector<QRect> occupied;
+                occupied.reserve(page.residents.size());
+                for (const auto key : page.residents) {
+                    if (const auto *part = tile(key))
+                        occupied.push_back(part->pixelRect);
+                }
+                const auto rect = page.packer.findShortColumnGap(candidate.size, occupied);
+                if (rect.isValid()) {
+                    placeSpriteOnPage(pageIndex, candidate.spriteId, rect, true);
+                    pending.removeFirst();
+                    ++m_shelfGapPlacements;
+                    break;
+                }
+            }
+        }
         if (tracing) {
             trace.unplacedTilesAfterRepack = pending.size();
             QMutexLocker locker(&m_diagnostics->residencyMutex);
@@ -1120,14 +1152,16 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
     }
 
-    void placeSpriteOnPage(int pageIndex, quint64 key, const QRect &rect) {
+    void placeSpriteOnPage(int pageIndex, quint64 key, const QRect &rect, bool shelfGap = false) {
         auto *part = tile(key);
         const auto owner = m_sprites.constFind(tileOwner(key));
         if (!part || owner == m_sprites.constEnd() || pageIndex < 0 || pageIndex >= m_atlasPages.size())
             return;
         auto &page = m_atlasPages[pageIndex];
         const auto started = m_diagnostics ? DiagnosticClock::now() : DiagnosticClock::time_point{};
-        {
+        if (shelfGap) {
+            paintDanmakuAtlasGap(page.image, rect, owner->image, part->region.source);
+        } else {
             QPainter painter(&page.image);
             painter.drawImage(rect, owner->image, part->region.source);
         }
@@ -1276,13 +1310,18 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             return;
         QMutexLocker locker(&m_diagnostics->residencyMutex);
         const auto sync = trace->beginSync(m_stageNode, diagnosticNowNs());
-        constexpr quint64 maxArea = quint64(kMaxAtlasPages) * kAtlasPagePixelSize * kAtlasPagePixelSize;
+        const auto maxArea = quint64(atlasPageLimit()) * kAtlasPagePixelSize * kAtlasPagePixelSize;
+        quint64 backingBytes = 0;
+        for (const auto &page : std::as_const(m_atlasPages))
+            backingBytes += page.image.sizeInBytes();
+        trace->describeCapacity(atlasPageLimit(), m_atlasPages.size(), backingBytes, m_shelfGapAttempts,
+                                m_shelfGapPlacements);
         const auto &placement = m_frameDiagnostics.residencyTrace;
         if (!instances.isEmpty())
             trace->describeSync(m_itemSize, m_devicePixelRatio, placement.activeTilePixels);
         using Pressure = DanmakuAtlasStageTrace::Pressure;
         const auto pressure = placement.activeTilePixels > maxArea ? Pressure::ActiveAreaOverBudget :
-                              placement.allocationAttempted && m_atlasPages.size() == kMaxAtlasPages &&
+                              placement.allocationAttempted && m_atlasPages.size() == atlasPageLimit() &&
                                       placement.unplacedTilesAfterRepack > 0 ? Pressure::NoFitAtPageLimit :
                               Pressure::Unknown;
         for (const auto &instance : instances) {
@@ -1598,6 +1637,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     bool m_stageGlDescribed = false;
     QHash<DanmakuSpriteId, SpriteRecord> m_sprites;
     QVector<AtlasPage> m_atlasPages;
+    quint64 m_shelfGapAttempts = 0;
+    quint64 m_shelfGapPlacements = 0;
     QVector<QVector<InstanceData>> m_pageInstances;
     QVector<QVector<Vertex>> m_pageVertices;
     QVector<Vertex> m_frameQuadVertices;
@@ -1674,7 +1715,7 @@ DanmakuRenderDiagnosticsBatch DanmakuRenderNodeItem::takeRenderDiagnostics() {
     return result;
 }
 
-void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack) {
+void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, AtlasQaMode mode) {
     Q_ASSERT(m_diagnostics && !m_diagnostics->residency);
     if (traceResidency) {
         m_diagnostics->residency = std::make_unique<DanmakuAtlasResidencyTrace>();
@@ -1682,6 +1723,8 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
             m_diagnostics->residency->enableStages();
     }
     m_diagnostics->tryJointRepack = tryJointRepack;
+    if (m_diagnostics->residency && m_diagnostics->residency->stages() && !tryJointRepack)
+        m_diagnostics->atlasQaMode = mode;
 }
 
 DanmakuAtlasResidencyTrace::Result

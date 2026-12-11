@@ -42,6 +42,11 @@ class DanmakuAtlasStageTrace {
         QString glRenderer;
         QString glVersion;
         quint64 maxActiveTilePixels = 0;
+        int atlasPageLimit = 8;
+        qsizetype peakAtlasPages = 0;
+        quint64 peakAtlasBackingBytes = 0;
+        quint64 shelfGapAttempts = 0;
+        quint64 shelfGapPlacements = 0;
         QVector<qint64> syncTimes;
         QHash<QString, Entry> rows;
     };
@@ -120,6 +125,16 @@ class DanmakuAtlasStageTrace {
             ++m_result.invalid;
         }
         m_result.maxActiveTilePixels = std::max(m_result.maxActiveTilePixels, activeTilePixels);
+    }
+
+    void describeCapacity(int limit, qsizetype pages, quint64 backingBytes, quint64 attempts, quint64 placements) {
+        if (m_finished)
+            return;
+        m_result.atlasPageLimit = limit;
+        m_result.peakAtlasPages = std::max(m_result.peakAtlasPages, pages);
+        m_result.peakAtlasBackingBytes = std::max(m_result.peakAtlasBackingBytes, backingBytes);
+        m_result.shelfGapAttempts = attempts;
+        m_result.shelfGapPlacements = placements;
     }
 
     void describeGl(QString vendor, QString renderer, QString version) {

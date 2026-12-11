@@ -1,5 +1,6 @@
 #include "danmaku/DanmakuAtlasPacker.hpp"
 
+#include <QPainter>
 #include <QSet>
 #include <algorithm>
 #include <utility>
@@ -63,6 +64,44 @@ QRect DanmakuAtlasPacker::insert(const QSize &size) {
 
 QSize DanmakuAtlasPacker::pageSize() const {
     return m_pageSize;
+}
+
+QRect DanmakuAtlasPacker::findShortColumnGap(const QSize &size, const QVector<QRect> &residents) const {
+    constexpr int clearance = 2;
+    constexpr qsizetype maxResidents = 4096;
+    constexpr int maxCandidates = 16;
+    if (size.isEmpty() || residents.size() > maxResidents || size.width() > m_pageSize.width() - 2 * clearance ||
+        size.height() > m_pageSize.height() - 2 * clearance)
+        return {};
+
+    QVector<QRect> candidates;
+    for (const auto &rect : residents) {
+        const auto shelf = std::lower_bound(m_shelves.cbegin(), m_shelves.cend(), rect.y(),
+                                            [](const Shelf &row, int y) { return row.y < y; });
+        if (shelf == m_shelves.cend() || shelf->y != rect.y() || rect.right() >= shelf->nextX)
+            continue;
+        const QRect gap(rect.x(), rect.bottom() + 1, rect.width(), shelf->y + shelf->height - rect.bottom() - 1);
+        const QRect candidate(gap.topLeft() + QPoint(clearance, clearance), size);
+        if (gap.contains(candidate.adjusted(-clearance, -clearance, clearance, clearance)))
+            candidates.push_back(candidate);
+    }
+    const auto end = candidates.begin() + std::min<qsizetype>(maxCandidates, candidates.size());
+    std::partial_sort(candidates.begin(), end, candidates.end(), [](const QRect &a, const QRect &b) {
+        return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x();
+    });
+    for (auto candidate = candidates.begin(); candidate != end; ++candidate) {
+        const auto halo = candidate->adjusted(-clearance, -clearance, clearance, clearance);
+        if (std::none_of(residents.cbegin(), residents.cend(), [&](const QRect &rect) { return halo.intersects(rect); }))
+            return *candidate;
+    }
+    return {};
+}
+
+void paintDanmakuAtlasGap(QImage &page, const QRect &target, const QImage &image, const QRect &source) {
+    QPainter painter(&page);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.fillRect(target.adjusted(-1, -1, 1, 1), Qt::transparent);
+    painter.drawImage(target, image, source);
 }
 
 DanmakuAtlasRepackPlan planDanmakuAtlasRepack(const QSize &pageSize,

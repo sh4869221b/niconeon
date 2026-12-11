@@ -66,6 +66,26 @@ def inspect(profile):
     if actual != set(legacy):
         raise ValueError("actual-batch and legacy page-derived GL identity sets differ")
 
+    begin = min((stages[cid]["first_gl_ns"] for cid in actual), default=None)
+    window = lambda at: begin is not None and begin + 5_000_000_000 <= at <= begin + 25_000_000_000
+    sync_samples = {}
+    duplicate_positive_sync = 0
+    for row in profile.get("render_samples", []):
+        if row["set_frame_ns"] > 0:
+            key = row["frame_sequence"]
+            duplicate_positive_sync += key in sync_samples
+            sync_samples.setdefault(key, row)
+    phase_timing = {
+        "window": "first actual GL receipt +5 to +25 seconds, steady wall clock",
+        "qt_swap_interval": distribution(row["interval_ns"] for row in profile.get("frame_samples", [])
+                                         if row["interval_ns"] > 0 and window(row["elapsed_ns"])),
+        "set_frame": distribution(row["set_frame_ns"] for row in sync_samples.values() if window(row["elapsed_ns"])),
+        "residency": distribution(row["residency_ns"] for row in sync_samples.values() if window(row["elapsed_ns"])),
+        "render_cpu": distribution(row["render_cpu_ns"] for row in profile.get("render_samples", [])
+                                   if window(row["elapsed_ns"])),
+        "duplicate_positive_sync": duplicate_positive_sync,
+    }
+
     totals = Counter()
     transitions = defaultdict(list)
     missing = []
@@ -165,6 +185,10 @@ def inspect(profile):
         "last_observed_sync_ns": last_observed_sync,
         "last_nonempty_sync_ns": last_sync,
         "atlas_capacity_pixels": profile["atlas_residency_trace"].get("atlas_capacity_pixels"),
+        "phase_timing": phase_timing,
+        "atlas_usage": {key: trace.get(key) for key in ("atlas_page_limit", "peak_atlas_pages",
+                                                       "peak_atlas_cpu_backing_bytes", "shelf_gap_attempts",
+                                                       "shelf_gap_placements")},
         "geometry": {key: trace.get(key) for key in ("overlay_width", "overlay_height", "device_pixel_ratio",
                                                      "gl_vendor", "gl_renderer", "gl_version",
                                                      "max_active_tile_pixels")},

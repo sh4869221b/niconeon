@@ -101,7 +101,8 @@ class DanmakuRenderNodeItem : public QQuickItem {
     // One event per distinct comment ID that reached a draw call, not pixel/presentation proof.
     DanmakuRenderDiagnosticsBatch takeRenderDiagnostics();
     // Benchmark-only opt-in before the item can synchronize with the render thread.
-    void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack);
+    enum class AtlasQaMode { Control, Cap12, ShelfGap8 };
+    void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, AtlasQaMode mode = AtlasQaMode::Control);
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
 
   signals:

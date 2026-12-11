@@ -25,7 +25,8 @@ inline qint64 steadyNs() {
 }
 class AppProfile final {
   public:
-    explicit AppProfile(const QList<QObject *> &roots, bool traceResidency)
+    explicit AppProfile(const QList<QObject *> &roots, bool traceResidency,
+                        DanmakuRenderNodeItem::AtlasQaMode atlasMode)
         : m_output(qEnvironmentVariable("NICONEON_APP_PROFILE_OUTPUT")), m_traceResidency(traceResidency) {
         if (m_output.isEmpty())
             return;
@@ -38,7 +39,7 @@ class AppProfile final {
                 m_phases = std::make_unique<FramePhases>(window);
                 m_overlay = window->findChild<DanmakuRenderNodeItem *>();
                 if (m_overlay && m_traceResidency)
-                    m_overlay->configureAtlasDiagnostics(true, false);
+                    m_overlay->configureAtlasDiagnostics(true, false, atlasMode);
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
                     window, &QQuickWindow::frameSwapped, window,

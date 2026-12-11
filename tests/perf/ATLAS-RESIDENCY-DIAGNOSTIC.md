@@ -146,3 +146,47 @@ simultaneously fit eight pages. It does not identify which ID must lose.
 while using all pages and without an arithmetic area-overflow witness. This
 is not proof that another packing could fit them. Otherwise the reason is
 `unknown`. The trace stores no per-frame, per-ID event log.
+
+### Independent capacity and shelf-gap contrasts
+
+Use the same kit, runtime and video for both arms. Run control against one
+variant at a time, with fresh directories. Run AB and BA separately before
+interpreting timing, and keep the historical overlay dimensions fixed.
+
+```powershell
+$common = @("--candidate-archive", ".\candidate.zip", "--video", ".\sm90001.mp4", "--overlay", "1264x661")
+py -3 .\run_windows_atlas_stages.py @common --mode control --output .\control
+py -3 .\run_windows_atlas_stages.py @common --mode cap12 --output .\cap12
+py -3 .\compare_windows_atlas_stages.py .\control .\cap12 > .\compare-cap12.json
+# Use a separately paired control for the other variant.
+py -3 .\run_windows_atlas_stages.py @common --mode shelf-gap8 --output .\shelf-gap8
+py -3 .\compare_windows_atlas_stages.py .\control .\shelf-gap8 > .\compare-gap.json
+```
+
+Override the example overlay only with the archived Qt overlay for the target
+comparison. The modes are exclusive and accepted only through the isolated
+application profile with stage tracing. The 12-page arm changes only the
+allocation ceiling. The other arm retains eight pages and, after an ordinary
+placement/repack attempt, searches short shelf columns for the first remaining
+tile. The search can place one tile per sync, with a transparent guard and
+clearance from existing mapped tiles. It does not move existing mapped tiles.
+A no-fit result in that arm remains a result of this bounded search.
+
+The report records child-process working set (including the Windows-reported
+peak), sampled private commit, the largest measured retained CPU atlas page
+bytes, and the maximum atlas page count. A full 2048x2048 RGBA8 page is 16 MiB.
+Nominal texture bytes inferred from that size are not a VRAM or driver memory
+measurement. The CPU page count excludes a transient repack replacement and
+raster image/cache memory. Process memory is sampled independently.
+
+Report timing as diagnostic, including p95/p99/max of the fixed 20-second
+window and of ID stage transitions. The pair tool reports every admission
+and first-GL set difference; equal sets alone do not establish a performance
+pass. Page batches are submitted in page order and changing a page assignment
+can change the order of overlapping translucent sprites. The pair tool flags
+first-submit page-mask changes and leaves cross-arm blend order and overlay
+pixels unqualified. Before promoting a variant, hold a fixed snapshot with
+overlapping and differently colored semitransparent sprites, compare ordered
+quad IDs and captured pixels at the same media position, and verify seek/reset
+and repeated cleanup. The shelf-gap test compares all CPU page bytes outside
+the new rect/guard and verifies protected placement and reuse.

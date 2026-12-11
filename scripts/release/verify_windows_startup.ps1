@@ -7,9 +7,11 @@ param(
     [string]$ProfilerOverride,
     [string]$AppResidencyOverride,
     [switch]$AtlasResidencyTrace,
-    [switch]$AtlasStageTrace
+    [switch]$AtlasStageTrace,
+    [ValidateSet("cap12", "shelf-gap8")][string]$AtlasQaMode
 )
 $ErrorActionPreference = "Stop"
+if ($AtlasQaMode -and (-not $AtlasStageTrace -or -not $RasterPerf)) { throw "Atlas QA mode requires stage smoke" }
 # A fresh child directory prevents an earlier extraction from satisfying missing
 # dependencies when this verification is repeated against a rebuilt archive.
 $extraction = Join-Path $Destination ([guid]::NewGuid().ToString("N"))
@@ -67,7 +69,8 @@ try {
                          "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
                          "NICONEON_AUTO_VIDEO_PATH",
                          "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_AUTO_PERF_LOG", "NICONICO_COOKIE",
-                         "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE", "NICONEON_ATLAS_STAGE_TRACE")) {
+                         "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE", "NICONEON_ATLAS_STAGE_TRACE",
+                         "NICONEON_QA_ATLAS_MODE")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -94,6 +97,7 @@ try {
         if ($AtlasStageTrace) {
             if (-not $AtlasResidencyTrace -or -not $AppResidencyOverride) { throw "Stage trace requires isolated app and profiler" }
             $start.Environment["NICONEON_ATLAS_STAGE_TRACE"] = "1"
+            if ($AtlasQaMode) { $start.Environment["NICONEON_QA_ATLAS_MODE"] = $AtlasQaMode }
         }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -155,6 +159,13 @@ try {
                 throw "Packaged application did not capture a complete residency trace"
             }
             Write-Host "RASTER_APP_TRACE admitted=$($profile.summary.admitted) submitted=$($profile.summary.submitted_unique) atlas_submitted=$($atlasSubmissions.Count) frames=$($trace.frames.Count) dropped=$($trace.dropped_observations)"
+        }
+        if ($AtlasQaMode) {
+            $expected = if ($AtlasQaMode -eq "cap12") { 12 } else { 8 }
+            if ($profile.atlas_residency_trace.stages.atlas_page_limit -ne $expected) {
+                throw "QA app smoke did not report the requested atlas capacity"
+            }
+            return # Each QA-only arm exercises the application. The control keeps the dedicated smoke.
         }
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
         if ($ProfilerOverride) {

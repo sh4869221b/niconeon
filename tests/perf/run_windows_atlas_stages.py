@@ -20,6 +20,7 @@ OUTER = "40757536a1290a9cfb0dc829f3494eee613adaa682c2cef38ecc80c398583df0"
 FIXTURE = "08146bc284b6aaf0d6975ce6b38e47e38e991dce09895a3a521953e5c2cbdc16"
 APP = "niconeon-atlas-diagnostic.exe"
 PROFILE_FILES = ("settings.ini", "data.db", "comment-cache.db")
+MODES = {"control": 8, "cap12": 12, "shelf-gap8": 8}
 
 
 def digest(path):
@@ -67,6 +68,46 @@ def visible_client(pid):
     return max(matches, key=lambda item: item[0] * item[1], default=None)
 
 
+class ProcessMemoryCountersEx(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+        (key, ctypes.c_size_t) for key in (
+            "peak_working_set", "working_set", "peak_paged_pool", "paged_pool",
+            "peak_nonpaged_pool", "nonpaged_pool", "pagefile", "peak_pagefile", "private_bytes")
+    ]
+
+
+class ChildMemory:
+    def __init__(self, pid):
+        self.api = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self.api.OpenProcess.restype = wintypes.HANDLE
+        self.api.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.api.K32GetProcessMemoryInfo.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCountersEx), wintypes.DWORD
+        ]
+        self.api.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+        self.handle = self.api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        self.result = {"samples": 0, "failed_samples": 0, "period_target_ms": 300,
+                       "sampled_peak_working_set_bytes": 0, "sampled_peak_private_bytes": 0,
+                       "reported_peak_working_set_bytes": 0}
+
+    def measure(self):
+        values = ProcessMemoryCountersEx()
+        values.size = ctypes.sizeof(values)
+        if not self.handle or not self.api.K32GetProcessMemoryInfo(self.handle, ctypes.byref(values), values.size):
+            self.result["failed_samples"] += 1
+            return
+        self.result["samples"] += 1
+        for label, value in (("sampled_peak_working_set_bytes", values.working_set),
+                             ("sampled_peak_private_bytes", values.private_bytes),
+                             ("reported_peak_working_set_bytes", values.peak_working_set)):
+            self.result[label] = max(self.result[label], value)
+
+    def close(self):
+        if self.handle:
+            self.api.CloseHandle(self.handle)
+
+
 def run(args):
     if os.name != "nt":
         raise ValueError("native Windows is required")
@@ -110,12 +151,21 @@ def run(args):
             "NICONEON_SYNTHETIC_RAMP_PER_SEC": "0", "NICONEON_SYNTHETIC_MAX_PER_SEC": "400",
             "NICONEON_MPV_AO": "null",
         })
+        if args.mode != "control":
+            env["NICONEON_QA_ATLAS_MODE"] = args.mode
         started = time.monotonic()
         timed_out = False
         with (args.output / "stdout.log").open("wb") as stdout, (args.output / "stderr.log").open("wb") as stderr:
             child = subprocess.Popen([str(bundle / APP)], cwd=bundle, env=env, stdout=stdout, stderr=stderr)
+            memory = None
             try:
+                memory = ChildMemory(child.pid)
+                next_memory = started
                 while child.poll() is None:
+                    now = time.monotonic()
+                    if now >= next_memory:
+                        memory.measure()
+                        next_memory = now + .3
                     if client := visible_client(child.pid):
                         clients.add(client)
                     if not observed:
@@ -127,11 +177,15 @@ def run(args):
                         break
                     time.sleep(.075)
             finally:
+                if memory is not None:
+                    memory.close()
                 if child.poll() is None:
                     child.kill()
                 child.wait(timeout=10)
         leftover = len(list(temp.rglob("*")))
     errors = []
+    if not memory.result["samples"]:
+        errors.append("child process memory counters unavailable")
     if timed_out or child.returncode not in (0, 3) or not observed or leftover:
         errors.append("incomplete process or profile isolation")
     if not clients or any(client[2] != 96 for client in clients):
@@ -149,8 +203,13 @@ def run(args):
         if result:
             if result["offered"] != 12000 or result["mode"] != "normal_adaptive_qos":
                 errors.append("not the fixed normal-app workload")
-            if result["atlas_capacity_pixels"] != 8 * 2048 * 2048:
-                errors.append("the configured atlas area is not eight 2048x2048 pages")
+            usage = result["atlas_usage"]
+            cap = MODES[args.mode]
+            if (result["atlas_capacity_pixels"] != cap * 2048 * 2048 or usage["atlas_page_limit"] != cap or
+                    not 0 < usage["peak_atlas_pages"] <= cap):
+                errors.append("the configured or observed atlas page budget does not match the requested arm")
+            if args.mode != "shelf-gap8" and (usage["shelf_gap_attempts"] or usage["shelf_gap_placements"]):
+                errors.append("the shelf-gap experiment was unintentionally active")
             geometry = result["geometry"]
             renderer = f"{geometry['gl_vendor']} {geometry['gl_renderer']}".lower()
             if "intel" not in renderer or any(s in renderer for s in ("llvmpipe", "software", "warp")):
@@ -161,6 +220,7 @@ def run(args):
     receipt = {"source": json.loads((kit / "source.json").read_text(encoding="utf-8-sig")),
                "candidate_archive_sha256": OUTER, "fixture_sha256": FIXTURE, "app_exit": child.returncode,
                "app_profile_sha256": digest(raw) if raw.is_file() else None,
+               "qa_mode": args.mode, "process_memory": memory.result,
                "client_windows_width_height_dpi": sorted(clients), "isolated_ini_and_dbs": observed,
                "profile_files_remaining": leftover, "historical_overlay_requested": args.overlay,
                "diagnostic_collection_errors": errors, "summary": result}
@@ -184,6 +244,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("candidate-archive", "video", "output"):
         parser.add_argument("--" + option, type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--mode", choices=MODES, default="control")
     parser.add_argument("--overlay", type=dimensions, help="Require the archived control's Qt overlay WIDTHxHEIGHT")
     args = parser.parse_args()
     try:
