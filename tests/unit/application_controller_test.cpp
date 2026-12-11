@@ -2,6 +2,7 @@
 #include "app/ApplicationController.hpp"
 #include "comments/CommentTimeline.hpp"
 #include "playback/MpvItem.hpp"
+#include <QElapsedTimer>
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -261,6 +262,7 @@ class ControllerTest : public QObject {
         controller.attachPlayer(&player);
         controller.setCommentsVisible(true);
         controller.danmaku()->setViewportSize(1280, 720);
+        player.setPaused(true);
         controller.danmaku()->setPlaybackPaused(true);
         auto *service = controller.findChild<CommentService *>();
         QVERIFY(service);
@@ -280,6 +282,7 @@ class ControllerTest : public QObject {
         QVERIFY(item.x > 0);
         QCOMPARE(player.positionMs(), 0);
         QVERIFY(player.paused());
+        QVERIFY(controller.danmaku()->playbackPaused());
         controller.shutdown();
     }
 
@@ -359,6 +362,122 @@ class ControllerTest : public QObject {
         controller.shutdown();
     }
 
+    void successfulNgRemovesUnadmittedSourceBatchRows() {
+        ServiceOptions options;
+        options.memoryStore = true;
+        ApplicationController controller(options);
+        controller.setCommentsVisible(true);
+        controller.danmaku()->setPlaybackPaused(true);
+        auto *service = controller.findChild<CommentService *>();
+        QVERIFY(service);
+        PlaybackBatchResult batch;
+        batch.lastPositionMs = 0;
+        for (int i = 0; i < 400; ++i)
+            batch.emitComments.push_back({QString::number(i), 0, "blocked", QStringLiteral("pending %1").arg(i)});
+        emit service->commentsReady(batch);
+        QTest::qWait(120); // No render consumer: the source cursor is backpressured.
+        QVERIFY(controller.danmaku()->pendingCommentCountForTesting() > 0);
+        QSet<QString> alreadyVisible;
+        for (const auto &item : controller.danmaku()->renderSnapshot()->instances)
+            alreadyVisible.insert(item.commentId);
+        emit service->ngAdded(AddNgUserResult{true, "token", "blocked"});
+        QCOMPARE(controller.danmaku()->pendingCommentCountForTesting(), 0);
+        PlaybackBatchResult next;
+        next.emitComments = {{"allowed", 0, "other-user", "still visible"}};
+        emit service->commentsReady(next);
+        QElapsedTimer timer;
+        timer.start();
+        bool sawAllowed = false;
+        while (timer.elapsed() < 700) {
+            controller.danmaku()->takePendingSpriteUploads();
+            QTest::qWait(10);
+            for (const auto &item : controller.danmaku()->renderSnapshot()->instances) {
+                if (item.commentId == "allowed")
+                    sawAllowed = true;
+                else
+                    QVERIFY(alreadyVisible.contains(item.commentId));
+            }
+        }
+        QVERIFY(sawAllowed);
+        QCOMPARE(controller.danmaku()->renderSnapshot()->instances.size(), 1);
+        controller.shutdown();
+    }
+    void emptySeekReplacementDiscardsBackpressuredRasterAndSourceRows() {
+        ServiceOptions options;
+        options.memoryStore = true;
+        ApplicationController controller(options);
+        SeekTestPlayer player;
+        controller.attachPlayer(&player);
+        controller.setCommentsVisible(true);
+        auto *danmaku = controller.danmaku();
+        danmaku->setViewportSize(1280, 720);
+        danmaku->setPlaybackPaused(true);
+        auto *service = controller.findChild<CommentService *>();
+        QVERIFY(service);
+
+        controller.seek(7000);
+        player.clock = 7000;
+        emit player.seekLanded(1, player.clock);
+        PlaybackBatchResult previous;
+        previous.replacesOverlay = true;
+        previous.lastPositionMs = player.clock;
+        for (int i = 0; i < 400; ++i)
+            previous.emitComments.push_back({QString::number(i), 6000, "old", QStringLiteral("旧コメント %1").arg(i)});
+        emit service->commentsReady(previous);
+        QTRY_VERIFY(danmaku->rasterMetrics().backpressured > 0);
+        QVERIFY(danmaku->pendingCommentCountForTesting() > 0);
+        QVERIFY(controller.performanceTotals().admitted > 0);
+        QVERIFY(controller.performanceTotals().admitted < 400);
+
+        controller.seek(0);
+        emit player.seekLanded(1, 7000);
+        QVERIFY(controller.seekPending());
+        player.clock = 0;
+        emit player.seekLanded(2, player.clock);
+        PlaybackBatchResult empty;
+        empty.replacesOverlay = true;
+        emit service->commentsReady(empty);
+        QVERIFY(!controller.seekPending());
+        QCOMPARE(danmaku->pendingCommentCountForTesting(), 0);
+        bool staleVisible = false;
+        QObject observation;
+        connect(danmaku, &DanmakuController::renderSnapshotChanged, &observation, [danmaku, &staleVisible] {
+            for (const auto &instance : danmaku->renderSnapshot()->instances)
+                staleVisible |= instance.commentId != QStringLiteral("current");
+        });
+        QCOMPARE(danmaku->renderSnapshot()->instances.size(), 0);
+
+        // Release the backpressure and require a fresh sprite so the old work
+        // and the new session both have a chance to reach the real completion path.
+        danmaku->takePendingSpriteUploads();
+        PlaybackBatchResult current;
+        current.emitComments = {{QStringLiteral("current"), 0, "new", QStringLiteral("新しいコメント")}};
+        emit service->commentsReady(current);
+        QTRY_COMPARE(danmaku->renderSnapshot()->instances.size(), 1);
+        QCOMPARE(danmaku->renderSnapshot()->instances.first().commentId, QStringLiteral("current"));
+        QVERIFY(!staleVisible);
+        controller.shutdown();
+    }
+    void shutdownWaitsForBothOwnersAndNotifiesOnlyOnce() {
+        for (int cycle = 0; cycle < 5; ++cycle) {
+            ServiceOptions options;
+            options.memoryStore = true;
+            ApplicationController controller(options);
+            QSignalSpy stopped(&controller, &ApplicationController::readyToQuit);
+            QVariantList input;
+            for (int i = 0; i < 128; ++i)
+                input.push_back(
+                    QVariantMap{{"comment_id", QString::number(i)}, {"text", QStringLiteral("終了 %1").arg(i)}});
+            controller.danmaku()->appendComments(input, 0);
+            controller.shutdown();
+            QTRY_COMPARE(stopped.size(), 1);
+            QVERIFY(controller.danmaku()->rasterStopped());
+            QVERIFY(controller.findChild<CommentService *>()->isStopped());
+            controller.shutdown();
+            QTest::qWait(60); // Include any queued thread-finished notification.
+            QCOMPARE(stopped.size(), 1);
+        }
+    }
     void settingsAndCommands() {
         ServiceOptions options;
         options.memoryStore = true;
