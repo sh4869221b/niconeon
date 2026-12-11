@@ -1,0 +1,119 @@
+name: PR 108 Windows rendernode QA
+
+on:
+  push:
+    branches: [codex/windows-pr108-native-rendernode-qa]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-rendernode-qa:
+    runs-on: windows-latest
+    env:
+      NICONEON_SOURCE: 434356dccec460b0e49fd299c01fc3e01c0f1715
+      STANDARD_ARTIFACT_ID: '16538227714'
+      STANDARD_ARTIFACT_SHA256: c8c7bc12b5e17ada6e3b879d41f12ff4dceae265865f5eddfcc4332851df7d71
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 434356dccec460b0e49fd299c01fc3e01c0f1715
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-mpv
+            base-devel git python curl unzip patch
+      - name: Restore pinned Windows Qt downloads
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Build the exact production-source rendernode test only
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NICONEON_SOURCE"
+          scripts/deps/install_windows_qt_prebuilt.sh
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = \
+            'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+          cmake --preset windows-release -DNICONEON_BUILD_APP=OFF -DNICONEON_BUILD_UI_E2E=ON
+          cmake --build --preset windows-release --target rendernode_alignment_e2e --parallel 4
+          mkdir -p native-test
+          cp build/windows-release/rendernode_alignment_e2e.exe /ucrt64/bin/Qt6Test.dll native-test/
+          cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt native-test/
+          git rev-parse HEAD HEAD^{tree} > native-test/source.txt
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > native-test/toolchain.txt
+          sha256sum /ucrt64/bin/{Qt6Core,Qt6Gui,Qt6Quick,Qt6Qml}.dll > native-test/sdk-runtime-sha256.txt
+          (cd native-test && sha256sum rendernode_alignment_e2e.exe Qt6Test.dll > SHA256SUMS && cat SHA256SUMS)
+      - name: Download and verify the standard PR runtime
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'pr108-standard.zip'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:STANDARD_ARTIFACT_ID/zip" -Headers $headers -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:STANDARD_ARTIFACT_SHA256) { throw 'Standard PR artifact hash mismatch' }
+          $wrapper = Join-Path $env:RUNNER_TEMP 'pr108-standard'
+          $runtime = Join-Path $env:RUNNER_TEMP 'pr108-runtime'
+          Expand-Archive -LiteralPath $archive -DestinationPath $wrapper
+          Expand-Archive -LiteralPath (Join-Path $wrapper 'niconeon-windows-x86_64-binaries.zip') -DestinationPath $runtime
+          $bundle = Join-Path $runtime 'niconeon-windows-x86_64'
+          foreach ($line in Get-Content native-test/sdk-runtime-sha256.txt) {
+            $hash, $name = $line -split ' +', 2
+            $path = Join-Path $bundle ([IO.Path]::GetFileName($name.TrimStart([char]'*')))
+            if ((Get-FileHash -LiteralPath $path).Hash -ine $hash) { throw "Qt runtime mismatch: $name" }
+          }
+          Copy-Item -Path native-test/rendernode_alignment_e2e.exe,native-test/Qt6Test.dll -Destination $bundle
+      - name: Run source-exact GL tests without starting the application
+        id: gl
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP 'pr108-runtime/niconeon-windows-x86_64'
+          $start = [Diagnostics.ProcessStartInfo]::new()
+          $start.FileName = Join-Path $bundle 'rendernode_alignment_e2e.exe'
+          $start.WorkingDirectory = $bundle
+          $start.UseShellExecute = $false
+          foreach ($name in @($start.Environment.Keys)) {
+            if ($name -match '^(NICONEON_|QT_|QSG_|QML|LIBGL_|GALLIUM_|MESA_)') { $null = $start.Environment.Remove($name) }
+          }
+          $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+          $start.Environment['NICONEON_REQUIRE_OPENGL'] = '1'
+          $start.Environment['QML_DISK_CACHE'] = 'aot'
+          $start.Environment['QT_DISABLE_SHADER_DISK_CACHE'] = '1'
+          $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
+          $start.Environment['QSG_INFO'] = '1'
+          $results = Join-Path (Get-Location) 'native-test/junit.xml'
+          foreach ($arg in @('-o', '-,txt', '-o', "$results,junitxml")) { $start.ArgumentList.Add($arg) }
+          $child = [Diagnostics.Process]::Start($start)
+          try {
+            if (-not $child.WaitForExit(90000)) { $child.Kill(); $child.WaitForExit(); throw 'Rendernode test timed out' }
+            if ($child.ExitCode -ne 0) { throw "Rendernode test exited with $($child.ExitCode)" }
+            [xml]$report = Get-Content -LiteralPath $results -Raw
+            $names = @($report.testsuite.testcase | ForEach-Object { $_.name })
+            if (-not ($names -match 'default worker') -or -not ($names -match 'no worker') -or
+                $report.testsuite.tests -ne '5' -or $report.testsuite.failures -ne '0' -or
+                $report.testsuite.errors -ne '0' -or $report.testsuite.skipped -ne '0') {
+              throw 'Both required worker modes must run and pass'
+            }
+          } finally {
+            $child.Dispose()
+          }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('native-test/SHA256SUMS') != ''
+        with:
+          name: pr108-rendernode-qa
+          path: native-test/
+          if-no-files-found: error
+          retention-days: 14
