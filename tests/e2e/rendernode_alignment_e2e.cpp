@@ -11,6 +11,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSemaphore>
 #include <QTest>
 #include <QVariantList>
 
@@ -235,6 +236,42 @@ Item {
     QVERIFY2(bounds.pixelCount >= kForegroundPixelMin, "danmaku pixels were not rendered inside the viewport");
     const qreal minYInLogical = bounds.minY / detectedDevicePixelRatio;
     QVERIFY2(minYInLogical >= containerRect.top() + 6, "danmaku was rendered without item Y translation");
+
+    controller->resetForSeek();
+    controller->resetGlyphSession();
+    renderNode->setVisible(false);
+    // Exercise a direct parent already attached to a window as well as QML's
+    // original attach-after-construction path.
+    auto *resumedOverlay = new DanmakuRenderNodeItem(container);
+    resumedOverlay->setSize(container->size());
+    resumedOverlay->setController(controller);
+    QCOMPARE(resumedOverlay->window(), &window);
+    const auto bare = window.grabWindow();
+    QCOMPARE(detectForeground(bare, toDeviceRect(containerRect, bare.devicePixelRatio()), background).pixelCount, 0);
+
+    // Park the ordinary result callback and allow the real GUI scene-graph
+    // hook to run. A direct observer orders paint completion before resumption.
+    QVERIFY(disconnect(&controller->m_rasterWorker, &DanmakuRasterWorker::resultReady, controller,
+                       &DanmakuController::finishSpriteRaster));
+    auto finished = std::make_shared<QSemaphore>();
+    const auto observedCompletion = connect(
+        &controller->m_rasterWorker, &DanmakuRasterWorker::resultReady, this, [finished] { finished->release(); },
+        Qt::DirectConnection);
+    controller->appendComments(comments, 2000);
+    QVERIFY(finished->tryAcquire(1, 3000));
+    QVERIFY(controller->m_rasterWorker.hasReadyResult());
+    QCOMPARE(controller->renderSnapshot()->instances.front().commentId, QStringLiteral("e2e-comment-1"));
+    QVERIFY(controller->m_pendingSpriteUploads.isEmpty());
+    disconnect(observedCompletion);
+    window.requestUpdate();
+    QTRY_VERIFY_WITH_TIMEOUT(controller->m_paintingSpriteIds.isEmpty(), 2000);
+    const QImage resumed = window.grabWindow();
+    QCOMPARE(resumed, lastFrame);
+    controller->finishSpriteRaster();
+    QVERIFY(controller->takePendingSpriteUploads().isEmpty());
+    qInfo() << "raster_ready_gl" << "media_ms=2000" << "comment_id=e2e-comment-1"
+            << "foreground_pixels=" << bounds.pixelCount << "ordinary_completion_parked=true"
+            << "resumed_frame_matches=true";
 }
 
 int main(int argc, char **argv) {

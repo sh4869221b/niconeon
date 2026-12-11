@@ -12,6 +12,7 @@
 #include <QVariantMap>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numeric>
 #include <utility>
 
@@ -1370,31 +1371,53 @@ bool DanmakuController::submitSpriteRaster(QVector<DanmakuTextSpriteCache::Paint
 }
 
 void DanmakuController::finishSpriteRaster() {
-    if (m_stoppingRaster)
-        return;
-    auto result = m_rasterWorker.takeResult();
-    m_paintingSpriteIds.clear();
-    if (result.generation != m_rasterGeneration) {
-        result.uploads.clear();
-        schedulePendingSpriteRaster();
-        return;
+    collectSpriteRaster(true);
+}
+
+bool DanmakuController::collectReadySpriteRaster() {
+    return collectSpriteRaster(false);
+}
+
+bool DanmakuController::collectSpriteRaster(bool acknowledgeWake) {
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (m_stoppingRaster || (!acknowledgeWake && !m_rasterWorker.hasReadyResult()))
+        return false;
+
+    std::unique_lock uploadsLock(m_pendingSpriteUploadsMutex, std::defer_lock);
+    if (acknowledgeWake) {
+        uploadsLock.lock();
+    } else if (!uploadsLock.try_lock()) {
+        return false;
     }
 
-    result.uploads.removeIf([this](const auto &upload) { return !m_textSpriteCache.finishPaint(upload); });
-    if (result.uploads.isEmpty())
-        return;
+    auto result = m_rasterWorker.takeResult(acknowledgeWake);
+    if (!result)
+        return false;
+    m_paintingSpriteIds.clear();
+    if (result->generation != m_rasterGeneration) {
+        uploadsLock.unlock();
+        result.reset();
+        // The pre-sync path never starts more work. The normal frame timer
+        // can dispatch the new generation if this call discarded a stale result.
+        if (acknowledgeWake)
+            schedulePendingSpriteRaster();
+        return false;
+    }
+
+    result->uploads.removeIf([this](const auto &upload) { return !m_textSpriteCache.finishPaint(upload); });
+    if (result->uploads.isEmpty())
+        return false;
 
     QVector<DanmakuSpriteId> received;
-    {
-        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-        received.swap(m_receivedSpriteUploads);
-        auto index = std::min(m_rasterInsertionIndex, m_pendingSpriteUploads.size());
-        for (auto &upload : result.uploads)
-            m_pendingSpriteUploads.insert(index++, std::move(upload));
-    }
+    received.swap(m_receivedSpriteUploads);
+    auto index = std::min(m_rasterInsertionIndex, m_pendingSpriteUploads.size());
+    for (auto &upload : result->uploads)
+        m_pendingSpriteUploads.insert(index++, std::move(upload));
+    uploadsLock.unlock();
     for (const auto id : std::as_const(received))
         m_textSpriteCache.markDelivered(id);
     emit renderSnapshotChanged();
+    return true;
 }
 
 bool DanmakuController::schedulePendingSpriteRaster() {

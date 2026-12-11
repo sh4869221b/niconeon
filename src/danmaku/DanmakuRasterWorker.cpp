@@ -23,12 +23,28 @@ void DanmakuRasterWorker::cancelBefore(quint64 generation) {
     m_generation.store(generation);
 }
 
-DanmakuRasterWorker::Result DanmakuRasterWorker::takeResult() {
+bool DanmakuRasterWorker::hasReadyResult() const {
+    return m_resultAvailable.load(std::memory_order_acquire);
+}
+
+std::optional<DanmakuRasterWorker::Result> DanmakuRasterWorker::takeResult(bool acknowledgeWake) {
+    if (!acknowledgeWake)
+        return claimResult();
+
     QMutexLocker lock(&m_mutex);
-    Q_ASSERT(m_result && m_busy);
+    m_wakePosted = false;
+    return claimResult();
+}
+
+std::optional<DanmakuRasterWorker::Result> DanmakuRasterWorker::claimResult() {
+    if (!hasReadyResult())
+        return std::nullopt;
+    // Acquire hands the completed result to the single GUI consumer. The
+    // worker cannot touch this slot again until the GUI submits a new job.
+    Q_ASSERT(m_busy && m_result);
+    auto result = std::exchange(m_result, std::nullopt);
     m_busy = false;
-    auto result = std::move(*m_result);
-    m_result.reset();
+    m_resultAvailable.store(false, std::memory_order_release);
     return result;
 }
 
@@ -37,6 +53,7 @@ void DanmakuRasterWorker::stop() {
     m_stopping.store(true);
     m_work.reset();
     m_result.reset();
+    m_resultAvailable.store(false, std::memory_order_release);
     m_wake.wakeOne();
 }
 
@@ -65,6 +82,7 @@ void DanmakuRasterWorker::run() {
         }
         work.recipes.clear();
 
+        bool postWake;
         {
             QMutexLocker lock(&m_mutex);
             if (m_stopping.load())
@@ -72,7 +90,12 @@ void DanmakuRasterWorker::run() {
             if (m_generation.load() != result.generation)
                 result.uploads.clear();
             m_result.emplace(std::move(result));
+            // A GUI pre-sync take leaves this reservation for its queued
+            // callback. A newer result can reuse the same pending callback.
+            postWake = !std::exchange(m_wakePosted, true);
+            m_resultAvailable.store(true, std::memory_order_release);
         }
-        emit resultReady();
+        if (postWake)
+            emit resultReady();
     }
 }

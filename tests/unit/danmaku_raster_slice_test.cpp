@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QSemaphore>
 #include <QSignalSpy>
@@ -56,6 +57,11 @@ class DanmakuRasterSliceTest : public QObject {
     void restartsGeneration_data();
     void restartsGeneration();
     void immediateRecoveryReportsOutstandingWitness();
+    void readyAtFirstSync_data();
+    void readyAtFirstSync();
+    void aQueuedWakeCanCoverTheNextResult_data();
+    void aQueuedWakeCanCoverTheNextResult();
+    void readyResultRespectsHandoffLockAndGeneration();
     void stopDoesNotWaitForPaint();
 };
 
@@ -239,6 +245,212 @@ void DanmakuRasterSliceTest::immediateRecoveryReportsOutstandingWitness() {
     QCOMPARE(received, expected);
     qInfo() << "deadline_counterexample" << "first_sync_ready" << first.size() << "witness_comments_missed"
             << late.size() << "witness_receipts_later" << lateHandoff.size() << "displaced_retried" << displaced.size();
+}
+
+void DanmakuRasterSliceTest::readyAtFirstSync_data() {
+    QTest::addColumn<int>("stallMs");
+    QTest::addColumn<int>("firstPhaseMs");
+    QTest::addColumn<bool>("completedFirst");
+    QTest::newRow("60ms-ready-at-zero") << 60 << 0 << true;
+    QTest::newRow("60ms-not-ready-at-zero") << 60 << 0 << false;
+    QTest::newRow("120ms-ready-at-zero") << 120 << 0 << true;
+    QTest::newRow("120ms-not-ready-at-zero") << 120 << 0 << false;
+    QTest::newRow("120ms-ready-at-eight") << 120 << 8 << true;
+    QTest::newRow("120ms-ready-at-sixteen") << 120 << 16 << true;
+}
+
+void DanmakuRasterSliceTest::readyAtFirstSync() {
+    QFETCH(int, stallMs);
+    QFETCH(int, firstPhaseMs);
+    QFETCH(bool, completedFirst);
+    PaintGate gate(9);
+    QElapsedTimer elapsed;
+    QSemaphore announced;
+    std::atomic<qint64> announcedNs{-1};
+    DanmakuController control(nullptr, [&gate] { gate.beforePaint(); });
+    control.m_frameTimer.stop();
+    control.setViewportSize(640, 1000);
+    control.setPlaybackPaused(false);
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    constexpr qint64 position = 12000;
+    QVariantList early;
+    for (int i = 0; i < kBatchCount; ++i)
+        early.append(comment(QStringLiteral("early-%1").arg(i), QStringLiteral("short-%1").arg(i), 11000));
+    control.appendComments(early, position);
+    QTRY_COMPARE(control.m_pendingSpriteUploads.size(), kBatchCount);
+    control.runFrameSingleThread(stallMs, now + stallMs);
+
+    const QString text = QStringLiteral("late new");
+    const int width =
+        control.m_textSpriteCache.registerSprite(text, DanmakuRenderStyle::kTextPixelSize, 1).widthEstimate;
+    QVariantList late;
+    for (const auto &id : {QStringLiteral("late-a"), QStringLiteral("late-b")}) {
+        const int speed = 120 + qHash(id) % 70;
+        const qint64 lag = (652 + width) * 1000.0 / speed - 25;
+        late.append(comment(id, text, position - lag));
+    }
+
+    elapsed.start();
+    const auto completionWatch = connect(
+        &control.m_rasterWorker, &DanmakuRasterWorker::resultReady, this,
+        [&] {
+            announcedNs.store(elapsed.nsecsElapsed());
+            announced.release();
+        },
+        Qt::DirectConnection);
+    control.appendComments(late, position);
+    const auto frame = control.renderSnapshot();
+    QCOMPARE(frame->instances.size(), kBatchCount + 2);
+    const auto witness = frame->instances.back().spriteId;
+    QCOMPARE(frame->instances[kBatchCount].spriteId, witness);
+    QTRY_VERIFY(gate.entered.load());
+    if (firstPhaseMs > 0)
+        control.runFrameSingleThread(firstPhaseMs, now + stallMs + firstPhaseMs);
+
+    DanmakuTextSpriteCache reference;
+    reference.ensureSprite(text, DanmakuRenderStyle::kTextPixelSize, 1);
+    const auto referenceImage = reference.takePendingUpload(text, DanmakuRenderStyle::kTextPixelSize, 1).image;
+    if (completedFirst) {
+        gate.release.release();
+        // The direct observer waits for publication without processing any GUI MetaCall.
+        QVERIFY(announced.tryAcquire(1, 3000));
+        QVERIFY(control.m_rasterWorker.hasReadyResult());
+    }
+
+    const auto beforeCollectNs = elapsed.nsecsElapsed();
+    QCOMPARE(control.collectReadySpriteRaster(), completedFirst);
+    const auto first = control.takePendingSpriteUploads();
+    const auto firstReceiptNs = elapsed.nsecsElapsed();
+    QCOMPARE(first.size(), completedFirst ? kBatchCount : kBatchCount - 1);
+    QVERIFY(batchBytes(first) <= kBatchBytes);
+    QSet<DanmakuSpriteId> delivered;
+    for (const auto &upload : first) {
+        if (upload.spriteId == witness)
+            QCOMPARE(upload.image, referenceImage);
+        delivered.insert(upload.spriteId);
+    }
+    QCOMPARE(delivered.size(), first.size());
+    QCOMPARE(delivered.contains(witness), completedFirst);
+    const auto visible = [&] {
+        qsizetype count = 0;
+        for (const auto &row : control.renderSnapshot()->instances) {
+            if (row.spriteId == witness && row.x + row.widthEstimate > 0)
+                ++count;
+        }
+        return count;
+    };
+    QCOMPARE(visible(), 2);
+    if (!completedFirst) {
+        control.runFrameSingleThread(60, now + stallMs + firstPhaseMs + 60);
+        QCOMPARE(visible(), 0);
+        QVERIFY(!control.collectReadySpriteRaster());
+        gate.release.release();
+        QVERIFY(announced.tryAcquire(1, 3000));
+        QVERIFY(control.collectReadySpriteRaster());
+        const auto second = control.takePendingSpriteUploads();
+        QCOMPARE(second.size(), 1);
+        QCOMPARE(second.front().spriteId, witness);
+        QCOMPARE(second.front().image, referenceImage);
+        delivered.insert(witness);
+    }
+    const auto completionNs = announcedNs.load();
+    QVERIFY(completedFirst ? completionNs < beforeCollectNs : completionNs > firstReceiptNs);
+    disconnect(completionWatch);
+
+    // The real, still-queued notification must be harmless after a take.
+    QCoreApplication::sendPostedEvents(&control, QEvent::MetaCall);
+    QVERIFY(control.takePendingSpriteUploads().isEmpty());
+    QVERIFY(control.schedulePendingSpriteRaster());
+    QTRY_COMPARE(control.m_pendingSpriteUploads.size(), 1);
+    const auto retried = control.takePendingSpriteUploads();
+    QVERIFY(!delivered.contains(retried.front().spriteId));
+    delivered.insert(retried.front().spriteId);
+    for (const auto &row : frame->instances)
+        QVERIFY(delivered.contains(row.spriteId));
+    QCOMPARE(delivered.size(), kBatchCount + 1);
+    qInfo() << "raster_sync_boundary" << "media_ms" << position << "stall_ms" << stallMs << "phase_ms" << firstPhaseMs
+            << "completion_ns" << completionNs << "collect_ns" << beforeCollectNs << "first_cpu_receipt_ns"
+            << firstReceiptNs << "first_witness_ids" << (completedFirst ? 2 : 0) << "unique_receipts"
+            << delivered.size();
+}
+
+void DanmakuRasterSliceTest::aQueuedWakeCanCoverTheNextResult_data() {
+    QTest::addColumn<bool>("deliverEmptyWakeFirst");
+    QTest::newRow("one-wake-covers-two-results") << false;
+    QTest::newRow("empty-old-wake-before-new-result") << true;
+}
+
+void DanmakuRasterSliceTest::aQueuedWakeCanCoverTheNextResult() {
+    QFETCH(bool, deliverEmptyWakeFirst);
+    QSemaphore emitted;
+    std::atomic<int> notifications{0};
+    DanmakuController control;
+    control.m_frameTimer.stop();
+    connect(
+        &control.m_rasterWorker, &DanmakuRasterWorker::resultReady, this,
+        [&] {
+            ++notifications;
+            emitted.release();
+        },
+        Qt::DirectConnection);
+    control.appendComments({comment(QStringLiteral("first"), QStringLiteral("image A"))}, 0);
+    QVERIFY(emitted.tryAcquire(1, 3000));
+    QVERIFY(control.collectReadySpriteRaster());
+    QCOMPARE(control.takePendingSpriteUploads().front().spriteId, DanmakuSpriteId{1});
+
+    if (deliverEmptyWakeFirst)
+        QCoreApplication::sendPostedEvents(&control, QEvent::MetaCall);
+    control.appendComments({comment(QStringLiteral("second"), QStringLiteral("image B"))}, 0);
+    if (deliverEmptyWakeFirst) {
+        QVERIFY(emitted.tryAcquire(1, 3000));
+    } else {
+        // Atomic readiness is the barrier: event delivery would acknowledge
+        // the first wake and defeat the coalescing scenario.
+        QDeadlineTimer deadline(3000);
+        while (!control.m_rasterWorker.hasReadyResult() && !deadline.hasExpired())
+            QThread::yieldCurrentThread();
+        QVERIFY(control.m_rasterWorker.hasReadyResult());
+    }
+    QCOMPARE(notifications.load(), deliverEmptyWakeFirst ? 2 : 1);
+    QCoreApplication::sendPostedEvents(&control, QEvent::MetaCall);
+    const auto next = control.takePendingSpriteUploads();
+    QCOMPARE(next.size(), 1);
+    QCOMPARE(next.front().spriteId, DanmakuSpriteId{2});
+    QVERIFY(!control.collectReadySpriteRaster());
+    QVERIFY(control.takePendingSpriteUploads().isEmpty());
+}
+
+void DanmakuRasterSliceTest::readyResultRespectsHandoffLockAndGeneration() {
+    QSemaphore emitted;
+    DanmakuController control;
+    control.m_frameTimer.stop();
+    connect(
+        &control.m_rasterWorker, &DanmakuRasterWorker::resultReady, this, [&] { emitted.release(); },
+        Qt::DirectConnection);
+    const auto sameText = QStringLiteral("same text after source and DPR reset");
+    control.appendComments({comment(QStringLiteral("A"), sameText)}, 0);
+    QVERIFY(emitted.tryAcquire(1, 3000));
+    {
+        QMutexLocker lock(&control.m_pendingSpriteUploadsMutex);
+        QVERIFY(!control.collectReadySpriteRaster());
+    }
+    QVERIFY(control.m_rasterWorker.hasReadyResult());
+    const auto oldSprite = control.renderSnapshot()->instances.front().spriteId;
+    control.resetForSeek();
+    control.resetGlyphSession();
+    control.setRenderDevicePixelRatio(1.5);
+    control.appendComments({comment(QStringLiteral("B"), sameText)}, 0);
+    QVERIFY(!control.collectReadySpriteRaster());
+    QVERIFY(!control.m_rasterWorker.hasReadyResult());
+    QVERIFY(control.takePendingSpriteUploads().isEmpty());
+    const auto current = control.renderSnapshot();
+    QCOMPARE(current->instances.front().commentId, QStringLiteral("B"));
+    QVERIFY(current->instances.front().spriteId != oldSprite);
+    QVERIFY(control.schedulePendingSpriteRaster());
+    QTRY_COMPARE(control.m_pendingSpriteUploads.size(), 1);
+    const auto next = control.takePendingSpriteUploads();
+    QCOMPARE(next.front().spriteId, current->instances.front().spriteId);
+    QCOMPARE(next.front().image.devicePixelRatio(), 1.5);
 }
 
 void DanmakuRasterSliceTest::stopDoesNotWaitForPaint() {

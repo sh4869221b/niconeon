@@ -70,6 +70,7 @@ class DanmakuController : public QObject {
     int activeCommentCountMetric() const;
     qint64 overlayMetricsUpdatedAtMs() const;
     void recordPresentedCommentFrame(qint64 presentedAtMs = 0);
+    bool collectReadySpriteRaster();
     void stopRasterWorker();
     bool rasterWorkerStopped() const;
     int widthMeasurementCountForTesting() const;
@@ -91,6 +92,7 @@ class DanmakuController : public QObject {
 
   private:
     friend class DanmakuRasterSliceTest;
+    friend class RenderNodeAlignmentE2E;
     DanmakuController(QObject *parent, DanmakuRasterWorker::BeforePaint beforePaint);
 
     struct LaneState {
@@ -187,6 +189,7 @@ class DanmakuController : public QObject {
     bool schedulePendingSpriteRaster();
     bool submitSpriteRaster(QVector<DanmakuTextSpriteCache::PaintRecipe> recipes, qsizetype insertionIndex);
     void finishSpriteRaster();
+    bool collectSpriteRaster(bool acknowledgeWake);
     void cancelSpriteRaster();
 
     QVector<Item> m_items;

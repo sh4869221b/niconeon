@@ -32,6 +32,7 @@ class DanmakuRenderNodeItem : public QQuickItem {
 
     QPointer<DanmakuController> m_controller;
     QMetaObject::Connection m_frameSwappedConnection;
+    QMetaObject::Connection m_beforeGuiSyncConnection;
     std::atomic_bool m_pendingPresentedFrame = false;
     qreal m_lastRenderDevicePixelRatio = 0.0;
 };

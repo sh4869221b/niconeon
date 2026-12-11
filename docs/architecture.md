@@ -153,3 +153,22 @@ A recovery sync may now take the ready part of a batch before the new urgent
 raster is available. The renderer can see the updated batch only after the
 queued completion runs on the GUI. The prior synchronous first-opportunity
 deadline is therefore still an acceptance gate for this slice.
+
+### GUI pre-sync collection of a completed raster
+
+The optional off-GUI prototype may take one already completed batch on Qt Quick
+`afterAnimating`, on the GUI thread before scene-graph synchronization. The
+worker publishes completion with a release store and the single GUI consumer
+acquires ownership before moving the result. The worker can reuse its slot only
+after the GUI submits another job. The existing upload mailbox is checked with
+try-lock on the pre-sync path and remains subject to its existing count and
+byte reservations. The render consumer still takes only published uploads.
+No pre-sync call starts work or waits for an incomplete image.
+
+An early take leaves the outstanding wake reservation intact. If a newer
+batch finishes first, the old queued notification can acknowledge and consume
+that current result under the worker lock. An empty old notification touches
+no active paint IDs. Generation validation happens before the GUI updates the
+cache. A busy mailbox, an unscheduled scene-graph frame, and a worker that has
+yet to complete can still defer a handoff. This experiment does not qualify
+a previously unseen raster at an instantaneous first sync.

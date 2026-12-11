@@ -23,9 +23,11 @@ class DanmakuRasterWorker final : public QThread {
 
     explicit DanmakuRasterWorker(BeforePaint beforePaint = {});
     ~DanmakuRasterWorker() override;
+    // Result claims and worker control are confined to the GUI thread.
     void submit(quint64 generation, QVector<DanmakuTextSpriteCache::PaintRecipe> recipes);
     void cancelBefore(quint64 generation);
-    Result takeResult();
+    bool hasReadyResult() const;
+    std::optional<Result> takeResult(bool acknowledgeWake);
     void stop();
 
   signals:
@@ -33,6 +35,7 @@ class DanmakuRasterWorker final : public QThread {
 
   private:
     void run() override;
+    std::optional<Result> claimResult();
 
     struct Work {
         quint64 generation;
@@ -46,5 +49,7 @@ class DanmakuRasterWorker final : public QThread {
     QWaitCondition m_wake;
     std::optional<Work> m_work;
     std::optional<Result> m_result;
-    bool m_busy = false;
+    std::atomic<bool> m_resultAvailable{false};
+    bool m_wakePosted = false;
+    bool m_busy = false; // Only the GUI submits and claims work.
 };

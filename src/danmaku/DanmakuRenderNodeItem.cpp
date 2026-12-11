@@ -1171,6 +1171,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 DanmakuRenderNodeItem::DanmakuRenderNodeItem(QQuickItem *parent) : QQuickItem(parent) {
     setFlag(QQuickItem::ItemHasContents, true);
     connect(this, &QQuickItem::windowChanged, this, &DanmakuRenderNodeItem::handleWindowChanged);
+    if (window())
+        handleWindowChanged(window());
 }
 
 DanmakuController *DanmakuRenderNodeItem::controller() const {
@@ -1248,6 +1250,8 @@ void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {
 }
 
 void DanmakuRenderNodeItem::handleWindowChanged(QQuickWindow *window) {
+    disconnect(m_beforeGuiSyncConnection);
+    m_beforeGuiSyncConnection = {};
     if (m_frameSwappedConnection) {
         disconnect(m_frameSwappedConnection);
         m_frameSwappedConnection = {};
@@ -1261,6 +1265,14 @@ void DanmakuRenderNodeItem::handleWindowChanged(QQuickWindow *window) {
         m_controller->setRenderDevicePixelRatio(dpr);
         m_lastRenderDevicePixelRatio = dpr;
     }
+    // afterAnimating runs on the GUI thread before the scene graph sync.
+    m_beforeGuiSyncConnection = connect(
+        window, &QQuickWindow::afterAnimating, this,
+        [this] {
+            if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())
+                update();
+        },
+        Qt::DirectConnection);
     m_frameSwappedConnection = connect(window, &QQuickWindow::frameSwapped, this,
                                        &DanmakuRenderNodeItem::handleWindowFrameSwapped, Qt::DirectConnection);
 }
