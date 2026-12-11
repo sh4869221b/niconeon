@@ -12,6 +12,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSignalSpy>
 #include <QTest>
 #include <QVariantList>
 
@@ -180,8 +181,10 @@ Item {
     QVERIFY(rootItem);
     auto *renderNode = rootItem->findChild<DanmakuRenderNodeItem *>();
     QVERIFY(renderNode);
-    if (placementPolicy)
+    if (placementPolicy) {
         renderNode->configureAtlasDiagnostics(false, false, true);
+        renderNode->controller()->enableAtlasPlacementInteraction();
+    }
 
     QQuickWindow window;
     std::atomic<bool> supportsTimestamps{false};
@@ -335,7 +338,21 @@ Item {
     QVERIFY(restored.placements.front().instance != initialPlacement);
     QCOMPARE(restored.placements.front().commentId, QStringLiteral("e2e-comment-1"));
     QCOMPARE(restored.placementFailures, quint64(0));
-    QVERIFY(renderNode->takeAtlasPlacementSkips().isEmpty());
+    const auto interaction = renderNode->takeAtlasPlacementInteraction();
+    QVERIFY(interaction.skipped.isEmpty());
+    QVERIFY(interaction.adopted.contains(restored.placements.front().instance));
+    const auto pending = controller->renderSnapshot()->instances.front();
+    QSignalSpy ngRequests(controller, &DanmakuController::ngDropRequested);
+    controller->setNgDropZoneRect(0, 0, container->width(), container->height());
+    QVERIFY(!controller->beginDragAt(pending.x + 8, pending.y + 8));
+    controller->moveActiveDrag(30, 30);
+    controller->dropActiveDrag(true);
+    QCOMPARE(ngRequests.count(), 0);
+    controller->applyAtlasPlacementInteraction(interaction);
+    controller->setNgDropZoneRect(0, 0, 0, 0);
+    QVERIFY(controller->beginDragAt(pending.x + 8, pending.y + 8));
+    controller->cancelActiveDrag();
+    QCOMPARE(ngRequests.count(), 0);
 
     if (detectedDevicePixelRatio >= 2) {
         // Use production raster and the real eight-page atlas. Wide unique
@@ -372,7 +389,7 @@ Item {
             }
             for (const auto &event : batch.submissions)
                 submitted.insert(event.commentId);
-            controller->discardUnplacedComments(renderNode->takeAtlasPlacementSkips());
+            controller->applyAtlasPlacementInteraction(renderNode->takeAtlasPlacementInteraction());
             return observerFailed || ((adopted | skipped) == expected && submitted == adopted);
         };
         QTRY_VERIFY_WITH_TIMEOUT(feedAndDrain(), 25000);

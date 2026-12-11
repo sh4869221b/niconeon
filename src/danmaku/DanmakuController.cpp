@@ -411,7 +411,7 @@ bool DanmakuController::beginDragInternal(int index, qreal pointerX, qreal point
         return false;
     }
     Item &item = m_items[index];
-    if (!item.active || item.atlasSuppressed || item.dragging) {
+    if (!item.active || item.atlasSuppressed || item.dragging || (m_atlasPlacementInteraction && !item.atlasAdopted)) {
         return false;
     }
 
@@ -694,28 +694,32 @@ DanmakuRenderFrameConstPtr DanmakuController::renderSnapshot() const {
     return m_renderSnapshot;
 }
 
-void DanmakuController::discardUnplacedComments(const QVector<quint64> &instances) {
-    if (instances.isEmpty() || m_rasterClosing)
+void DanmakuController::enableAtlasPlacementInteraction() {
+    m_atlasPlacementInteraction = true;
+}
+
+void DanmakuController::applyAtlasPlacementInteraction(const DanmakuAtlasInteractionUpdate &update) {
+    if (!m_atlasPlacementInteraction || (update.adopted.isEmpty() && update.skipped.isEmpty()) || m_rasterClosing)
         return;
-    QSet<quint64> rejected;
-    rejected.reserve(instances.size());
-    for (const quint64 instance : instances)
-        rejected.insert(instance);
+    const QSet<quint64> adopted(update.adopted.cbegin(), update.adopted.cend());
+    const QSet<quint64> skipped(update.skipped.cbegin(), update.skipped.cend());
     bool changed = false;
     for (int row = 0; row < m_items.size(); ++row) {
         auto &item = m_items[row];
-        if (!item.active || item.atlasSuppressed || !rejected.contains(item.placementInstance))
+        if (!item.active || item.atlasSuppressed || item.atlasAdopted)
             continue;
-        if (m_activeDragRow == row)
-            cancelActiveDrag();
-        item.atlasSuppressed = true;
-        item.replaceSprite = false;
-        queueSpatialRemoveRow(row);
-        queueSnapshotRemoveRow(row);
-        changed = true;
+        if (skipped.contains(item.placementInstance)) {
+            // Unadopted items cannot start a drag. A skip never runs drop/NG
+            // actions and posts no new mutation to the simulation worker.
+            item.atlasSuppressed = true;
+            item.replaceSprite = false;
+            queueSpatialRemoveRow(row);
+            queueSnapshotRemoveRow(row);
+            changed = true;
+        } else if (adopted.contains(item.placementInstance)) {
+            item.atlasAdopted = true;
+        }
     }
-    // The existing simulation owns motion and expiry. Suppression posts no
-    // additional worker mutation per renderer drain, even if it is stalled.
     if (changed)
         flushPendingDiffs(true);
 }
@@ -1036,7 +1040,7 @@ int DanmakuController::findItemIndexAt(qreal x, qreal y) {
         }
 
         const Item &item = m_items[row];
-        if (!item.active || item.atlasSuppressed) {
+        if (!item.active || item.atlasSuppressed || (m_atlasPlacementInteraction && !item.atlasAdopted)) {
             continue;
         }
         const QRectF rect(item.x, item.y, item.widthEstimate, kItemHeight);

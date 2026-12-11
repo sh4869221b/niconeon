@@ -31,6 +31,8 @@ class AppProfile final {
           m_placementController(placementController), m_placementPageLimit(placementPageLimit) {
         if (m_output.isEmpty())
             return;
+        if (m_placementController)
+            m_placementController->enableAtlasPlacementInteraction();
         m_state->frames.reserve(capacity);
         m_heartbeats.reserve(capacity);
         m_state->epoch = steadyNs();
@@ -62,7 +64,7 @@ class AppProfile final {
         m_timer.setInterval(16);
         QObject::connect(&m_timer, &QTimer::timeout, &m_timer, [this] {
             if (m_placementController && m_overlay)
-                m_placementController->discardUnplacedComments(m_overlay->takeAtlasPlacementSkips());
+                m_placementController->applyAtlasPlacementInteraction(m_overlay->takeAtlasPlacementInteraction());
             if (m_heartbeats.size() < capacity)
                 m_heartbeats.push_back({steadyNs() - m_state->epoch, m_player ? m_player->positionMs() : -1});
             else

@@ -60,7 +60,7 @@ struct DanmakuRenderDiagnosticsState {
     bool placementPolicy = false;
     int placementPageLimit = 8;
     QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
-    QVector<quint64> placementSkips;
+    DanmakuAtlasInteractionUpdate placementInteraction;
 
     DanmakuRenderDiagnosticsState() {
         pending.enabled = true;
@@ -1221,14 +1221,14 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         QMutexLocker locker(&m_diagnostics->mutex);
         auto &observed = m_diagnostics->pending;
         observed.placementFailures += !committed;
-        constexpr qsizetype skipMailboxCapacity = 1024;
+        constexpr qsizetype interactionMailboxCapacity = 1024;
         for (auto &event : events) {
-            if (event.outcome != Outcome::Adopted) {
-                if (m_diagnostics->placementSkips.size() < skipMailboxCapacity)
-                    m_diagnostics->placementSkips.push_back(event.instance);
-                else
-                    ++observed.placementFailures;
-            }
+            auto &interactive = m_diagnostics->placementInteraction;
+            if (interactive.adopted.size() + interactive.skipped.size() < interactionMailboxCapacity)
+                (event.outcome == Outcome::Adopted ? interactive.adopted : interactive.skipped)
+                    .push_back(event.instance);
+            else
+                ++observed.placementFailures;
             if (observed.placements.size() < Batch::SubmissionCapacity)
                 observed.placements.push_back(std::move(event));
             else
@@ -1843,11 +1843,11 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
     m_diagnostics->placementPageLimit = std::clamp(placementPageLimit, 1, kMaxAtlasPages);
 }
 
-QVector<quint64> DanmakuRenderNodeItem::takeAtlasPlacementSkips() {
+DanmakuAtlasInteractionUpdate DanmakuRenderNodeItem::takeAtlasPlacementInteraction() {
     if (!m_diagnostics || !m_diagnostics->mutex.tryLock())
         return {};
     const auto unlock = qScopeGuard([&] { m_diagnostics->mutex.unlock(); });
-    return std::exchange(m_diagnostics->placementSkips, {});
+    return std::exchange(m_diagnostics->placementInteraction, {});
 }
 
 DanmakuAtlasResidencyTrace::Result

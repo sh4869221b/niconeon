@@ -70,3 +70,8 @@ struct DanmakuRenderFrame {
 
 using DanmakuRenderFramePtr = QSharedPointer<DanmakuRenderFrame>;
 using DanmakuRenderFrameConstPtr = QSharedPointer<const DanmakuRenderFrame>;
+
+struct DanmakuAtlasInteractionUpdate {
+    QVector<quint64> adopted;
+    QVector<quint64> skipped;
+};

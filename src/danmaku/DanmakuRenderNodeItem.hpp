@@ -120,7 +120,7 @@ class DanmakuRenderNodeItem : public QQuickItem {
     // Benchmark-only opt-in before the item can synchronize with the render thread.
     void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy = false,
                                    int placementPageLimit = 8);
-    QVector<quint64> takeAtlasPlacementSkips();
+    DanmakuAtlasInteractionUpdate takeAtlasPlacementInteraction();
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
 
   signals:

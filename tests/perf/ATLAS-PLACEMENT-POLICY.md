@@ -63,6 +63,8 @@ normal eight-page trials.
   through a nonblocking drain of a capped mailbox on the existing observer timer.
   The simulation keeps its original bounded-lifetime expiry; the drain does
   not post extra simulation-worker edits for normal placement skips.
+  A candidate awaiting its placement disposition cannot start a drag or an NG
+  drop. Adoption enables the ordinary interaction path.
 - In a no-seek trial, source admitted IDs must equal display-adopted IDs plus
   intentional capacity skips. First atlas GL IDs must equal display-adopted IDs.
   Raster failure/expiry/remaining work, duplicate identity, lost residency,
