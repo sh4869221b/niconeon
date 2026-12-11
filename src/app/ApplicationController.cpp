@@ -57,6 +57,10 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
             return;
         if (result.replacesOverlay) {
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            if (m_mailboxRestoreProbe) {
+                ++m_mailboxRestoreCount;
+                m_mailboxRestorePosition = result.lastPositionMs + 1;
+            }
             discardPendingWorkloadRows();
 #endif
             m_renderQueue.clear();

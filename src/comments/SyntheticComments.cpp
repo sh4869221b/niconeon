@@ -20,7 +20,8 @@ bool syntheticCommentModeEnabled() {
 Result<CommentList> generateSyntheticComments(const QString &videoId) {
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     const auto qaMode = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE");
-    const bool mixed = qaMode == QStringLiteral("mixed400") || qaMode == QStringLiteral("mixed400-high") ||
+    const bool liveAtlas = qaMode == QStringLiteral("atlas-live");
+    const bool mixed = liveAtlas || qaMode == QStringLiteral("mixed400") || qaMode == QStringLiteral("mixed400-high") ||
                        qaMode == QStringLiteral("mixed400-fixed") || qaMode == QStringLiteral("mixed400-serial");
 #endif
     const auto duration = std::clamp<qint64>(environmentInteger("NICONEON_SYNTHETIC_DURATION_SEC", 120), 1, 3600);
@@ -49,14 +50,18 @@ Result<CommentList> generateSyntheticComments(const QString &videoId) {
                                      .arg(index % 4 == 2 ? "-qa-large" : ""),
                                  second * 1000 + index * 1000 / perSecond,
                                  QStringLiteral("dummy-user-%1").arg((second * 31 + index) % userSpan),
-                                 QStringLiteral("shared atlas text %1 / %2cps").arg(second).arg(perSecond)});
+                                 (liveAtlas ? videoId + u' ' : QString{}) +
+                                      QStringLiteral("shared atlas text %1 / %2cps").arg(second).arg(perSecond)});
                 continue;
             }
 #endif
             comments.append({QStringLiteral("%1-dummy-%2-%3").arg(videoId).arg(second).arg(index),
                              second * 1000 + index * 1000 / perSecond,
                              QStringLiteral("dummy-user-%1").arg((second * 31 + index) % userSpan),
-                             QStringLiteral("dummy comment %1-%2 / %3cps").arg(second).arg(index).arg(perSecond)});
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+                             (liveAtlas ? videoId + u' ' : QString{}) +
+#endif
+                                 QStringLiteral("dummy comment %1-%2 / %3cps").arg(second).arg(index).arg(perSecond)});
         }
     }
     if (auto valid = validateComments(comments); !valid)

@@ -22,6 +22,9 @@ class DanmakuRenderNodeItem : public QQuickItem {
     void setMailboxPhaseTimings(QSharedPointer<struct MailboxPhaseTimings> timings) {
         m_phaseTimings = std::move(timings);
     }
+    void setMailboxLiveAtlasAudit(QSharedPointer<struct MailboxLiveAtlasAudit> audit) {
+        m_liveAtlasAudit = std::move(audit);
+    }
     void setMailboxAtlasReplay(QSharedPointer<struct MailboxAtlasReplay> replay) {
         m_atlasReplay = std::move(replay);
     }
@@ -48,5 +51,6 @@ class DanmakuRenderNodeItem : public QQuickItem {
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
     QSharedPointer<struct MailboxPhaseTimings> m_phaseTimings;
     QSharedPointer<struct MailboxAtlasReplay> m_atlasReplay;
+    QSharedPointer<struct MailboxLiveAtlasAudit> m_liveAtlasAudit;
 #endif
 };

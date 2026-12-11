@@ -386,3 +386,36 @@ Use the same pinned AAC clip for the timing pair with the separate PID
 sampler absent. The comparison rejects changing both the mailbox envelope
 and the atlas policy in one pair. Review logical repack successes, physical
 commits, actual ID eligibility and the slow-sync partition together.
+
+### Live atlas checks on Windows
+
+Use the Windows atlas QA package, its `SHA256SUMS`, and a single monitor at
+DPR 1 with room for a 1280×720 video viewport plus application chrome. Extract
+the binaries ZIP and point `$exe` at its `niconeon.exe`. Use the packaged
+`sm90001.mp4` and `sm90002.mp4` as `$a` and `$b` and the two manifest
+digests as `$shaA` and `$shaB`.
+
+```powershell
+$common = @{ Executable = $exe; Mode = 'atlas-live'; Worker = 'envelope'; PhaseTrace = $true
+             Fixture = $a; ExpectedFixtureSha256 = $shaA
+             FixtureB = $b; ExpectedFixtureBSha256 = $shaB }
+& $run @common -Result .\atlas-live-full.json
+& $run @common -CoalesceAtlasRebuilds -Result .\atlas-live-coalesced.json -CompareTo .\atlas-live-full.json
+```
+
+The probe waits for repeated rebuilding of one page during playback at
+400 synthetic rows/s, then pauses and runs the short seeks using libmpv's
+confirmed landings. It also checks the same timestamp, hide/show at the
+paused position, resize to a 1100×600 video viewport, zero, resume, and
+A→B→A. A and B have different image and comment content. Both runs use
+the same 4,608-row worker and fresh INI/SQLite stores.
+
+At each checked draw, the probe matches resident snapshot IDs against
+the submitted GL passes, rejects duplicate and foreign IDs, and verifies
+the UV rectangle and sample tiles from actual GL textures against their
+raster data. It reports tested sample counts, including the pages
+rebuilt more than once in the pressure sync. Hidden playback must yield
+an empty snapshot and no overlay draw during the checked swaps. These
+checks use selected draw checkpoints and texture readback. The fixed
+replay remains the full-screen pixel comparison. The live probe adds
+deliberate measurement overhead and does not report a performance A/B.

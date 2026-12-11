@@ -2,9 +2,11 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Result,
-    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high", "sustained-envelope", "mixed400-fixed", "mixed400-serial")][string]$Mode = "g1",
+    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high", "sustained-envelope", "mixed400-fixed", "mixed400-serial", "atlas-live")][string]$Mode = "g1",
     [ValidateSet("control", "bounded", "envelope")][string]$Worker = "bounded",
     [string]$ExpectedFixtureSha256,
+    [string]$FixtureB,
+    [string]$ExpectedFixtureBSha256,
     [string]$CompareTo,
     [switch]$AudioProbe,
     [switch]$PhaseTrace,
@@ -14,20 +16,28 @@ $ErrorActionPreference = "Stop"
 if ($Mode -eq "sentinel" -and $Worker -ne "bounded") {
     throw "The sentinel tests the bounded worker and its return from fallback"
 }
+$liveAtlas = $Mode -eq "atlas-live"
+if ($liveAtlas -and ($Worker -ne "envelope" -or -not $PhaseTrace -or
+    -not $ExpectedFixtureSha256 -or -not $FixtureB -or -not $ExpectedFixtureBSha256)) {
+    throw "Atlas live QA requires the 4608 worker, phase tracing and two hash-pinned fixtures"
+}
+if (-not $liveAtlas -and ($FixtureB -or $ExpectedFixtureBSha256)) {
+    throw "The second fixture is for atlas live QA"
+}
 $fixedWorkloads = @("mixed400-fixed", "mixed400-serial")
 if (($Mode -in $fixedWorkloads -or $Mode -in @("mixed400-high", "sustained-envelope")) -and -not $ExpectedFixtureSha256) {
     throw "Pin the clip SHA-256 for the high workload"
 }
-if ($CompareTo -and $Mode -notin $fixedWorkloads -and $Mode -notin @("mixed400-high", "sustained-envelope")) {
+if ($CompareTo -and -not $liveAtlas -and $Mode -notin $fixedWorkloads -and $Mode -notin @("mixed400-high", "sustained-envelope")) {
     throw "CompareTo is for a paired workload"
 }
 if ($AudioProbe -and (-not $IsWindows -or $Mode -notin $fixedWorkloads)) {
     throw "AudioProbe requires Windows PowerShell 7 and a fixed workload"
 }
-if ($PhaseTrace -and ($AudioProbe -or $Mode -notin $fixedWorkloads)) {
+if ($PhaseTrace -and ($AudioProbe -or (-not $liveAtlas -and $Mode -notin $fixedWorkloads))) {
     throw "PhaseTrace requires a fixed workload in a separate launch from the audio sampler"
 }
-if ($CoalesceAtlasRebuilds -and (-not $PhaseTrace -or $Mode -ne "mixed400-fixed")) {
+if ($CoalesceAtlasRebuilds -and (-not $PhaseTrace -or ($Mode -ne "mixed400-fixed" -and -not $liveAtlas))) {
     throw "CoalesceAtlasRebuilds requires the ordinary fixed workload and phase tracing"
 }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
@@ -35,6 +45,14 @@ $video = (Resolve-Path -LiteralPath $Fixture).Path
 $fixtureSha = (Get-FileHash -LiteralPath $video -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($ExpectedFixtureSha256 -and $fixtureSha -ne $ExpectedFixtureSha256.ToLowerInvariant()) {
     throw "Fixture SHA-256 mismatch"
+}
+$fixtureBSha = $null
+if ($liveAtlas) {
+    $videoB = (Resolve-Path -LiteralPath $FixtureB).Path
+    $fixtureBSha = (Get-FileHash -LiteralPath $videoB -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($fixtureBSha -ne $ExpectedFixtureBSha256.ToLowerInvariant() -or $fixtureBSha -eq $fixtureSha) {
+        throw "Second fixture must match its SHA-256 and differ from fixture A"
+    }
 }
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Result)
 if (Test-Path -LiteralPath $output) {
@@ -57,7 +75,7 @@ foreach ($name in @("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML_IMPORT
     "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE",
     "NICONEON_AUTO_EXIT_MS", "NICONEON_DANMAKU_WORKER", "NICONEON_SIMD_MODE", "NICONEON_MAILBOX_QA_AUDIO_READY",
     "NICONEON_AUTO_PERF_LOG", "NICONEON_DANMAKU_RENDERER", "NICONEON_SYNTHETIC_USER_SPAN", "NICONEON_MAILBOX_QA_RENDER_PHASES",
-    "NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS",
+    "NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS", "NICONEON_MAILBOX_QA_VIDEO_B",
     "NICONICO_COOKIE", "NICONEON_NICONICO_COOKIE")) {
     $null = $start.Environment.Remove($name)
 }
@@ -67,6 +85,10 @@ $start.Environment["TMP"] = $temp
 $start.Environment["NICONEON_MAILBOX_QA_MODE"] = $Mode
 $start.Environment["NICONEON_MAILBOX_QA_OUTPUT"] = $output
 $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $video
+if ($liveAtlas) {
+    $start.Environment["NICONEON_MAILBOX_QA_VIDEO_B"] = $videoB
+    $start.Environment["QT_SCALE_FACTOR"] = "1"
+}
 if ($Worker -eq "bounded") {
     $start.Environment["NICONEON_DANMAKU_WORKER"] = "bounded"
 }
@@ -127,6 +149,7 @@ try {
     $remaining = @(Get-ChildItem -LiteralPath $temp -Directory -Filter "niconeon-mailbox-qa-*")
     $adapter = [ordered]@{
         fixture_sha256 = $fixtureSha
+        fixture_b_sha256 = $fixtureBSha
         executable_sha256 = $exeSha
         child_pid = $child.Id
         audio_requested = $AudioProbe.IsPresent
@@ -148,15 +171,36 @@ try {
         -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0 -or
         ($PhaseTrace -and (-not $observed.phase_timings -or
             [bool]$observed.phase_timings.coalesced_atlas_rebuilds -ne $CoalesceAtlasRebuilds.IsPresent))) {
-        if ($Mode -eq "sustained-envelope" -or $Mode -in $fixedWorkloads) {
+        if ($liveAtlas -or $Mode -eq "sustained-envelope" -or $Mode -in $fixedWorkloads) {
             $observed | Select-Object success, media_errors, opengl_scenegraph, bounded_worker_finished,
-                probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained, high_workload |
+                probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained, high_workload, live_atlas |
                 ConvertTo-Json -Depth 6 | Write-Host
             $adapter | ConvertTo-Json | Write-Host
         }
         throw "Mailbox QA or temporary-profile verification failed. Inspect the two JSON outputs."
     }
-    if ($CompareTo) {
+    if ($CompareTo -and $liveAtlas) {
+        $prior = Get-Content -LiteralPath $CompareTo -Raw | ConvertFrom-Json
+        $priorLaunch = Get-Content -LiteralPath "$CompareTo.launch.json" -Raw | ConvertFrom-Json
+        $cases = @("pressure", "forward_150ms", "backward_150ms", "same_timestamp", "hidden", "shown",
+            "resized", "zero", "resumed", "source_b", "source_a") -join ","
+        if ($prior.mode -ne $Mode -or -not $prior.success -or -not $prior.live_atlas.success -or
+            -not $observed.live_atlas.success -or $prior.bounded_worker_row_limit -ne 4608 -or
+            $priorLaunch.process_exit -ne 0 -or -not $priorLaunch.isolated_store_observed -or
+            -not $priorLaunch.isolated_ini_observed -or -not $priorLaunch.isolated_profile_cleaned -or
+            $priorLaunch.fixture_sha256 -ne $fixtureSha -or $priorLaunch.fixture_b_sha256 -ne $fixtureBSha -or
+            $priorLaunch.executable_sha256 -ne $adapter.executable_sha256 -or
+            [bool]$priorLaunch.coalesced_atlas_rebuilds -eq $CoalesceAtlasRebuilds.IsPresent -or
+            ($prior.live_atlas.events.case -join ",") -ne $cases -or ($observed.live_atlas.events.case -join ",") -ne $cases) {
+            throw "Atlas live pair requires two complete opposite arms with identical executable and clips"
+        }
+        [ordered]@{
+            live_atlas_pair_passed = $true
+            cases = $cases -split ","
+            other_repeated_pages = $prior.live_atlas.events[0].repeated_pages
+            current_repeated_pages = $observed.live_atlas.events[0].repeated_pages
+        } | ConvertTo-Json | Set-Content -LiteralPath "$output.pair.json" -Encoding utf8
+    } elseif ($CompareTo) {
         $prior = Get-Content -LiteralPath $CompareTo -Raw | ConvertFrom-Json
         $priorLaunch = Get-Content -LiteralPath "$CompareTo.launch.json" -Raw | ConvertFrom-Json
         $a = if ($Mode -eq "sustained-envelope") { $prior.sustained } else { $prior.high_workload }

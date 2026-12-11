@@ -566,6 +566,7 @@ jobs:
             make_fixture smptebars 24 660 sm90002.mp4
           fi
           if [[ "$UPDATE_MAILBOX_ATLAS_COMMIT_QA" == true ]]; then
+            make_fixture smptebars 24 660 sm90002.mp4
             cmake --build --preset windows-release --target mailbox_atlas_commit_replay --parallel 4
             cp build/windows-release/mailbox_atlas_commit_replay.exe \
               tests/perf/compare_mailbox_atlas_commit_replay.py dist/mailbox-qa/
@@ -803,6 +804,36 @@ jobs:
           }
           python tests/perf/compare_mailbox_atlas_commit_replay.py $result | Tee-Object -FilePath (Join-Path $result 'comparison.json')
           if ($LASTEXITCODE -ne 0) { throw 'Atlas replay comparison failed' }
+      - name: Verify live atlas after pressure, seeks, visibility, resize and source switches
+        if: env.UPDATE_MAILBOX_ATLAS_COMMIT_QA == 'true'
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'niconeon-mailbox-atlas-commit-qa/niconeon-mailbox-qa'
+          $liveArgs = @{
+            Executable = Join-Path $runtime 'niconeon.exe'
+            Mode = 'atlas-live'
+            Worker = 'envelope'
+            PhaseTrace = $true
+            Fixture = 'dist/mailbox-qa/sm90001.mp4'
+            ExpectedFixtureSha256 = (Get-FileHash 'dist/mailbox-qa/sm90001.mp4').Hash
+            FixtureB = 'dist/mailbox-qa/sm90002.mp4'
+            ExpectedFixtureBSha256 = (Get-FileHash 'dist/mailbox-qa/sm90002.mp4').Hash
+          }
+          $failed = @()
+          foreach ($policy in @('full', 'coalesced')) {
+            try {
+              $extra = @{}
+              if ($policy -eq 'coalesced') {
+                $extra.CoalesceAtlasRebuilds = $true
+                if (-not $failed.Count) { $extra.CompareTo = 'dist/mailbox-atlas-live-full.json' }
+              }
+              $output = & scripts/release/run_windows_mailbox_probe.ps1 @liveArgs @extra -Result "dist/mailbox-atlas-live-$policy.json"
+              ($output | ConvertFrom-Json).live_atlas | ConvertTo-Json -Depth 5 | Write-Host
+            } catch {
+              $failed += "$policy $($_.Exception.Message)"
+            }
+          }
+          if ($failed.Count) { throw ($failed -join [Environment]::NewLine) }
       - uses: actions/upload-artifact@v7.0.2
         if: env.UPDATE_MAILBOX_QA == 'true' && env.UPDATE_MAILBOX_FIXED_QA != 'true' && success()
         with:
@@ -822,6 +853,7 @@ jobs:
             dist/mailbox-fixed-*.json*
             dist/mailbox-serial-*.json*
             dist/mailbox-atlas-commit-replay/
+            dist/mailbox-atlas-live-*.json*
           retention-days: 14
       - name: Build and test single C++23 application
         if: env.UPDATE_MAILBOX_QA != 'true'

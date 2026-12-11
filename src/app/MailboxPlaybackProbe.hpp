@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/ApplicationController.hpp"
+#include "app/MailboxLiveAtlasProbe.hpp"
 #include "danmaku/DanmakuRenderNodeItem.hpp"
 #include "danmaku/MailboxPhaseTimings.hpp"
 #include "domain/Domain.hpp"
@@ -33,7 +34,7 @@ class MailboxPlaybackProbe {
             return true;
         const QFileInfo video(qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"));
         const bool sentinel = m_mode == "sentinel";
-        const bool workload = isWorkload();
+        const bool workload = isWorkload() || isLiveAtlas();
         if ((!sentinel && !workload && !isSustained() && m_mode != "g1") || !video.isAbsolute() || !video.isFile() ||
             !QFileInfo(m_output).isAbsolute() ||
             ((sentinel || isSustained()) == bool(extractVideoId(video.fileName()))) ||
@@ -51,16 +52,16 @@ class MailboxPlaybackProbe {
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, path);
         QSettings settings;
         settings.setValue("qa/mailbox", true);
-        if (isHighWorkload()) {
+        if (isHighWorkload() || isLiveAtlas()) {
             settings.setValue("ui/perfProfile", QStringLiteral("high"));
         }
         if (qEnvironmentVariableIntValue("NICONEON_MAILBOX_QA_RENDER_PHASES") == 1) {
-            if (!isFixedWorkload())
+            if (!isFixedWorkload() && !isLiveAtlas())
                 return false;
             m_phaseTimings = QSharedPointer<MailboxPhaseTimings>::create();
         }
         if (qEnvironmentVariableIsSet("NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS")) {
-            if (!m_phaseTimings || m_mode != "mixed400-fixed" ||
+            if (!m_phaseTimings || (m_mode != "mixed400-fixed" && !isLiveAtlas()) ||
                 qEnvironmentVariable("NICONEON_MAILBOX_QA_COALESCE_ATLAS_REBUILDS") != "1")
                 return false;
             m_phaseTimings->coalesceAtlasRebuilds = true;
@@ -73,6 +74,16 @@ class MailboxPlaybackProbe {
 #endif
         if (isSustained()) {
             settings.setValue("playback/ratePresetsJson", QStringLiteral("[0.5,1.0,1.5,2.0]"));
+        }
+        if (isLiveAtlas()) {
+            const QFileInfo other(qEnvironmentVariable("NICONEON_MAILBOX_QA_VIDEO_B"));
+            if (!m_phaseTimings || qEnvironmentVariable("NICONEON_DANMAKU_WORKER") != "bounded-4608" ||
+                extractVideoId(video.fileName()) != QStringLiteral("sm90001") || !other.isAbsolute() ||
+                !other.isFile() || extractVideoId(other.fileName()) != QStringLiteral("sm90002"))
+                return false;
+            m_liveAtlas = std::make_unique<MailboxLiveAtlasProbe>(video.absoluteFilePath(), other.absoluteFilePath(),
+                                                                 m_phaseTimings->coalesceAtlasRebuilds);
+            qunsetenv("NICONEON_AUTO_VIDEO_PATH");
         }
         if (isHighWorkload() || isSustained()) {
             m_highVideo = video.absoluteFilePath();
@@ -96,6 +107,11 @@ class MailboxPlaybackProbe {
     }
 
     void armHighWorkload(ApplicationController &controller) {
+        if (m_liveAtlas) {
+            controller.enableMailboxRestoreProbe();
+            controller.enableWorkloadProbe(true);
+            return;
+        }
         if (!isHighWorkload())
             return;
         controller.enableWorkloadProbe(isFixedWorkload(), isSerialWorkload());
@@ -169,6 +185,8 @@ class MailboxPlaybackProbe {
         });
         m_path = m_app->selectedVideoPath();
         m_visible = m_app->commentsVisible();
+        if (m_liveAtlas)
+            m_liveAtlas->start(*m_app, *m_player, *m_window, m_timer);
         m_timer.setInterval(25);
         m_timer.setTimerType(Qt::PreciseTimer);
         QObject::connect(&m_timer, &QTimer::timeout, &m_timer, [this] {
@@ -182,6 +200,8 @@ class MailboxPlaybackProbe {
             m_offered = std::max(m_offered, m_app->totalComments());
             if (m_mode == "sentinel")
                 advanceSentinel();
+            if (m_liveAtlas)
+                m_liveAtlas->advance(m_swaps.load());
             const auto elapsed = m_clock.nsecsElapsed() - start;
             if (preparingSustained)
                 m_worstSustainedSetup = std::max(m_worstSustainedSetup, elapsed);
@@ -206,13 +226,16 @@ class MailboxPlaybackProbe {
         const bool openGl = m_window && m_window->rendererInterface()->graphicsApi() == QSGRendererInterface::OpenGL;
         const bool g1Controls = m_pauses >= 1 && m_resumes >= 1 && m_landings >= 2 && m_seekFailures == 0 &&
                                 m_visibilityChanges >= 2 && m_sourceChanges >= 2 && all.peakRows > 0;
+        const bool liveAtlasComplete = !m_liveAtlas || (m_liveAtlas->success() && m_pauses >= 1 && m_resumes >= 1 &&
+                                                                     m_landings == 4 && m_seekFailures == 0 &&
+                                                                     m_visibilityChanges == 2 && m_sourceChanges == 3);
         const bool success = openGl && m_player && m_swaps.load() > 5 && m_mediaPosition > 500 && !m_mediaErrors &&
-                             observerWithinCadence && (m_mode != "sentinel" || (m_reentered && all.peakRows == 4097)) &&
+                             (observerWithinCadence || isLiveAtlas()) && liveAtlasComplete && (m_mode != "sentinel" || (m_reentered && all.peakRows == 4097)) &&
                              (m_mode != "g1" || g1Controls) &&
                              (!isWorkload() || (m_mediaPosition >= 30000 && m_offered == 12000)) &&
                              m_overlay->boundedWorkerStopped() && (!isHighWorkload() || highWorkloadComplete()) &&
                              (!isFixedWorkload() || fixedWorkloadComplete()) &&
-                             (!m_phaseTimings || phaseTimingsComplete()) &&
+                             (!m_phaseTimings || isLiveAtlas() || phaseTimingsComplete()) &&
                              (!isSustained() || sustainedComplete());
         QSaveFile output(m_output);
         QJsonObject json{
@@ -267,11 +290,17 @@ class MailboxPlaybackProbe {
 #endif
         if (isSustained())
             json.insert("sustained", sustainedJson());
+        if (m_liveAtlas)
+            json.insert("live_atlas", m_liveAtlas->result());
         const auto bytes = QJsonDocument(json).toJson();
         return output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size() && output.commit() && success;
     }
 
   private:
+    bool isLiveAtlas() const {
+        return m_mode == "atlas-live";
+    }
+
     bool isSustained() const {
         return m_mode == "sustained-envelope";
     }
@@ -796,6 +825,7 @@ class MailboxPlaybackProbe {
     const QString m_mode = qEnvironmentVariable("NICONEON_MAILBOX_QA_MODE");
     const QString m_output = qEnvironmentVariable("NICONEON_MAILBOX_QA_OUTPUT");
     std::unique_ptr<QTemporaryDir> m_profile;
+    std::unique_ptr<MailboxLiveAtlasProbe> m_liveAtlas;
     ApplicationController *m_app = nullptr;
     DanmakuController *m_overlay = nullptr;
     MpvItem *m_player = nullptr;

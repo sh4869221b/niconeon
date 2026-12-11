@@ -92,6 +92,10 @@ class ApplicationController : public QObject {
         return m_waitingSeek;
     }
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    quint64 mailboxPendingSeekRequest() const { return m_seekRequest; }
+    void enableMailboxRestoreProbe() { m_mailboxRestoreProbe = true; }
+    quint64 mailboxRestoreCount() const { return m_mailboxRestoreCount; }
+    qint64 mailboxRestorePosition() const { return m_mailboxRestorePosition; }
     struct WorkloadProbe {
         static constexpr qsizetype SerialRowLimit = 512;
         struct SourcePhase {
@@ -196,6 +200,11 @@ class ApplicationController : public QObject {
     bool m_perfLog = false;
     bool m_closing = false;
     bool m_quitNotified = false;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    bool m_mailboxRestoreProbe = false;
+    quint64 m_mailboxRestoreCount = 0;
+    qint64 m_mailboxRestorePosition = -1;
+#endif
     bool m_waitingSeek = false;
     quint64 m_seekRequest = 0;
     qint64 m_seekFallbackPosition = 0;
