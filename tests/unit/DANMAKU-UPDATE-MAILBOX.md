@@ -129,15 +129,16 @@ graphics settings and font. Add equivalent `-Worker control` 400/s runs.
 The control is the ordinary pre-existing simulation worker. It leaves the
 bounded worker variable unset; hardware/SIMD preferences remain paired.
 
-- **G1** takes two local synthetic clips with different video IDs
-  (for example `sm90001.mp4` and `sm90002.mp4`), with audible tracks. Make
+- **G1** takes two local synthetic clips with different video IDs.
+  The packaged `sm90001.mp4` (moving pattern, 440 Hz) and `sm90002.mp4`
+  (bars, 660 Hz) have distinct pictures and audible tracks. Make
   the window and audio observations yourself. In each mode confirm automatic
   playback and readable comments, pause at the same points and seek forward
   and back (including short, same-position and zero), resume and listen for
   audio, hide/show comments, then switch A→B→A rapidly and confirm the final
   source and overlay. Close normally. Record expected and actual positions,
   stale ID evidence if visible, audio, backend, GPU/driver and OS. The JSON
-  requires pause/resume, at least two seek landings, two visibility changes,
+  requires pause/resume, at least two seek landings and zero seek failures, two visibility changes,
   two source switches and active comments. These coarse event counts do not
   validate physical audio, presented text, or exact individual seek landings.
 - **Sentinel** takes a copy of a playable clip named `mailbox-boundary.mp4`

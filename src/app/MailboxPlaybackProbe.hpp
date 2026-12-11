@@ -131,8 +131,8 @@ class MailboxPlaybackProbe {
         const auto stats = m_overlay->boundedWorkerStats();
         const bool observerWithinCadence = m_worstObserver < 25'000'000;
         const bool openGl = m_window && m_window->rendererInterface()->graphicsApi() == QSGRendererInterface::OpenGL;
-        const bool g1Controls = m_pauses >= 1 && m_resumes >= 1 && m_landings >= 2 && m_visibilityChanges >= 2 &&
-                                m_sourceChanges >= 2 && all.peakRows > 0;
+        const bool g1Controls = m_pauses >= 1 && m_resumes >= 1 && m_landings >= 2 && m_seekFailures == 0 &&
+                                m_visibilityChanges >= 2 && m_sourceChanges >= 2 && all.peakRows > 0;
         const bool success = openGl && m_player && m_swaps.load() > 5 && m_mediaPosition > 500 && !m_mediaErrors &&
                              observerWithinCadence && (m_mode != "sentinel" || (m_reentered && all.peakRows == 4097)) &&
                              (m_mode != "g1" || g1Controls) &&

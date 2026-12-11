@@ -521,18 +521,24 @@ jobs:
           mv dist/niconeon-mailbox-qa-binaries.zip dist/mailbox-qa/
           cp scripts/release/run_windows_mailbox_probe.ps1 tests/unit/DANMAKU-UPDATE-MAILBOX.md dist/mailbox-qa/
           printf '%s\n' "$GITHUB_SHA" > dist/mailbox-qa/source-sha.txt
-          /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'testsrc2=s=320x180:r=30:d=12' \
-            -f lavfi -i 'sine=frequency=440:duration=12' -c:v libx264 -threads 1 -pix_fmt yuv420p \
-            -c:a aac -shortest dist/mailbox-boundary.mp4
+          make_fixture() {
+            /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i "$1=s=320x180:r=30:d=$2" \
+              -f lavfi -i "sine=frequency=$3:duration=$2" -c:v libx264 -threads 1 -pix_fmt yuv420p \
+              -c:a aac -shortest "dist/mailbox-qa/$4"
+          }
+          make_fixture testsrc2 12 440 mailbox-boundary.mp4
+          make_fixture testsrc2 24 440 sm90001.mp4
+          make_fixture smptebars 24 660 sm90002.mp4
           (
             cd dist/mailbox-qa
-            sha256sum niconeon-mailbox-qa-binaries.zip run_windows_mailbox_probe.ps1 > SHA256SUMS
+            sha256sum niconeon-mailbox-qa-binaries.zip run_windows_mailbox_probe.ps1 \
+              mailbox-boundary.mp4 sm90001.mp4 sm90002.mp4 > SHA256SUMS
             cat SHA256SUMS
             {
               g++ --version
               pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv}
               printf 'libmpv_source=0.42.0\n'
-              sha256sum /ucrt64/bin/Qt6Core.dll /ucrt64/bin/libmpv-2.dll ../mailbox-boundary.mp4
+              sha256sum /ucrt64/bin/Qt6Core.dll /ucrt64/bin/libmpv-2.dll
             } > windows-mailbox-toolchain.txt
           )
       - name: Smoke the packaged application and the 4095 through 4097 playback sentinel
@@ -540,11 +546,19 @@ jobs:
         shell: pwsh
         run: |
           $archive = "dist/mailbox-qa/niconeon-mailbox-qa-binaries.zip"
-          & scripts/release/verify_windows_startup.ps1 -Archive $archive -LogPath "dist/mailbox-startup.log"
           $extract = Join-Path $env:RUNNER_TEMP "niconeon-mailbox-qa"
           Expand-Archive -LiteralPath $archive -DestinationPath $extract
-          & scripts/release/run_windows_mailbox_probe.ps1 -Executable "$extract/niconeon-mailbox-qa/niconeon.exe" `
-            -Mode sentinel -Worker bounded -Fixture "dist/mailbox-boundary.mp4" -Result "dist/mailbox-sentinel.json"
+          $bundle = Join-Path $extract "niconeon-mailbox-qa"
+          foreach ($path in @("qt.conf", "sqldrivers/qsqlite.dll", "opengl32sw.dll", "libgallium_wgl.dll")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $bundle $path))) {
+              throw "QA package is missing $path"
+            }
+          }
+          if (Test-Path -LiteralPath (Join-Path $bundle "opengl32.dll")) {
+            throw "QA package must use the system hardware OpenGL loader"
+          }
+          & scripts/release/run_windows_mailbox_probe.ps1 -Executable "$bundle/niconeon.exe" `
+            -Mode sentinel -Worker bounded -Fixture "dist/mailbox-qa/mailbox-boundary.mp4" -Result "dist/mailbox-sentinel.json"
       - uses: actions/upload-artifact@v7.0.2
         if: env.UPDATE_MAILBOX_QA == 'true' && success()
         with:
@@ -558,7 +572,6 @@ jobs:
         with:
           name: windows-update-mailbox-playback-results
           path: |
-            dist/mailbox-startup.log
             dist/mailbox-sentinel.json*
           retention-days: 14
       - name: Build and test single C++23 application
