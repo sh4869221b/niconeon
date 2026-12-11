@@ -569,6 +569,8 @@ void ApplicationController::observeWorkloadSource(const PlaybackBatchResult &res
         }
     }
     probe.sourceTicks += result.processedTicks;
+    if (result.processedTicks)
+        probe.lastSourcePositionMs = result.lastPositionMs;
     probe.sourceDropped += result.droppedComments;
     probe.sourceCoalesced += result.coalescedComments;
     probe.sourceFiltered += result.filteredComments;

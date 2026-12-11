@@ -251,6 +251,9 @@ class MailboxPlaybackProbe {
                !m_visibilityChanges && source.initial == high && source.sourcePhaseCount > 0 &&
                source.sourcePhases.front().profile == high && !source.sourcePhaseOverflow && !rows.crossingOverflow &&
                !rows.invalidIds && rows.activations > 0 && rows.activations <= source.rowsOffered &&
+               rows.activations == qsizetype(rows.admitted.count()) && source.lastSourcePositionMs >= 30000 &&
+               source.sourceEmitted + source.sourceDropped + source.sourceCoalesced + source.sourceFiltered ==
+                   m_offered &&
                source.sourceEmitted == source.rowsOffered + source.guiDiscarded + source.guiQueueDropped;
     }
 
@@ -312,6 +315,7 @@ class MailboxPlaybackProbe {
                 {"actual_source_profile_phases", phases},
                 {"source_profile_overflow", source.sourcePhaseOverflow},
                 {"source_ticks", source.sourceTicks},
+                {"source_last_position_ms", source.lastSourcePositionMs},
                 {"source_emitted", source.sourceEmitted},
                 {"source_qos_dropped", source.sourceDropped},
                 {"source_coalesced", source.sourceCoalesced},

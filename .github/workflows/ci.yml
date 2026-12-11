@@ -574,11 +574,14 @@ jobs:
           }
           & scripts/release/run_windows_mailbox_probe.ps1 -Executable "$bundle/niconeon.exe" `
             -Mode sentinel -Worker bounded -Fixture "dist/mailbox-qa/mailbox-boundary.mp4" -Result "dist/mailbox-sentinel.json"
+      - name: Configure the hosted desktop for the high workload
+        if: env.UPDATE_MAILBOX_HIGH_QA == 'true'
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Verify the packaged high workload with both worker modes
         if: env.UPDATE_MAILBOX_HIGH_QA == 'true'
         shell: pwsh
         run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
           $extract = Join-Path $env:RUNNER_TEMP "niconeon-mailbox-high-qa"
           Expand-Archive -LiteralPath "dist/mailbox-qa/niconeon-mailbox-qa-binaries.zip" -DestinationPath $extract
           $exe = Join-Path $extract "niconeon-mailbox-qa/niconeon.exe"

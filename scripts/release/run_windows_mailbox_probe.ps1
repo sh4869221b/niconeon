@@ -105,9 +105,12 @@ try {
             $a.overlay_width -ne $b.overlay_width -or $a.overlay_height -ne $b.overlay_height) {
             throw "Comparison requires isolated opposite worker modes with the same executable, fixture and overlay"
         }
+        $sameIds = $a.admitted_bitmap_sha256 -eq $b.admitted_bitmap_sha256
+        $sameActivations = $a.controller_activations -eq $b.controller_activations
         [ordered]@{
-            same_admitted_ids = ($a.admitted_bitmap_sha256 -eq $b.admitted_bitmap_sha256)
-            same_activation_count = ($a.controller_activations -eq $b.controller_activations)
+            same_admitted_ids = $sameIds
+            same_activation_count = $sameActivations
+            equal_work_performance_eligible = ($sameIds -and $sameActivations)
             other_admitted = $a.admitted_unique_ids
             current_admitted = $b.admitted_unique_ids
             other_above_limit_frames = $a.rows_above_limit.frames

@@ -105,6 +105,7 @@ class ApplicationController : public QObject {
         qsizetype sourcePhaseCount = 0;
         bool sourcePhaseOverflow = false;
         qsizetype sourceTicks = 0;
+        qint64 lastSourcePositionMs = -1;
         qsizetype sourceEmitted = 0;
         qsizetype sourceDropped = 0;
         qsizetype sourceCoalesced = 0;
