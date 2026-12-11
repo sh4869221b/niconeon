@@ -58,13 +58,16 @@ function Invoke-Case([string] $Workspace, [string] $Bundle, [string] $Arm, [int]
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        if (-not $child.WaitForExit(40000)) {
+        $finished = $child.WaitForExit(40000)
+        if (-not $finished) {
             $child.Kill()
             $child.WaitForExit()
-            throw "$name exceeded its watchdog"
         }
         [IO.File]::WriteAllText((Join-Path $OutputDirectory "$name.stdout.log"), $stdout.GetAwaiter().GetResult())
         [IO.File]::WriteAllText((Join-Path $OutputDirectory "$name.stderr.log"), $stderr.GetAwaiter().GetResult())
+        if (-not $finished) {
+            throw "$name exceeded its watchdog"
+        }
         $lines = @(Get-Content -LiteralPath $log)
         $failures = @($lines | Where-Object { $_ -match '^FAIL!' })
         $skips = @($lines | Where-Object { $_ -match '^SKIP' })

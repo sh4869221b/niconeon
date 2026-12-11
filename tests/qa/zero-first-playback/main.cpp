@@ -202,6 +202,8 @@ class ZeroFirstPlayback : public QObject {
         QCOMPARE(firstRestore.emitComments.size(), late ? zeroCount : 0);
         QTRY_COMPARE_WITH_TIMEOUT(activeIds(*controller.danmaku()), emittedIds(), 4000);
         QTRY_COMPARE_WITH_TIMEOUT(sorted(drawn()), emittedIds(), 4000);
+        if (emittedIds() != sorted(expected))
+            QCOMPARE(emittedIds(), QStringList{adjacent});
         for (const auto &receipt : std::as_const(receipts)) {
             QCOMPARE(receipt.droppedComments, 0);
             QCOMPARE(receipt.coalescedComments, 0);
@@ -227,10 +229,12 @@ class ZeroFirstPlayback : public QObject {
             QVERIFY(receipt.emitComments.isEmpty());
         QVERIFY(activeIds(*controller.danmaku()).isEmpty());
         const int swapsBeforeSettling = swaps;
+        renderer.update();
         window.requestUpdate();
         QTRY_VERIFY_WITH_TIMEOUT(swaps > swapsBeforeSettling, 3000);
         clearDraws();
         const int swapsBeforePausedCheck = swaps;
+        renderer.update();
         window.requestUpdate();
         QTRY_VERIFY_WITH_TIMEOUT(swaps > swapsBeforePausedCheck, 3000);
         QVERIFY(drawn().isEmpty());
