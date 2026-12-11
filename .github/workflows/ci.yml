@@ -615,14 +615,27 @@ jobs:
           $exe = Join-Path $extract "niconeon-mailbox-qa/niconeon.exe"
           $clip = "dist/mailbox-qa/mailbox-sustained.mp4"
           $sha = (Get-FileHash -LiteralPath $clip -Algorithm SHA256).Hash
-          & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode sustained-envelope -Worker bounded `
-            -Fixture $clip -ExpectedFixtureSha256 $sha -Result "dist/mailbox-envelope-original.json"
-          & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode sustained-envelope -Worker envelope `
-            -Fixture $clip -ExpectedFixtureSha256 $sha -Result "dist/mailbox-envelope-wider.json" `
-            -CompareTo "dist/mailbox-envelope-original.json"
+          $original = "dist/mailbox-envelope-original.json"
+          $wider = "dist/mailbox-envelope-wider.json"
+          $pairArgs = @{}
+          $failures = @()
+          try {
+            & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode sustained-envelope -Worker bounded `
+              -Fixture $clip -ExpectedFixtureSha256 $sha -Result $original
+            $pairArgs['CompareTo'] = $original
+          } catch {
+            $failures += "4096 rows: $($_.Exception.Message)"
+          }
+          try {
+            & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode sustained-envelope -Worker envelope `
+              -Fixture $clip -ExpectedFixtureSha256 $sha -Result $wider @pairArgs
+          } catch {
+            $failures += "4608 rows: $($_.Exception.Message)"
+          }
+          if ($failures.Count) { throw ($failures -join '; ') }
           $pair = Get-Content -LiteralPath "dist/mailbox-envelope-wider.json.pair.json" -Raw | ConvertFrom-Json
-          if (-not $pair.same_admitted_ids -or -not $pair.same_initial_layout) {
-            throw "Sustained fixtures produced different IDs or starting geometry"
+          if (-not $pair.replay_workload_matches) {
+            throw "Sustained fixtures produced different IDs, starting geometry or motion"
           }
       - uses: actions/upload-artifact@v7.0.2
         if: env.UPDATE_MAILBOX_QA == 'true' && success()

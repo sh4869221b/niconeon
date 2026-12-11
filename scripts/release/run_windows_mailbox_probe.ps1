@@ -94,6 +94,12 @@ try {
     if ($child.ExitCode -ne 0 -or $observed.schema -ne 1 -or -not $observed.success -or
         $observed.mode -ne $Mode -or $observed.bounded_worker_row_limit -ne $expectedLimit -or
         -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0) {
+        if ($Mode -eq "sustained-envelope") {
+            $observed | Select-Object success, media_errors, opengl_scenegraph, bounded_worker_finished,
+                probe_within_25ms_cadence, worst_probe_callback_ns, all_frames, sustained |
+                ConvertTo-Json -Depth 6 | Write-Host
+            $adapter | ConvertTo-Json | Write-Host
+        }
         throw "Mailbox QA or temporary-profile verification failed. Inspect the two JSON outputs."
     }
     if ($CompareTo) {

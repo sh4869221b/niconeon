@@ -141,6 +141,7 @@ class MailboxPlaybackProbe {
         m_timer.setTimerType(Qt::PreciseTimer);
         QObject::connect(&m_timer, &QTimer::timeout, &m_timer, [this] {
             const auto start = m_clock.nsecsElapsed();
+            const bool preparingSustained = isSustained() && m_phase.load() == 0;
             if (isHighWorkload())
                 sampleHighWorkload();
             if (isSustained())
@@ -149,7 +150,11 @@ class MailboxPlaybackProbe {
             m_offered = std::max(m_offered, m_app->totalComments());
             if (m_mode == "sentinel")
                 advanceSentinel();
-            m_worstObserver = std::max(m_worstObserver, m_clock.nsecsElapsed() - start);
+            const auto elapsed = m_clock.nsecsElapsed() - start;
+            if (preparingSustained)
+                m_worstSustainedSetup = std::max(m_worstSustainedSetup, elapsed);
+            else
+                m_worstObserver = std::max(m_worstObserver, elapsed);
         });
         m_timer.start();
         if (m_mode == "sentinel")
@@ -386,8 +391,7 @@ class MailboxPlaybackProbe {
                 {"peak_rows", frames.peakRows}};
     }
 
-    bool exactRows(int size) const {
-        const auto snapshot = m_overlay->renderSnapshot();
+    bool exactRows(const DanmakuRenderFrameConstPtr &snapshot, int size) const {
         if (!snapshot || snapshot->instances.size() != size)
             return false;
         std::array<bool, DanmakuController::SustainedFixtureRows> seen{};
@@ -406,7 +410,7 @@ class MailboxPlaybackProbe {
 
     QByteArray initialSustainedLayout() {
         const auto snapshot = m_overlay->renderSnapshot();
-        if (!snapshot || !exactRows(DanmakuController::SustainedFixtureRows))
+        if (!exactRows(snapshot, DanmakuController::SustainedFixtureRows))
             return {};
         std::array<std::array<qint32, 3>, DanmakuController::SustainedFixtureRows> layout{};
         for (const auto &item : snapshot->instances) {
@@ -434,6 +438,7 @@ class MailboxPlaybackProbe {
                 return;
             }
             if (m_seeded < DanmakuController::SustainedFixtureRows) {
+                const auto start = m_clock.nsecsElapsed();
                 QVariantList batch;
                 const int end = std::min(m_seeded + 32, DanmakuController::SustainedFixtureRows);
                 const auto position = m_player->positionMs();
@@ -443,9 +448,12 @@ class MailboxPlaybackProbe {
                                              {"at_ms", position},
                                              {"text", QString(96, u'W')}});
                 m_overlay->appendComments(batch, position);
+                m_worstSustainedSeed = std::max(m_worstSustainedSeed, m_clock.nsecsElapsed() - start);
                 return;
             }
+            const auto start = m_clock.nsecsElapsed();
             m_sustainedLayout = initialSustainedLayout();
+            m_sustainedLayoutNs = m_clock.nsecsElapsed() - start;
             if (m_sustainedLayout.isEmpty()) {
                 m_app->shutdown();
                 return;
@@ -465,16 +473,22 @@ class MailboxPlaybackProbe {
         m_sustainedMediaMs = m_player->positionMs() - m_sustainedStartMedia;
         if (m_sustainedMediaMs < 10000 || m_sustainedWallNs < 19684000000LL)
             return;
-        m_sustainedIdsStable = exactRows(DanmakuController::SustainedFixtureRows);
         const auto snapshot = m_overlay->renderSnapshot();
-        if (snapshot)
-            for (const auto &item : snapshot->instances)
-                if (item.commentId == QStringLiteral("qa-mail-0"))
-                    m_anchorAdvance = m_initialAnchorX - item.x;
         m_phase.store(2);
         m_overlay->setSustainedMeasurement(false);
         m_timer.stop();
-        m_app->shutdown();
+        QTimer::singleShot(0, &m_timer, [this, snapshot] {
+            const auto start = m_clock.nsecsElapsed();
+            m_sustainedIdsStable = exactRows(snapshot, DanmakuController::SustainedFixtureRows);
+            if (m_sustainedIdsStable)
+                for (const auto &item : snapshot->instances)
+                    if (item.commentId == QStringLiteral("qa-mail-0")) {
+                        m_anchorAdvance = m_initialAnchorX - item.x;
+                        break;
+                    }
+            m_sustainedValidationNs = m_clock.nsecsElapsed() - start;
+            m_app->shutdown();
+        });
     }
 
     bool sustainedComplete() const {
@@ -513,6 +527,10 @@ class MailboxPlaybackProbe {
                 {"moving_wall_ns", m_sustainedWallNs},
                 {"moving_fixture_frames", qint64(commit.movingFixtureFrames)},
                 {"moving_frames_outside_fixture", qint64(commit.movingFramesOutsideFixture)},
+                {"worst_setup_callback_ns", m_worstSustainedSetup},
+                {"worst_seed_batch_ns", m_worstSustainedSeed},
+                {"initial_layout_validation_ns", m_sustainedLayoutNs},
+                {"final_snapshot_validation_ns", m_sustainedValidationNs},
                 {"anchor_advance_px", m_anchorAdvance},
                 {"worker_commits", qint64(commit.samples)},
                 {"worker_commit_total_ns", commit.totalNs},
@@ -543,7 +561,8 @@ class MailboxPlaybackProbe {
                 m_removing = true;
                 return;
             }
-            if (m_overlay->playbackProbeFrames(4096).acceptedFullAcks > m_returnFullAcks && exactRows(4096)) {
+            if (m_overlay->playbackProbeFrames(4096).acceptedFullAcks > m_returnFullAcks &&
+                exactRows(m_overlay->renderSnapshot(), 4096)) {
                 m_reentered = true;
                 m_timer.stop();
                 m_app->shutdown();
@@ -571,7 +590,7 @@ class MailboxPlaybackProbe {
         if (phase.frames < 4 ||
             (target <= 4096 ? phase.acceptedAcks == 0 || phase.fallbackFrames != 0
                             : phase.fallbackFrames < 4 || phase.acceptedAcks != 0) ||
-            !exactRows(target))
+            !exactRows(m_overlay->renderSnapshot(), target))
             return;
         ++m_verified;
         if (m_verified == 3)
@@ -606,6 +625,7 @@ class MailboxPlaybackProbe {
     bool m_visible = true, m_removing = false, m_reentered = false;
     QByteArray m_sustainedLayout;
     qint64 m_sustainedStartMedia = 0, m_sustainedStartWall = -1, m_sustainedWallNs = 0, m_sustainedMediaMs = 0;
+    qint64 m_worstSustainedSetup = 0, m_worstSustainedSeed = 0, m_sustainedLayoutNs = 0, m_sustainedValidationNs = 0;
     qreal m_initialAnchorX = 0, m_anchorAdvance = 0;
     bool m_sustainedIdsStable = false;
     QString m_path;

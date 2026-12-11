@@ -254,3 +254,8 @@ through GUI application and snapshot publication, including count, p95/p99,
 maximum and rows applied, plus measured frameSwapped intervals. These are
 wall-clock observations. They do not measure physical scanout or establish
 an A/B result for adaptive normal playback.
+
+The 25 ms callback limit covers the moving observer. The report separately
+times paused preparation, its seed batches, the initial layout validation
+and the final immutable snapshot validation. Shutdown begins after sampling
+and validation. Hosted CI saves both arms even when one fails its gate.
