@@ -100,8 +100,11 @@ Result<PlaybackBatchResult> CommentTimeline::process(const QVector<PlaybackTick>
                 if (interrupted())
                     return std::unexpected(
                         AppError{QStringLiteral("comment filtering interrupted or exceeded its work budget")});
-                if (m_comments[cursor].atMs > lastPosition) {
-                    if (auto added = append(m_comments[cursor]); !added)
+                const auto &comment = m_comments[cursor];
+                // A paused poll at zero updates the clock without consuming
+                // opening comments. The cursor still owns their first delivery.
+                if (comment.atMs > lastPosition || (lastPosition == 0 && comment.atMs == 0)) {
+                    if (auto added = append(comment); !added)
                         return std::unexpected(added.error());
                 }
                 ++cursor;

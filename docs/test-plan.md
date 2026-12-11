@@ -8,7 +8,8 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
 - Domain: filename IDs, Unicode/limits, profile defaults/overrides, bounded synthetic fixtures
 - SQLite: split DB roundtrip, legacy cache migration, concurrent NG schema migration, migrated WAL reads during writes, simultaneous fresh and legacy WAL setup, raw-row preservation, migration failure rollback, platform paths, corrupt data and restart
 - Filters: NG-first ordering, regex validation, persistence-before-memory, duplicate sync under a writer lock, single-snapshot startup during NG/regex replacement, regex insertion with stale local capacity including rollback and Undo retention, duplicate/new/latest/single-use Undo, stale Undo after another instance replaces a row, DB failure, empty values and shared capacity under concurrent NG and regex writes
-- Timeline: zero/exact time, normal/pause/backward/seek15s window, per-tick cap before coalesce, stable ordering, transactional bounds
+- Timeline: zero/exact time, first playing tick after a paused 0 ms poll, 1 ms ordering,
+  normal/pause/backward/seek15s window, per-tick cap before coalesce, stable ordering, transactional bounds
 - Fetcher: two-stage local mock HTTP, request DTO/headers, response validation, anonymous user, redirects/trust boundary, timeout/cancel/replacement
 - Service: network/cache/none, saved filters during cache startup/migration failures, fail-closed when data DB or filters are unreadable, queue saturation, latest pending open, stale generation/revision, queued shutdown, repeated start/stop
 - Controller: file URLs, speed presets/settings, visibility, runtime profile and shutdown. Paused
@@ -16,6 +17,10 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
   failure, and visibility changes. The OpenGL fixture also checks libmpv's landing signal.
 - Qt Quick Test: complete Main.qml import/load, Settings/About/Filter open/close, visible and clickable NG Undo toast over the player at scale factors 1, 1.5 and 2, native C++ types and license resources
 - Preserved renderer tests: spatial grid, text width/seek lag, NG rollback, sprite cache.
+  The OpenGL regression fills all atlas pages, verifies active sprites prevent
+  eviction under pressure, then compares repacked and newly inserted sprites
+  against direct frame-image composition. It also checks clearing on seek
+  and runs with the default worker and with the worker disabled.
   The sprite cache checks byte-budget boundaries, FIFO deferral, progress with
   an oversized first image, and exact pixels at fractional DPR.
 - Packaging: single application executable, required licenses, AppRun local paths and Unicode/spaced arguments
