@@ -4,12 +4,15 @@
 #include "playback/MpvItem.hpp"
 #include "ui/LicenseProvider.hpp"
 #include <QDebug>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QRegularExpression>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QStringList>
 #include <QSGRendererInterface>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -29,6 +32,25 @@ int main(int argc, char *argv[]) {
     if (qaRequested && !temporaryQa && !nativeQa) {
         qCritical("NICONEON_QA_PROFILE must be temporary or a supported native QA session");
         return 2;
+    }
+    const bool switchProbeRequested = qEnvironmentVariableIsSet("NICONEON_QA_SWITCH_VIDEO");
+    const QStringList switchPaths{qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"),
+                                  qEnvironmentVariable("NICONEON_QA_SWITCH_VIDEO")};
+    const QStringList switchIds{QStringLiteral("sm90001"), QStringLiteral("sm90002")};
+    if (switchProbeRequested) {
+        if (!temporaryQa || qEnvironmentVariable("NICONEON_SYNTHETIC_COMMENTS")
+                                .compare(QStringLiteral("ramp"), Qt::CaseInsensitive) != 0) {
+            qCritical("QA switch probe requires a temporary profile and synthetic comments");
+            return 2;
+        }
+        for (qsizetype i = 0; i < switchPaths.size(); ++i) {
+            const QFileInfo fixture(switchPaths.at(i));
+            if (!fixture.isAbsolute() || !fixture.isFile() || fixture.completeBaseName() != switchIds.at(i) ||
+                fixture.suffix().compare(QStringLiteral("mp4"), Qt::CaseInsensitive) != 0) {
+                qCritical("QA switch probe requires the two local video fixtures");
+                return 2;
+            }
+        }
     }
     if (qaRequested) {
         // The default Qt scene graph and QML caches do not use ServiceOptions.
@@ -100,11 +122,89 @@ int main(int argc, char *argv[]) {
             QObject::connect(window, &QWindow::screenChanged, window, logScale);
         }
     }
+    // Test only: observe immutable overlay inputs during actual libmpv file
+    // switches with the existing worker and renderer. No timers are installed
+    // in a normal launch, and the synthetic fixture identities are distinct.
+    QTimer switchTimer;
+    QElapsedTimer switchDeadline;
+    QMetaObject::Connection snapshotProbe;
+    qsizetype expectedVideo = 0;
+    int completedSwitches = 0;
+    int positiveSamples = 0;
+    int totalSnapshots = 0;
+    bool switchFailed = false;
+    bool switchPassed = false;
+    const auto failSwitch = [&](const char *reason) {
+        if (switchFailed)
+            return;
+        switchFailed = true;
+        switchTimer.stop();
+        qCritical("Niconeon QA switch FAIL: %s", reason);
+        QTimer::singleShot(0, &controller, &niconeon::ApplicationController::shutdown);
+    };
+    if (switchProbeRequested) {
+        const auto observeSnapshot = [&] {
+            const auto frame = controller.danmaku()->renderSnapshot();
+            if (!frame || !switchProbeRequested || switchFailed)
+                return;
+            const auto prefix = switchIds.at(expectedVideo) + QStringLiteral("-dummy-");
+            ++totalSnapshots;
+            for (const auto &instance : frame->instances) {
+                if (!instance.commentId.startsWith(prefix)) {
+                    failSwitch("render snapshot contains a comment from another video");
+                    return;
+                }
+            }
+        };
+        snapshotProbe = QObject::connect(controller.danmaku(), &DanmakuController::renderSnapshotChanged, &app,
+                                         observeSnapshot);
+        switchDeadline.start();
+        switchTimer.setInterval(80);
+        QObject::connect(&switchTimer, &QTimer::timeout, &app, [&, observeSnapshot] {
+            if (switchDeadline.elapsed() > 25000) {
+                failSwitch("timed out awaiting a positive overlay for every switched video");
+                return;
+            }
+            observeSnapshot();
+            if (switchFailed)
+                return;
+            const auto frame = controller.danmaku()->renderSnapshot();
+            if (QFileInfo(controller.selectedVideoPath()).absoluteFilePath() !=
+                    QFileInfo(switchPaths.at(expectedVideo)).absoluteFilePath() ||
+                !frame || frame->instances.size() < 3) {
+                positiveSamples = 0;
+                return;
+            }
+            // The snapshot signal verifies all the transitions, while two
+            // nonempty timer samples prevent a vacuous always-empty pass.
+            if (++positiveSamples < 2)
+                return;
+            qInfo("Niconeon QA switch phase=%d expected=%s active=%lld", completedSwitches,
+                  qPrintable(switchIds.at(expectedVideo)), static_cast<long long>(frame->instances.size()));
+            if (completedSwitches == 8) {
+                switchPassed = true;
+                switchTimer.stop();
+                QObject::disconnect(snapshotProbe);
+                qInfo("Niconeon QA switch PASS switches=%d snapshots=%d", completedSwitches, totalSnapshots);
+                controller.shutdown();
+                return;
+            }
+            positiveSamples = 0;
+            expectedVideo = 1 - expectedVideo;
+            ++completedSwitches;
+            controller.openVideo(switchPaths.at(expectedVideo));
+            observeSnapshot();
+        });
+        switchTimer.start();
+    }
     bool exitOk = false;
     const int exitMs = qEnvironmentVariableIntValue("NICONEON_AUTO_EXIT_MS", &exitOk);
     if (exitOk && exitMs > 0)
         QTimer::singleShot(exitMs, &controller, &niconeon::ApplicationController::shutdown);
     const bool loadFailed = engine.rootObjects().isEmpty();
     const int exitCode = app.exec();
+    QObject::disconnect(snapshotProbe);
+    if (switchProbeRequested && (!switchPassed || switchFailed))
+        return 3;
     return loadFailed ? 1 : exitCode;
 }
