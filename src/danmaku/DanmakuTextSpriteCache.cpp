@@ -77,6 +77,41 @@ bool DanmakuTextSpriteCache::isPending(DanmakuSpriteId id) const {
     return raster != m_rasters.cend() && raster->state == RasterState::Pending;
 }
 
+bool DanmakuTextSpriteCache::awaitsDelivery(DanmakuSpriteId id) const {
+    const auto raster = m_rasters.constFind(id);
+    return raster != m_rasters.cend() && (raster->state == RasterState::Pending || raster->state == RasterState::Baked);
+}
+
+DanmakuSpriteId DanmakuTextSpriteCache::earliestPendingExit(const RasterPriorities &priorities) const {
+    DanmakuSpriteId earliest = 0;
+    for (auto it = priorities.cbegin(); it != priorities.cend(); ++it) {
+        if (it->rank != RasterPriority::NearExit || !isPending(it.key())) {
+            continue;
+        }
+        const auto best = priorities.value(earliest);
+        if (!earliest || *it < best ||
+            (*it == best &&
+             m_rasters.constFind(it.key())->requestOrder < m_rasters.constFind(earliest)->requestOrder)) {
+            earliest = it.key();
+        }
+    }
+    return earliest;
+}
+
+bool DanmakuTextSpriteCache::pendingRasterFits(DanmakuSpriteId id, qint64 bytes) const {
+    const auto raster = m_rasters.constFind(id);
+    return raster != m_rasters.cend() && raster->state == RasterState::Pending &&
+           fitsUploadBudget(rasterPixelSize(raster->widthEstimate, raster->key.devicePixelRatioMilli / 1000.0), bytes);
+}
+
+void DanmakuTextSpriteCache::deferBakedRaster(DanmakuSpriteId id) {
+    auto raster = m_rasters.find(id);
+    if (raster != m_rasters.end() && raster->state == RasterState::Baked) {
+        raster->state = RasterState::Pending;
+        m_pendingRasters.emplace(raster->requestOrder, id);
+    }
+}
+
 bool DanmakuTextSpriteCache::hasPendingRasters() const {
     return !m_pendingRasters.empty();
 }

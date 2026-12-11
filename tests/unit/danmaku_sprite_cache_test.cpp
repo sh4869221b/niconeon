@@ -55,6 +55,7 @@ class DanmakuSpriteCacheTest : public QObject {
     void clearKeepsSpriteIdsMonotonic();
     void immediateUploadKeepsExactDpr();
     void restoresAnUndeliveredKeyWithoutDuplicatingAnImage();
+    void defersAnActiveBakedRasterInOriginalOrder();
     void dispatchesRelevantPrioritiesWithFifoTiesAndIdenticalPixels();
 };
 
@@ -327,6 +328,29 @@ void DanmakuSpriteCacheTest::restoresAnUndeliveredKeyWithoutDuplicatingAnImage()
     QVERIFY(fresh.spriteId > restored.spriteId);
     cache.markDelivered(restored.spriteId);
     QVERIFY(cache.isPending(fresh.spriteId));
+}
+
+void DanmakuSpriteCacheTest::defersAnActiveBakedRasterInOriginalOrder() {
+    using Priority = DanmakuTextSpriteCache::RasterPriority;
+    DanmakuTextSpriteCache cache;
+    const auto first = cache.ensureSprite(QStringLiteral("first"), 24, 1.25).spriteId;
+    const auto original = cache.rasterizePendingSprites(1, 512 * 1024);
+    QCOMPARE(original.size(), 1);
+    const auto next = cache.ensureSprite(QStringLiteral("next"), 24, 1.25).spriteId;
+    const auto urgent = cache.ensureSprite(QStringLiteral("urgent"), 24, 1.25).spriteId;
+    const DanmakuTextSpriteCache::RasterPriorities priorities{
+        {first, {Priority::Visible}}, {next, {Priority::Visible}}, {urgent, {Priority::NearExit, 24}}};
+    QCOMPARE(cache.earliestPendingExit(priorities), urgent);
+    QVERIFY(!cache.pendingRasterFits(urgent, 1));
+    QVERIFY(cache.pendingRasterFits(urgent, 512 * 1024));
+    cache.deferBakedRaster(first);
+    cache.deferBakedRaster(first);
+    const auto batch = cache.rasterizePendingSprites(8, 512 * 1024, priorities);
+    QCOMPARE(batch.size(), 3);
+    QCOMPARE(batch[0].spriteId, urgent);
+    QCOMPARE(batch[1].spriteId, first);
+    QCOMPARE(batch[1].image, original.first().image);
+    QCOMPARE(batch[2].spriteId, next);
 }
 
 void DanmakuSpriteCacheTest::dispatchesRelevantPrioritiesWithFifoTiesAndIdenticalPixels() {

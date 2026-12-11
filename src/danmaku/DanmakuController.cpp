@@ -1240,7 +1240,7 @@ DanmakuTextSpriteCache::RasterPriorities DanmakuController::pendingRasterPriorit
     using Priority = DanmakuTextSpriteCache::RasterPriority;
     DanmakuTextSpriteCache::RasterPriorities priorities;
     for (const Item &item : m_items) {
-        if (!item.active || !m_textSpriteCache.isPending(item.spriteId)) {
+        if (!item.active || !m_textSpriteCache.awaitsDelivery(item.spriteId)) {
             continue;
         }
         Priority priority;
@@ -1264,6 +1264,75 @@ DanmakuTextSpriteCache::RasterPriorities DanmakuController::pendingRasterPriorit
     return priorities;
 }
 
+bool DanmakuController::promotePendingExitRaster(const DanmakuTextSpriteCache::RasterPriorities &priorities) {
+    using Priority = DanmakuTextSpriteCache::RasterPriority;
+    const auto urgent = m_textSpriteCache.earliestPendingExit(priorities);
+    if (!urgent) {
+        return false;
+    }
+
+    QVector<DanmakuSpriteUpload> held;
+    qsizetype victim = -1;
+    qint64 availableBytes = 0;
+    {
+        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+        qint64 bytes = 0;
+        for (const auto &upload : std::as_const(m_pendingSpriteUploads)) {
+            bytes += upload.image.sizeInBytes();
+        }
+        if (m_pendingSpriteUploads.isEmpty()) {
+            return false;
+        }
+        const qint64 remainingBytes = kSpriteUploadBudgetBytesPerFrame - bytes;
+        if (m_pendingSpriteUploads.size() < kSpriteRasterBudgetPerFrame &&
+            m_textSpriteCache.pendingRasterFits(urgent, remainingBytes)) {
+            victim = m_pendingSpriteUploads.size();
+            availableBytes = remainingBytes;
+        } else {
+            int worstRank = Priority::NearExit;
+            for (qsizetype i = m_pendingSpriteUploads.size(); i-- > 0;) {
+                const auto &upload = m_pendingSpriteUploads[i];
+                const int rank = !m_activeSpriteReferences.contains(upload.spriteId)
+                                     ? Priority::Active + 1
+                                     : priorities.value(upload.spriteId).rank;
+                const qint64 room = remainingBytes + upload.image.sizeInBytes();
+                if (rank > worstRank && m_textSpriteCache.pendingRasterFits(urgent, room)) {
+                    victim = i;
+                    worstRank = rank;
+                    availableBytes = room;
+                }
+            }
+            if (victim < 0) {
+                return false;
+            }
+        }
+        // A Qt Quick scene graph sync waits for this GUI callback, not the other way around.
+        held.swap(m_pendingSpriteUploads);
+    }
+
+    if (victim < held.size()) {
+        const auto demoted = held[victim].spriteId;
+        held.removeAt(victim); // Release those pixels before constructing the replacement.
+        if (m_activeSpriteReferences.contains(demoted)) {
+            m_textSpriteCache.deferBakedRaster(demoted);
+        } else {
+            m_textSpriteCache.discardBakedRaster(demoted);
+        }
+    }
+    auto promoted = m_textSpriteCache.rasterizePendingSprites(1, availableBytes, {{urgent, priorities.value(urgent)}});
+    if (promoted.isEmpty()) {
+        m_textSpriteCache.requestRaster(urgent);
+    } else {
+        held.insert(victim, std::move(promoted.front()));
+    }
+    {
+        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+        m_pendingSpriteUploads.swap(held);
+    }
+    emit renderSnapshotChanged();
+    return !promoted.isEmpty();
+}
+
 bool DanmakuController::rasterizePendingSpritesWithinBudget() {
     QVector<DanmakuSpriteId> received;
     bool waitingForActiveUpload = false;
@@ -1279,11 +1348,14 @@ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
     for (const auto id : std::as_const(received)) {
         m_textSpriteCache.markDelivered(id);
     }
-    if (waitingForActiveUpload || !m_textSpriteCache.hasPendingRasters()) {
+    if (!m_textSpriteCache.hasPendingRasters()) {
         return false;
     }
 
     const auto priorities = pendingRasterPriorities();
+    if (waitingForActiveUpload) {
+        return promotePendingExitRaster(priorities);
+    }
     if (hasUndelivered) {
         if (priorities.isEmpty()) {
             return false;
