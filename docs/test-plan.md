@@ -21,6 +21,8 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
   eviction under pressure, then compares repacked and newly inserted sprites
   against direct frame-image composition. It also checks clearing on seek
   and runs with the default worker and with the worker disabled.
+  The sprite cache checks byte-budget boundaries, FIFO deferral, progress with
+  an oversized first image, and exact pixels at fractional DPR.
 - Packaging: single application executable, required licenses, AppRun local paths and Unicode/spaced arguments
 
 ## Actual OpenGL gate (never infer from headless tests)
