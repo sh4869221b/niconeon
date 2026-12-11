@@ -11,6 +11,7 @@ constexpr int maxIds = 16000;
 constexpr int capReplayIds = 4609;
 qint64 now();
 bool configure();
+void stage(const char *name);
 void attach(QQuickWindow *window);
 int rate();
 int seconds();

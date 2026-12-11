@@ -32,6 +32,7 @@ def main():
     with cmake.open("a", encoding="utf-8") as stream:
         stream.write(suffix)
     change(root, "src/app/main.cpp", [
+        ('#include <QQuickWindow>', '#include <QQuickWindow>\n#include <QScopeGuard>'),
         ('    niconeon::ServiceOptions options;', '''    if (!motionqa::configure())
         return 64;
     int exitStatus = 1;
@@ -40,6 +41,15 @@ def main():
     options.memoryStore = true;'''),
         ('    options.fetch.cookie = qgetenv("NICONICO_COOKIE");\n    if (options.fetch.cookie.isEmpty())\n'
          '        options.fetch.cookie = qgetenv("NICONEON_NICONICO_COOKIE");\n', ''),
+        ('    niconeon::ApplicationController controller(options);\n    QQmlApplicationEngine engine;',
+         '''    const auto qaController = qScopeGuard([] { motionqa::stage("controller-destroyed"); });
+    niconeon::ApplicationController controller(options);
+    const auto qaEngine = qScopeGuard([] { motionqa::stage("qml-engine-destroyed"); });
+    QQmlApplicationEngine engine;'''),
+        ('    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Niconeon/Main.qml")));',
+         '''    motionqa::stage("qml-load-started");
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Niconeon/Main.qml")));
+    motionqa::stage("qml-load-returned");'''),
         ('    const int exitCode = app.exec();\n    return loadFailed ? 1 : exitCode;', '''
     if (!loadFailed) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -47,6 +57,7 @@ def main():
             return 65;
         motionqa::attach(window);
     }
+    motionqa::stage("event-loop-entered");
     exitStatus = loadFailed ? 1 : app.exec();
     motionqa::beforeTeardown();
     }

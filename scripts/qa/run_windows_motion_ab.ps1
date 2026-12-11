@@ -56,6 +56,7 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
     $start.Environment['QML_DISK_CACHE'] = 'aot'
     $start.Environment['QT_SCALE_FACTOR'] = '1'
     $start.Environment['QT_HASH_SEED'] = '0'
+    $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
     $start.Environment['QSG_INFO'] = '1'
     if ($Smoke) { $start.Environment['QT_OPENGL'] = 'software' }
 
@@ -80,7 +81,10 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
         }
         $launch | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $OutputDirectory "$Name.launch.json")
         if (-not $finished -or $child.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $json)) {
-            throw "$Name did not finish the playback trial"
+            $lastStage = if (Test-Path -LiteralPath "$json.lifecycle.log") {
+                Get-Content -LiteralPath "$json.lifecycle.log" -Tail 1
+            } else { 'no lifecycle stage' }
+            throw "$Name did not finish the playback trial ($lastStage)"
         }
         if ($launch.private_ini_count -lt 1 -or $launch.private_db_count -ne 0) {
             throw "$Name did not use the guarded INI frame fixture with memory DB"

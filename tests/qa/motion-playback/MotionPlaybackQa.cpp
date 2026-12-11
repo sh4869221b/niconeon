@@ -118,6 +118,7 @@ int inputSeconds = 0;
 bool smoke = false;
 bool capReplay = false;
 bool hostWindow = false;
+bool positiveMediaObserved = false;
 
 int idOf(QStringView text) {
     bool valid = false;
@@ -158,6 +159,14 @@ qint64 motionqa::now() {
                std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+void motionqa::stage(const char *name) {
+    QFile file(resultPath + QStringLiteral(".lifecycle.log"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        file.write(QByteArray::number(now()) + ' ' + name + '\n');
+        file.flush();
+    }
+}
+
 bool motionqa::configure() {
     const auto root = qEnvironmentVariable("NICONEON_MOTION_AB_PRIVATE");
     const auto clip = qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH");
@@ -191,7 +200,10 @@ bool motionqa::configure() {
     settings.setValue("ui/maxEmitPerTick", 0);
     settings.setValue("ui/coalesceSameContent", false);
     settings.sync();
-    return settings.status() == QSettings::NoError;
+    if (settings.status() != QSettings::NoError)
+        return false;
+    stage("profile-and-fixture-verified");
+    return true;
 }
 
 void motionqa::attach(QQuickWindow *window) {
@@ -241,6 +253,10 @@ void motionqa::profile(int fps, qsizetype emitCap, bool coalesce) {
 void motionqa::media(qint64 position) {
     gui.latestPosition = position;
     mediaPosition.store(position, std::memory_order_relaxed);
+    if (!positiveMediaObserved && position > 0) {
+        positiveMediaObserved = true;
+        stage("positive-media-position");
+    }
 }
 void motionqa::playerError() { ++gui.playerErrors; }
 bool motionqa::injectCap(qint64 position) {
@@ -369,15 +385,20 @@ bool motionqa::finishedMedia(qint64 position, int active) {
     }
     return false;
 }
-void motionqa::shutdownStarted() { gui.shutdown = now(); }
+void motionqa::shutdownStarted() {
+    gui.shutdown = now();
+    stage("shutdown-requested");
+}
 void motionqa::beforeTeardown() {
     gui.appExit = now();
+    stage("event-loop-returned");
     const QMutexLocker lock(&renderMutex);
     render.capturing = false;
 }
 
 int motionqa::writeReport(int applicationStatus) {
     const qint64 done = now();
+    stage("teardown-complete");
     const QMutexLocker lock(&renderMutex);
     QJsonObject report{
 #ifdef NICONEON_MOTION_AB_CANDIDATE

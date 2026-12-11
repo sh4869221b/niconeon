@@ -100,6 +100,7 @@ jobs:
           cp scripts/qa/run_windows_motion_ab.ps1 tests/qa/motion-playback/{summarize.py,README.md}             LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt motion-artifact/
           (cd motion-artifact && sha256sum baseline.exe candidate.exe > SHA256SUMS)
       - uses: actions/upload-artifact@v7.0.2
+        id: package
         with:
           name: motion-playback-windows-ab
           path: motion-artifact/
@@ -117,10 +118,24 @@ jobs:
         run: |
           set -euo pipefail
           python tests/qa/motion-playback/summarize.py --smoke motion-smoke | tee motion-summary.jsonl
-      - name: Run the controlled 4,609-ID cap and recovery smoke
+      - name: Run the hosted 100-ID pair in reverse order
+        if: always() && steps.package.outcome == 'success'
         shell: pwsh
         run: |
-          motion-artifact/run_windows_motion_ab.ps1 -Smoke -CapReplay `
+          motion-artifact/run_windows_motion_ab.ps1 -Smoke -Order BA `
+            -RuntimeArchive "$env:RUNNER_TEMP/motion-playback-media/runtime.zip" `
+            -Clip "$env:RUNNER_TEMP/motion-playback-media/clip/sm90001.mp4" -OutputDirectory ./motion-reverse-smoke
+      - name: Gate reverse-order hosted identity and teardown
+        if: always() && hashFiles('motion-reverse-smoke/*.json') != ''
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python tests/qa/motion-playback/summarize.py --smoke motion-reverse-smoke | tee motion-reverse-summary.jsonl
+      - name: Run the controlled 4,609-ID cap and recovery smoke
+        if: always() && steps.package.outcome == 'success'
+        shell: pwsh
+        run: |
+          motion-artifact/run_windows_motion_ab.ps1 -Smoke -CapReplay -Order BA `
             -RuntimeArchive "$env:RUNNER_TEMP/motion-playback-media/runtime.zip" `
             -Clip "$env:RUNNER_TEMP/motion-playback-media/clip/sm90001.mp4" -OutputDirectory ./motion-cap-smoke
       - name: Gate cap recovery and controlled output identity
@@ -130,12 +145,14 @@ jobs:
           set -euo pipefail
           python tests/qa/motion-playback/summarize.py --cap-smoke motion-cap-smoke | tee motion-cap-summary.jsonl
       - uses: actions/upload-artifact@v7.0.2
-        if: always() && hashFiles('motion-smoke/*') != ''
+        if: always() && hashFiles('motion-smoke/*', 'motion-reverse-smoke/*', 'motion-cap-smoke/*') != ''
         with:
           name: motion-playback-windows-smoke
           path: |
             motion-smoke/
             motion-summary.jsonl
+            motion-reverse-smoke/
+            motion-reverse-summary.jsonl
             motion-cap-smoke/
             motion-cap-summary.jsonl
           if-no-files-found: error
