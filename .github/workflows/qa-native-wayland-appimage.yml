@@ -1,0 +1,100 @@
+name: QA native Wayland AppImage
+on:
+  push:
+    branches: [qa/g1-native-wayland-appimage-20261211]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  weston:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 12
+    env:
+      OUT: ${{ github.workspace }}/wayland-evidence
+    steps:
+      - name: Install clean-host dependencies
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl unzip python3 ffmpeg \
+            weston wayland-utils libgl1-mesa-dri libegl-mesa0 libglx-mesa0 \
+            libxcb-cursor0 libxkbcommon-x11-0 libx11-xcb1 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 \
+            libb2-1 libicu76 libpcre2-16-0 libglib2.0-0t64 libdbus-1-3 libfontconfig1 \
+            libharfbuzz0b libfreetype6 libpng16-16t64 libjpeg62-turbo libzstd1 \
+            libssl3t64 libsqlite3-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 \
+            fonts-dejavu-core fonts-noto-cjk
+      - name: Verify the exact PR artifact
+        shell: bash
+        env:
+          ARTIFACT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT" /tmp/niconeon-artifact
+          cd /tmp/niconeon-artifact
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --proto '=https' --proto-redir '=https' \
+            -H "Authorization: Bearer $ARTIFACT_TOKEN" \
+            https://api.github.com/repos/sh4869221b/niconeon/actions/artifacts/16493276150/zip \
+            -o artifact.zip
+          printf '%s  %s\n' 5d204f8192ed24a47665af2d37105c1cc42d1c32ca84fa7093517bf346220ac3 artifact.zip | sha256sum -c -
+          unzip -p artifact.zip niconeon-linux-x86_64.AppImage > niconeon.AppImage
+          printf '%s  %s\n' f8b49f033435f5620c6afeee291ac1c5939dc128cc51915cc17c9b5bf7f37781 niconeon.AppImage | sha256sum -c -
+          chmod 0755 niconeon.AppImage
+      - name: Play a synthetic local file on native Weston, without X11
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /tmp/niconeon-artifact
+          unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XAUTHORITY LD_LIBRARY_PATH QT_PLUGIN_PATH QML_IMPORT_PATH QML2_IMPORT_PATH
+          export XDG_RUNTIME_DIR="$(mktemp -d /tmp/niconeon-wl.XXXXXXXX)"
+          export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config" XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache"
+          export XDG_STATE_HOME="$XDG_RUNTIME_DIR/state" XDG_DATA_HOME="$XDG_RUNTIME_DIR/data"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          weston --version | tee "$OUT/weston-version.txt"
+          weston --backend=headless --renderer=gl --width=1280 --height=800 \
+            --no-config --idle-time=0 --socket=wayland-niconeon > "$OUT/weston.log" 2>&1 &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" 2>/dev/null || true' EXIT
+          for i in $(seq 1 100); do
+            if [ -S "$XDG_RUNTIME_DIR/wayland-niconeon" ]; then break; fi
+            if ! kill -0 "$compositor" 2>/dev/null; then cat "$OUT/weston.log"; exit 1; fi
+            sleep 0.1
+          done
+          test -S "$XDG_RUNTIME_DIR/wayland-niconeon"
+          export WAYLAND_DISPLAY=wayland-niconeon
+          timeout 8s wayland-info > "$OUT/wayland-info.txt"
+          ffmpeg -hide_banner -loglevel error -nostdin -f lavfi \
+            -i 'testsrc2=size=640x360:rate=30' -t 20 -pix_fmt yuv420p \
+            -c:v libx264 -threads 2 -preset ultrafast -an sm90001.mp4
+          sha256sum sm90001.mp4 | tee "$OUT/fixture.sha256"
+          set +e
+          env QT_QPA_PLATFORM=wayland QT_DEBUG_PLUGINS=1 QT_FORCE_STDERR_LOGGING=1 \
+            QSG_RHI_BACKEND=opengl QSG_INFO=1 WAYLAND_DEBUG=client \
+            APPIMAGE_EXTRACT_AND_RUN=1 NICONEON_AUTO_EXIT_MS=16000 NICONEON_AUTO_PERF_LOG=1 \
+            NICONEON_AUTO_VIDEO_PATH="$PWD/sm90001.mp4" NICONEON_SYNTHETIC_COMMENTS=ramp \
+            timeout -k 3s 50s ./niconeon.AppImage > "$OUT/app.log" 2>&1
+          result=$?
+          set -e
+          echo "AppImage exit: $result"
+          grep -E 'OpenGL VENDOR|\[perf-render\]|Cannot load library|Could not load|Failed to create wl_display' "$OUT/app.log" | tail -30 || true
+          test "$result" -eq 0
+          python3 - "$OUT/app.log" <<'PY'
+          import pathlib, re, sys
+          log = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          loaded = any("libqwayland.so" in p and "loaded library" in p for p in log.splitlines())
+          attaches = len(re.findall(r"wl_surface@\d+\.attach\(wl_buffer@", log))
+          commits = len(re.findall(r"wl_surface@\d+\.commit\(\)", log))
+          positive = re.findall(r"\[perf-render\][^\n]*?frame_count=([1-9]\d*) instances=([1-9]\d*)", log)
+          print(f"bundled wayland={loaded}, wl_surface attaches={attaches}, commits={commits}, positive overlay windows={len(positive)}")
+          if not (loaded and attaches >= 4 and commits >= 4 and len(positive) >= 2):
+              sys.exit("The AppImage did not demonstrate native rendering with progressing overlay windows")
+          PY
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wayland-smoke-logs
+          path: ${{ env.OUT }}
+          if-no-files-found: ignore
+          retention-days: 7
