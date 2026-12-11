@@ -655,6 +655,10 @@ jobs:
           $sampler = (Resolve-Path 'scripts/release/Measure-MailboxSessionPeak.ps1').Path
           & $pwsh -NoProfile -MTA -File $sampler -CompileOnly
           if ($LASTEXITCODE -ne 0) { throw 'Core Audio sampler compile failed' }
+          if ($env:UPDATE_MAILBOX_PHASE_QA -eq 'true') {
+            & python tests/unit/test_mailbox_audio.py
+            if ($LASTEXITCODE -ne 0) { throw 'Audio coverage regression failed' }
+          }
           $sleep = Start-Process $pwsh -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 4"' -PassThru
           $out = Join-Path (Resolve-Path dist) 'mailbox-fixed-silent-pid.json'
           try {

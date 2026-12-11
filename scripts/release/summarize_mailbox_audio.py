@@ -36,11 +36,11 @@ def summarize(playback, launch, meter, floor):
     first_feed = last_feed = None
     ambiguous_boundary = 0
     missing_meter = missing_in_feed = clock_gaps = interval_gaps = 0
-    valid_exit = False
+    valid_entry = valid_exit = False
     measuring = False
     streak = below_runs = longest_samples = 0
     start_qpc = longest_qpc = 0
-    previous = previous_valid_feed = None
+    previous = previous_valid_feed = previous_valid_prefeed = None
     origins = samples[0]["read_start_qpc"]
 
     for item in samples:
@@ -81,6 +81,8 @@ def summarize(playback, launch, meter, floor):
                 previous_valid_feed = sample_at
                 if first_feed is None:
                     first_feed = media
+                    valid_entry = (previous_valid_prefeed is not None and
+                                   sample_at - previous_valid_prefeed <= frequency / 8 and media[1] <= 1150)
                 last_feed = media
                 valid_feed += 1
                 if peak < floor:
@@ -93,10 +95,12 @@ def summarize(playback, launch, meter, floor):
                     continue
         elif media[1] >= 1000:
             ambiguous_boundary += 1
+        elif peak is not None:
+            previous_valid_prefeed = sample_at
         streak = 0
 
-    qualified = (first_nonzero is not None and first_feed is not None and first_feed[1] <= 1500 and last_feed[0] >= 29500
-                 and valid_exit and not clock_gaps and not interval_gaps and not missing_in_feed)
+    qualified = (first_nonzero is not None and valid_entry and last_feed[0] >= 29500 and valid_exit
+                 and not clock_gaps and not interval_gaps and not missing_in_feed)
     return {"schema": 1, "child_pid": pid, "executable_sha256": launch["executable_sha256"],
             "fixture_sha256": launch["fixture_sha256"], "endpoint_role": meter["endpoint_role"],
             "normalized_peak_floor": floor, "nominal_sample_ms": 50, "first_nonzero": first_nonzero,
@@ -104,7 +108,8 @@ def summarize(playback, launch, meter, floor):
             "last_feed_media_bracket_ms": last_feed, "unclassified_boundary_samples": ambiguous_boundary,
             "valid_feed_samples": valid_feed, "missing_meter_samples_before_end_of_feed": missing_meter,
             "missing_meter_samples_in_feed": missing_in_feed, "media_clock_gaps_in_feed": clock_gaps,
-            "long_sample_intervals_in_feed": interval_gaps, "valid_exit_from_feed": valid_exit,
+            "long_sample_intervals_in_feed": interval_gaps, "valid_entry_to_feed": valid_entry,
+            "valid_exit_from_feed": valid_exit,
             "below_floor_runs_at_least_two_samples": below_runs, "longest_below_floor_samples": longest_samples,
             "longest_below_floor_observed_qpc_span_ms": round(longest_qpc * 1000 / frequency, 3)}
 
