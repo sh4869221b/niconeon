@@ -56,8 +56,12 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
         }
         if ($Name -eq 'danmaku_raster_backlog_diagnostic') {
             $cases = @($report.testsuite.testcase | ForEach-Object { $_.name })
-            foreach ($fixture in @('no-stall', 'live-batch', 'all-near-exit', 'spare-capacity')) {
-                if (-not ($cases -match "liveBatchRecovery\($fixture\)")) { throw "Missing recovery fixture: $fixture" }
+            $required = @('liveBatchRecovery(no-stall)', 'liveBatchRecovery(live-batch)',
+                'liveBatchRecovery(all-near-exit)', 'liveBatchRecovery(spare-capacity)',
+                'lateCommentBehindExpiredRasters(default-width)', 'lateCommentBehindExpiredRasters(wide-span)',
+                'differentFontDoesNotShareRaster(default-width)', 'differentFontDoesNotShareRaster(forced-split)')
+            foreach ($fixture in $required) {
+                if ($fixture -notin $cases) { throw "Missing recovery fixture: $fixture" }
             }
         }
     } finally {

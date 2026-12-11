@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 25
     env:
       NICONEON_CANDIDATE: 3c2a6cd9d61f0f613ca3179c97378c91fa04b32a
-      NICONEON_TEST_SOURCE: f7418fe46c74e8dcc4f391ddb257308c42bb38ad
+      NICONEON_TEST_SOURCE: 3bef84413b93c36b395224e3edb517bfe7711cb0
       STANDARD_RUNTIME_ID: '16543439574'
       STANDARD_RUNTIME_SHA256: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
     steps:
@@ -48,7 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$NICONEON_TEST_SOURCE" HEAD
-          test "$(git rev-parse "${NICONEON_TEST_SOURCE}^")" = "$NICONEON_CANDIDATE"
+          git merge-base --is-ancestor "$NICONEON_CANDIDATE" "$NICONEON_TEST_SOURCE"
+          git diff --exit-code "$NICONEON_CANDIDATE" "$NICONEON_TEST_SOURCE" -- src/danmaku/DanmakuController.cpp src/danmaku/DanmakuTextSpriteCache.cpp
           git diff --exit-code "$NICONEON_TEST_SOURCE" HEAD -- CMakeLists.txt CMakePresets.json cmake src tests scripts/deps
           scripts/deps/install_windows_qt_prebuilt.sh
           pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
