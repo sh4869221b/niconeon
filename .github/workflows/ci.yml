@@ -668,9 +668,18 @@ jobs:
             if (-not $sleep.HasExited) { $sleep.Kill(); $sleep.WaitForExit() }
             $sleep.Dispose()
           }
+      # Retain the hardware QA package once build, license and sampler checks
+      # pass. The software runner's complete-work comparison still gates CI.
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.UPDATE_MAILBOX_FIXED_QA == 'true' && success()
+        with:
+          name: windows-update-mailbox-fixed-qa
+          path: dist/mailbox-qa/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
       - name: Compare fixed workload with natural activation and departure
         if: env.UPDATE_MAILBOX_FIXED_QA == 'true' && (success() || steps.mailbox_audio_test.conclusion == 'failure')
-        id: mailbox_fixed_test
         shell: pwsh
         run: |
           $extract = Join-Path $env:RUNNER_TEMP 'niconeon-mailbox-fixed-qa'
@@ -692,9 +701,9 @@ jobs:
           } catch { $failures += "envelope: $($_.Exception.Message)" }
           if ($failures.Count) { throw ($failures -join '; ') }
       - uses: actions/upload-artifact@v7.0.2
-        if: env.UPDATE_MAILBOX_QA == 'true' && (success() || steps.mailbox_fixed_test.conclusion == 'success')
+        if: env.UPDATE_MAILBOX_QA == 'true' && env.UPDATE_MAILBOX_FIXED_QA != 'true' && success()
         with:
-          name: ${{ env.UPDATE_MAILBOX_FIXED_QA == 'true' && 'windows-update-mailbox-fixed-qa' || env.UPDATE_MAILBOX_ENVELOPE_QA == 'true' && 'windows-update-mailbox-envelope-qa' || env.UPDATE_MAILBOX_HIGH_QA == 'true' && 'windows-update-mailbox-high-qa' || 'windows-update-mailbox-g1-qa' }}
+          name: ${{ env.UPDATE_MAILBOX_ENVELOPE_QA == 'true' && 'windows-update-mailbox-envelope-qa' || env.UPDATE_MAILBOX_HIGH_QA == 'true' && 'windows-update-mailbox-high-qa' || 'windows-update-mailbox-g1-qa' }}
           path: dist/mailbox-qa/
           compression-level: 0
           if-no-files-found: error
