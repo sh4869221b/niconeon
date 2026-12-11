@@ -174,7 +174,7 @@ Item {
     window.resize(800, 480);
     window.setColor(QColor(QStringLiteral("#33AA77")));
     rootItem->setParentItem(window.contentItem());
-
+    root->setParent(window.contentItem());
     root.release();
     window.show();
     QVERIFY2(QTest::qWaitForWindowExposed(&window), "failed to expose test window");
