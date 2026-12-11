@@ -8,6 +8,10 @@ comments to compare the motion paths independent of adaptive quality decisions.
 Sixteen identical raster keys are shared by distinct comment IDs to reduce atlas
 pressure. The workload covers 100, 200 and 400 IDs/s for 30 media seconds, and a
 600 IDs/s burst for nine seconds to cross the candidate's 4,608-row bound.
+Natural motion trials start the feed at media time 1 s. Earlier Windows runs
+also exercised a 0 ms boundary ID. Whether app startup first requested a paused
+tick at 0 affected that ID in both arms, so the steady-load fixture avoids that
+boundary without reducing any expected workload or changing production timing.
 Both arms use the same 52-second H.264 320×180 30 fps fixture with mono AAC.
 Audio output is forced to null. The root window is 1280×800 at DPR 1 on the
 physical machine. Reports carry the actual overlay size, GPU and driver renderer

@@ -100,9 +100,9 @@ def main():
                 motionqa::appendAttempt(id);
                 stimulus.append(QVariantMap{{"comment_id", id},
                                             {"user_id", i == motionqa::capReplayIds - 1 ? "motion-cap-witness" : "motion-cap"},
-                                            {"at_ms", 1000}, {"text", QStringLiteral("Motion QA %1").arg(i % 16)}});
+                                            {"at_ms", motionqa::feedStartMs}, {"text", QStringLiteral("Motion QA %1").arg(i % 16)}});
             }
-            m_danmaku.appendComments(stimulus, 1000);
+            m_danmaku.appendComments(stimulus, motionqa::feedStartMs);
         }
         if (!m_closing && motionqa::fadeCapWitness(pos))
             m_danmaku.applyNgUserFade(QStringLiteral("motion-cap-witness"));
@@ -135,7 +135,7 @@ def main():
     for (int second = 0; second < motionqa::seconds(); ++second) {
         for (int i = 0; i < perSecond; ++i) {
             const auto id = second * perSecond + i;
-            comments.append({QString::number(id), second * 1000 + i * 1000 / perSecond,
+            comments.append({QString::number(id), motionqa::feedStartMs + second * 1000 + i * 1000 / perSecond,
                              QStringLiteral("synthetic-user-%1").arg(id % 200),
                              QStringLiteral("Motion QA %1 共同描画").arg(id % 16)});
         }

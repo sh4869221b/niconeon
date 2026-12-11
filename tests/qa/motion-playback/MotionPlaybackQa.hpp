@@ -9,6 +9,7 @@ struct DanmakuRenderInstance;
 namespace motionqa {
 constexpr int maxIds = 16000;
 constexpr int capReplayIds = 4609;
+constexpr int feedStartMs = 1000;
 qint64 now();
 bool configure();
 void stage(const char *name);

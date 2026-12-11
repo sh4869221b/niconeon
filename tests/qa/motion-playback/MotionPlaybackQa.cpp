@@ -150,7 +150,8 @@ bool timingWindow() {
     const auto pos = mediaPosition.load(std::memory_order_relaxed);
     if (capReplay)
         return pos >= 2000 && pos < 10000;
-    return smoke ? pos >= 200 && pos < 1400 : pos >= 1000 && pos < inputSeconds * 1000;
+    return smoke ? pos >= motionqa::feedStartMs + 200 && pos < motionqa::feedStartMs + 1400
+                 : pos >= motionqa::feedStartMs + 1000 && pos < motionqa::feedStartMs + inputSeconds * 1000;
 }
 } // namespace
 
@@ -377,8 +378,9 @@ void motionqa::video(quint64 flags, int status, QOpenGLContext *context) {
 }
 
 bool motionqa::finishedMedia(qint64 position, int active) {
-    if (smoke && !capReplay ? position >= 3600
-                            : (position >= (inputSeconds + 15) * 1000 && active == 0) || position >= 49500) {
+    const auto drainPoint = (capReplay ? 0 : feedStartMs) + (inputSeconds + 15) * 1000;
+    if (smoke && !capReplay ? position >= feedStartMs + 3600
+                            : (position >= drainPoint && active == 0) || position >= 49500) {
         gui.mediaGateReached = true;
         gui.finalMedia = static_cast<int>(position);
         gui.active = active;
@@ -408,6 +410,7 @@ int motionqa::writeReport(int applicationStatus) {
         {"arm", "baseline"},
 #endif
         {"fixture_sha256", fixtureSha}, {"rate", inputRate}, {"feed_seconds", inputSeconds}, {"hosted", smoke},
+        {"feed_start_ms", feedStartMs},
         {"controlled_cap", capReplay}, {"cap_witness_faded", gui.capWitnessFaded},
         {"viewport", QJsonArray{render.viewport.width(), render.viewport.height(), render.dpr}},
         {"qt_version", QT_VERSION_STR}, {"renderer", render.renderer}, {"audio", "null"},

@@ -79,7 +79,7 @@ def compare(b, c):
     visual_match = b["gl"]["ids"] == c["gl"]["ids"]
     admitted_match = b["activated"]["ids"] == c["activated"]["ids"]
     viewport_match = b["viewport"] == c["viewport"]
-    runtime_match = all(b[k] == c[k] for k in ("fixture_sha256", "rate", "feed_seconds", "audio", "qt_version", "renderer", "hosted", "profile", "controlled_cap"))
+    runtime_match = all(b.get(k) == c.get(k) for k in ("fixture_sha256", "rate", "feed_seconds", "feed_start_ms", "audio", "qt_version", "renderer", "hosted", "profile", "controlled_cap"))
     for row in (b, c):
         errors, undrawn = verify(row)
         phase = {k: series(row[k]) for k in ("gui_frame", "qt_sync", "qt_swap_interval")}
@@ -98,7 +98,8 @@ def compare(b, c):
     comparable = coverage_ok and visual_match and admitted_match and viewport_match and runtime_match
     timing_observed = all(metric["count"] > 0 for result in results for metric in result["phase"].values())
     return {
-        "rate": b["rate"], "feed_seconds": b["feed_seconds"], "viewport": b["viewport"], "renderer": b["renderer"],
+        "rate": b["rate"], "feed_seconds": b["feed_seconds"], "feed_start_ms": b.get("feed_start_ms"),
+        "viewport": b["viewport"], "renderer": b["renderer"],
         "order": b["launch"]["order"], "hosted": b["hosted"], "controlled_cap": b["controlled_cap"],
         "matched_input_and_ids": comparable, "gl_id_union_equal": visual_match, "admitted_id_equal": admitted_match,
         "viewport_equal": viewport_match, "runtime_equal": runtime_match, "timing_observed": timing_observed, "arms": results,
