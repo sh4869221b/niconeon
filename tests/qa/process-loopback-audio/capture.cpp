@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -188,7 +189,7 @@ void drain(IAudioCaptureClient &client, AudioSummary &summary) {
 }
 
 void writeReport(const fs::path &root, const AudioSummary &summary, DWORD pid, DWORD exit, DWORD totalProcesses,
-                 LONGLONG resumeQpc, LONGLONG frequency) {
+                 DWORD activeProcesses, bool completed, LONGLONG resumeQpc, LONGLONG frequency) {
     std::ofstream packets(root / "packets.csv");
     packets << "ordinal,device_frame,qpc_100ns,frames,flags\n";
     for (const auto &packet : summary.packets)
@@ -206,6 +207,8 @@ void writeReport(const fs::path &root, const AudioSummary &summary, DWORD pid, D
     std::ofstream capture(root / "capture.json");
     capture << "{\"mode\":\"PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE\",\"pid\":" << pid
             << ",\"exit_code\":" << exit << ",\"total_processes\":" << totalProcesses
+            << ",\"active_processes\":" << activeProcesses << ",\"capture_completed\":"
+            << (completed ? "true" : "false")
             << ",\"rate\":" << sampleRate << ",\"bin_frames\":" << binFrames
             << ",\"resume_qpc\":" << resumeQpc << ",\"qpc_hz\":" << frequency << "}\n";
     packets.close();
@@ -224,7 +227,7 @@ void capture() {
                 (clip.filename() == L"fixture-continuous.avi" || clip.filename() == L"fixture-gap.avi") &&
                 fs::is_regular_file(clip),
             "isolated synthetic fixture guard failed");
-    for (auto name : {"capture.json", "packets.csv", "bins.csv", "playback.log"})
+    for (auto name : {"capture.json", "packets.csv", "bins.csv", "playback.log", "audio-init.log"})
         require(!fs::exists(root / name), "evidence paths must be fresh");
 
     wchar_t self[32768]{};
@@ -291,16 +294,21 @@ void capture() {
 
     const auto deadline = GetTickCount64() + captureLimitMs;
     const HANDLE waits[]{process.get(), samples.get()};
-    for (;;) {
-        require(GetTickCount64() < deadline, "capture deadline expired");
-        const DWORD signal = WaitForMultipleObjects(2, waits, FALSE, 200);
-        require(signal == WAIT_OBJECT_0 || signal == WAIT_OBJECT_0 + 1 || signal == WAIT_TIMEOUT,
-                "wait for capture packet");
-        drain(*reader.Get(), summary);
-        if (signal == WAIT_OBJECT_0)
-            break;
+    std::exception_ptr failure;
+    try {
+        for (;;) {
+            require(GetTickCount64() < deadline, "capture deadline expired");
+            const DWORD signal = WaitForMultipleObjects(2, waits, FALSE, 200);
+            require(signal == WAIT_OBJECT_0 || signal == WAIT_OBJECT_0 + 1 || signal == WAIT_TIMEOUT,
+                    "wait for capture packet");
+            drain(*reader.Get(), summary);
+            if (signal == WAIT_OBJECT_0)
+                break;
+        }
+        running.stop();
+    } catch (...) {
+        failure = std::current_exception();
     }
-    running.stop();
 
     DWORD exit = 0;
     require(GetExitCodeProcess(process.get(), &exit), "GetExitCodeProcess");
@@ -308,7 +316,10 @@ void capture() {
     require(QueryInformationJobObject(job.get(), JobObjectBasicAccountingInformation, &accounting,
                                       sizeof(accounting), nullptr),
             "query child process containment");
-    writeReport(root, summary, child.dwProcessId, exit, accounting.TotalProcesses, resume.QuadPart, frequency.QuadPart);
+    writeReport(root, summary, child.dwProcessId, exit, accounting.TotalProcesses, accounting.ActiveProcesses,
+                !failure, resume.QuadPart, frequency.QuadPart);
+    if (failure)
+        std::rethrow_exception(failure);
     require(exit == 0 && accounting.TotalProcesses == 1 && accounting.ActiveProcesses == 0,
             "test app exit or unexpected child process");
 }

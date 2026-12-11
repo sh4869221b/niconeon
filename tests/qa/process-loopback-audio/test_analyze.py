@@ -8,7 +8,8 @@ def synthetic(kind):
     pid = 77
     rate, bin_frames = 48000, 240
     capture = dict(mode="PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE", pid=pid, total_processes=1,
-                   exit_code=0, rate=rate, bin_frames=bin_frames, resume_qpc=100000000, qpc_hz=10000000)
+                   exit_code=0, capture_completed=True, active_processes=0, rate=rate, bin_frames=bin_frames,
+                   resume_qpc=100000000, qpc_hz=10000000)
     packets = [dict(ordinal=i*480, frames=480, qpc_100ns=100000000+i*100000, device_frame=500+i*480,
                     flags=2 if kind=="gap" and 600 <= i < 608 else 0) for i in range(1200)]
     bins = []
@@ -65,6 +66,16 @@ class Analysis(unittest.TestCase):
             values[2][i]["tone_1k_left"] = 0
         with self.assertRaisesRegex(ValueError, "active stereo fixture tone missing"):
             inspect("continuous", *values)
+
+    def test_rejects_unreported_device_clock_and_partial_capture(self):
+        values = synthetic("gap")
+        for packet in values[1]:
+            packet["device_frame"] = 0
+        with self.assertRaisesRegex(ValueError, "device position unavailable"):
+            inspect("gap", *values)
+        values[0]["capture_completed"] = False
+        with self.assertRaisesRegex(ValueError, "single-process"):
+            inspect("gap", *values)
 
 
 if __name__ == "__main__":

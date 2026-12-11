@@ -60,6 +60,7 @@ def timeline(packets, start, end):
     # invalidate this observation window, even when its RMS happens to be low.
     gate(all((p["flags"] & ~2) == 0 and p["qpc_100ns"] > 0 for p in selected),
          "capture discontinuity, timestamp error or unknown flag")
+    gate(any(p["device_frame"] != 0 for p in selected), "device position unavailable (all zero)")
     max_error_us = 0
     for before, after in zip(selected, selected[1:]):
         gate(after["device_frame"] == before["device_frame"] + before["frames"],
@@ -78,7 +79,8 @@ def timeline(packets, start, end):
 
 def inspect(kind, capture, packets, bins, playback):
     gate(capture["mode"] == "PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE" and
-         capture["total_processes"] == 1 and capture["exit_code"] == 0,
+         capture["total_processes"] == 1 and capture["active_processes"] == 0 and
+         capture["exit_code"] == 0 and capture["capture_completed"],
          "not a successful isolated single-process playback")
     gate(capture["rate"] == RATE and capture["bin_frames"] == BIN and capture["qpc_hz"] > 0,
          "unexpected capture clock or format")

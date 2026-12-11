@@ -65,7 +65,7 @@ function Invoke-Fixture([string] $Kind) {
         }
         [IO.File]::WriteAllText((Join-Path $result 'capture.stdout.log'), $stdout.GetAwaiter().GetResult())
         [IO.File]::WriteAllText((Join-Path $result 'capture.stderr.log'), $stderr.GetAwaiter().GetResult())
-        foreach ($file in @('capture.json', 'packets.csv', 'bins.csv', 'playback.log')) {
+        foreach ($file in @('capture.json', 'packets.csv', 'bins.csv', 'playback.log', 'audio-init.log')) {
             $receipt = Join-Path $private $file
             if (Test-Path -LiteralPath $receipt) { Copy-Item -LiteralPath $receipt -Destination $result }
         }

@@ -40,11 +40,44 @@ replace("src/app/main.cpp", [
 ])
 replace("src/playback/MpvItem.cpp", [
     ("#include <QFileInfo>", "#include <QFile>\n#include <QFileInfo>"),
+    ("namespace {\nvoid *getProcAddress", """namespace {
+void qaAudioInitReceipt(const QByteArray &value) {
+    QFile report(QDir(qEnvironmentVariable("NICONEON_AUDIO_QA_PRIVATE")).filePath("audio-init.log"));
+    // Only static labels and libmpv status codes are recorded. Raw logs can
+    // contain machine-specific output device names or file paths.
+    if (report.size() >= 4096)
+        return;
+    if (!report.open(QIODevice::WriteOnly | QIODevice::Append) ||
+        report.write(value + '\\n') != value.size() + 1)
+        qFatal("Could not write the isolated audio initialization receipt");
+}
+void *getProcAddress"""),
     ('    mpv_set_option_string(m_mpv, "vo", "libmpv");', '''    for (const auto *option : {"config", "load-scripts", "save-position-on-quit", "gpu-shader-cache", "icc-cache"}) {
         if (mpv_set_option_string(m_mpv, option, "no") < 0)
             qFatal("Could not isolate libmpv option: %s", option);
     }
     mpv_set_option_string(m_mpv, "vo", "libmpv");'''),
+    ("""    if (!audioOutput.isEmpty())
+        mpv_set_option_string(m_mpv, "ao", audioOutput.constData());""", """    const auto audioOption = mpv_set_option_string(m_mpv, "ao", audioOutput.constData());
+    qaAudioInitReceipt("ao-option-status=" + QByteArray::number(audioOption));
+    if (audioOption < 0 || mpv_request_log_messages(m_mpv, "warn") < 0)
+        qFatal("Could not configure the QA audio output and warning observer");"""),
+    ("""        switch (event->event_id) {
+        case MPV_EVENT_COMMAND_REPLY:""", """        if (event->event_id == MPV_EVENT_FILE_LOADED) {
+            int64_t track = 0;
+            const auto status = mpv_get_property(m_mpv, "aid", MPV_FORMAT_INT64, &track);
+            qaAudioInitReceipt("file-loaded-selected-audio-track=" + QByteArray::number(status == 0 && track > 0));
+        }
+        if (event->event_id == MPV_EVENT_LOG_MESSAGE && event->data) {
+            const auto *log = static_cast<const mpv_event_log_message *>(event->data);
+            const QByteArray prefix(log->prefix);
+            if (prefix == "ao/wasapi")
+                qaAudioInitReceipt("wasapi-diagnostic-level=" + QByteArray::number(log->log_level));
+            else if (prefix == "ao")
+                qaAudioInitReceipt("audio-output-diagnostic-level=" + QByteArray::number(log->log_level));
+        }
+        switch (event->event_id) {
+        case MPV_EVENT_COMMAND_REPLY:"""),
     ("""            m_positionMs = newPos;
             emit positionMsChanged();""", """            m_positionMs = newPos;
             emit positionMsChanged();

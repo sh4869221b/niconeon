@@ -24,6 +24,9 @@ It examines 2–10 s in each fixture, requires the intended active tone in both 
 an unexpected quiet run.
 Quiet intervals are reported at 5 ms resolution with a 20 ms minimum. Missing or invalid packets do not count as
 intentional silence. Artifacts include the exact constraints and evidence for both fixtures separately.
+An unreported device position cannot qualify continuity. A partial capture is retained for diagnosis, along with
+safe libmpv initialization and audio-track receipts and job counts. The strict gate still requires a normal exit
+and one process in the test job.
 
 Keep results separate from CLI playback, session peak samples and physical speaker output. A build or a hosted
 machine without a usable audio endpoint establishes the build or the unavailability only. Enabling a Windows
