@@ -148,17 +148,11 @@ class ZeroFirstPlayback : public QObject {
         QSignalSpy landed(&player, &MpvItem::seekLanded);
         connect(service, &CommentService::commentsReady, &controller,
                 [&receipts](const PlaybackBatchResult &result) { receipts.append(result); });
-        if (!late) {
-            connect(&player, &MpvItem::pausedChanged, &player, [&player] {
-                if (!player.paused())
-                    player.clock = 1;
-            });
-        }
         controller.openVideo(qEnvironmentVariable("NICONEON_ZERO_QA_CLIP"));
 
         if (late) {
             window.show();
-            QTRY_VERIFY_WITH_TIMEOUT(!player.paused(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(!player.paused() && player.MpvItem::positionMs() > 0, 5000);
             QTRY_VERIFY_WITH_TIMEOUT(server.hasHeldReplies(), 5000);
             const int readsBeforeRelease = player.reads;
             QTRY_VERIFY_WITH_TIMEOUT(player.reads > readsBeforeRelease, 1000);
@@ -183,7 +177,11 @@ class ZeroFirstPlayback : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, 5000);
         QCOMPARE(opened.first().at(1).value<CommentSource>(), CommentSource::Network);
         QCOMPARE(opened.first().at(2).toLongLong(), zeroCount + 1);
-        QTRY_VERIFY_WITH_TIMEOUT(player.MpvItem::positionMs() > 0 && swaps > 0, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!player.paused() && player.MpvItem::positionMs() > 0 && swaps > 0, 5000);
+        // mpv's asynchronous unpause can update the GUI property before
+        // playback actually starts. Keep the controlled clock at zero until
+        // positive native time confirms playback is running.
+        player.clock = 1;
         QCOMPARE(window.rendererInterface()->graphicsApi(), QSGRendererInterface::OpenGL);
         QVERIFY2(playerErrors.isEmpty(), qPrintable(playerErrors.isEmpty() ? QString{} : playerErrors.first().at(0).toString()));
         const auto emittedIds = [&receipts] {

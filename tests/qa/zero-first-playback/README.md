@@ -6,8 +6,9 @@ The test controls only the media position read by the comment scheduler and when
 independently play the clip, swap a Qt frame and report a real paused seek landing at 0 ms.
 
 Each arm runs single and 24-comment fixtures with distinct IDs at 0 ms and one adjacent ID at 1 ms. Preloaded data must
-produce an empty replacing result followed by a paused 0 ms poll; then the first playing poll is at 1 ms. The delayed
-response stays blocked through a playing poll at 0 ms, then reaches the app at 1 ms. The test compares exact timeline
+produce an empty replacing result followed by a paused 0 ms poll. The clock stays at 0 ms until libmpv has advanced,
+then moves to 1 ms. The delayed response stays blocked through a playing poll at 0 ms, then reaches the app at 1 ms.
+The test compares exact timeline
 receipts, GUI snapshot IDs and visible-geometry IDs attached to actual atlas GL draws. GL receipts are the union of
 IDs submitted at least once. They do not measure pixel color, physical presentation or first-swap attendance.
 The paused seek back to zero must leave the timeline, snapshot and a subsequent atlas swap empty.
