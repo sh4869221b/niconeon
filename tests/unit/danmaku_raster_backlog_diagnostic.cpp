@@ -97,11 +97,13 @@ class DanmakuRasterBacklogDiagnostic : public QObject {
     void invalidationClearsAnUnobservedReceipt_data();
     void invalidationClearsAnUnobservedReceipt();
     void resumesOnPausedFrameTimer();
+    void lateCommentBehindExpiredRasters_data();
     void lateCommentBehindExpiredRasters();
     void liveBatchRecovery_data();
     void liveBatchRecovery();
     void recreatedNodeHasNoPreviouslyReceivedImage();
     void oversizeStillMakesProgress();
+    void differentFontDoesNotShareRaster_data();
     void differentFontDoesNotShareRaster();
 
   private:
@@ -501,16 +503,77 @@ void DanmakuRasterBacklogDiagnostic::resumesOnPausedFrameTimer() {
     QCOMPARE(deferred(scene.controller).size(), 0);
 }
 
+void DanmakuRasterBacklogDiagnostic::lateCommentBehindExpiredRasters_data() {
+    QTest::addColumn<bool>("wide");
+    QTest::newRow("default-width") << false;
+    QTest::newRow("wide-span") << true;
+}
+
 void DanmakuRasterBacklogDiagnostic::lateCommentBehindExpiredRasters() {
+    QFETCH(bool, wide);
     Scene scene;
     scene.controller.m_frameTimer.stop();
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    for (int i = 0; i < 20; ++i)
-        scene.controller.appendComments({comment(QString::number(i), uniqueText(0, i))}, 1000);
+    const QString extraWidth = wide ? QString(192, QChar('W')) : QString{};
+    for (int i = 0; i < 20; ++i) {
+        scene.controller.appendComments({comment(QString::number(i), uniqueText(0, i) + extraWidth)}, 1000);
+    }
     QCOMPARE(active(scene.controller).size(), 20);
+    struct Geometry {
+        qreal x;
+        int width;
+        qreal speed;
+    };
+    QMap<QString, Geometry> initial;
+    for (const auto &item : std::as_const(scene.controller.m_items)) {
+        if (item.active) {
+            initial.insert(item.commentId, {item.x, item.widthEstimate, item.speedPxPerSec});
+        }
+    }
+    QCOMPARE(initial.size(), 20);
     scene.controller.setPlaybackPaused(false);
-    scene.controller.runFrameSingleThread(14000, now);
+    constexpr int oldElapsedMs = 14000;
+    scene.controller.runFrameSingleThread(oldElapsedMs, now + oldElapsedMs);
+    QMap<QString, qreal> remainingPositions;
+    for (const auto &item : std::as_const(scene.controller.m_items)) {
+        if (item.active) {
+            remainingPositions.insert(item.commentId, item.x);
+        }
+    }
+    int additionalMs = 0;
+    QJsonArray spans;
+    for (auto it = initial.cbegin(); it != initial.cend(); ++it) {
+        const qreal speed = it->speed * scene.controller.playbackRate();
+        const qreal predictedX = it->x - speed * (oldElapsedMs / 1000.0);
+        const bool remained = remainingPositions.contains(it.key());
+        const qreal actualX = remained ? remainingPositions.value(it.key()) : predictedX;
+        spans.append(QJsonObject{{"id", it.key()},
+                                 {"initial_x", it->x},
+                                 {"width", it->width},
+                                 {"speed_px_per_s", speed},
+                                 {"predicted_x_after_old_elapsed", predictedX},
+                                 {"predicted_trailing_edge", predictedX + it->width},
+                                 {"actual_x_after_old_elapsed", remained ? QJsonValue(actualX) : QJsonValue{}},
+                                 {"still_active", remained}});
+        if (remained) {
+            QCOMPARE(actualX, predictedX);
+            additionalMs = std::max(additionalMs, int(std::ceil((actualX + it->width + 32) * 1000.0 / speed)));
+        }
+    }
+    record({{"case", "old_expiry_fixture_geometry"},
+            {"fixture", QString::fromLatin1(QTest::currentDataTag())},
+            {"old_elapsed_ms", oldElapsedMs},
+            {"still_active_at_old_elapsed", remainingPositions.size()},
+            {"additional_elapsed_ms", additionalMs},
+            {"spans", spans}});
+    if (wide) {
+        QVERIFY2(!remainingPositions.isEmpty(), "the long spans must reproduce the old fixed-14s assumption");
+    }
+    if (additionalMs > 0) {
+        scene.controller.runFrameSingleThread(additionalMs, now + oldElapsedMs + additionalMs);
+    }
     QVERIFY(active(scene.controller).isEmpty());
+    const qint64 expiredAt = now + oldElapsedMs + additionalMs;
     const auto oldReady = ready(scene.controller);
     const auto oldDeferred = deferred(scene.controller);
     QCOMPARE(oldReady.size() + oldDeferred.size(), 20);
@@ -558,7 +621,7 @@ void DanmakuRasterBacklogDiagnostic::lateCommentBehindExpiredRasters() {
             QCOMPARE(id, lateId);
         if (received.size() == expectedReceipts.size())
             break;
-        scene.controller.runFrameSingleThread(60, now + round * 60);
+        scene.controller.runFrameSingleThread(60, expiredAt + round * 60);
         scene.controller.rasterizePendingSpritesWithinBudget();
     }
     QCOMPARE(received, expectedReceipts);
@@ -568,10 +631,11 @@ void DanmakuRasterBacklogDiagnostic::lateCommentBehindExpiredRasters() {
                  DanmakuTextSpriteCache::RasterState::Registered);
         cancelled.append(static_cast<qint64>(id));
     }
-    QVERIFY(firstTransfer > 0);
+    QCOMPARE(firstTransfer, 1);
     QCOMPARE(ready(scene.controller).size(), 0);
     QCOMPARE(deferred(scene.controller).size(), 0);
     record({{"case", "late_comment_after_expiration"},
+            {"fixture", QString::fromLatin1(QTest::currentDataTag())},
             {"retired_comments", 20},
             {"retired_ready", oldReady.size()},
             {"retired_deferred", oldDeferred.size()},
@@ -787,16 +851,79 @@ void DanmakuRasterBacklogDiagnostic::oversizeStillMakesProgress() {
     QCOMPARE(deferred(scene.controller).size(), 0);
 }
 
+void DanmakuRasterBacklogDiagnostic::differentFontDoesNotShareRaster_data() {
+    QTest::addColumn<bool>("wide");
+    QTest::newRow("default-width") << false;
+    QTest::newRow("forced-split") << true;
+}
+
 void DanmakuRasterBacklogDiagnostic::differentFontDoesNotShareRaster() {
+    QFETCH(bool, wide);
+    constexpr qreal dpr = 1.25;
+    constexpr qint64 budget = 512 * 1024;
+    const auto expectedBytes = [](int logicalWidth) {
+        return qint64(std::ceil(logicalWidth * dpr)) * qint64(std::ceil(DanmakuRenderStyle::kItemHeightPx * dpr)) * 4;
+    };
     DanmakuTextSpriteCache cache;
-    const auto base = cache.ensureSprite(sharedText(0), 24, 1.25);
-    const auto duplicate = cache.ensureSprite(sharedText(0), 24, 1.25);
-    const auto styled = cache.ensureSprite(sharedText(0), 28, 1.25);
+    QString text = sharedText(0);
+    if (wide) {
+        for (int suffix = 0; suffix < 16; ++suffix) {
+            const auto bytes =
+                expectedBytes(cache.ensureWidthEstimate(text, 24)) + expectedBytes(cache.ensureWidthEstimate(text, 28));
+            if (bytes > budget) {
+                break;
+            }
+            text.append(QString(32, QChar('W')));
+        }
+    }
+    const auto base = cache.ensureSprite(text, 24, dpr);
+    const auto duplicate = cache.ensureSprite(text, 24, dpr);
+    const auto styled = cache.ensureSprite(text, 28, dpr);
     QCOMPARE(base.spriteId, duplicate.spriteId);
     QVERIFY(!duplicate.queuedRaster);
     QVERIFY(styled.queuedRaster);
     QVERIFY(base.spriteId != styled.spriteId);
-    QCOMPARE(cache.rasterizePendingSprites(8, 512 * 1024).size(), 2);
+
+    const qint64 baseBytes = expectedBytes(base.widthEstimate);
+    const qint64 styledBytes = expectedBytes(styled.widthEstimate);
+    const bool sameBatch = baseBytes + styledBytes <= budget;
+    if (wide) {
+        QVERIFY(!sameBatch);
+    }
+    const auto first = cache.rasterizePendingSprites(8, budget);
+    const auto second = cache.rasterizePendingSprites(8, budget);
+    QJsonArray actual;
+    QVector<DanmakuSpriteId> ids;
+    for (const auto &batch : {first, second}) {
+        qint64 bytes = 0;
+        for (const auto &upload : batch) {
+            const auto measured = upload.image.sizeInBytes();
+            const qint64 predicted = upload.spriteId == base.spriteId ? baseBytes : styledBytes;
+            actual.append(QJsonObject{{"sprite_id", static_cast<qint64>(upload.spriteId)},
+                                      {"physical_width", upload.image.width()},
+                                      {"physical_height", upload.image.height()},
+                                      {"predicted_rgba_bytes", predicted},
+                                      {"actual_image_bytes", measured}});
+            QCOMPARE(measured, predicted);
+            bytes += measured;
+            ids.append(upload.spriteId);
+        }
+        QVERIFY(fitsOneBatch(batch.size(), bytes));
+    }
+    record({{"case", "distinct_font_raster_budget"},
+            {"fixture", QString::fromLatin1(QTest::currentDataTag())},
+            {"base_width", base.widthEstimate},
+            {"styled_width", styled.widthEstimate},
+            {"dpr", dpr},
+            {"budget_bytes", budget},
+            {"old_two_images_same_batch_assumption", sameBatch},
+            {"images_in_first_batch", first.size()},
+            {"images_in_second_batch", second.size()},
+            {"images", actual}});
+    QCOMPARE(first.size(), sameBatch ? 2 : 1);
+    QCOMPARE(second.size(), sameBatch ? 0 : 1);
+    QCOMPARE(ids, QVector<DanmakuSpriteId>({base.spriteId, styled.spriteId}));
+    QVERIFY(cache.rasterizePendingSprites(8, budget).isEmpty());
 }
 
 QTEST_MAIN(DanmakuRasterBacklogDiagnostic)
