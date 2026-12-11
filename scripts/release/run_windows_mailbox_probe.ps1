@@ -2,8 +2,8 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Result,
-    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high")][string]$Mode = "g1",
-    [ValidateSet("control", "bounded")][string]$Worker = "bounded",
+    [ValidateSet("g1", "sentinel", "unique400", "mixed400", "mixed400-high", "sustained-envelope")][string]$Mode = "g1",
+    [ValidateSet("control", "bounded", "envelope")][string]$Worker = "bounded",
     [string]$ExpectedFixtureSha256,
     [string]$CompareTo
 )
@@ -11,11 +11,11 @@ $ErrorActionPreference = "Stop"
 if ($Mode -eq "sentinel" -and $Worker -ne "bounded") {
     throw "The sentinel tests the bounded worker and its return from fallback"
 }
-if ($Mode -eq "mixed400-high" -and -not $ExpectedFixtureSha256) {
+if ($Mode -in @("mixed400-high", "sustained-envelope") -and -not $ExpectedFixtureSha256) {
     throw "Pin the clip SHA-256 for the high workload"
 }
-if ($CompareTo -and $Mode -ne "mixed400-high") {
-    throw "CompareTo is for a paired mixed400-high run"
+if ($CompareTo -and $Mode -notin @("mixed400-high", "sustained-envelope")) {
+    throw "CompareTo is for a paired workload"
 }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $video = (Resolve-Path -LiteralPath $Fixture).Path
@@ -50,6 +50,9 @@ $start.Environment["NICONEON_MAILBOX_QA_OUTPUT"] = $output
 $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $video
 if ($Worker -eq "bounded") {
     $start.Environment["NICONEON_DANMAKU_WORKER"] = "bounded"
+}
+if ($Worker -eq "envelope") {
+    $start.Environment["NICONEON_DANMAKU_WORKER"] = "bounded-4608"
 }
 if ($Mode -in @("unique400", "mixed400", "mixed400-high")) {
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "48000"
@@ -87,17 +90,18 @@ try {
         isolated_profile_cleaned = ($remaining.Count -eq 0)
     }
     $adapter | ConvertTo-Json | Set-Content -LiteralPath "$output.launch.json" -Encoding utf8
+    $expectedLimit = switch ($Worker) { "bounded" {4096} "envelope" {4608} default {0} }
     if ($child.ExitCode -ne 0 -or $observed.schema -ne 1 -or -not $observed.success -or
-        $observed.mode -ne $Mode -or $observed.bounded -ne ($Worker -eq "bounded") -or
+        $observed.mode -ne $Mode -or $observed.bounded_worker_row_limit -ne $expectedLimit -or
         -not $observedStore -or -not $observedIni -or $remaining.Count -ne 0) {
         throw "Mailbox QA or temporary-profile verification failed. Inspect the two JSON outputs."
     }
     if ($CompareTo) {
         $prior = Get-Content -LiteralPath $CompareTo -Raw | ConvertFrom-Json
         $priorLaunch = Get-Content -LiteralPath "$CompareTo.launch.json" -Raw | ConvertFrom-Json
-        $a = $prior.high_workload
-        $b = $observed.high_workload
-        if (-not $prior.success -or $prior.mode -ne $Mode -or $prior.bounded -eq $observed.bounded -or
+        $a = if ($Mode -eq "sustained-envelope") { $prior.sustained } else { $prior.high_workload }
+        $b = if ($Mode -eq "sustained-envelope") { $observed.sustained } else { $observed.high_workload }
+        if (-not $prior.success -or $prior.mode -ne $Mode -or $prior.bounded_worker_row_limit -eq $expectedLimit -or
             $priorLaunch.process_exit -ne 0 -or -not $priorLaunch.isolated_store_observed -or
             -not $priorLaunch.isolated_ini_observed -or -not $priorLaunch.isolated_profile_cleaned -or
             $priorLaunch.fixture_sha256 -ne $fixtureSha -or $priorLaunch.executable_sha256 -ne $adapter.executable_sha256 -or
@@ -105,17 +109,32 @@ try {
             $a.overlay_width -ne $b.overlay_width -or $a.overlay_height -ne $b.overlay_height) {
             throw "Comparison requires isolated opposite worker modes with the same executable, fixture and overlay"
         }
-        $sameIds = $a.admitted_bitmap_sha256 -eq $b.admitted_bitmap_sha256
-        $sameActivations = $a.controller_activations -eq $b.controller_activations
-        [ordered]@{
-            same_admitted_ids = $sameIds
-            same_activation_count = $sameActivations
-            equal_work_performance_eligible = ($sameIds -and $sameActivations)
-            other_admitted = $a.admitted_unique_ids
-            current_admitted = $b.admitted_unique_ids
-            other_above_limit_frames = $a.rows_above_limit.frames
-            current_above_limit_frames = $b.rows_above_limit.frames
-        } | ConvertTo-Json | Set-Content -LiteralPath "$output.pair.json" -Encoding utf8
+        if ($Mode -eq "sustained-envelope") {
+            $sameLayout = $a.initial_layout_sha256 -eq $b.initial_layout_sha256
+            $sameIds = $a.exact_ids_at_end -and $b.exact_ids_at_end -and $a.seeded_rows -eq $b.seeded_rows
+            $motionDelta = [Math]::Abs($a.anchor_advance_px - $b.anchor_advance_px)
+            [ordered]@{
+                same_admitted_ids = $sameIds
+                same_initial_layout = $sameLayout
+                absolute_anchor_advance_difference_px = $motionDelta
+                replay_workload_matches = ($sameIds -and $sameLayout -and $motionDelta -le 64 -and
+                    [Math]::Abs($a.moving_media_ms - $b.moving_media_ms) -le 250)
+                other_commit_samples = $a.worker_commits
+                current_commit_samples = $b.worker_commits
+            } | ConvertTo-Json | Set-Content -LiteralPath "$output.pair.json" -Encoding utf8
+        } else {
+            $sameIds = $a.admitted_bitmap_sha256 -eq $b.admitted_bitmap_sha256
+            $sameActivations = $a.controller_activations -eq $b.controller_activations
+            [ordered]@{
+                same_admitted_ids = $sameIds
+                same_activation_count = $sameActivations
+                equal_work_performance_eligible = ($sameIds -and $sameActivations)
+                other_admitted = $a.admitted_unique_ids
+                current_admitted = $b.admitted_unique_ids
+                other_above_limit_frames = $a.rows_above_limit.frames
+                current_above_limit_frames = $b.rows_above_limit.frames
+            } | ConvertTo-Json | Set-Content -LiteralPath "$output.pair.json" -Encoding utf8
+        }
     }
     $observed | ConvertTo-Json -Depth 6
 }

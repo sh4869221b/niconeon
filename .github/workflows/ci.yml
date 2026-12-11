@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, codex/windows-update-mailbox-qa, codex/windows-update-mailbox-high-qa]
+    branches: [main, codex/windows-update-mailbox-qa, codex/windows-update-mailbox-high-qa, codex/windows-update-mailbox-envelope-qa]
   workflow_call:
     inputs:
       source_ref:
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   linux-sdk:
-    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa'
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa'
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -93,7 +93,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
-    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa'
+    if: github.ref != 'refs/heads/codex/windows-update-mailbox-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-high-qa' && github.ref != 'refs/heads/codex/windows-update-mailbox-envelope-qa'
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -381,12 +381,13 @@ jobs:
   windows-ucrt64:
     runs-on: windows-latest
     env:
-      UPDATE_MAILBOX_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' }}
+      UPDATE_MAILBOX_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' }}
+      UPDATE_MAILBOX_ENVELOPE_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa' }}
       UPDATE_MAILBOX_HIGH_QA: ${{ github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.source_ref || ((github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa') && github.sha || github.ref) }}
+          ref: ${{ inputs.source_ref || ((github.ref == 'refs/heads/codex/windows-update-mailbox-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-high-qa' || github.ref == 'refs/heads/codex/windows-update-mailbox-envelope-qa') && github.sha || github.ref) }}
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -493,7 +494,7 @@ jobs:
           fi
           echo "Windows libmpv: $mode (${SECONDS}s including verification)" >> "$GITHUB_STEP_SUMMARY"
       - name: Test the isolated update mailbox and controller lifecycle
-        if: env.UPDATE_MAILBOX_QA == 'true' && env.UPDATE_MAILBOX_HIGH_QA != 'true'
+        if: env.UPDATE_MAILBOX_QA == 'true' && env.UPDATE_MAILBOX_HIGH_QA != 'true' && env.UPDATE_MAILBOX_ENVELOPE_QA != 'true'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -516,6 +517,17 @@ jobs:
           cmake --build --preset windows-release --target domain_test danmaku_update_mailbox_controller_test --parallel 4
           ctest --preset windows-release -R '^(domain_test|danmaku_update_mailbox_controller_test)$' \
             --output-on-failure --output-junit tests.xml
+      - name: Test the wider mailbox envelope and overflow recovery
+        if: env.UPDATE_MAILBOX_ENVELOPE_QA == 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cmake --preset windows-release -DNICONEON_BUILD_UPDATE_MAILBOX_PROTOTYPE=ON \
+            -DNICONEON_BUILD_UPDATE_MAILBOX_PACKAGE_QA=ON -DNICONEON_BUILD_APP=ON
+          cmake --build --preset windows-release --target danmaku_update_mailbox_prototype_test \
+            danmaku_update_mailbox_controller_test --parallel 4
+          ctest --preset windows-release -R '^danmaku_update_mailbox_(prototype|controller)_test$' \
+            --output-on-failure --output-junit tests.xml
       - name: Build and package the isolated Windows mailbox QA application
         if: env.UPDATE_MAILBOX_QA == 'true'
         shell: msys2 {0}
@@ -537,7 +549,9 @@ jobs:
               -f lavfi -i "sine=frequency=$3:duration=$2" -c:v libx264 -threads 1 -pix_fmt yuv420p \
               -c:a aac -shortest "dist/mailbox-qa/$4"
           }
-          if [[ "$UPDATE_MAILBOX_HIGH_QA" == true ]]; then
+          if [[ "$UPDATE_MAILBOX_ENVELOPE_QA" == true ]]; then
+            make_fixture testsrc2 40 440 mailbox-sustained.mp4
+          elif [[ "$UPDATE_MAILBOX_HIGH_QA" == true ]]; then
             make_fixture testsrc2 52 440 sm90001.mp4
           else
             make_fixture testsrc2 12 440 mailbox-boundary.mp4
@@ -557,7 +571,7 @@ jobs:
             } > windows-mailbox-toolchain.txt
           )
       - name: Smoke the packaged application and the 4095 through 4097 playback sentinel
-        if: env.UPDATE_MAILBOX_QA == 'true' && env.UPDATE_MAILBOX_HIGH_QA != 'true'
+        if: env.UPDATE_MAILBOX_QA == 'true' && env.UPDATE_MAILBOX_HIGH_QA != 'true' && env.UPDATE_MAILBOX_ENVELOPE_QA != 'true'
         shell: pwsh
         run: |
           $archive = "dist/mailbox-qa/niconeon-mailbox-qa-binaries.zip"
@@ -574,8 +588,8 @@ jobs:
           }
           & scripts/release/run_windows_mailbox_probe.ps1 -Executable "$bundle/niconeon.exe" `
             -Mode sentinel -Worker bounded -Fixture "dist/mailbox-qa/mailbox-boundary.mp4" -Result "dist/mailbox-sentinel.json"
-      - name: Configure the hosted desktop for the high workload
-        if: env.UPDATE_MAILBOX_HIGH_QA == 'true'
+      - name: Configure the hosted desktop for the workload
+        if: env.UPDATE_MAILBOX_HIGH_QA == 'true' || env.UPDATE_MAILBOX_ENVELOPE_QA == 'true'
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Verify the packaged high workload with both worker modes
@@ -592,10 +606,28 @@ jobs:
           & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode mixed400-high -Worker bounded `
             -Fixture $clip -ExpectedFixtureSha256 $sha -Result "dist/mailbox-high-bounded.json" `
             -CompareTo "dist/mailbox-high-control.json"
+      - name: Replay sustained moving rows across both bounded envelopes
+        if: env.UPDATE_MAILBOX_ENVELOPE_QA == 'true'
+        shell: pwsh
+        run: |
+          $extract = Join-Path $env:RUNNER_TEMP "niconeon-mailbox-envelope-qa"
+          Expand-Archive -LiteralPath "dist/mailbox-qa/niconeon-mailbox-qa-binaries.zip" -DestinationPath $extract
+          $exe = Join-Path $extract "niconeon-mailbox-qa/niconeon.exe"
+          $clip = "dist/mailbox-qa/mailbox-sustained.mp4"
+          $sha = (Get-FileHash -LiteralPath $clip -Algorithm SHA256).Hash
+          & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode sustained-envelope -Worker bounded `
+            -Fixture $clip -ExpectedFixtureSha256 $sha -Result "dist/mailbox-envelope-original.json"
+          & scripts/release/run_windows_mailbox_probe.ps1 -Executable $exe -Mode sustained-envelope -Worker envelope `
+            -Fixture $clip -ExpectedFixtureSha256 $sha -Result "dist/mailbox-envelope-wider.json" `
+            -CompareTo "dist/mailbox-envelope-original.json"
+          $pair = Get-Content -LiteralPath "dist/mailbox-envelope-wider.json.pair.json" -Raw | ConvertFrom-Json
+          if (-not $pair.same_admitted_ids -or -not $pair.same_initial_layout) {
+            throw "Sustained fixtures produced different IDs or starting geometry"
+          }
       - uses: actions/upload-artifact@v7.0.2
         if: env.UPDATE_MAILBOX_QA == 'true' && success()
         with:
-          name: ${{ env.UPDATE_MAILBOX_HIGH_QA == 'true' && 'windows-update-mailbox-high-qa' || 'windows-update-mailbox-g1-qa' }}
+          name: ${{ env.UPDATE_MAILBOX_ENVELOPE_QA == 'true' && 'windows-update-mailbox-envelope-qa' || env.UPDATE_MAILBOX_HIGH_QA == 'true' && 'windows-update-mailbox-high-qa' || 'windows-update-mailbox-g1-qa' }}
           path: dist/mailbox-qa/
           compression-level: 0
           if-no-files-found: error
@@ -603,10 +635,11 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always() && env.UPDATE_MAILBOX_QA == 'true'
         with:
-          name: ${{ env.UPDATE_MAILBOX_HIGH_QA == 'true' && 'windows-update-mailbox-high-results' || 'windows-update-mailbox-playback-results' }}
+          name: ${{ env.UPDATE_MAILBOX_ENVELOPE_QA == 'true' && 'windows-update-mailbox-envelope-results' || env.UPDATE_MAILBOX_HIGH_QA == 'true' && 'windows-update-mailbox-high-results' || 'windows-update-mailbox-playback-results' }}
           path: |
             dist/mailbox-sentinel.json*
             dist/mailbox-high-*.json*
+            dist/mailbox-envelope-*.json*
           retention-days: 14
       - name: Build and test single C++23 application
         if: env.UPDATE_MAILBOX_QA != 'true'

@@ -2,6 +2,7 @@
 #include "danmaku/DanmakuUpdateWorker.hpp"
 
 #include <QDateTime>
+#include <QScopeGuard>
 #include <QSemaphore>
 #include <QSignalSpy>
 #include <QTest>
@@ -110,6 +111,60 @@ class UpdateMailboxControllerTest : public QObject {
         QCOMPARE(controller.renderSnapshot()->instances.first().commentId, QStringLiteral("after-0"));
         QCOMPARE(controller.boundedWorkerStats().fullSyncs, quint64(1));
     }
+
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    void widerEnvelopeStaysBoundedAndResyncsAfterNaturalExpiry() {
+        const auto oldMode = qgetenv("NICONEON_DANMAKU_WORKER");
+        qputenv("NICONEON_DANMAKU_WORKER", "bounded-4608");
+        const auto restore = qScopeGuard([&] { qputenv("NICONEON_DANMAKU_WORKER", oldMode); });
+        DanmakuController controller;
+        controller.m_frameTimer.stop();
+        controller.setViewportSize(1280, 720);
+        controller.setPlaybackPaused(false);
+        const auto limit = controller.boundedRowLimit();
+        QCOMPARE(limit, qsizetype(4608));
+        const auto tick = [&] {
+            controller.m_lastTickMs = QDateTime::currentMSecsSinceEpoch() - 16;
+            controller.onFrame();
+        };
+        controller.appendComments(comments("under-", limit - 1), 0);
+        tick();
+        QTRY_COMPARE(controller.boundedWorkerStats().acknowledged, quint64(1));
+        QCOMPARE(controller.renderSnapshot()->instances.size(), limit - 1);
+        controller.appendComments(comments("edge-", 1), 0);
+        // The old reply can already be queued, but the GUI has not delivered it.
+        tick();
+        QVERIFY(controller.m_workerBusy);
+        QCOMPARE(controller.renderSnapshot()->instances.size(), limit);
+        controller.appendComments(comments("extra-", 1), 0);
+        QCOMPARE(controller.renderSnapshot()->instances.size(), limit + 1);
+        controller.m_items.last().x = -2000;
+        tick();
+        QCOMPARE(controller.boundedWorkerStats().guiFallbacks, quint64(1));
+        QCOMPARE(controller.renderSnapshot()->instances.size(), limit);
+        QTRY_COMPARE(controller.boundedWorkerStats().stale, quint64(1));
+        const auto before = controller.renderSnapshot()->instances;
+        tick();
+        QTRY_COMPARE(controller.boundedWorkerStats().acknowledged, quint64(3));
+        QCOMPARE(controller.boundedWorkerStats().fullSyncs, quint64(2));
+        tick();
+        QTRY_COMPARE(controller.boundedWorkerStats().acknowledged, quint64(4));
+        QCOMPARE(controller.boundedWorkerStats().fullSyncs, quint64(2));
+        const auto after = controller.renderSnapshot()->instances;
+        QCOMPARE(after.size(), before.size());
+        for (qsizetype i = 0; i < before.size(); ++i) {
+            QCOMPARE(after.at(i).commentId, before.at(i).commentId);
+            QVERIFY(after.at(i).x < before.at(i).x);
+        }
+        const auto stats = controller.boundedWorkerStats();
+        QCOMPARE(stats.requestBytesHighWater, qsizetype(sizeof(DanmakuWorkerSyncBatch) + sizeof(DanmakuWorkerFrame)) +
+                                                  limit * qsizetype(sizeof(DanmakuWorkerRowState)));
+        QCOMPARE(stats.replyBytesHighWater,
+                 qsizetype(sizeof(DanmakuWorkerFrame)) + limit * qsizetype(sizeof(DanmakuWorkerRowState)));
+        QVERIFY(stats.requestCapacityBytesHighWater >= stats.requestBytesHighWater);
+        QVERIFY(stats.replyCapacityBytesHighWater >= stats.replyBytesHighWater);
+    }
+#endif
 
     void viewportExpansionIgnoresACompletedCullFromTheOldHeight() {
         QSemaphore replyReady;

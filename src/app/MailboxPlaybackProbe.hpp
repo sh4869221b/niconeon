@@ -27,8 +27,9 @@ class MailboxPlaybackProbe {
         const QFileInfo video(qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH"));
         const bool sentinel = m_mode == "sentinel";
         const bool workload = isWorkload();
-        if ((!sentinel && !workload && m_mode != "g1") || !video.isAbsolute() || !video.isFile() ||
-            !QFileInfo(m_output).isAbsolute() || (sentinel == bool(extractVideoId(video.fileName()))) ||
+        if ((!sentinel && !workload && !isSustained() && m_mode != "g1") || !video.isAbsolute() || !video.isFile() ||
+            !QFileInfo(m_output).isAbsolute() ||
+            ((sentinel || isSustained()) == bool(extractVideoId(video.fileName()))) ||
             (sentinel && qEnvironmentVariable("NICONEON_DANMAKU_WORKER") != "bounded")) {
             qCritical("Mailbox QA requires an absolute video/output, and a suitable filename and worker mode");
             return false;
@@ -45,6 +46,11 @@ class MailboxPlaybackProbe {
         settings.setValue("qa/mailbox", true);
         if (isHighWorkload()) {
             settings.setValue("ui/perfProfile", QStringLiteral("high"));
+        }
+        if (isSustained()) {
+            settings.setValue("playback/ratePresetsJson", QStringLiteral("[0.5,1.0,1.5,2.0]"));
+        }
+        if (isHighWorkload() || isSustained()) {
             m_highVideo = video.absoluteFilePath();
             qunsetenv("NICONEON_AUTO_VIDEO_PATH");
         }
@@ -53,7 +59,7 @@ class MailboxPlaybackProbe {
             return false;
         options.storePaths = StorePaths{m_profile->filePath("data.db"), m_profile->filePath("comment-cache.db")};
         options.fetch.cookie.clear();
-        if (sentinel)
+        if (sentinel || isSustained())
             qunsetenv("NICONEON_SYNTHETIC_COMMENTS");
         else {
             qputenv("NICONEON_SYNTHETIC_COMMENTS", "ramp");
@@ -78,6 +84,8 @@ class MailboxPlaybackProbe {
         m_app = &controller;
         m_overlay = controller.danmaku();
         m_overlay->enablePlaybackProbe();
+        if (isSustained())
+            m_overlay->enableSustainedProbe();
         for (auto *root : roots) {
             auto *window = qobject_cast<QQuickWindow *>(root);
             if (!window)
@@ -95,7 +103,7 @@ class MailboxPlaybackProbe {
                         while (interval > worst && !m_worstSwap.compare_exchange_weak(worst, interval)) {
                         }
                     }
-                    if (isHighWorkload()) {
+                    if (isHighWorkload() || isSustained()) {
                         const int phase = m_phase.load();
                         const int previousPhase = m_lastPhase.exchange(phase);
                         if (previous >= 0 && stamp >= previous && phase == previousPhase) {
@@ -135,6 +143,8 @@ class MailboxPlaybackProbe {
             const auto start = m_clock.nsecsElapsed();
             if (isHighWorkload())
                 sampleHighWorkload();
+            if (isSustained())
+                advanceSustained();
             m_mediaPosition = std::max(m_mediaPosition, m_player->positionMs());
             m_offered = std::max(m_offered, m_app->totalComments());
             if (m_mode == "sentinel")
@@ -144,6 +154,8 @@ class MailboxPlaybackProbe {
         m_timer.start();
         if (m_mode == "sentinel")
             QTimer::singleShot(20000, m_app, &ApplicationController::shutdown);
+        if (isSustained())
+            QTimer::singleShot(42000, m_app, &ApplicationController::shutdown);
     }
 
     bool finish() {
@@ -161,52 +173,63 @@ class MailboxPlaybackProbe {
                              observerWithinCadence && (m_mode != "sentinel" || (m_reentered && all.peakRows == 4097)) &&
                              (m_mode != "g1" || g1Controls) &&
                              (!isWorkload() || (m_mediaPosition >= 30000 && m_offered == 12000)) &&
-                             m_overlay->boundedWorkerStopped() && (!isHighWorkload() || highWorkloadComplete());
+                             m_overlay->boundedWorkerStopped() && (!isHighWorkload() || highWorkloadComplete()) &&
+                             (!isSustained() || sustainedComplete());
         QSaveFile output(m_output);
-        QJsonObject json{{"schema", 1},
-                         {"success", success},
-                         {"mode", m_mode},
-                         {"bounded", m_overlay->boundedWorkerEnabled()},
-                         {"media_max_ms", m_mediaPosition},
-                         {"wall_ns", m_clock.nsecsElapsed()},
-                         {"dataset_probe_completed", !isWorkload() || m_mediaPosition >= 30000},
-                         {"workload_no_row_fallback", isWorkload() && all.fallbackFrames == 0},
-                         {"dataset_comments", m_offered},
-                         {"media_errors", m_mediaErrors},
-                         {"pause_events", m_pauses},
-                         {"resume_events", m_resumes},
-                         {"seek_landings", m_landings},
-                         {"seek_failures", m_seekFailures},
-                         {"visibility_changes", m_visibilityChanges},
-                         {"source_changes_after_initial", m_sourceChanges},
-                         {"g1_observed_control_activity", m_mode == "g1" && g1Controls},
-                         {"opengl_scenegraph", openGl},
-                         {"viewport_width", m_window ? m_window->width() : 0},
-                         {"viewport_height", m_window ? m_window->height() : 0},
-                         {"viewport_dpr", m_window ? m_window->effectiveDevicePixelRatio() : 0.0},
-                         {"frame_swaps", m_swaps.load()},
-                         {"worst_swap_interval_ns", m_worstSwap.load()},
-                         {"worst_probe_callback_ns", m_worstObserver},
-                         {"probe_within_25ms_cadence", observerWithinCadence},
-                         {"sentinel_exact_counts_and_ids", m_verified},
-                         {"sentinel_returned_to_worker", m_reentered},
-                         {"fallback_episodes", qint64(stats.guiFallbacks)},
-                         {"stale_replies", qint64(stats.stale)},
-                         {"pending_rows_high_water", stats.pendingRowsHighWater},
-                         {"request_bytes_high_water", stats.requestBytesHighWater},
-                         {"reply_bytes_high_water", stats.replyBytesHighWater},
-                         {"bounded_worker_finished", m_overlay->boundedWorkerStopped()},
-                         {"all_frames", frameJson(all)},
-                         {"at_4095", frameJson(m_overlay->playbackProbeFrames(4095))},
-                         {"at_4096", frameJson(m_overlay->playbackProbeFrames(4096))},
-                         {"at_4097", frameJson(m_overlay->playbackProbeFrames(4097))}};
+        QJsonObject json{
+            {"schema", 1},
+            {"success", success},
+            {"mode", m_mode},
+            {"bounded", m_overlay->boundedWorkerEnabled()},
+            {"bounded_worker_row_limit", m_overlay->boundedWorkerEnabled() ? m_overlay->boundedRowLimit() : 0},
+            {"media_max_ms", m_mediaPosition},
+            {"wall_ns", m_clock.nsecsElapsed()},
+            {"dataset_probe_completed", !isWorkload() || m_mediaPosition >= 30000},
+            {"workload_no_row_fallback", isWorkload() && all.fallbackFrames == 0},
+            {"dataset_comments", m_offered},
+            {"media_errors", m_mediaErrors},
+            {"pause_events", m_pauses},
+            {"resume_events", m_resumes},
+            {"seek_landings", m_landings},
+            {"seek_failures", m_seekFailures},
+            {"visibility_changes", m_visibilityChanges},
+            {"source_changes_after_initial", m_sourceChanges},
+            {"g1_observed_control_activity", m_mode == "g1" && g1Controls},
+            {"opengl_scenegraph", openGl},
+            {"viewport_width", m_window ? m_window->width() : 0},
+            {"viewport_height", m_window ? m_window->height() : 0},
+            {"viewport_dpr", m_window ? m_window->effectiveDevicePixelRatio() : 0.0},
+            {"frame_swaps", m_swaps.load()},
+            {"worst_swap_interval_ns", m_worstSwap.load()},
+            {"worst_probe_callback_ns", m_worstObserver},
+            {"probe_within_25ms_cadence", observerWithinCadence},
+            {"sentinel_exact_counts_and_ids", m_verified},
+            {"sentinel_returned_to_worker", m_reentered},
+            {"fallback_episodes", qint64(stats.guiFallbacks)},
+            {"stale_replies", qint64(stats.stale)},
+            {"pending_rows_high_water", stats.pendingRowsHighWater},
+            {"request_bytes_high_water", stats.requestBytesHighWater},
+            {"reply_bytes_high_water", stats.replyBytesHighWater},
+            {"request_capacity_bytes_high_water", stats.requestCapacityBytesHighWater},
+            {"reply_capacity_bytes_high_water", stats.replyCapacityBytesHighWater},
+            {"worker_row_state_bytes", qint64(sizeof(DanmakuWorkerRowState))},
+            {"bounded_worker_finished", m_overlay->boundedWorkerStopped()},
+            {"all_frames", frameJson(all)},
+            {"at_4095", frameJson(m_overlay->playbackProbeFrames(4095))},
+            {"at_4096", frameJson(m_overlay->playbackProbeFrames(4096))},
+            {"at_4097", frameJson(m_overlay->playbackProbeFrames(4097))}};
         if (isHighWorkload())
             json.insert("high_workload", highWorkloadJson());
+        if (isSustained())
+            json.insert("sustained", sustainedJson());
         const auto bytes = QJsonDocument(json).toJson();
         return output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size() && output.commit() && success;
     }
 
   private:
+    bool isSustained() const {
+        return m_mode == "sustained-envelope";
+    }
     bool isHighWorkload() const {
         return m_mode == "mixed400-high";
     }
@@ -221,11 +244,19 @@ class MailboxPlaybackProbe {
     }
 
     void sampleHighWorkload() {
+        if (!openAtExpectedViewport())
+            return;
+        const auto position = m_player->positionMs();
+        if (position >= 1000)
+            m_phase.store(position < 30000 ? 1 : 2);
+    }
+
+    bool openAtExpectedViewport() {
         if (!m_highOpened) {
             if (expectedViewport()) {
                 m_highOpened = true;
                 m_app->openVideo(m_highVideo);
-                return;
+                return false;
             }
             if (++m_viewportAttempts <= 12) {
                 m_window->resize(m_window->width() + 1280 - qRound(m_player->width()),
@@ -235,12 +266,10 @@ class MailboxPlaybackProbe {
                 m_timer.stop();
                 m_app->shutdown();
             }
-            return;
+            return false;
         }
         m_viewportMismatch |= !expectedViewport();
-        const auto position = m_player->positionMs();
-        if (position >= 1000)
-            m_phase.store(position < 30000 ? 1 : 2);
+        return true;
     }
 
     bool highWorkloadComplete() const {
@@ -361,7 +390,7 @@ class MailboxPlaybackProbe {
         const auto snapshot = m_overlay->renderSnapshot();
         if (!snapshot || snapshot->instances.size() != size)
             return false;
-        std::array<bool, 4097> seen{};
+        std::array<bool, DanmakuController::SustainedFixtureRows> seen{};
         for (const auto &instance : snapshot->instances) {
             const auto id = QStringView(instance.commentId);
             bool valid = false;
@@ -373,6 +402,128 @@ class MailboxPlaybackProbe {
             seen.at(ordinal) = true;
         }
         return true;
+    }
+
+    QByteArray initialSustainedLayout() {
+        const auto snapshot = m_overlay->renderSnapshot();
+        if (!snapshot || !exactRows(DanmakuController::SustainedFixtureRows))
+            return {};
+        std::array<std::array<qint32, 3>, DanmakuController::SustainedFixtureRows> layout{};
+        for (const auto &item : snapshot->instances) {
+            if (item.widthEstimate < 1000)
+                return {};
+            const auto index = QStringView(item.commentId).sliced(8).toInt();
+            layout.at(index) = {qRound(item.x * 16.0), qRound(item.y * 16.0), item.widthEstimate};
+            if (index == 0)
+                m_initialAnchorX = item.x;
+        }
+        const QByteArrayView view(reinterpret_cast<const char *>(layout.data()), sizeof(layout));
+        return QCryptographicHash::hash(view, QCryptographicHash::Sha256).toHex();
+    }
+
+    void advanceSustained() {
+        if (!openAtExpectedViewport() || m_player->positionMs() < 500 || m_app->seekPending())
+            return;
+        if (m_sustainedLayout.isEmpty()) {
+            if (!m_player->paused() || !m_overlay->playbackPaused()) {
+                m_player->setPaused(true);
+                return;
+            }
+            if (!qFuzzyCompare(m_player->speed(), 0.5)) {
+                m_app->setPlaybackRate(0.5);
+                return;
+            }
+            if (m_seeded < DanmakuController::SustainedFixtureRows) {
+                QVariantList batch;
+                const int end = std::min(m_seeded + 32, DanmakuController::SustainedFixtureRows);
+                const auto position = m_player->positionMs();
+                for (; m_seeded < end; ++m_seeded)
+                    batch.append(QVariantMap{{"comment_id", QStringLiteral("qa-mail-%1").arg(m_seeded)},
+                                             {"user_id", QStringLiteral("qa-sustained")},
+                                             {"at_ms", position},
+                                             {"text", QString(96, u'W')}});
+                m_overlay->appendComments(batch, position);
+                return;
+            }
+            m_sustainedLayout = initialSustainedLayout();
+            if (m_sustainedLayout.isEmpty()) {
+                m_app->shutdown();
+                return;
+            }
+            m_sustainedStartMedia = m_player->positionMs();
+            m_overlay->setSustainedMeasurement(true);
+            m_player->setPaused(false);
+            return;
+        }
+        if (m_player->paused())
+            return;
+        if (m_sustainedStartWall < 0) {
+            m_sustainedStartWall = m_clock.nsecsElapsed();
+            m_phase.store(1);
+        }
+        m_sustainedWallNs = m_clock.nsecsElapsed() - m_sustainedStartWall;
+        m_sustainedMediaMs = m_player->positionMs() - m_sustainedStartMedia;
+        if (m_sustainedMediaMs < 10000 || m_sustainedWallNs < 19684000000LL)
+            return;
+        m_sustainedIdsStable = exactRows(DanmakuController::SustainedFixtureRows);
+        const auto snapshot = m_overlay->renderSnapshot();
+        if (snapshot)
+            for (const auto &item : snapshot->instances)
+                if (item.commentId == QStringLiteral("qa-mail-0"))
+                    m_anchorAdvance = m_initialAnchorX - item.x;
+        m_phase.store(2);
+        m_overlay->setSustainedMeasurement(false);
+        m_timer.stop();
+        m_app->shutdown();
+    }
+
+    bool sustainedComplete() const {
+        const auto &commit = m_overlay->sustainedCommits();
+        const auto all = m_overlay->playbackProbeFrames();
+        const bool candidate =
+            m_overlay->boundedWorkerEnabled() && m_overlay->boundedRowLimit() == DanmakuController::EnvelopeRowLimit;
+        const bool originalBounded = m_overlay->boundedWorkerEnabled() && !candidate;
+        const bool routeVerified = originalBounded ? all.movingFallbackFrames > 0 && commit.samples == 0
+                                                   : all.fallbackFrames == 0 && commit.samples >= 10;
+        return !m_viewportMismatch && m_sourceChanges == 1 && m_offered == 0 && !m_landings && !m_visibilityChanges &&
+               m_sustainedIdsStable && m_sustainedMediaMs >= 10000 && m_sustainedWallNs >= 19684000000LL &&
+               m_anchorAdvance >= 512 && qFuzzyCompare(m_player->speed(), 0.5) && commit.movingFixtureFrames >= 10 &&
+               commit.movingFramesOutsideFixture == 0 && routeVerified;
+    }
+
+    QJsonObject sustainedJson() const {
+        const auto &commit = m_overlay->sustainedCommits();
+        const auto percentile = [&](quint64 rank) -> QJsonValue {
+            if (!commit.samples)
+                return {};
+            const auto target = (commit.samples * rank + 99) / 100;
+            quint64 total = 0;
+            for (qsizetype i = 0; i < qsizetype(commit.histogram.size()) - 1; ++i) {
+                total += commit.histogram.at(i);
+                if (total >= target)
+                    return qint64(i) * DanmakuController::CommitProbe::BucketNs;
+            }
+            return {};
+        };
+        return {{"expected_rows", DanmakuController::SustainedFixtureRows},
+                {"seeded_rows", m_seeded},
+                {"exact_ids_at_end", m_sustainedIdsStable},
+                {"initial_layout_sha256", QString::fromLatin1(m_sustainedLayout)},
+                {"moving_media_ms", m_sustainedMediaMs},
+                {"moving_wall_ns", m_sustainedWallNs},
+                {"moving_fixture_frames", qint64(commit.movingFixtureFrames)},
+                {"moving_frames_outside_fixture", qint64(commit.movingFramesOutsideFixture)},
+                {"anchor_advance_px", m_anchorAdvance},
+                {"worker_commits", qint64(commit.samples)},
+                {"worker_commit_total_ns", commit.totalNs},
+                {"worker_commit_max_ns", commit.worstNs},
+                {"worker_commit_p95_ceil_ns", percentile(95)},
+                {"worker_commit_p99_ceil_ns", percentile(99)},
+                {"worker_commit_max_rows_applied", commit.maxRowsApplied},
+                {"worker_commits_over_127_75ms", qint64(commit.histogram.back())},
+                {"overlay_width", m_player ? m_player->width() : 0},
+                {"overlay_height", m_player ? m_player->height() : 0},
+                {"moving_swaps", phaseJson(1)}};
     }
 
     void advanceSentinel() {
@@ -453,6 +604,10 @@ class MailboxPlaybackProbe {
     int m_sourceChanges = 0, m_visibilityChanges = 0, m_seeded = 0, m_verified = 0;
     quint64 m_returnFullAcks = 0;
     bool m_visible = true, m_removing = false, m_reentered = false;
+    QByteArray m_sustainedLayout;
+    qint64 m_sustainedStartMedia = 0, m_sustainedStartWall = -1, m_sustainedWallNs = 0, m_sustainedMediaMs = 0;
+    qreal m_initialAnchorX = 0, m_anchorAdvance = 0;
+    bool m_sustainedIdsStable = false;
     QString m_path;
 };
 } // namespace niconeon::qa

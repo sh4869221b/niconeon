@@ -89,7 +89,14 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
 
     if (m_workerEnabled) {
 #ifdef NICONEON_UPDATE_MAILBOX_QA
-        if (workerMode == QStringLiteral("bounded")) {
+        bool bounded = workerMode == QStringLiteral("bounded");
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        if (workerMode == QStringLiteral("bounded-4608")) {
+            bounded = true;
+            m_boundedRowLimit = EnvelopeRowLimit;
+        }
+#endif
+        if (bounded) {
             m_workerControl = std::make_shared<DanmakuWorkerControl>();
             connect(
                 &m_updateThread, &QThread::finished, this,
@@ -252,7 +259,12 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
     if (m_workerControl && m_workerControl->stopping)
         return;
     ensureLaneStateSize();
-    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    // The paused QA replay seeds the same lanes independently of host pacing.
+    if (m_sustainedProbe)
+        nowMs = 0;
+#endif
     QVector<int> appendedRows;
     appendedRows.reserve(comments.size());
     bool appendedAny = false;
@@ -713,6 +725,7 @@ void DanmakuController::onFrame() {
     measuredRows = active;
 #endif
     if (active == 0) {
+        m_boundedWorkerGuiFallback = false;
         if (m_workerControl && (m_boundedWorkerReset || !m_boundedWorkerEdits.isEmpty()))
             scheduleWorkerFrame(0, now);
         maybeWritePerfLog(now);
@@ -720,7 +733,7 @@ void DanmakuController::onFrame() {
     }
 
     if (m_workerEnabled && m_updateWorker) {
-        if (m_workerControl && active > BoundedRowLimit) {
+        if (m_workerControl && active > m_boundedRowLimit) {
             if (!m_boundedWorkerGuiFallback) {
                 invalidateWorkerGeneration();
                 m_boundedWorkerGuiFallback = true;
@@ -1534,7 +1547,7 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
         return;
     }
     const auto active = activeItemCount();
-    if (m_workerControl && active > BoundedRowLimit)
+    if (m_workerControl && active > m_boundedRowLimit)
         return;
 
     DanmakuWorkerFramePtr frameInput = m_workerReusableFrame;
@@ -1568,6 +1581,14 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
         const auto bytes = qsizetype(sizeof(DanmakuWorkerSyncBatch) + sizeof(DanmakuWorkerFrame)) +
                            qsizetype(sizeof(DanmakuWorkerRowState)) * batch->upsertRows.size() +
                            qsizetype(sizeof(int)) * batch->removeRows.size();
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        // Capture capacities before ownership transfers to the update thread.
+        const auto capacityBytes =
+            qsizetype(sizeof(DanmakuWorkerSyncBatch) + sizeof(DanmakuWorkerFrame)) +
+            qsizetype(sizeof(DanmakuWorkerRowState)) *
+                (batch->upsertRows.capacity() + frameInput->changedRows.capacity()) +
+            qsizetype(sizeof(int)) * (batch->removeRows.capacity() + frameInput->removeRows.capacity());
+#endif
         const bool posted = QMetaObject::invokeMethod(
             m_updateWorker,
             [worker = m_updateWorker, control = m_workerControl, batch, frameInput]() mutable {
@@ -1580,6 +1601,8 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
             ++m_boundedWorkerStats.dispatched;
             m_boundedWorkerStats.fullSyncs += fullReset;
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+            m_boundedWorkerStats.requestCapacityBytesHighWater =
+                std::max(m_boundedWorkerStats.requestCapacityBytesHighWater, capacityBytes);
             m_probeRowsInFlight = active;
             m_probeFullInFlight = fullReset;
 #endif
@@ -1593,6 +1616,10 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
     }
     const bool enqueued = QMetaObject::invokeMethod(m_updateWorker, "processFrame", Qt::QueuedConnection,
                                                     Q_ARG(DanmakuWorkerFramePtr, frameInput));
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    if (enqueued && m_sustainedProbe)
+        m_probeRowsInFlight = active;
+#endif
     if (!enqueued) {
         m_workerBusy = false;
         m_workerReusableFrame = std::move(frameInput);
@@ -1600,6 +1627,11 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
 }
 
 void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    const bool observeCommit = m_sustainedMeasurement && frame && frame->seq == m_workerSeq && !frame->playbackPaused &&
+                               m_probeRowsInFlight == SustainedFixtureRows;
+    const auto commitStarted = observeCommit ? m_probeClock.nsecsElapsed() : qint64(0);
+#endif
     if (m_workerControl) {
         if (!frame || !m_workerBusy || frame->seq != m_boundedWorkerInFlightSeq)
             return;
@@ -1609,6 +1641,13 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
                            qsizetype(sizeof(DanmakuWorkerRowState)) * frame->changedRows.size() +
                            qsizetype(sizeof(int)) * frame->removeRows.size();
         m_boundedWorkerStats.replyBytesHighWater = std::max(m_boundedWorkerStats.replyBytesHighWater, bytes);
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        const auto capacityBytes = qsizetype(sizeof(DanmakuWorkerFrame)) +
+                                   qsizetype(sizeof(DanmakuWorkerRowState)) * frame->changedRows.capacity() +
+                                   qsizetype(sizeof(int)) * frame->removeRows.capacity();
+        m_boundedWorkerStats.replyCapacityBytesHighWater =
+            std::max(m_boundedWorkerStats.replyCapacityBytesHighWater, capacityBytes);
+#endif
         if (m_workerControl->stopping || frame->cancelled || frame->epoch != m_workerControl->epoch.load()) {
             ++m_boundedWorkerStats.stale;
             return;
@@ -1697,6 +1736,18 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
     m_workerPendingDirtyRows.clear();
     m_workerPendingRemovedRows.clear();
     reclaimFrame(frame);
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    if (observeCommit) {
+        const auto elapsed = m_probeClock.nsecsElapsed() - commitStarted;
+        auto &probe = m_sustainedCommits;
+        ++probe.samples;
+        probe.totalNs += elapsed;
+        probe.worstNs = std::max(probe.worstNs, elapsed);
+        probe.maxRowsApplied = std::max(probe.maxRowsApplied, acceptedChangedRows.size() + acceptedRemoveRows.size());
+        const auto bin = std::min<qint64>(512, (elapsed + CommitProbe::BucketNs - 1) / CommitProbe::BucketNs);
+        ++probe.histogram.at(bin);
+    }
+#endif
 }
 
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
@@ -1742,6 +1793,12 @@ void DanmakuController::recordProbeFrame(qint64 started, int rows, bool usedFall
     m_probeLastFrameNs = started;
     if (usedFallback && m_probeFallbackStartNs < 0)
         m_probeFallbackStartNs = started;
+    if (m_sustainedMeasurement && moving) {
+        if (rows == SustainedFixtureRows)
+            ++m_sustainedCommits.movingFixtureFrames;
+        else
+            ++m_sustainedCommits.movingFramesOutsideFixture;
+    }
     const auto record = [&](PlaybackProbeFrames &frames) {
         ++frames.frames;
         frames.movingFrames += moving;

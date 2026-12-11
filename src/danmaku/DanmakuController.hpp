@@ -56,6 +56,10 @@ class DanmakuController : public QObject {
         quint64 fullSyncs = 0;
         quint64 pendingOverflows = 0;
         quint64 guiFallbacks = 0;
+#ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+        qsizetype requestCapacityBytesHighWater = 0;
+        qsizetype replyCapacityBytesHighWater = 0;
+#endif
     };
     BoundedWorkerStats boundedWorkerStats() const {
         return m_boundedWorkerStats;
@@ -63,6 +67,30 @@ class DanmakuController : public QObject {
     static constexpr qsizetype BoundedEditLimit = 512;
     static constexpr qsizetype BoundedRowLimit = 4096;
 #ifdef NICONEON_UPDATE_MAILBOX_PACKAGE_QA
+    static constexpr qsizetype EnvelopeRowLimit = 4608;
+    static constexpr int SustainedFixtureRows = 4416;
+    qsizetype boundedRowLimit() const {
+        return m_boundedRowLimit;
+    }
+    struct CommitProbe {
+        static constexpr qint64 BucketNs = 250000;
+        std::array<quint64, 513> histogram{};
+        quint64 samples = 0;
+        qint64 totalNs = 0;
+        qint64 worstNs = 0;
+        qsizetype maxRowsApplied = 0;
+        quint64 movingFixtureFrames = 0;
+        quint64 movingFramesOutsideFixture = 0;
+    };
+    void enableSustainedProbe() {
+        m_sustainedProbe = true;
+    }
+    void setSustainedMeasurement(bool enabled) {
+        m_sustainedMeasurement = enabled;
+    }
+    const CommitProbe &sustainedCommits() const {
+        return m_sustainedCommits;
+    }
     struct PlaybackProbeFrames {
         quint64 frames = 0;
         quint64 movingFrames = 0;
@@ -325,6 +353,7 @@ class DanmakuController : public QObject {
     DanmakuUpdateWorker *m_updateWorker = nullptr;
     QThread m_updateThread;
     std::shared_ptr<DanmakuWorkerControl> m_workerControl;
+    qsizetype m_boundedRowLimit = BoundedRowLimit;
     QHash<int, bool> m_boundedWorkerEdits; // Value retains remove-before-upsert across edits.
     BoundedWorkerStats m_boundedWorkerStats;
     bool m_boundedWorkerReset = false;
@@ -336,6 +365,9 @@ class DanmakuController : public QObject {
     int m_probeRowsInFlight = 0;
     bool m_probeFullInFlight = false;
     std::array<PlaybackProbeFrames, 6> m_probeFrames{};
+    bool m_sustainedProbe = false;
+    bool m_sustainedMeasurement = false;
+    CommitProbe m_sustainedCommits;
     QString m_workloadPrefix;
     WorkloadRows m_workloadRows;
     int m_previousWorkloadRows = 0;

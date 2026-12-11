@@ -208,3 +208,49 @@ crossing phase boundaries are excluded. Percentiles are rounded upward at
 the overflow bucket count reported. These are frameSwapped wall intervals.
 A completed workload probe may show no boundary crossing or mismatched work.
 The unchanged earlier Windows package remains available for G1 and sentinel.
+
+### Wider envelope trial
+
+The separate envelope QA package accepts `-Worker envelope`, a 4,608-row
+mailbox. The earlier 4,096-row worker remains `-Worker bounded` and the legacy
+worker remains `-Worker control`. Native high trials can use `mixed400-high`
+with the same 180-second input and either mailbox envelope. Their independent
+admission check and adaptive QoS audit still apply.
+
+The selected 4,608 rows are 12.5% above the earlier cap and 192 above the
+observed Intel Windows peak of 4,416. At 56 bytes per row the full array is
+258,048 bytes (252 KiB), plus packet headers. The app reports actual struct
+size, logical packet bytes and capacity high-waters. These exclude the rest
+of the GUI state, the renderer, the worker's internal indexes and allocator
+overhead. The 512-edit mailbox, one request/response in flight, 128-row
+cancellation checks, and stale-epoch filtering are retained.
+
+Above 4,608, the QA worker stops accepting simulation requests. The existing
+lossless GUI fallback advances the whole active set. Falling back within the
+envelope requires a full snapshot before ordinary deltas resume. This
+further-overload policy is explicit and remains ineligible for default
+adoption based on this trial. The regression exercises 4,607/4,608/4,609,
+an old ACK pending at the crossing, natural expiry of the extra row,
+one authoritative reset, and continuation without stale rows.
+
+Run the packaged `mailbox-sustained.mp4` without a Niconico video ID in the
+name. Use the SHA-256 from the package manifest. The isolated replayer seeds
+4,416 exact IDs in paced batches while paused. A fixed lane clock during
+seeding keeps geometry reproducible. It then verifies at least 10 simulated
+seconds at 0.5×, sustained for at least 19.684 seconds of wall time with the
+same live IDs. Motion uses the real renderer/controller update path. This
+long, shared-image synthetic test is separate from normal adaptive 400/s.
+
+```powershell
+& $run -Executable $exe -Mode sustained-envelope -Worker bounded -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\sustained-original.json
+& $run -Executable $exe -Mode sustained-envelope -Worker envelope -Fixture $clip -ExpectedFixtureSha256 $sha -Result .\sustained-wider.json -CompareTo .\sustained-original.json
+```
+
+The pair checks executable/fixture hash, actual viewport/DPR, exact IDs and
+starting geometry. It separately marks large motion or media interval
+differences. The wider arm requires moving worker commits and zero GUI
+fallbacks in this replay. It reports the time of the accepted frame reply
+through GUI application and snapshot publication, including count, p95/p99,
+maximum and rows applied, plus measured frameSwapped intervals. These are
+wall-clock observations. They do not measure physical scanout or establish
+an A/B result for adaptive normal playback.
