@@ -59,6 +59,7 @@ class CommentTimelineTest : public QObject {
         auto first = timeline.process({{150, false, false}}, filters, unlimited);
         QVERIFY(first);
         QCOMPARE(first->processedTicks, 1);
+        QVERIFY(!first->replacesOverlay);
         QCOMPARE(first->lastPositionMs, 150);
         QCOMPARE(first->emitComments.size(), 2);
         QCOMPARE(first->emitComments[0].commentId, QStringLiteral("zero"));
@@ -92,10 +93,12 @@ class CommentTimelineTest : public QObject {
         QVERIFY(timeline.process({{350, false, false}}, filters, unlimited));
         auto backward = timeline.process({{200, true, false}}, filters, unlimited);
         QVERIFY(backward);
+        QVERIFY(backward->replacesOverlay);
         QCOMPARE(backward->emitComments.size(), 1);
         QCOMPARE(backward->emitComments[0].commentId, QStringLiteral("a"));
         auto paused = timeline.process({{200, true, false}}, filters, unlimited);
         QVERIFY(paused);
+        QVERIFY(!paused->replacesOverlay);
         QVERIFY(paused->emitComments.isEmpty());
         QCOMPARE(paused->lastPositionMs, 200);
         auto resume = timeline.process({{350, false, false}}, filters, unlimited);
@@ -141,6 +144,7 @@ class CommentTimelineTest : public QObject {
         QVERIFY(result);
         QCOMPARE(result->emitComments.size(), 1);
         QCOMPARE(result->coalescedComments, 1);
+        QVERIFY(!result->replacesOverlay);
     }
 
     void filtersBeforeCountingBudget() {

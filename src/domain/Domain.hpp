@@ -57,6 +57,8 @@ struct PlaybackBatchResult {
     qsizetype droppedComments = 0;
     qsizetype coalescedComments = 0;
     bool emitOverBudget = false;
+    // Only single-tick playback results can replace the visible overlay.
+    bool replacesOverlay = false;
 };
 enum class RuntimeProfile { High, Balanced, LowSpec };
 struct RuntimeProfileConfig {
