@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)] [string] $Clip,
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [ValidateRange(1, 10)] [int] $Repeats = 3,
-    [switch] $SoftwareOpenGL
+    [switch] $SoftwareOpenGL,
+    [switch] $ControllerOnly
 )
 $ErrorActionPreference = 'Stop'
 
@@ -40,6 +41,9 @@ function Invoke-Case([string] $Workspace, [string] $Bundle, [string] $Arm, [int]
         $start.Environment[$key] = $private
     }
     $start.Environment['NICONEON_ZERO_QA_CLIP'] = $Clip
+    if ($ControllerOnly) {
+        $start.Environment['NICONEON_ZERO_QA_CONTROLLER_ONLY'] = '1'
+    }
     $start.Environment['QT_DISABLE_SHADER_DISK_CACHE'] = '1'
     $start.Environment['QML_DISK_CACHE'] = 'aot'
     $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
@@ -68,14 +72,18 @@ function Invoke-Case([string] $Workspace, [string] $Bundle, [string] $Arm, [int]
         $lines = @(Get-Content -LiteralPath $log)
         $failures = @($lines | Where-Object { $_ -match '^FAIL!' })
         $skips = @($lines | Where-Object { $_ -match '^SKIP' })
-        $seekProofs = @($lines | Where-Object { $_ -match 'paused zero seek: empty source, snapshot and atlas GL' })
+        $seekEvidence = if ($ControllerOnly) { 'synthetic zero seek landing: empty source and snapshot' }
+                        else { 'paused zero seek: empty source, snapshot and atlas GL' }
+        $seekProofs = @($lines | Where-Object { $_ -match $seekEvidence })
         if ($skips.Count -ne 0 -or $seekProofs.Count -ne 1) {
             throw "$name incomplete pause/seek coverage; exit $($child.ExitCode)"
         }
 
         if ($Arm -eq 'baseline' -and $Case -like 'preloaded-*') {
+            $openingEvidence = if ($ControllerOnly) { 'opening IDs did not reach delivery and activation' }
+                               else { 'opening IDs did not reach delivery, activation and GL submission' }
             $correctFailures = @($failures | Where-Object {
-                $_ -match '::firstAdvance\(preloaded-(single|dense)\).*opening IDs did not reach delivery, activation and GL submission'
+                $_ -match "::firstAdvance\(preloaded-(single|dense)\).*$openingEvidence"
             })
             if ($child.ExitCode -ne 1 -or $failures.Count -ne 1 -or $correctFailures.Count -ne 1) {
                 throw "$name did not reproduce the preloaded failure; exit $($child.ExitCode)"
@@ -83,7 +91,7 @@ function Invoke-Case([string] $Workspace, [string] $Bundle, [string] $Arm, [int]
         } elseif ($child.ExitCode -ne 0 -or $failures.Count -ne 0) {
             throw "$name exited $($child.ExitCode)"
         }
-        $lines | Where-Object { $_ -match 'startup stage|paused zero seek|^FAIL!|^Totals:' }
+        $lines | Where-Object { $_ -match "startup stage|$seekEvidence|^FAIL!|^Totals:" }
     } finally {
         $child.Dispose()
     }
