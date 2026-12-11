@@ -7,7 +7,9 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QRegularExpression>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QSGRendererInterface>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -15,6 +17,30 @@
 #include <optional>
 
 int main(int argc, char *argv[]) {
+    const bool qaRequested = qEnvironmentVariableIsSet("NICONEON_QA_PROFILE");
+    const QString qaMode = qEnvironmentVariable("NICONEON_QA_PROFILE");
+    const bool temporaryQa = qaMode == QStringLiteral("temporary");
+    bool nativeQa = false;
+#ifdef Q_OS_WIN
+    static const QRegularExpression nativeQaPattern(
+        QRegularExpression::anchoredPattern(QStringLiteral("native-[0-9a-f]{32}")));
+    nativeQa = nativeQaPattern.match(qaMode).hasMatch();
+#endif
+    if (qaRequested && !temporaryQa && !nativeQa) {
+        qCritical("NICONEON_QA_PROFILE must be temporary or a supported native QA session");
+        return 2;
+    }
+    if (qaRequested) {
+        // The default Qt scene graph and QML caches do not use ServiceOptions.
+        // Suppress their disk writes and any explicit pipeline cache overrides
+        // before Qt or the QML engine can initialize.
+        qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
+        qputenv("QSG_RHI_DISABLE_SHADER_DISK_CACHE", "1");
+        qputenv("QML_DISABLE_DISK_CACHE", "1");
+        qunsetenv("QML_FORCE_DISK_CACHE");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_LOAD");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_SAVE");
+    }
     niconeon::configureGraphicsEnvironment();
     setlocale(LC_NUMERIC, "C");
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
@@ -34,20 +60,21 @@ int main(int argc, char *argv[]) {
     // directories. The temporary directory outlives the controller and SQLite.
     std::optional<QTemporaryDir> qaProfile;
     QString settingsFile;
-    if (qEnvironmentVariableIsSet("NICONEON_QA_PROFILE")) {
-        if (qEnvironmentVariable("NICONEON_QA_PROFILE") != QStringLiteral("temporary")) {
-            qCritical("NICONEON_QA_PROFILE must be unset or set to temporary");
-            return 2;
-        }
+    if (qaRequested) {
+        // Native QA uses the same default QSettings backend as production, in
+        // a separate namespace chosen by a fresh test-only session ID.
+        QCoreApplication::setOrganizationName(QStringLiteral("Niconeon-QA-") + qaMode);
+        QCoreApplication::setOrganizationDomain(QStringLiteral("niconeon-qa.invalid"));
         qaProfile.emplace();
         if (!qaProfile->isValid()) {
             qCritical("Could not create the temporary Niconeon QA profile");
             return 2;
         }
-        settingsFile = qaProfile->filePath(QStringLiteral("settings.ini"));
+        if (temporaryQa)
+            settingsFile = qaProfile->filePath(QStringLiteral("settings.ini"));
         options.storePaths = niconeon::StorePaths{qaProfile->filePath(QStringLiteral("data.db")),
                                                  qaProfile->filePath(QStringLiteral("comment-cache.db"))};
-        qInfo("Niconeon QA profile: temporary");
+        qInfo("Niconeon QA profile: %s", nativeQa ? "native" : "temporary");
     } else {
         options.fetch.cookie = qgetenv("NICONICO_COOKIE");
         if (options.fetch.cookie.isEmpty())
@@ -64,6 +91,15 @@ int main(int argc, char *argv[]) {
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app, [&controller] { controller.shutdown(); },
         Qt::QueuedConnection);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Niconeon/Main.qml")));
+    if (qaRequested && !engine.rootObjects().isEmpty()) {
+        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
+            const auto logScale = [window](QScreen *) {
+                qInfo("Niconeon QA display: dpr=%.2f", static_cast<double>(window->devicePixelRatio()));
+            };
+            logScale(window->screen());
+            QObject::connect(window, &QWindow::screenChanged, window, logScale);
+        }
+    }
     bool exitOk = false;
     const int exitMs = qEnvironmentVariableIntValue("NICONEON_AUTO_EXIT_MS", &exitOk);
     if (exitOk && exitMs > 0)
