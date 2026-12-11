@@ -82,7 +82,9 @@ struct DanmakuRenderFrameDiagnostics {
     qsizetype backingTilesPreserved = 0;
     quint64 replayShelfDigest = 0;
     quint64 replaySubmissionDigest = 0;
+    QVector<quint64> replaySubmittedIds;
     bool replaySubmittedAtlas = false;
+    bool replaySubmissionInvalid = false;
 #endif
     DanmakuAtlasResidencyFrameTrace residencyTrace;
 };

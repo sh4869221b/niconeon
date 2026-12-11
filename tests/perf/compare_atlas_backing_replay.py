@@ -18,7 +18,7 @@ def require_same(full, delta, phase):
     for field in ("renderer", "vendor", "cadence_ms", "warmup_frames"):
         if full[field] != delta[field]:
             raise ValueError(f"Different {field} in {phase} replay")
-    identity = ("step", "new_ids", "shelf", "submitted", "draw_calls", "quads", "rebuilds", "gl_upload_bytes")
+    identity = ("step", "new_ids", "shelf", "submitted", "draw_ids", "draw_calls", "quads", "rebuilds", "gl_upload_bytes")
     if phase == "pixels":
         identity += ("pixels_sha256",)
     count = 17 if phase == "pixels" else 129
@@ -67,7 +67,7 @@ def compare(directory):
     require_same(full_timing, delta_timing, "timing")
     for pixel_run, timing_run in ((full, full_timing), (delta, delta_timing)):
         for a, b in zip(pixel_run["frames"], timing_run["frames"]):
-            if any(a[key] != b[key] for key in ("shelf", "submitted", "new_ids", "draw_calls", "quads")):
+            if any(a[key] != b[key] for key in ("shelf", "submitted", "new_ids", "draw_ids", "draw_calls", "quads")):
                 raise ValueError("Pixel and timing runs exercised different input or GL work")
         if pixel_run["renderer"] != timing_run["renderer"] or pixel_run["vendor"] != timing_run["vendor"]:
             raise ValueError("Renderer changed between pixels and timing")

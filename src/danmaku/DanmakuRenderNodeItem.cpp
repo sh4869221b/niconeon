@@ -380,6 +380,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                         if (m_diagnostics) {
                             submittedPages[pageIndex] = true;
                             m_frameDiagnostics.submittedQuads += instances.size();
+#ifdef NICONEON_ATLAS_REASON_QA
+                            recordReplayDraw(pageIndex, instances.size());
+#endif
                         }
                         page.texture->release();
                         ++drawCallsThisFrame;
@@ -434,6 +437,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                         if (m_diagnostics) {
                             submittedPages[pageIndex] = true;
                             m_frameDiagnostics.submittedQuads += vertices.size() / 6;
+#ifdef NICONEON_ATLAS_REASON_QA
+                            recordReplayDraw(pageIndex, vertices.size() / 6);
+#endif
                         }
                         page.texture->release();
                         ++drawCallsThisFrame;
@@ -1657,20 +1663,39 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                                      float(pixels.right() + 1) / pageSize.width(),
                                      float(pixels.bottom() + 1) / pageSize.height(), 1.0f,
                                      instance.ngDropHovered ? 0.4f : 1.0f,
-                                     instance.ngDropHovered ? 119.0f / 255.0f : 1.0f, alpha});
+                                     instance.ngDropHovered ? 119.0f / 255.0f : 1.0f, alpha},
+                        instance, pixels);
             }
         }
     }
     void buildAtlasInstances() {
         m_pageInstances.resize(m_atlasPages.size());
         clearPageInstanceBuffers();
-        forEachAtlasInstance(
-            [this](int page, const InstanceData &instance) { m_pageInstances[page].push_back(instance); });
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_diagnostics && m_diagnostics->backingReplay)
+            for (auto &page : m_replayQuads)
+                page.clear();
+#endif
+        forEachAtlasInstance([this](int page, const InstanceData &instance,
+                                    [[maybe_unused]] const DanmakuRenderInstance &source,
+                                    [[maybe_unused]] const QRect &pixels) {
+            m_pageInstances[page].push_back(instance);
+#ifdef NICONEON_ATLAS_REASON_QA
+            recordReplayQuad(page, source, pixels);
+#endif
+        });
     }
     void buildAtlasVertices() {
         m_pageVertices.resize(m_atlasPages.size());
         clearPageVertexBuffers();
-        forEachAtlasInstance([this](int page, const InstanceData &instance) {
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_diagnostics && m_diagnostics->backingReplay)
+            for (auto &page : m_replayQuads)
+                page.clear();
+#endif
+        forEachAtlasInstance([this](int page, const InstanceData &instance,
+                                    [[maybe_unused]] const DanmakuRenderInstance &source,
+                                    [[maybe_unused]] const QRect &pixels) {
             const auto &i = instance;
             auto &vertices = m_pageVertices[page];
             const float right = i.x + i.width, bottom = i.y + i.height;
@@ -1680,8 +1705,37 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                              Vertex{i.x, bottom, i.u0, i.v1, i.r, i.g, i.b, i.a},
                              Vertex{right, i.y, i.u1, i.v0, i.r, i.g, i.b, i.a},
                              Vertex{right, bottom, i.u1, i.v1, i.r, i.g, i.b, i.a}});
+#ifdef NICONEON_ATLAS_REASON_QA
+            recordReplayQuad(page, source, pixels);
+#endif
         });
     }
+
+#ifdef NICONEON_ATLAS_REASON_QA
+    void recordReplayQuad(int page, const DanmakuRenderInstance &source, const QRect &pixels) {
+        if (!m_diagnostics || !m_diagnostics->backingReplay)
+            return;
+        auto &quads = m_replayQuads[page];
+        if (quads.size() < 64)
+            quads.push_back({source.placementInstance, source.spriteId, pixels});
+    }
+
+    void recordReplayDraw(int page, qsizetype submittedQuads) {
+        if (!m_diagnostics->backingReplay)
+            return;
+        auto &digest = m_frameDiagnostics.replaySubmissionDigest;
+        const auto &quads = m_replayQuads[page];
+        m_frameDiagnostics.replaySubmissionInvalid |= quads.size() != submittedQuads;
+        appendReplayValue(digest, page);
+        appendReplayValue(digest, quads.size());
+        for (const auto &quad : quads) {
+            m_frameDiagnostics.replaySubmittedIds.push_back(quad.instance);
+            appendReplayValue(digest, quad.instance);
+            appendReplayValue(digest, quad.sprite);
+            appendReplayRect(digest, quad.pixels);
+        }
+    }
+#endif
 
     void composeFrameImage() {
         const QSize imageSize(std::max(1, static_cast<int>(std::ceil(m_itemSize.width() * m_devicePixelRatio))),
@@ -1776,18 +1830,6 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             }
             if (!submitted)
                 continue;
-#ifdef NICONEON_ATLAS_REASON_QA
-            if (m_diagnostics->backingReplay) {
-                auto &digest = m_frameDiagnostics.replaySubmissionDigest;
-                appendReplayValue(digest, instance.placementInstance);
-                appendReplayValue(digest, instance.spriteId);
-                appendReplayValue(digest, sprite->tiles.size());
-                for (const auto &part : sprite->tiles) {
-                    appendReplayValue(digest, part.pageIndex);
-                    appendReplayRect(digest, part.pixelRect);
-                }
-            }
-#endif
             ++m_frameDiagnostics.submittedInstances;
             if (m_diagnostics->submittedIds.contains(instance.commentId))
                 continue;
@@ -1909,6 +1951,14 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     QVector<AtlasPage> m_atlasPages;
     QVector<QVector<InstanceData>> m_pageInstances;
     QVector<QVector<Vertex>> m_pageVertices;
+#ifdef NICONEON_ATLAS_REASON_QA
+    struct ReplayQuad {
+        quint64 instance;
+        DanmakuSpriteId sprite;
+        QRect pixels;
+    };
+    std::array<QVector<ReplayQuad>, kMaxAtlasPages> m_replayQuads;
+#endif
     QVector<Vertex> m_frameQuadVertices;
     QImage m_frameImage;
     bool m_glInitialized = false;

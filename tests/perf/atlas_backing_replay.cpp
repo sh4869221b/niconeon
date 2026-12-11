@@ -207,13 +207,20 @@ int replay(const QString &mode, bool pixels, const QString &output) {
             break;
         }
         const auto &f = batch.frames.first();
-        const bool workMatches =
-            f.frameSequence == quint64(step + 1) && f.setFrameNs > 0 && f.replaySubmittedAtlas && f.replayShelfDigest &&
-            f.replaySubmissionDigest && f.submittedInstances == Pages * Slots && f.submittedQuads == Pages * Slots &&
-            f.activeInstances == Pages * Slots && f.atlasPageCount == Pages && !f.unresidentUnique &&
-            !f.missingImageUnique && !f.adoptedWithoutResidentImage && f.repackSuccesses == (step != 0) &&
-            f.backingDeltaFallbacks == 0 && f.backingDeltaRebuilds == (step && delta) &&
-            (!step || !delta || f.backingTilesPreserved);
+        QVector<quint64> expectedActive;
+        for (const auto &instance : frame->instances)
+            expectedActive.push_back(instance.placementInstance);
+        std::sort(expectedActive.begin(), expectedActive.end());
+        auto drawn = f.replaySubmittedIds;
+        std::sort(drawn.begin(), drawn.end());
+        const bool workMatches = f.frameSequence == quint64(step + 1) && f.setFrameNs > 0 && f.replaySubmittedAtlas &&
+                                 f.replayShelfDigest && f.replaySubmissionDigest && !f.replaySubmissionInvalid &&
+                                 drawn == expectedActive && f.submittedInstances == Pages * Slots &&
+                                 f.submittedQuads == Pages * Slots && f.activeInstances == Pages * Slots &&
+                                 f.atlasPageCount == Pages && !f.unresidentUnique && !f.missingImageUnique &&
+                                 !f.adoptedWithoutResidentImage && f.repackSuccesses == (step != 0) &&
+                                 f.backingDeltaFallbacks == 0 && f.backingDeltaRebuilds == (step && delta) &&
+                                 (!step || !delta || f.backingTilesPreserved);
         if (!workMatches) {
             error = QStringLiteral("Exact shelf, draw or preserved tile work mismatch at step %1").arg(step);
             qWarning() << f.frameSequence << f.atlasPageCount << f.submittedInstances << f.submittedQuads
@@ -243,6 +250,10 @@ int replay(const QString &mode, bool pixels, const QString &output) {
                            {"gpu_timing_supported", f.gpuTimingSupported},
                            {"gpu_skips", f.gpuSkippedQueries},
                            {"gpu_invalid", f.gpuInvalidResults}};
+        QJsonArray drawIds;
+        for (const auto id : f.replaySubmittedIds)
+            drawIds.append(qint64(id));
+        record.insert("draw_ids", drawIds);
         if (f.gpuResultAvailable) {
             record.insert("gpu_for_sequence", qint64(f.gpuMeasuredFrameSequence));
             record.insert("gpu_elapsed_ns", f.gpuElapsedNs);
