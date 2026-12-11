@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <functional>
 #include <memory>
+#include <utility>
 
 class MockHttpServer : public QTcpServer {
   public:
@@ -16,6 +17,7 @@ class MockHttpServer : public QTcpServer {
         QByteArray body;
         int status = 200;
         int delayMs = 0;
+        bool hold = false;
     };
     std::function<Reply(const QByteArray &)> handler;
     QList<QByteArray> requests;
@@ -39,7 +41,7 @@ class MockHttpServer : public QTcpServer {
                     requests.push_back(*bytes);
                     const Reply reply = handler ? handler(*bytes) : Reply{"{}", 500, 0};
                     QPointer<QTcpSocket> guard(socket);
-                    QTimer::singleShot(reply.delayMs, socket, [guard, reply] {
+                    const auto send = [guard, reply] {
                         if (!guard)
                             return;
                         guard->write("HTTP/1.1 " + QByteArray::number(reply.status) +
@@ -47,13 +49,24 @@ class MockHttpServer : public QTcpServer {
                                      QByteArray::number(reply.body.size()) + "\r\nConnection: close\r\n\r\n" +
                                      reply.body);
                         guard->disconnectFromHost();
-                    });
+                    };
+                    if (reply.hold)
+                        m_heldReplies.append(send);
+                    else
+                        QTimer::singleShot(reply.delayMs, socket, send);
                 });
             }
         });
     }
     bool start() {
         return listen(QHostAddress::LocalHost, 0);
+    }
+    bool hasHeldReplies() const {
+        return !m_heldReplies.isEmpty();
+    }
+    void releaseHeldReplies() {
+        for (const auto &send : std::exchange(m_heldReplies, {}))
+            send();
     }
     QUrl baseUrl() const {
         return QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(serverPort()));
@@ -88,4 +101,7 @@ class MockHttpServer : public QTcpServer {
                                               {"id", "c1"}, {"vposMs", 100}, {"body", text}, {"userId", "u1"}}}}}}}}}})
             .toJson(QJsonDocument::Compact);
     }
+
+  private:
+    QList<std::function<void()>> m_heldReplies;
 };
