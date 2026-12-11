@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   linux-sdk:
-    if: ${{ !inputs.windows_qt_prebuilt_probe }}
+    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -98,7 +98,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
-    if: ${{ !inputs.windows_qt_prebuilt_probe }}
+    if: ${{ !inputs.windows_qt_prebuilt_probe && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -384,6 +384,7 @@ jobs:
         run: cmake --build --preset tidy --parallel 3
 
   windows-ucrt64:
+    if: ${{ inputs.windows_qt_prebuilt_probe || !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1

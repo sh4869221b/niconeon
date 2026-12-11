@@ -1,14 +1,16 @@
 name: Windows Qt prebuilt probe
 
 on:
-  push:
-    branches: [codex/windows-msys2-qt-prebuilt]
+  pull_request:
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 jobs:
   probe:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/windows-msys2-qt-prebuilt'
     uses: ./.github/workflows/ci.yml
     with:
+      source_ref: ${{ github.event.pull_request.head.sha }}
       windows_qt_prebuilt_probe: true

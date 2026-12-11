@@ -383,7 +383,7 @@ startup remain mandatory on a hit.
 ### Windows MSYS2 QtBase prebuilt comparison
 
 The `Windows Qt prebuilt probe` workflow is restricted to the
-`codex/windows-msys2-qt-prebuilt` comparison branch. It verifies the archived
+`codex/windows-msys2-qt-prebuilt` comparison pull request. It verifies the archived
 MSYS2 package and detached signature; pacman must accept the package under
 `Required TrustedOnly`. The signed package's PKGBUILD checksum must match
 the exact source-rebuild recipe. It still runs the application tests,
