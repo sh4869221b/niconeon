@@ -20,8 +20,8 @@ function Confirm-Manifest([string] $Directory, [string] $Manifest) {
     }
 }
 
-function Invoke-Arm([string] $Workspace, [string] $Bundle, [string] $Arm, [int] $Repeat) {
-    $name = "$Repeat-$Arm"
+function Invoke-Case([string] $Workspace, [string] $Bundle, [string] $Arm, [int] $Repeat, [string] $Case) {
+    $name = "$Repeat-$Arm-$Case"
     $private = Join-Path $Workspace $name
     New-Item -ItemType Directory -Path $private | Out-Null
     $start = [Diagnostics.ProcessStartInfo]::new()
@@ -45,19 +45,20 @@ function Invoke-Arm([string] $Workspace, [string] $Bundle, [string] $Arm, [int] 
     $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
     $start.Environment['QT_SCALE_FACTOR'] = '1'
     $start.Environment['QSG_INFO'] = '1'
+    $start.Environment['MESA_SHADER_CACHE_DISABLE'] = 'true'
     if ($SoftwareOpenGL) {
         $start.Environment['QT_OPENGL'] = 'software'
     }
     $log = Join-Path $OutputDirectory "$name.log"
     $junit = Join-Path $OutputDirectory "$name.xml"
-    foreach ($arg in @('-o', "$log,txt", '-o', "$junit,junitxml")) {
+    foreach ($arg in @("firstAdvance:${Case}", '-o', "$log,txt", '-o', "$junit,junitxml")) {
         $start.ArgumentList.Add($arg)
     }
     $child = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        if (-not $child.WaitForExit(65000)) {
+        if (-not $child.WaitForExit(40000)) {
             $child.Kill()
             $child.WaitForExit()
             throw "$name exceeded its watchdog"
@@ -68,16 +69,16 @@ function Invoke-Arm([string] $Workspace, [string] $Bundle, [string] $Arm, [int] 
         $failures = @($lines | Where-Object { $_ -match '^FAIL!' })
         $skips = @($lines | Where-Object { $_ -match '^SKIP' })
         $seekProofs = @($lines | Where-Object { $_ -match 'paused zero seek: empty source, snapshot and atlas GL' })
-        if ($skips.Count -ne 0 -or $seekProofs.Count -ne 4) {
-            throw "$name incomplete pause/seek coverage"
+        if ($skips.Count -ne 0 -or $seekProofs.Count -ne 1) {
+            throw "$name incomplete pause/seek coverage; exit $($child.ExitCode)"
         }
 
-        if ($Arm -eq 'baseline') {
+        if ($Arm -eq 'baseline' -and $Case -like 'preloaded-*') {
             $correctFailures = @($failures | Where-Object {
                 $_ -match '::firstAdvance\(preloaded-(single|dense)\).*opening IDs did not reach delivery, activation and GL submission'
             })
-            if ($child.ExitCode -ne 2 -or $failures.Count -ne 2 -or $correctFailures.Count -ne 2) {
-                throw "$name did not reproduce exactly the two preloaded failures; exit $($child.ExitCode)"
+            if ($child.ExitCode -ne 1 -or $failures.Count -ne 1 -or $correctFailures.Count -ne 1) {
+                throw "$name did not reproduce the preloaded failure; exit $($child.ExitCode)"
             }
         } elseif ($child.ExitCode -ne 0 -or $failures.Count -ne 0) {
             throw "$name exited $($child.ExitCode)"
@@ -110,11 +111,14 @@ try {
     $qaFiles = @('baseline.exe', 'candidate.exe', 'Qt6Test.dll') | ForEach-Object { Join-Path $PSScriptRoot $_ }
     Copy-Item -LiteralPath $qaFiles -Destination $bundle
     $failures = @()
+    $cases = @('preloaded-single', 'preloaded-dense', 'late-single', 'late-dense')
     foreach ($repeat in 1..$Repeats) {
         $arms = if ($repeat % 2) { @('baseline', 'candidate') } else { @('candidate', 'baseline') }
         foreach ($arm in $arms) {
-            try { Invoke-Arm $workspace $bundle $arm $repeat }
-            catch { $failures += "$repeat/$arm $($_.Exception.Message)" }
+            foreach ($case in $cases) {
+                try { Invoke-Case $workspace $bundle $arm $repeat $case }
+                catch { $failures += "$repeat/$arm/$case $($_.Exception.Message)" }
+            }
         }
     }
     if ($failures.Count) { throw ($failures -join "`n") }

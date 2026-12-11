@@ -43,6 +43,8 @@ text = replace_once(text, anchor, '''    for (const auto *option : {"config", "l
         if (mpv_set_option_string(m_mpv, option, "no") < 0)
             qFatal("Could not isolate libmpv option: %s", option);
     }
+    if (mpv_set_option_string(m_mpv, "pause", "yes") < 0)
+        qFatal("Could not establish the initial paused playback fixture");
 ''' + anchor)
 player.write_text(text, encoding="utf-8")
 

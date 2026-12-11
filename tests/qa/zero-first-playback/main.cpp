@@ -1,6 +1,7 @@
 #include "app/ApplicationController.hpp"
 #include "danmaku/DanmakuRenderNodeItem.hpp"
 #include "draw_receipts.hpp"
+#include "playback/GraphicsEnvironment.hpp"
 #include "playback/MpvItem.hpp"
 #include "../../support/MockHttpServer.hpp"
 
@@ -130,6 +131,7 @@ class ZeroFirstPlayback : public QObject {
         window.resize(640, 480);
         ControlledClockPlayer player(window.contentItem());
         player.setSize(window.size());
+        player.setPaused(true);
         QVector<PlaybackBatchResult> receipts;
         ApplicationController controller(options);
         DanmakuRenderNodeItem renderer(window.contentItem());
@@ -249,6 +251,7 @@ int main(int argc, char **argv) {
     qputenv("NICONEON_MPV_AO", "null");
     qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
     qputenv("QML_DISK_CACHE", "aot");
+    configureGraphicsEnvironment();
     QGuiApplication app(argc, argv);
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     ZeroFirstPlayback test;

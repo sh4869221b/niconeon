@@ -152,5 +152,8 @@ jobs:
           git -C "$source" diff --exit-code "$CANDIDATE"
           cmake -S "$(cygpath -am "$source")" -B build/zero-candidate
           cmake --build build/zero-candidate --target application_controller_test comment_timeline_test --parallel 4
-          PATH="$runtime:$PATH" NICONEON_MPV_AO=null QT_FORCE_STDERR_LOGGING=1 ctest --test-dir build/zero-candidate -V \
+          offscreen="$(pacman -Ql mingw-w64-ucrt-x86_64-qt6-base | awk '$2 ~ /\/platforms\/qoffscreen\.dll$/ {print $2}')"
+          test -f "$offscreen"
+          export QT_PLUGIN_PATH="$(cygpath -am "$(dirname "$(dirname "$offscreen")")")"
+          PATH="/ucrt64/bin:$runtime:$PATH" NICONEON_MPV_AO=null QT_FORCE_STDERR_LOGGING=1 ctest --test-dir build/zero-candidate -V \
             -R '^(application_controller_test|comment_timeline_test)$' --output-on-failure
