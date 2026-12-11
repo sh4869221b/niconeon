@@ -85,7 +85,9 @@ The motion worker uses a separate interruption request. It skips queued work aft
 and checks for interruption between blocks of at most 128 rows during simulation. The
 normal quit signal waits asynchronously for both worker owners. Direct destruction of
 the motion controller stops admission and leaves the running thread owned by its Qt
-completion path. The motion controller does not synchronously wait for that thread.
+completion path. A zero-deadline join checks native cleanup before deleting the
+thread object. If cleanup remains in progress, a per-thread one-shot retries during
+shutdown so the GUI never enters the thread object's implicit blocking destructor.
 
 Only the matching motion acknowledgement releases the request slot. A generation
 change skips old queued work or stops its computation at a block boundary. The old

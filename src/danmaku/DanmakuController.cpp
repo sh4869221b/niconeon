@@ -43,6 +43,17 @@ constexpr const char *kGlyphWarmupSeed = "0123456789"
                                          "ハヒフヘホマミムメモヤユヨラリルレロワヲン"
                                          "。、！？「」『』（）【】・ー";
 
+void deleteJoinedMotionThread(QThread *thread) {
+    // finished() can be delivered before thread-local and deferred cleanup.
+    // QThread's destructor can wait for that cleanup, so only delete once a
+    // zero-deadline join succeeds. This retry exists only during shutdown.
+    if (thread->wait(0)) {
+        thread->deleteLater();
+        return;
+    }
+    QTimer::singleShot(10, thread, [thread] { deleteJoinedMotionThread(thread); });
+}
+
 bool isTrackableGlyphCodepoint(char32_t codepoint) {
     if (codepoint == U'\0') {
         return false;
@@ -91,7 +102,9 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
         m_updateWorker->setSimdMode(resolvedSimdMode);
         m_updateWorker->moveToThread(m_updateThread);
         connect(m_updateThread, &QThread::finished, m_updateWorker, &QObject::deleteLater);
-        connect(m_updateThread, &QThread::finished, m_updateThread, &QObject::deleteLater);
+        connect(
+            m_updateThread, &QThread::finished, m_updateThread,
+            [thread = m_updateThread] { deleteJoinedMotionThread(thread); }, Qt::QueuedConnection);
         connect(m_updateThread, &QObject::destroyed, this, [this] {
             m_updateThread = nullptr;
             m_updateWorker = nullptr;

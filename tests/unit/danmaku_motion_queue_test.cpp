@@ -411,6 +411,57 @@ class MotionQueueTest final : public QObject {
         QCOMPARE(replies->load(), 0);
     }
 
+    void guiRemainsResponsiveDuringDeferredWorkerCleanup() {
+        struct CleanupGates {
+            Gate installed, entered, resume;
+            std::atomic<bool> expired{false};
+        };
+        struct CleanupWitness final : QObject {
+            CleanupWitness(QObject *parent, std::shared_ptr<CleanupGates> gates)
+                : QObject(parent), gates(std::move(gates)) {}
+            ~CleanupWitness() override {
+                gates->entered.release();
+                gates->expired = !gates->resume.tryAcquire(1, timeoutMs);
+            }
+            const std::shared_ptr<CleanupGates> gates;
+        };
+        auto &app = probe();
+        DanmakuController controller;
+        configure(controller, 480);
+        controller.appendComments({comment("cleanup-held")}, 0);
+        app.parkNext = true;
+        QVERIFY(app.observeTicks(1));
+        app.frameTimer->stop();
+        QVERIFY(app.entered.tryAcquire(1, timeoutMs));
+        auto releaseWorker = qScopeGuard([&] { app.resume.release(); });
+        auto *worker = app.worker;
+        QPointer<QThread> owner = worker->thread();
+        const auto gates = std::make_shared<CleanupGates>();
+        QVERIFY(QMetaObject::invokeMethod(
+            worker,
+            [worker, gates] {
+                new CleanupWitness(worker, gates);
+                gates->installed.release();
+            },
+            Qt::QueuedConnection));
+        app.resume.release();
+        releaseWorker.dismiss();
+        QVERIFY(gates->installed.tryAcquire(1, timeoutMs));
+        controller.stopMotionWorker();
+        auto releaseCleanup = qScopeGuard([&] { gates->resume.release(); });
+        QVERIFY(gates->entered.tryAcquire(1, timeoutMs));
+        // finished arrived, and worker-owned cleanup is deliberately still running.
+        QCoreApplication::sendPostedEvents(owner.data(), QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(owner.data(), QEvent::DeferredDelete);
+        QVERIFY(owner);
+        QVERIFY(!gates->expired);
+        QVERIFY(!controller.isMotionWorkerStopped());
+        gates->resume.release();
+        releaseCleanup.dismiss();
+        QTRY_VERIFY(owner.isNull());
+        QVERIFY(controller.isMotionWorkerStopped());
+    }
+
     void cancelMidComputation_data() {
         QTest::addColumn<int>("invalidate");
         QTest::newRow("completion") << 0;
