@@ -32,6 +32,7 @@
 #include <rhi/qrhi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 
@@ -39,6 +40,7 @@ namespace {
 constexpr int kAtlasPagePixelSize = 2048;
 constexpr int kMaxAtlasPages = 8;
 constexpr qint64 kPerfLogWindowMs = 2000;
+std::atomic<quint64> s_nextSpriteConsumerId{1};
 
 enum class DanmakuRendererBackend {
     Atlas,
@@ -97,6 +99,30 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
     ~DanmakuRenderNode() override {
         releaseResources();
+    }
+
+    quint64 bindController(quint64 binding) {
+        if (m_controllerBinding == binding) {
+            return m_spriteConsumerId;
+        }
+        m_controllerBinding = binding;
+        m_spriteConsumerId = s_nextSpriteConsumerId.fetch_add(1, std::memory_order_relaxed);
+        m_frameSnapshot.reset();
+        m_sprites.clear();
+        // IDs are controller-local. Clear old pixels before the packers can reuse the same rectangles.
+        // The current node still owns its GL resources, so this can run during scene graph sync.
+        for (AtlasPage &page : m_atlasPages) {
+            page.residents.clear();
+            page.packer.reset(page.image.size());
+            page.image.fill(Qt::transparent);
+            page.textureDirty = true;
+        }
+        clearPageInstanceBuffers();
+        clearPageVertexBuffers();
+        m_frameQuadVertices.clear();
+        m_frameImage = {};
+        m_frameTextureDirty = true;
+        return m_spriteConsumerId;
     }
 
     void setFrame(const DanmakuRenderFrameConstPtr &frame, const QVector<DanmakuSpriteUpload> &uploads,
@@ -1123,6 +1149,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
     }
 
+    quint64 m_controllerBinding = 0;
+    quint64 m_spriteConsumerId = 0;
     QSize m_itemSize;
     qreal m_devicePixelRatio = 1.0;
     DanmakuRendererBackend m_requestedBackend = DanmakuRendererBackend::Atlas;
@@ -1187,10 +1215,16 @@ void DanmakuRenderNodeItem::setController(DanmakuController *controller) {
                    &DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged);
     }
 
+    disconnect(m_controllerDestroyedConnection);
+    invalidateControllerBinding();
     m_controller = controller;
-    m_pendingPresentedFrame.store(false, std::memory_order_release);
 
     if (m_controller) {
+        m_controllerDestroyedConnection = connect(m_controller, &QObject::destroyed, this, [this] {
+            invalidateControllerBinding();
+            emit controllerChanged();
+            update();
+        });
         connect(m_controller, &DanmakuController::renderSnapshotChanged, this,
                 &DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged, Qt::QueuedConnection);
         if (window()) {
@@ -1212,22 +1246,24 @@ QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         node = new DanmakuRenderNode();
     }
 
+    const auto binding = m_controllerBinding;
+    const auto consumerId = node->bindController(binding);
     const int itemWidth = static_cast<int>(std::ceil(width()));
     const int itemHeight = static_cast<int>(std::ceil(height()));
     const qreal devicePixelRatio = window() ? std::max(window()->effectiveDevicePixelRatio(), 1.0) : 1.0;
     if (m_controller && !qFuzzyCompare(m_lastRenderDevicePixelRatio, devicePixelRatio)) {
         m_lastRenderDevicePixelRatio = devicePixelRatio;
         QMetaObject::invokeMethod(
-            m_controller,
-            [controller = QPointer<DanmakuController>(m_controller), devicePixelRatio]() {
-                if (controller) {
-                    controller->setRenderDevicePixelRatio(devicePixelRatio);
+            this,
+            [this, binding]() {
+                if (binding == m_controllerBinding && m_controller && window()) {
+                    m_controller->setRenderDevicePixelRatio(std::max(window()->effectiveDevicePixelRatio(), 1.0));
                 }
             },
             Qt::QueuedConnection);
     }
     if (itemWidth <= 0 || itemHeight <= 0 || !window()) {
-        m_pendingPresentedFrame.store(false, std::memory_order_release);
+        m_pendingPresentedBinding.store(0, std::memory_order_release);
         node->setFrame({}, {}, QSize(1, 1), 1.0, rendererBackendFromEnv());
         return node;
     }
@@ -1236,9 +1272,10 @@ QSGNode *DanmakuRenderNodeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
     DanmakuRenderFrameConstPtr snapshot;
     if (m_controller) {
         snapshot = m_controller->renderSnapshot();
-        uploads = m_controller->takePendingSpriteUploads();
+        uploads = m_controller->takePendingSpriteUploads(consumerId);
     }
-    m_pendingPresentedFrame.store(snapshot && !snapshot->instances.isEmpty(), std::memory_order_release);
+    m_pendingPresentedBinding.store(snapshot && !snapshot->instances.isEmpty() ? binding : 0,
+                                    std::memory_order_release);
     node->setFrame(snapshot, uploads, QSize(itemWidth, itemHeight), devicePixelRatio, rendererBackendFromEnv());
     return node;
 }
@@ -1252,7 +1289,7 @@ void DanmakuRenderNodeItem::handleWindowChanged(QQuickWindow *window) {
         disconnect(m_frameSwappedConnection);
         m_frameSwappedConnection = {};
     }
-    m_pendingPresentedFrame.store(false, std::memory_order_release);
+    m_pendingPresentedBinding.store(0, std::memory_order_release);
     if (!window) {
         return;
     }
@@ -1266,20 +1303,22 @@ void DanmakuRenderNodeItem::handleWindowChanged(QQuickWindow *window) {
 }
 
 void DanmakuRenderNodeItem::handleWindowFrameSwapped() {
-    if (!m_pendingPresentedFrame.exchange(false, std::memory_order_acq_rel)) {
-        return;
-    }
-    const QPointer<DanmakuController> controller = m_controller;
-    if (!controller) {
+    const auto binding = m_pendingPresentedBinding.exchange(0, std::memory_order_acq_rel);
+    if (!binding) {
         return;
     }
     const qint64 presentedAtMs = QDateTime::currentMSecsSinceEpoch();
     QMetaObject::invokeMethod(
         this,
-        [controller, presentedAtMs]() {
-            if (controller) {
-                controller->recordPresentedCommentFrame(presentedAtMs);
+        [this, binding, presentedAtMs]() {
+            if (binding == m_controllerBinding && m_controller) {
+                m_controller->recordPresentedCommentFrame(presentedAtMs);
             }
         },
         Qt::QueuedConnection);
+}
+
+void DanmakuRenderNodeItem::invalidateControllerBinding() {
+    ++m_controllerBinding;
+    m_pendingPresentedBinding.store(0, std::memory_order_release);
 }

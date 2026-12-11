@@ -14,6 +14,7 @@
 void DanmakuTextSpriteCache::clear() {
     m_widthCache.clear();
     m_spriteIds.clear();
+    m_spriteConsumers.clear();
     m_pendingRasters.clear();
     m_pendingRasterQueue.clear();
     m_widthMeasurementCount = 0;
@@ -49,6 +50,37 @@ DanmakuTextSpriteCache::EnsureResult DanmakuTextSpriteCache::ensureSprite(const 
     return result;
 }
 
+bool DanmakuTextSpriteCache::requestReplay(DanmakuSpriteId id, const QString &text, int fontPixelSize,
+                                           int widthEstimate, qreal dpr) {
+    const auto delivered = m_spriteConsumers.constFind(id);
+    if (delivered == m_spriteConsumers.cend() || *delivered == 0 || *delivered == m_spriteConsumerId) {
+        return false;
+    }
+    const SpriteKey key{text, fontPixelSize, std::max(1, static_cast<int>(std::lround(std::max(dpr, 1.0) * 1000.0)))};
+    if (m_spriteIds.value(key) != id || m_pendingRasters.contains(key)) {
+        return false;
+    }
+    const PendingRaster pending{key, id, widthEstimate, true};
+    m_pendingRasters.insert(key, pending);
+    m_pendingRasterQueue.enqueue(pending);
+    return true;
+}
+
+bool DanmakuTextSpriteCache::setSpriteConsumer(quint64 consumerId) {
+    if (m_spriteConsumerId == consumerId) {
+        return false;
+    }
+    m_spriteConsumerId = consumerId;
+    return true;
+}
+
+void DanmakuTextSpriteCache::markDelivered(DanmakuSpriteId id, quint64 consumerId) {
+    auto staged = m_spriteConsumers.find(id);
+    if (staged != m_spriteConsumers.end() && *staged == 0) {
+        *staged = consumerId;
+    }
+}
+
 DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &text, int fontPixelSize,
                                                               qreal devicePixelRatio) {
     const int dprMilli = std::max(1, static_cast<int>(std::lround(std::max(devicePixelRatio, 1.0) * 1000.0)));
@@ -67,6 +99,9 @@ DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &tex
     upload.spriteId = pending.spriteId;
     upload.logicalSize = QSize(pending.widthEstimate, DanmakuRenderStyle::kItemHeightPx);
     upload.image = rasterizeSprite(text, fontPixelSize, pending.widthEstimate, devicePixelRatio);
+    if (!upload.image.isNull()) {
+        m_spriteConsumers.insert(upload.spriteId, m_spriteConsumerId);
+    }
     m_pendingRasters.remove(key);
     for (qsizetype i = 0; i < m_pendingRasterQueue.size(); ++i) {
         const PendingRaster &queued = m_pendingRasterQueue.at(i);
@@ -78,7 +113,8 @@ DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &tex
     return upload;
 }
 
-QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes) {
+QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes,
+                                                                             bool allowReplay) {
     QVector<DanmakuSpriteUpload> uploads;
     if (maxSprites <= 0) {
         return uploads;
@@ -86,6 +122,9 @@ QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int
 
     qint64 totalUploadBytes = 0;
     while (uploads.size() < maxSprites && !m_pendingRasterQueue.isEmpty()) {
+        if (!allowReplay && m_pendingRasterQueue.head().replay) {
+            break;
+        }
         const PendingRaster pending = m_pendingRasterQueue.dequeue();
         const auto pendingIt = m_pendingRasters.constFind(pending.key);
         if (pendingIt == m_pendingRasters.constEnd() || pendingIt->spriteId != pending.spriteId) {
@@ -107,6 +146,9 @@ QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int
             break;
         }
 
+        if (!upload.image.isNull()) {
+            m_spriteConsumers.insert(upload.spriteId, 0);
+        }
         uploads.push_back(std::move(upload));
         totalUploadBytes += uploadBytes;
         m_pendingRasters.remove(pending.key);

@@ -253,6 +253,8 @@ void DanmakuController::appendComments(const QVariantList &comments, qint64 play
             continue;
         }
 
+        queuedSpriteRaster |= m_textSpriteCache.requestReplay(
+            item.spriteId, item.text, DanmakuRenderStyle::kTextPixelSize, item.widthEstimate, m_renderDevicePixelRatio);
         const int row = acquireRow();
         m_items[row] = item;
         appendedRows.push_back(row);
@@ -538,11 +540,7 @@ void DanmakuController::resetGlyphSession() {
     m_queuedGlyphCodepoints.clear();
     m_glyphWarmupQueue.clear();
     m_lastGlyphWarmupDispatchMs = 0;
-    m_textSpriteCache.clear();
-    {
-        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-        m_pendingSpriteUploads.clear();
-    }
+    clearSpriteRasterState();
     clearGlyphWarmupText();
     if (m_glyphWarmupEnabled) {
         queueGlyphSeedCharacters();
@@ -556,11 +554,7 @@ void DanmakuController::setRenderDevicePixelRatio(qreal devicePixelRatio) {
     }
 
     m_renderDevicePixelRatio = normalized;
-    m_textSpriteCache.clear();
-    {
-        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-        m_pendingSpriteUploads.clear();
-    }
+    clearSpriteRasterState();
     refreshActiveSpriteIds();
     syncWorkerFullState();
 }
@@ -620,11 +614,18 @@ DanmakuRenderFrameConstPtr DanmakuController::renderSnapshot() const {
     return m_renderSnapshot;
 }
 
-QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads() {
+QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads(quint64 consumerId) {
     QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-    QVector<DanmakuSpriteUpload> uploads = m_pendingSpriteUploads;
-    m_pendingSpriteUploads.clear();
-    return uploads;
+    m_observedSpriteConsumerId = consumerId;
+    if (!m_pendingSpriteUploads.isEmpty()) {
+        Q_ASSERT(m_spriteUploadReceipt.ids.isEmpty());
+        m_spriteUploadReceipt.consumerId = consumerId;
+        m_spriteUploadReceipt.ids.reserve(m_pendingSpriteUploads.size());
+        for (const auto &upload : std::as_const(m_pendingSpriteUploads)) {
+            m_spriteUploadReceipt.ids.append(upload.spriteId);
+        }
+    }
+    return std::exchange(m_pendingSpriteUploads, {});
 }
 
 int DanmakuController::widthMeasurementCountForTesting() const {
@@ -1012,12 +1013,14 @@ void DanmakuController::refreshActiveSpriteIds() {
     }
 }
 
-void DanmakuController::enqueueSpriteUpload(const DanmakuSpriteUpload &upload) {
-    if (upload.spriteId == 0 || upload.image.isNull()) {
-        return;
+void DanmakuController::clearSpriteRasterState() {
+    m_textSpriteCache.clear();
+    QVector<DanmakuSpriteUpload> retired;
+    {
+        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+        retired.swap(m_pendingSpriteUploads);
+        m_spriteUploadReceipt = {};
     }
-    QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-    m_pendingSpriteUploads.push_back(upload);
 }
 
 void DanmakuController::releaseRowsDescending(const QVector<int> &rowsDescending) {
@@ -1236,14 +1239,41 @@ void DanmakuController::clearGlyphWarmupText() {
 }
 
 bool DanmakuController::rasterizePendingSpritesWithinBudget() {
-    const QVector<DanmakuSpriteUpload> uploads =
-        m_textSpriteCache.rasterizePendingSprites(kSpriteRasterBudgetPerFrame, kSpriteUploadBudgetBytesPerFrame);
+    SpriteUploadReceipt receipt;
+    quint64 consumerId;
+    bool allowReplay;
+    {
+        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+        receipt = std::exchange(m_spriteUploadReceipt, {});
+        consumerId = m_observedSpriteConsumerId;
+        allowReplay = m_pendingSpriteUploads.isEmpty();
+    }
+    for (const auto id : receipt.ids) {
+        m_textSpriteCache.markDelivered(id, receipt.consumerId);
+    }
+    if (m_textSpriteCache.setSpriteConsumer(consumerId)) {
+        for (const auto &item : std::as_const(m_items)) {
+            if (item.active) {
+                m_textSpriteCache.requestReplay(item.spriteId, item.text, DanmakuRenderStyle::kTextPixelSize,
+                                                item.widthEstimate, m_renderDevicePixelRatio);
+            }
+        }
+    }
+
+    // A replay uses the normal batch limits and waits for the previous handoff.
+    // Ordinary batches keep the producer behavior of the current main branch.
+    auto uploads = m_textSpriteCache.rasterizePendingSprites(kSpriteRasterBudgetPerFrame,
+                                                             kSpriteUploadBudgetBytesPerFrame, allowReplay);
     if (uploads.isEmpty()) {
         return false;
     }
-
-    for (const DanmakuSpriteUpload &upload : uploads) {
-        enqueueSpriteUpload(upload);
+    {
+        QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+        for (auto &upload : uploads) {
+            if (upload.spriteId != 0 && !upload.image.isNull()) {
+                m_pendingSpriteUploads.append(std::move(upload));
+            }
+        }
     }
     emit renderSnapshotChanged();
     return true;

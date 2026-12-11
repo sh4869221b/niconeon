@@ -103,3 +103,25 @@ qualification across retained renderer paths remains #78.
 
 The revised #75 order is: #78 design → #59 → #65 → #78 final validation.
 These gates are separate from C++ migration correctness and must not be auto-closed by it.
+
+### Danmaku node rehydration
+
+A live overlay takes CPU sprite uploads under a render-node consumer identity. A
+controller binding change invalidates the node's CPU sprite and atlas mappings
+because sprite IDs are controller-local. Binding-specific queued notifications
+are applied only to the current binding. The node retains its existing graphics
+resources through this mapping change.
+
+The GUI observes the consumer identity and upload receipt on the next regular
+frame tick, including during pause. It requests replacement rasters for current
+active rows delivered to an earlier consumer. Inactive keys are requested on
+reuse. A replay uses the existing raster batch budget and waits while a previous
+handoff is pending. Key deduplication and one outstanding replay batch bound
+recovery through fast node replacements. The ordinary producer policy remains
+separate. There is no producer-side image cache for replay. A receipt marks CPU
+handoff to a particular consumer. Drawing and presentation are later stages.
+
+This protocol models the application's single live overlay per controller. It
+leaves inactive renderer cache byte bounds and same-node GL resource recovery
+as separate concerns. Qt allows a retained render node to render after
+`releaseResources()`. The node-replacement path does not qualify that path.

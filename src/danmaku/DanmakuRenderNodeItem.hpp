@@ -29,9 +29,12 @@ class DanmakuRenderNodeItem : public QQuickItem {
     void handleControllerRenderSnapshotChanged();
     void handleWindowChanged(QQuickWindow *window);
     void handleWindowFrameSwapped();
+    void invalidateControllerBinding();
 
     QPointer<DanmakuController> m_controller;
     QMetaObject::Connection m_frameSwappedConnection;
-    std::atomic_bool m_pendingPresentedFrame = false;
+    QMetaObject::Connection m_controllerDestroyedConnection;
+    quint64 m_controllerBinding = 1;
+    std::atomic<quint64> m_pendingPresentedBinding = 0;
     qreal m_lastRenderDevicePixelRatio = 0.0;
 };

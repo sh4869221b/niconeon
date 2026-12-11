@@ -38,8 +38,12 @@ class DanmakuTextSpriteCache {
 
     void clear();
     EnsureResult ensureSprite(const QString &text, int fontPixelSize, qreal devicePixelRatio);
+    bool requestReplay(DanmakuSpriteId id, const QString &text, int fontPixelSize, int widthEstimate, qreal dpr);
+    bool setSpriteConsumer(quint64 consumerId);
+    void markDelivered(DanmakuSpriteId id, quint64 consumerId);
     DanmakuSpriteUpload takePendingUpload(const QString &text, int fontPixelSize, qreal devicePixelRatio);
-    QVector<DanmakuSpriteUpload> rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes);
+    QVector<DanmakuSpriteUpload> rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes,
+                                                         bool allowReplay = true);
     int widthMeasurementCountForTesting() const;
     int pendingRasterCountForTesting() const;
 
@@ -48,6 +52,7 @@ class DanmakuTextSpriteCache {
         SpriteKey key;
         DanmakuSpriteId spriteId = 0;
         int widthEstimate = 0;
+        bool replay = false;
     };
 
     int ensureWidthEstimate(const QString &text, int fontPixelSize);
@@ -57,6 +62,9 @@ class DanmakuTextSpriteCache {
     QHash<SpriteKey, DanmakuSpriteId> m_spriteIds;
     QHash<SpriteKey, PendingRaster> m_pendingRasters;
     QQueue<PendingRaster> m_pendingRasterQueue;
+    // Absent means no image has been produced. Zero means baked and awaiting receipt.
+    QHash<DanmakuSpriteId, quint64> m_spriteConsumers;
+    quint64 m_spriteConsumerId = 0;
     quint32 m_nextSpriteId = 1;
     int m_widthMeasurementCount = 0;
 };

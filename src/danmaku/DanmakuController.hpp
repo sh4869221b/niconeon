@@ -56,7 +56,7 @@ class DanmakuController : public QObject {
     Q_INVOKABLE void applyNgUserFade(const QString &userId);
     Q_INVOKABLE void rollbackPendingNgUserFade(const QString &userId);
     DanmakuRenderFrameConstPtr renderSnapshot() const;
-    QVector<DanmakuSpriteUpload> takePendingSpriteUploads();
+    QVector<DanmakuSpriteUpload> takePendingSpriteUploads(quint64 consumerId);
 
     bool ngDropZoneVisible() const;
     bool playbackPaused() const;
@@ -174,7 +174,7 @@ class DanmakuController : public QObject {
     void moveDragInternal(int index, qreal pointerX, qreal pointerY, bool hasPointerPosition);
     void dropDragInternal(int index, bool inNgZone);
     void refreshActiveSpriteIds();
-    void enqueueSpriteUpload(const DanmakuSpriteUpload &upload);
+    void clearSpriteRasterState();
     bool rasterizePendingSpritesWithinBudget();
 
     QVector<Item> m_items;
@@ -237,6 +237,12 @@ class DanmakuController : public QObject {
     QVector<int> m_renderRows;
     QVector<int> m_rowToRenderIndex;
     QVector<DanmakuSpriteUpload> m_pendingSpriteUploads;
+    struct SpriteUploadReceipt {
+        quint64 consumerId = 0;
+        QVector<DanmakuSpriteId> ids;
+    };
+    SpriteUploadReceipt m_spriteUploadReceipt;
+    quint64 m_observedSpriteConsumerId = 0;
     DanmakuRenderFrameConstPtr m_renderSnapshot;
     DanmakuTextSpriteCache m_textSpriteCache;
     qreal m_renderDevicePixelRatio = 1.0;
