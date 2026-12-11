@@ -1,0 +1,62 @@
+name: Synthetic process-loopback reference QA
+on:
+  push:
+    branches: [codex/windows-process-loopback-reference-qa]
+permissions:
+  contents: read
+jobs:
+  reference-windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build the two independent Windows SDK executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Windows SDK compiler not found' }
+          $null = New-Item -ItemType Directory -Path qa-package
+          $output = (Resolve-Path qa-package).Path
+          $source = (Resolve-Path 'tests/qa/process-loopback-reference').Path
+          $capture = (Resolve-Path 'tests/qa/process-loopback-audio').Path
+          $script = Join-Path $env:RUNNER_TEMP 'compile-reference.cmd'
+          @"
+          @echo off
+          call "$vs\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul
+          if errorlevel 1 exit /b 1
+          cd /d "$env:RUNNER_TEMP"
+          cl /nologo /Bv /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE /DNICONEON_AUDIO_REFERENCE "$capture\capture.cpp" /Fe:"$output\capture-reference.exe" /link mmdevapi.lib ole32.lib >"$output\toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE "$source\render.cpp" /Fe:"$output\render-reference.exe" /link mmdevapi.lib ole32.lib >>"$output\toolchain.txt" 2>&1
+          exit /b %errorlevel%
+          "@ | Set-Content -LiteralPath $script -Encoding ascii
+          & cmd.exe /d /c $script
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath "$output/toolchain.txt"
+          if ($code) { throw 'Windows SDK build error' }
+          Copy-Item "$source/run-reference.ps1","$source/inspect_reference.py","$source/sequence.py","$source/README.md","$capture/analyze.py","$capture/fixture.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
+          "workflow=$env:GITHUB_SHA" | Set-Content -LiteralPath "$output/source.txt"
+          Get-ChildItem $output -File | Where-Object Extension -in '.exe','.py','.ps1' | Sort-Object Name | ForEach-Object {
+            '{0} *{1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content -LiteralPath "$output/SHA256SUMS"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: process-loopback-reference-windows-qa
+          path: qa-package/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Try the self-launched synthetic WASAPI control
+        shell: pwsh
+        run: qa-package/run-reference.ps1 -OutputDirectory ./reference-results
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('reference-results/*') != ''
+        with:
+          name: process-loopback-reference-windows-results
+          path: reference-results/
+          if-no-files-found: error
+          retention-days: 14

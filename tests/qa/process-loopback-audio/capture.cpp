@@ -19,6 +19,10 @@
 #include <string>
 #include <vector>
 
+#ifdef NICONEON_AUDIO_REFERENCE
+#include "../process-loopback-reference/job_trace.hpp"
+#endif
+
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 namespace {
@@ -219,6 +223,14 @@ void writeReport(const fs::path &root, const AudioSummary &summary, DWORD pid, D
 
 void capture() {
     const fs::path root = fs::current_path();
+#ifdef NICONEON_AUDIO_REFERENCE
+    require(env(L"NICONEON_AUDIO_QA_GUARD") == L"synthetic-process-loopback-reference" &&
+                fs::equivalent(root, fs::path(env(L"NICONEON_AUDIO_QA_PRIVATE"))),
+            "isolated reference guard failed");
+    constexpr auto executable = L"render-reference.exe";
+    for (auto name : {"reference-render.log", "job-events.csv", "job-events-summary.json"})
+        require(!fs::exists(root / name), "reference evidence paths must be fresh");
+#else
     const fs::path clip = env(L"NICONEON_AUTO_VIDEO_PATH");
     require(env(L"NICONEON_AUDIO_QA_GUARD") == L"synthetic-process-loopback-v1" &&
                 env(L"NICONEON_MPV_AO") == L"wasapi" &&
@@ -227,13 +239,15 @@ void capture() {
                 (clip.filename() == L"fixture-continuous.avi" || clip.filename() == L"fixture-gap.avi") &&
                 fs::is_regular_file(clip),
             "isolated synthetic fixture guard failed");
+    constexpr auto executable = L"niconeon-audio-qa.exe";
+#endif
     for (auto name : {"capture.json", "packets.csv", "bins.csv", "playback.log", "audio-init.log"})
         require(!fs::exists(root / name), "evidence paths must be fresh");
 
     wchar_t self[32768]{};
     const DWORD size = GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
     require(size && size < std::size(self), "capture executable path unavailable");
-    const auto app = fs::path(self).parent_path() / L"niconeon-audio-qa.exe";
+    const auto app = fs::path(self).parent_path() / executable;
     require(fs::is_regular_file(app), "QA playback sibling is missing");
 
     Apartment apartment;
@@ -243,6 +257,9 @@ void capture() {
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     require(SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)),
             "SetInformationJobObject");
+#ifdef NICONEON_AUDIO_REFERENCE
+    JobTrace jobTrace(job.get());
+#endif
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -318,6 +335,9 @@ void capture() {
             "query child process containment");
     writeReport(root, summary, child.dwProcessId, exit, accounting.TotalProcesses, accounting.ActiveProcesses,
                 !failure, resume.QuadPart, frequency.QuadPart);
+#ifdef NICONEON_AUDIO_REFERENCE
+    jobTrace.write(root, child.dwProcessId, accounting.TotalProcesses, accounting.ActiveProcesses);
+#endif
     if (failure)
         std::rethrow_exception(failure);
     require(exit == 0 && accounting.TotalProcesses == 1 && accounting.ActiveProcesses == 0,
