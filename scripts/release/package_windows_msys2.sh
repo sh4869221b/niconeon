@@ -70,6 +70,12 @@ cp "${license_file}" "${staging}/${base}/LICENSE"
 cp "${gpl_file}" "${staging}/${base}/COPYING"
 cp "${source_code_file}" "${staging}/${base}/SOURCE_CODE.md"
 cp "${notices_file}" "${staging}/${base}/THIRD_PARTY_NOTICES.txt"
+if [[ "${NICONEON_WINDOWS_PERF_BUNDLE:-0}" == 1 ]]; then
+  cp "${build_dir}/real_render_profile.exe" "${build_dir}/windows-perf-build.txt" "${staging}/${base}/"
+  mkdir -p "${staging}/${base}/benchmark"
+  cp "${repo_root}/tests/perf/"{run_real_render_comparison.py,analyze_real_render.py,README.md} \
+    "${staging}/${base}/benchmark/"
+fi
 "${repo_root}/scripts/release/copy_mpv_source.sh" "${staging}/${base}/licenses"
 "${repo_root}/scripts/release/copy_windows_qt_source.sh" "${staging}/${base}/licenses" /ucrt64
 

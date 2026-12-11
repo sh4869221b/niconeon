@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Archive,
     [string]$Destination = "dist/windows-runtime-smoke",
-    [string]$LogPath = "dist/windows-runtime-smoke.log"
+    [string]$LogPath = "dist/windows-runtime-smoke.log",
+    [switch]$RasterPerf
 )
 $ErrorActionPreference = "Stop"
 # A fresh child directory prevents an earlier extraction from satisfying missing
@@ -59,6 +60,37 @@ try {
     $start.Environment["QT_DEBUG_PLUGINS"] = "1"
     $start.Environment["QSG_INFO"] = "1"
     $start.Environment["QT_LOGGING_RULES"] = "qt.qpa.gl=true;qt.scenegraph.general=true"
+    if ($RasterPerf) {
+        # Generated in the fresh extraction, outside either shipped bundle.
+        $fixture = Join-Path (Resolve-Path -LiteralPath $extraction).Path "sm90001.y4m"
+        $header = [Text.Encoding]::ASCII.GetBytes("YUV4MPEG2 W96 H54 F30:1 Ip A1:1 C420jpeg`n")
+        $frameHeader = [Text.Encoding]::ASCII.GetBytes("FRAME`n")
+        $frame = [byte[]]::new(7776)
+        [Array]::Fill[byte]($frame, [byte]128)
+        $stream = [IO.File]::Create($fixture)
+        try {
+            $stream.Write($header, 0, $header.Length)
+            for ($index = 0; $index -lt 360; $index++) {
+                $stream.Write($frameHeader, 0, $frameHeader.Length)
+                $stream.Write($frame, 0, $frame.Length)
+            }
+        } finally {
+            $stream.Dispose()
+        }
+        $start.Environment["NICONEON_PERF_TEMP_PROFILE"] = "1"
+        $start.Environment["NICONEON_RENDER_DIAGNOSTICS"] = "1"
+        $start.Environment["NICONEON_RENDER_GPU_TIMING"] = "0"
+        $profileResult = Join-Path (Split-Path -Parent $fixture) "app-profile.json"
+        $start.Environment["NICONEON_APP_PROFILE_OUTPUT"] = $profileResult
+        $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
+        $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
+        $start.Environment["NICONEON_SYNTHETIC_COMMENTS"] = "ramp"
+        $start.Environment["NICONEON_SYNTHETIC_DURATION_SEC"] = "3"
+        $start.Environment["NICONEON_SYNTHETIC_BASE_PER_SEC"] = "5"
+        $start.Environment["NICONEON_SYNTHETIC_RAMP_PER_SEC"] = "0"
+        $start.Environment["NICONEON_SYNTHETIC_MAX_PER_SEC"] = "5"
+        $start.Environment["QT_HASH_SEED"] = "0"
+    }
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo = $start
     $startupClock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -89,6 +121,47 @@ try {
     }
     if ($text -notmatch "Creating QRhi with backend OpenGL" -or $text -notmatch "Created QRhi") {
         throw "Packaged application did not confirm the required OpenGL scenegraph backend"
+    }
+    if ($RasterPerf) {
+        if ($text -notmatch "Niconeon perf profile: temporary") {
+            throw "Packaged application did not use its isolated performance profile"
+        }
+        $profile = Get-Content -LiteralPath $profileResult -Raw | ConvertFrom-Json
+        if (-not $profile.success -or -not $profile.exact_admission_ids -or $profile.summary.admitted -ne 15) {
+            throw "Packaged application did not complete the isolated 15-comment smoke test"
+        }
+        $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
+        $probeResult = Join-Path (Split-Path -Parent $fixture) "real-render.json"
+        foreach ($argument in @("--video", $fixture, "--output", $probeResult, "--cps", "5",
+                                "--duration-ms", "1500", "--tail-ms", "2500",
+                                "--text-mode", "unique", "--sample-mode", "timing",
+                                "--worker", "on", "--renderer", "atlas")) {
+            $start.ArgumentList.Add($argument)
+        }
+        $probe = [System.Diagnostics.Process]::Start($start)
+        $probeOut = $probe.StandardOutput.ReadToEndAsync()
+        $probeErr = $probe.StandardError.ReadToEndAsync()
+        $probeTimedOut = -not $probe.WaitForExit(30000)
+        if ($probeTimedOut) {
+            $probe.Kill($true)
+            $probe.WaitForExit()
+        }
+        $probeText = $probeOut.GetAwaiter().GetResult() + $probeErr.GetAwaiter().GetResult()
+        $probeText += "`nPACKAGED_PROFILER_EXIT=$($probe.ExitCode) TIMED_OUT=$probeTimedOut`n"
+        Add-Content -LiteralPath $LogPath -Value $probeText
+        Write-Host $probeText
+        if ($probeTimedOut -or $probe.ExitCode -ne 0) {
+            throw "Packaged profiler did not complete its native OpenGL smoke test"
+        }
+        $capture = Get-Content -LiteralPath $probeResult -Raw | ConvertFrom-Json
+        if (-not $capture.success -or $capture.summary.submitted_unique -ne 7) {
+            throw "Packaged profiler did not record all seven GL submissions"
+        }
+        $metadata = $capture.metadata
+        $identity = "RASTER_SMOKE qt=$($metadata.qt) mpv_api=$($metadata.mpv_client_api) " +
+            "gl=$($metadata.gl_renderer) dpr=$($metadata.device_pixel_ratio)"
+        Add-Content -LiteralPath $LogPath -Value $identity
+        Write-Host $identity
     }
 } finally {
     $null = [NiconeonProcessErrorMode]::SetErrorMode($previousMode)

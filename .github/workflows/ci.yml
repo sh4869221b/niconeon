@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, codex/windows-raster-comparison]
   workflow_call:
     inputs:
       source_ref:
@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   linux-sdk:
+    if: github.ref != 'refs/heads/codex/windows-raster-comparison'
     name: linux-qt-6.12-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -92,6 +93,7 @@ jobs:
           retention-days: 14
 
   linux-media-sdk:
+    if: github.ref != 'refs/heads/codex/windows-raster-comparison'
     name: linux-media-sdk
     runs-on: ubuntu-latest
     container: debian:trixie
@@ -381,7 +383,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.source_ref || github.ref }}
+          ref: ${{ inputs.source_ref || (github.ref == 'refs/heads/codex/windows-raster-comparison' && github.sha || github.ref) }}
+          fetch-depth: ${{ github.ref == 'refs/heads/codex/windows-raster-comparison' && '0' || '1' }}
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -488,12 +491,14 @@ jobs:
           fi
           echo "Windows libmpv: $mode (${SECONDS}s including verification)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and test single C++23 application
+        if: github.ref != 'refs/heads/codex/windows-raster-comparison'
         shell: msys2 {0}
         run: |
           cmake --preset windows-release
           cmake --build --preset windows-release --parallel 4
           ctest --preset windows-release --output-junit tests.xml
       - name: Package Windows application and native dependencies
+        if: github.ref != 'refs/heads/codex/windows-raster-comparison'
         shell: msys2 {0}
         env:
           NICONEON_RELEASE_BASENAME: niconeon-windows-x86_64
@@ -505,8 +510,22 @@ jobs:
           unzip -Z1 dist/niconeon-windows-x86_64-binaries.zip | grep -E '/qt\.conf$'
           unzip -Z1 dist/niconeon-windows-x86_64-binaries.zip | grep -E '/sqldrivers/qsqlite\.dll$'
       - name: Diagnose clean Windows bundle startup
+        if: github.ref != 'refs/heads/codex/windows-raster-comparison'
         shell: pwsh
         run: scripts/release/verify_windows_startup.ps1 -Archive dist/niconeon-windows-x86_64-binaries.zip
+      - name: Build and package both raster comparison arms
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        shell: msys2 {0}
+        run: scripts/release/build_windows_raster_comparison.sh
+      - name: Verify both packages with an isolated synthetic smoke test
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        shell: pwsh
+        run: |
+          foreach ($arm in @("baseline", "candidate")) {
+            & scripts/release/verify_windows_startup.ps1 -RasterPerf `
+              -Archive "dist/niconeon-raster-${arm}-binaries.zip" `
+              -LogPath "dist/raster-${arm}-startup.log"
+          }
       - name: Save verified Windows libmpv SDK (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mpv-key.outputs.key != '' && steps.windows-mpv-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
@@ -514,7 +533,7 @@ jobs:
           path: build/windows-mpv-cache.zip
           key: ${{ steps.mpv-key.outputs.key }}
       - uses: actions/upload-artifact@v7.0.2
-        if: always()
+        if: always() && github.ref != 'refs/heads/codex/windows-raster-comparison'
         with:
           name: test-results-windows-ucrt64
           path: |
@@ -530,3 +549,27 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && success()
+        with:
+          name: windows-raster-baseline
+          path: dist/niconeon-raster-baseline-binaries.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison' && success()
+        with:
+          name: windows-raster-candidate
+          path: dist/niconeon-raster-candidate-binaries.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && github.ref == 'refs/heads/codex/windows-raster-comparison'
+        with:
+          name: windows-raster-build-diagnostics
+          path: |
+            dist/raster-*-tests.xml
+            dist/raster-*-startup.log
+            dist/niconeon-raster-*-dependency-report.txt
