@@ -239,6 +239,29 @@ exact cleared bytes, and verifies identical sprite-copy and GL-upload work.
 Row-copy alone was a separate experiment in run 48792345892. The normal app
 and GL upload path keep their prior behavior.
 
+## Footprint in the isolated playback application
+
+Run two fresh copies of the conventional 8-page, 400/s all-distinct
+30-second feed and 48-second deadline described above. Both arms use the
+same diagnostic EXE, driver, fixture, target at 1280×720/DPR 1, and ordinary
+isolated playback. Both enable `NICONEON_APP_ATLAS_BACKING_DELTA=1` and the
+shelf reason observer. Set `NICONEON_APP_ATLAS_BACKING_FOOTPRINT=1` only in
+the candidate child environment. Run the parser below, then repeat in the
+opposite execution order. Save the actual EXE, fixture and runtime hashes by
+run.
+
+```powershell
+python .\summarize_atlas_residency.py --require-rejection-reasons --require-matching-work --compare-backing delta.json footprint.json
+```
+
+Review exact admission and GL ID sets before comparing timing. A difference
+is useful as an adaptive workload observation. The app reports the
+atlas placement remainder, clearing, copying, delta planning and history
+updates in distinct CPU time spans, with resident-history rebuild and
+fallback counts. Copy and clear byte totals are separate from GL upload
+bytes. Equal offered load alone does not meet the original complete-work
+gate or establish the effect on pacing.
+
 Report sync, backing clear/copy/plan, GL upload CPU, draw CPU and frame-control
 time independently. Delayed GL timestamp results include sample, skip and
 invalid counts. Offscreen pacing measures the harness on this OpenGL driver.

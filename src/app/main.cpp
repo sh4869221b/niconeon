@@ -42,6 +42,12 @@ int main(int argc, char *argv[]) {
         qCritical("The backing delta trial requires the isolated shelf policy and reason observer");
         return 2;
     }
+    if (qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_BACKING_FOOTPRINT") &&
+        (qEnvironmentVariable("NICONEON_APP_ATLAS_BACKING_FOOTPRINT") != QStringLiteral("1") ||
+         qEnvironmentVariable("NICONEON_APP_ATLAS_BACKING_DELTA") != QStringLiteral("1"))) {
+        qCritical("The written footprint trial requires the isolated shelf backing delta mode");
+        return 2;
+    }
 #endif
     const bool atlasMixedFixture = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_MIXED_FIXTURE");
     const bool hasTestPageLimit = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_POLICY_TEST_PAGES");

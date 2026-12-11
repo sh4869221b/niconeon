@@ -324,12 +324,18 @@ def summarize(raw):
         }
         if "atlas_backing_update" in raw:
             names = ("page_clear_bytes", "sprite_copy_bytes", "backing_delta_rebuilds", "backing_delta_fallbacks",
-                     "backing_tiles_preserved")
+                     "backing_tiles_preserved", "backing_footprint_rebuilds", "backing_footprint_fallbacks",
+                     "backing_footprint_clear_bytes")
+            costs = ("page_clear_ns", "sprite_copy_ns", "backing_plan_ns", "backing_footprint_write_ns")
+            residual_ns = [r.get("residency_ns", 0) - sum(r.get(key, 0) for key in costs) for r in syncs]
             result["backing_work"] = {
                 "mode": raw["atlas_backing_update"],
                 **{key: sum(r.get(key, 0) for r in syncs) for key in names},
-                **{key + "_p95_ms": p95_ms([r[key] for r in syncs if r.get(key, 0) > 0])
-                   for key in ("page_clear_ns", "sprite_copy_ns", "backing_plan_ns")},
+                **{key + "_p95_ms": p95_ms([r[key] for r in syncs if r.get(key, 0) > 0]) for key in costs},
+                **{key + "_total_ms": sum(r.get(key, 0) for r in syncs) / 1e6 for key in costs},
+                "placement_remaining_p95_ms": p95_ms([ns for ns in residual_ns if ns > 0]),
+                "overlapping_backing_sync_samples": sum(ns < 0 for ns in residual_ns),
+                "backing_footprint_regions_peak": max((r.get("backing_footprint_regions_peak", 0) for r in syncs), default=0),
             }
     return result
 
@@ -339,8 +345,8 @@ def compare_allocators(control, candidate, backing=False):
     fields = ("offered", "policy_atlas_page_budget", "overlay_width", "overlay_height", "device_pixel_ratio")
     if backing:
         compatible_modes = all(raw.get("atlas_allocator", "shelves") == "shelves" for raw in (control, candidate))
-        compatible_modes &= (control.get("atlas_backing_update") == "full" and
-                             candidate.get("atlas_backing_update") == "delta")
+        compatible_modes &= (control.get("atlas_backing_update"), candidate.get("atlas_backing_update")) in (
+            ("full", "delta"), ("full", "footprint"), ("delta", "footprint"))
     else:
         compatible_modes = (control.get("atlas_allocator", "shelves") == "shelves" and
                             candidate.get("atlas_allocator") == "free_rectangles")
@@ -370,22 +376,28 @@ def main():
                         help="fail unless the isolated reason observer closes all capacity skips")
     parser.add_argument("--require-free-rectangles", action="store_true",
                         help="fail unless the alternative recorded bounded search activity and exact reasons")
+    parser.add_argument("--require-matching-work", action="store_true",
+                        help="fail a paired comparison if admitted or GL-submitted IDs differ")
     pair = parser.add_mutually_exclusive_group()
     pair.add_argument("--compare-allocators", action="store_true",
                         help="compare exactly two raws, shelves first and free rectangles second")
     pair.add_argument("--compare-backing", action="store_true",
-                      help="compare two shelf allocator raws, full backing first and delta backing second")
+                      help="compare two shelf allocator raws in full, delta, footprint progression")
     parser.add_argument("raw", nargs="+", type=Path)
     args = parser.parse_args()
     records = [json.loads(path.read_text(encoding="utf-8-sig")) for path in args.raw]
     results = [{"input": str(path), **summarize(raw)} for path, raw in zip(args.raw, records)]
     compare = args.compare_allocators or args.compare_backing
+    if args.require_matching_work and not compare:
+        parser.error("matching work requires a comparison")
     if compare and len(records) != 2:
         parser.error("comparison requires exactly two input files")
     comparison = compare_allocators(*records, backing=args.compare_backing) if compare else None
     print(json.dumps({"runs": results, "comparison": comparison} if comparison else results, indent=2))
     if comparison and (not comparison["compatible_observations"] or
                        any(r.get("placement_rejection_reasons", {}).get("error_count", 1) for r in results)):
+        raise SystemExit(3)
+    if args.require_matching_work and not comparison["matching_observed_work"]:
         raise SystemExit(3)
     if args.require_placement_pressure and any(not result["strict_success"] or
            not result.get("placement_policy", {}).get("reordered_contested_ticks") or

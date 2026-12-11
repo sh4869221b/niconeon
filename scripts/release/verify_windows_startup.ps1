@@ -10,6 +10,7 @@ param(
     [switch]$AtlasRejectionReasons,
     [switch]$AtlasFreeRectangles,
     [switch]$AtlasBackingDelta,
+    [switch]$AtlasBackingFootprint,
     [switch]$AtlasResidencyTrace
 )
 $ErrorActionPreference = "Stop"
@@ -73,7 +74,8 @@ try {
                          "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE",
                          "NICONEON_APP_ATLAS_PLACEMENT_POLICY", "NICONEON_APP_ATLAS_MIXED_FIXTURE",
                          "NICONEON_APP_ATLAS_POLICY_TEST_PAGES", "NICONEON_APP_ATLAS_REJECTION_REASONS",
-                         "NICONEON_APP_ATLAS_FREE_RECTS", "NICONEON_APP_ATLAS_BACKING_DELTA")) {
+                         "NICONEON_APP_ATLAS_FREE_RECTS", "NICONEON_APP_ATLAS_BACKING_DELTA",
+                         "NICONEON_APP_ATLAS_BACKING_FOOTPRINT")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -115,6 +117,10 @@ try {
                 throw "The backing delta smoke requires the isolated shelf policy and rejection diagnostics"
             }
             $start.Environment["NICONEON_APP_ATLAS_BACKING_DELTA"] = "1"
+        }
+        if ($AtlasBackingFootprint) {
+            if (-not $AtlasBackingDelta) { throw "Footprint smoke requires the isolated backing delta" }
+            $start.Environment["NICONEON_APP_ATLAS_BACKING_FOOTPRINT"] = "1"
         }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -193,10 +199,11 @@ try {
             Write-Host "RASTER_APP_FREE_RECTANGLES syncs=$($profile.free_rectangle_sync_samples.Count)"
         }
         if ($AtlasBackingDelta) {
-            if ($profile.atlas_backing_update -ne "delta" -or $profile.atlas_allocator -eq "free_rectangles") {
+            $expectedBacking = if ($AtlasBackingFootprint) { "footprint" } else { "delta" }
+            if ($profile.atlas_backing_update -ne $expectedBacking -or $profile.atlas_allocator -eq "free_rectangles") {
                 throw "Backing delta smoke did not start with shelf placement"
             }
-            Write-Host "RASTER_APP_BACKING_DELTA shelf_policy=True"
+            Write-Host "RASTER_APP_BACKING mode=$expectedBacking shelf_policy=True"
         }
         if ($AppResidencyOverride) {
             $trace = $profile.atlas_residency_trace
@@ -211,6 +218,7 @@ try {
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_REJECTION_REASONS")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_FREE_RECTS")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_BACKING_DELTA")
+        $null = $start.Environment.Remove("NICONEON_APP_ATLAS_BACKING_FOOTPRINT")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_MIXED_FIXTURE")
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
         if ($ProfilerOverride) {

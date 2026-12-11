@@ -581,6 +581,7 @@ jobs:
           & scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace -AtlasPlacementPolicy `
             -AtlasRejectionReasons:($env:ATLAS_REASON_QA -eq "true") -AtlasFreeRectangles:($env:ATLAS_FREE_QA -eq "true") `
             -AtlasBackingDelta:($env:ATLAS_BACKING_QA -eq "true") `
+            -AtlasBackingFootprint:($env:ATLAS_BACKING_QA -eq "true") `
             -RasterFixture "dist/raster-smoke-sm90001.mp4" `
             -ProfilerOverride "dist/atlas-residency/real_render_profile.exe" `
             -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `

@@ -46,7 +46,7 @@ class AppProfile final {
                                                          m_placementPageLimit);
 #ifdef NICONEON_ATLAS_REASON_QA
                 if (m_overlay && m_traceRejections)
-                    m_overlay->enableAtlasRejectionDiagnostics(m_freeRectangles, m_backingDelta);
+                    m_overlay->enableAtlasRejectionDiagnostics(m_freeRectangles, m_backingDelta, false, m_backingFootprint);
 #endif
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
@@ -156,6 +156,11 @@ class AppProfile final {
                 render.insert("backing_delta_rebuilds", f.backingDeltaRebuilds);
                 render.insert("backing_delta_fallbacks", f.backingDeltaFallbacks);
                 render.insert("backing_tiles_preserved", f.backingTilesPreserved);
+                render.insert("backing_footprint_rebuilds", f.backingFootprintRebuilds);
+                render.insert("backing_footprint_fallbacks", f.backingFootprintFallbacks);
+                render.insert("backing_footprint_write_ns", f.backingFootprintWriteNs);
+                render.insert("backing_footprint_clear_bytes", qint64(f.backingFootprintClearBytes));
+                render.insert("backing_footprint_regions_peak", f.backingFootprintRectsPeak);
             }
 #endif
             renders.append(render);
@@ -351,7 +356,7 @@ class AppProfile final {
         if (m_traceRejections)
             profile["atlas_rejection_reasons_schema"] = 1;
         if (m_traceRejections)
-            profile["atlas_backing_update"] = m_backingDelta ? "delta" : "full";
+            profile["atlas_backing_update"] = m_backingFootprint ? "footprint" : m_backingDelta ? "delta" : "full";
         if (m_freeRectangles) {
             profile["atlas_allocator"] = "free_rectangles";
             QJsonArray samples;
@@ -386,6 +391,7 @@ class AppProfile final {
     const bool m_traceRejections = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_REJECTION_REASONS") == 1;
     const bool m_freeRectangles = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_FREE_RECTS") == 1;
     const bool m_backingDelta = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_BACKING_DELTA") == 1;
+    const bool m_backingFootprint = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_BACKING_FOOTPRINT") == 1;
     static QString rejectionName(DanmakuAtlasPlacementPolicy::RejectReason reason) {
         using Reason = DanmakuAtlasPlacementPolicy::RejectReason;
         switch (reason) {
