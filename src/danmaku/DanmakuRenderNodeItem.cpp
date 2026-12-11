@@ -1,6 +1,9 @@
 #include "danmaku/DanmakuRenderNodeItem.hpp"
 
 #include "danmaku/DanmakuAtlasPacker.hpp"
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+#include "danmaku/DanmakuBacklogRenderProbe.hpp"
+#endif
 #include "danmaku/DanmakuController.hpp"
 #include "danmaku/DanmakuRenderFrame.hpp"
 #include "danmaku/DanmakuRenderStyle.hpp"
@@ -99,6 +102,26 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         releaseResources();
     }
 
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+    DanmakuBacklogRenderProbe backlogState() const {
+        DanmakuBacklogRenderProbe probe;
+        probe.lastTransfer = m_backlogLastTransfer;
+        probe.transferredBytes = m_backlogTransferredBytes;
+        probe.sharedAtTransfer = m_backlogSharedAtTransfer;
+        for (const auto &record : m_sprites) {
+            if (!record.image.isNull()) {
+                probe.rasterImageBytes.insert(record.spriteId, record.image.sizeInBytes());
+                probe.exclusivelyHeld += record.image.isDetached();
+            }
+        }
+        for (const auto &page : m_atlasPages)
+            probe.atlasImageBytes += page.image.sizeInBytes();
+        for (const auto &instance : currentInstances())
+            probe.frameComments.append(instance.commentId);
+        return probe;
+    }
+#endif
+
     void setFrame(const DanmakuRenderFrameConstPtr &frame, const QVector<DanmakuSpriteUpload> &uploads,
                   const QSize &itemSize, qreal devicePixelRatio, DanmakuRendererBackend backend) {
         if (m_requestedBackend != backend) {
@@ -114,6 +137,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         ++m_perfFrameCount;
         m_perfInstanceTotal += instances.size();
 
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+        m_backlogLastTransfer.clear();
+        m_backlogTransferredBytes = 0;
+        m_backlogSharedAtTransfer = 0;
+#endif
         for (const DanmakuSpriteUpload &upload : uploads) {
             if (upload.spriteId == 0 || upload.image.isNull()) {
                 continue;
@@ -123,6 +151,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             record.spriteId = upload.spriteId;
             record.logicalSize = upload.logicalSize;
             record.image = normalizedImageForAtlas(upload.image);
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+            m_backlogLastTransfer.append(upload.spriteId);
+            m_backlogTransferredBytes += upload.image.sizeInBytes();
+            m_backlogSharedAtTransfer += record.image.constBits() == upload.image.constBits();
+#endif
             record.hoverImage = {};
             record.lastUsedFrame = m_frameSequence;
             if (record.pageIndex >= 0) {
@@ -1123,6 +1156,11 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
     }
 
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+    QVector<DanmakuSpriteId> m_backlogLastTransfer;
+    qint64 m_backlogTransferredBytes = 0;
+    int m_backlogSharedAtTransfer = 0;
+#endif
     QSize m_itemSize;
     qreal m_devicePixelRatio = 1.0;
     DanmakuRendererBackend m_requestedBackend = DanmakuRendererBackend::Atlas;
@@ -1167,6 +1205,12 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     qulonglong m_perfDrawCalls = 0;
 };
 } // namespace
+
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+DanmakuBacklogRenderProbe DanmakuRenderNodeItem::observeRasterBacklog(const QSGNode &node) {
+    return static_cast<const DanmakuRenderNode &>(node).backlogState();
+}
+#endif
 
 DanmakuRenderNodeItem::DanmakuRenderNodeItem(QQuickItem *parent) : QQuickItem(parent) {
     setFlag(QQuickItem::ItemHasContents, true);

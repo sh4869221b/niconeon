@@ -86,6 +86,9 @@ class DanmakuController : public QObject {
     void renderSnapshotChanged();
 
   private:
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+    friend class DanmakuRasterBacklogDiagnostic;
+#endif
     struct LaneState {
         qint64 nextAvailableAtMs = 0;
         int lastAssignedRow = -1;

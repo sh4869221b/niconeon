@@ -6,6 +6,9 @@
 #include <atomic>
 
 class DanmakuController;
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+struct DanmakuBacklogRenderProbe;
+#endif
 class QSGNode;
 class QQuickWindow;
 
@@ -16,6 +19,9 @@ class DanmakuRenderNodeItem : public QQuickItem {
   public:
     explicit DanmakuRenderNodeItem(QQuickItem *parent = nullptr);
 
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+    static DanmakuBacklogRenderProbe observeRasterBacklog(const QSGNode &node);
+#endif
     DanmakuController *controller() const;
     void setController(DanmakuController *controller);
 

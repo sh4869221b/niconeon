@@ -62,6 +62,11 @@ target_include_directories(niconeon_render PUBLIC src)
 target_link_libraries(niconeon_render PUBLIC Qt6::Core Qt6::Gui Qt6::OpenGL Qt6::Quick Qt6::Qml niconeon_options)
 target_link_libraries(niconeon_render PRIVATE Qt6::GuiPrivate)
 
+option(NICONEON_RASTER_BACKLOG_DIAGNOSTIC "Build the isolated raster backlog diagnostic" OFF)
+if(NICONEON_RASTER_BACKLOG_DIAGNOSTIC)
+  target_compile_definitions(niconeon_render PUBLIC NICONEON_RASTER_BACKLOG_DIAGNOSTIC=1)
+endif()
+
 function(niconeon_license_resources target)
   foreach(name LICENSE COPYING THIRD_PARTY_NOTICES.txt)
     set_source_files_properties("${PROJECT_SOURCE_DIR}/${name}" PROPERTIES QT_RESOURCE_ALIAS "${name}")

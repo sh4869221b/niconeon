@@ -67,6 +67,9 @@ class DanmakuTextSpriteCache {
     int pendingRasterCountForTesting() const;
 
   private:
+#ifdef NICONEON_RASTER_BACKLOG_DIAGNOSTIC
+    friend class DanmakuRasterBacklogDiagnostic;
+#endif
     friend class DanmakuSpriteCacheTest;
 
     struct Raster {
