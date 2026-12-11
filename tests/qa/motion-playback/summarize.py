@@ -23,7 +23,12 @@ def digest(ids):
 def load(path):
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     launch = path.with_suffix(".launch.json")
-    data["launch"] = json.loads(launch.read_text(encoding="utf-8-sig")) if launch.exists() else {}
+    if not launch.is_file():
+        raise SystemExit(f"missing isolated launcher record: {launch}")
+    data["launch"] = json.loads(launch.read_text(encoding="utf-8-sig"))
+    record = data["launch"]
+    if record.get("order") not in ("AB", "BA") or record.get("arm") != data["arm"] or record.get("rate") != data["rate"]:
+        raise SystemExit(f"launcher and playback metadata mismatch: {path}")
     return data
 
 
@@ -63,8 +68,8 @@ def verify(row):
         row["peak_rows"] <= 4608 or not row["gui_fallback_ticks"] or not row["reentries_at_cap"]
     ):
         errors.append("no live fallback and re-entry")
-    if row["launch"] and (row["launch"]["outer_timeout"] or row["launch"]["process_exit"] or
-                           not row["launch"]["private_ini_count"] or row["launch"]["private_db_count"]):
+    if (row["launch"]["outer_timeout"] or row["launch"]["process_exit"] or
+        not row["launch"]["private_ini_count"] or row["launch"]["private_db_count"]):
         errors.append("invalid isolated launch")
     return errors, sorted(expected - drawn)
 
@@ -91,11 +96,12 @@ def compare(b, c):
         })
     coverage_ok = not any(result["errors"] or result["undrawn"] for result in results)
     comparable = coverage_ok and visual_match and admitted_match and viewport_match and runtime_match
+    timing_observed = all(metric["count"] > 0 for result in results for metric in result["phase"].values())
     return {
         "rate": b["rate"], "feed_seconds": b["feed_seconds"], "viewport": b["viewport"], "renderer": b["renderer"],
-        "order": b["launch"].get("order", "unspecified"), "hosted": b["hosted"], "controlled_cap": b["controlled_cap"],
+        "order": b["launch"]["order"], "hosted": b["hosted"], "controlled_cap": b["controlled_cap"],
         "matched_input_and_ids": comparable, "gl_id_union_equal": visual_match, "admitted_id_equal": admitted_match,
-        "viewport_equal": viewport_match, "runtime_equal": runtime_match, "arms": results,
+        "viewport_equal": viewport_match, "runtime_equal": runtime_match, "timing_observed": timing_observed, "arms": results,
     }
 
 
@@ -112,7 +118,7 @@ def main():
             if path.name.endswith(".launch.json"):
                 continue
             row = load(path)
-            key = row["launch"].get("order", "unspecified"), row["rate"], row["feed_seconds"]
+            key = row["launch"]["order"], row["rate"], row["feed_seconds"]
             arms = groups.setdefault(key, {})
             if row["arm"] in arms:
                 raise SystemExit(f"duplicate arm for {key}")
@@ -126,10 +132,12 @@ def main():
     if not comparisons:
         raise SystemExit("no paired reports")
     if args.smoke and (len(comparisons) != 1 or not comparisons[0]["hosted"] or comparisons[0]["rate"] != 100 or
-                       comparisons[0]["feed_seconds"] != 1 or not comparisons[0]["matched_input_and_ids"]):
+                       comparisons[0]["feed_seconds"] != 1 or not comparisons[0]["matched_input_and_ids"] or
+                       not comparisons[0]["timing_observed"]):
         raise SystemExit("hosted motion smoke failed")
     if args.cap_smoke and (len(comparisons) != 1 or not comparisons[0]["hosted"] or
-                           not comparisons[0]["controlled_cap"] or not comparisons[0]["matched_input_and_ids"]):
+                           not comparisons[0]["controlled_cap"] or not comparisons[0]["matched_input_and_ids"] or
+                           not comparisons[0]["timing_observed"]):
         raise SystemExit("hosted cap replay failed")
 
 

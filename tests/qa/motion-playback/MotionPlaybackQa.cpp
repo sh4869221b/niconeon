@@ -381,6 +381,7 @@ bool motionqa::finishedMedia(qint64 position, int active) {
                             : (position >= (inputSeconds + 15) * 1000 && active == 0) || position >= 49500) {
         gui.mediaGateReached = true;
         gui.finalMedia = static_cast<int>(position);
+        gui.active = active;
         return true;
     }
     return false;
