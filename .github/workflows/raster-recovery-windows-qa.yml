@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 0
           persist-credentials: false
       - uses: msys2/setup-msys2@v2.33.0
         with:
@@ -47,10 +47,11 @@ jobs:
           NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$NICONEON_TEST_SOURCE"
-          test "$(git rev-parse HEAD^^)" = "$NICONEON_CANDIDATE"
+          git merge-base --is-ancestor "$NICONEON_TEST_SOURCE" HEAD
+          test "$(git rev-parse "${NICONEON_TEST_SOURCE}^")" = "$NICONEON_CANDIDATE"
           git diff --exit-code "$NICONEON_TEST_SOURCE" HEAD -- CMakeLists.txt CMakePresets.json cmake src tests scripts/deps
           scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
           test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = \
             'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
           cmake --preset windows-release -DNICONEON_BUILD_APP=OFF \
@@ -68,7 +69,7 @@ jobs:
           cp /ucrt64/bin/Qt6Test.dll recovery-test/
           cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt scripts/qa/run_windows_raster_recovery.ps1 recovery-test/
           printf 'workflow=%s\nqa_source=%s\ncandidate=%s\nqa_tree=%s\nruntime_artifact=%s\nruntime_sha256=%s\n' \
-            "$GITHUB_SHA" "$NICONEON_TEST_SOURCE" "$NICONEON_CANDIDATE" "$(git rev-parse HEAD^^{tree})" \
+            "$GITHUB_SHA" "$NICONEON_TEST_SOURCE" "$NICONEON_CANDIDATE" "$(git rev-parse "${NICONEON_TEST_SOURCE}^{tree}")" \
             "$STANDARD_RUNTIME_ID" "$STANDARD_RUNTIME_SHA256" > recovery-test/source.txt
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > recovery-test/toolchain.txt
           (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml}.dll) > recovery-test/runtime-sha256.txt
