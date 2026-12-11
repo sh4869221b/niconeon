@@ -379,6 +379,7 @@ jobs:
         run: cmake --build --preset tidy --parallel 3
 
   windows-ucrt64:
+    if: ${{ github.ref != 'refs/heads/codex/windows-raster-comparison' || !contains(github.event.head_commit.message, '[raster-smoke-only]') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -598,3 +599,71 @@ jobs:
             dist/raster-*-startup.log
             dist/raster-*-startup.log.profiler.json
             dist/niconeon-raster-*-dependency-report.txt
+
+  windows-raster-recheck:
+    if: github.ref == 'refs/heads/codex/windows-raster-comparison' && contains(github.event.head_commit.message, '[raster-smoke-only]')
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: '16503767526,16504855750'
+          run-id: '48750360009'
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: dist
+      - name: Configure the hosted desktop for the strict raster smoke
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $available = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+          Write-Host "RASTER_SMOKE_WORKAREA width=$($available.Width) height=$($available.Height)"
+          if ($available.Width -le 1280 -or $available.Height -le 720) {
+            throw "Hosted desktop has insufficient work area for a decorated 1280x720 window"
+          }
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Recreate the same seekable smoke fixture
+        shell: msys2 {0}
+        run: |
+          /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
+            -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
+      - name: Recheck the published packages with the strict native smoke
+        shell: pwsh
+        run: |
+          $fixture = "dist/raster-smoke-sm90001.mp4"
+          if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine
+              "f40d1d582b436755a3efb7833bf7f78d0cce3fc5770f4636c7ad24a90eac95bc") {
+            throw "Generated smoke fixture does not match the previous test"
+          }
+          $failures = @()
+          foreach ($arm in @("baseline", "candidate")) {
+            try {
+              $archive = "dist/niconeon-raster-${arm}-binaries.zip"
+              $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+              Write-Host "RASTER_INNER_ZIP arm=$arm sha256=$hash"
+              & scripts/release/verify_windows_startup.ps1 -RasterPerf `
+                -RasterFixture $fixture -Archive $archive -LogPath "dist/raster-${arm}-startup.log"
+            } catch {
+              $failures += "${arm}: $($_.Exception.Message)"
+            }
+          }
+          if ($failures.Count) { throw ($failures -join "; ") }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: windows-raster-recheck-diagnostics
+          path: |
+            dist/raster-*-startup.log
+            dist/raster-*-startup.log.profiler.json

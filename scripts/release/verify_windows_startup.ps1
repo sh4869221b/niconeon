@@ -27,6 +27,7 @@ if (Test-Path -LiteralPath (Join-Path $appDirectory "opengl32.dll")) {
 }
 
 Add-Type @"
+using System;
 using System.Runtime.InteropServices;
 public static class NiconeonProcessErrorMode {
     [DllImport("kernel32.dll")]
