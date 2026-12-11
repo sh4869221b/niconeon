@@ -517,15 +517,28 @@ jobs:
         if: github.ref == 'refs/heads/codex/windows-raster-comparison'
         shell: msys2 {0}
         run: scripts/release/build_windows_raster_comparison.sh
+      - name: Generate a seekable fixture for the packaged smoke test
+        if: github.ref == 'refs/heads/codex/windows-raster-comparison'
+        shell: msys2 {0}
+        run: |
+          /ucrt64/bin/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i 'color=c=gray:s=320x180:r=30:d=12' \
+            -c:v libx264 -threads 1 -pix_fmt yuv420p -an dist/raster-smoke-sm90001.mp4
       - name: Verify both packages with an isolated synthetic smoke test
         if: github.ref == 'refs/heads/codex/windows-raster-comparison'
         shell: pwsh
         run: |
+          $failures = @()
           foreach ($arm in @("baseline", "candidate")) {
-            & scripts/release/verify_windows_startup.ps1 -RasterPerf `
-              -Archive "dist/niconeon-raster-${arm}-binaries.zip" `
-              -LogPath "dist/raster-${arm}-startup.log"
+            try {
+              & scripts/release/verify_windows_startup.ps1 -RasterPerf `
+                -RasterFixture "dist/raster-smoke-sm90001.mp4" `
+                -Archive "dist/niconeon-raster-${arm}-binaries.zip" `
+                -LogPath "dist/raster-${arm}-startup.log"
+            } catch {
+              $failures += "${arm}: $($_.Exception.Message)"
+            }
           }
+          if ($failures.Count) { throw ($failures -join "; ") }
       - name: Save verified Windows libmpv SDK (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mpv-key.outputs.key != '' && steps.windows-mpv-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
@@ -572,4 +585,5 @@ jobs:
           path: |
             dist/raster-*-tests.xml
             dist/raster-*-startup.log
+            dist/raster-*-startup.log.profiler.json
             dist/niconeon-raster-*-dependency-report.txt

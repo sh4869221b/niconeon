@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Archive,
     [string]$Destination = "dist/windows-runtime-smoke",
     [string]$LogPath = "dist/windows-runtime-smoke.log",
-    [switch]$RasterPerf
+    [switch]$RasterPerf,
+    [string]$RasterFixture
 )
 $ErrorActionPreference = "Stop"
 # A fresh child directory prevents an earlier extraction from satisfying missing
@@ -61,26 +62,13 @@ try {
     $start.Environment["QSG_INFO"] = "1"
     $start.Environment["QT_LOGGING_RULES"] = "qt.qpa.gl=true;qt.scenegraph.general=true"
     if ($RasterPerf) {
-        # Generated in the fresh extraction, outside either shipped bundle.
-        $fixture = Join-Path (Resolve-Path -LiteralPath $extraction).Path "sm90001.y4m"
-        $header = [Text.Encoding]::ASCII.GetBytes("YUV4MPEG2 W96 H54 F30:1 Ip A1:1 C420jpeg`n")
-        $frameHeader = [Text.Encoding]::ASCII.GetBytes("FRAME`n")
-        $frame = [byte[]]::new(7776)
-        [Array]::Fill[byte]($frame, [byte]128)
-        $stream = [IO.File]::Create($fixture)
-        try {
-            $stream.Write($header, 0, $header.Length)
-            for ($index = 0; $index -lt 360; $index++) {
-                $stream.Write($frameHeader, 0, $frameHeader.Length)
-                $stream.Write($frame, 0, $frame.Length)
-            }
-        } finally {
-            $stream.Dispose()
-        }
+        $fixture = (Resolve-Path -LiteralPath $RasterFixture).Path
+        $smokeDirectory = (Resolve-Path -LiteralPath $extraction).Path
+        Write-Host "RASTER_SMOKE_FIXTURE_SHA256=$((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash)"
         $start.Environment["NICONEON_PERF_TEMP_PROFILE"] = "1"
         $start.Environment["NICONEON_RENDER_DIAGNOSTICS"] = "1"
         $start.Environment["NICONEON_RENDER_GPU_TIMING"] = "0"
-        $profileResult = Join-Path (Split-Path -Parent $fixture) "app-profile.json"
+        $profileResult = Join-Path $smokeDirectory "app-profile.json"
         $start.Environment["NICONEON_APP_PROFILE_OUTPUT"] = $profileResult
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -131,7 +119,7 @@ try {
             throw "Packaged application did not complete the isolated 15-comment smoke test"
         }
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
-        $probeResult = Join-Path (Split-Path -Parent $fixture) "real-render.json"
+        $probeResult = Join-Path $smokeDirectory "real-render.json"
         foreach ($argument in @("--video", $fixture, "--output", $probeResult, "--cps", "5",
                                 "--duration-ms", "1500", "--tail-ms", "2500",
                                 "--text-mode", "unique", "--sample-mode", "timing",
@@ -150,18 +138,25 @@ try {
         $probeText += "`nPACKAGED_PROFILER_EXIT=$($probe.ExitCode) TIMED_OUT=$probeTimedOut`n"
         Add-Content -LiteralPath $LogPath -Value $probeText
         Write-Host $probeText
-        if ($probeTimedOut -or $probe.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $probeResult) {
+            Copy-Item -LiteralPath $probeResult -Destination "$LogPath.profiler.json"
+        }
+        if ($probeTimedOut -or -not (Test-Path -LiteralPath $probeResult)) {
             throw "Packaged profiler did not complete its native OpenGL smoke test"
         }
         $capture = Get-Content -LiteralPath $probeResult -Raw | ConvertFrom-Json
-        if (-not $capture.success -or $capture.summary.submitted_unique -ne 7) {
-            throw "Packaged profiler did not record all seven GL submissions"
-        }
+        $probeErrors = @($capture.errors)
         $metadata = $capture.metadata
-        $identity = "RASTER_SMOKE qt=$($metadata.qt) mpv_api=$($metadata.mpv_client_api) " +
-            "gl=$($metadata.gl_renderer) dpr=$($metadata.device_pixel_ratio)"
+        $identity = "RASTER_SMOKE success=$($capture.success) qt=$($metadata.qt) mpv_api=$($metadata.mpv_client_api) " +
+            "gl=$($metadata.gl_renderer) dpr=$($metadata.device_pixel_ratio) " +
+            "started=$($metadata.video_started) duration_ms=$($metadata.video_duration_ms) " +
+            "start_ms=$($metadata.media_start_ms) end_ms=$($metadata.media_end_ms) " +
+            "errors=$($probeErrors -join ' / ')"
         Add-Content -LiteralPath $LogPath -Value $identity
         Write-Host $identity
+        if ($probe.ExitCode -ne 0 -or -not $capture.success -or $capture.summary.submitted_unique -ne 7) {
+            throw "Packaged profiler did not record all seven GL submissions"
+        }
     }
 } finally {
     $null = [NiconeonProcessErrorMode]::SetErrorMode($previousMode)
