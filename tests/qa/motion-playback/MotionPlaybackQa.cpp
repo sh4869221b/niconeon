@@ -51,6 +51,10 @@ struct Gui {
     Census attempts, activations;
     Samples frames;
     Samples overlayDispatch;
+    Samples overlayLatestDispatch;
+    int overlayReceivedTotal = 0;
+    int overlayCoalescedTotal = 0;
+    int overlayDispatchedTotal = 0;
     int overlayCoalesced = 0;
     int offered = 0;
     int targetFps = 0;
@@ -145,6 +149,7 @@ bool hostWindow = false;
 bool positiveMediaObserved = false;
 bool cadenceEnabled = false; // Set before creating the app window, then immutable.
 int pacingDelayMs = -1;
+bool nextEventPacing = false;
 qint64 firstFeedClock = 0;
 quint64 publicationSequence = 0;
 std::atomic<quint64> overlayRequests{0}, videoRequests{0};
@@ -216,7 +221,10 @@ bool motionqa::configure() {
             return false;
         if (pacing == "immediate")
             pacingDelayMs = 0;
-        else if (pacing == "delay-4ms")
+        else if (pacing == "next-event") {
+            pacingDelayMs = 0;
+            nextEventPacing = true;
+        } else if (pacing == "delay-4ms")
             pacingDelayMs = 4;
         else
             return false;
@@ -426,13 +434,20 @@ void motionqa::overlayUpdate() {
 }
 
 int motionqa::overlayDelayMs() { return pacingDelayMs; }
+bool motionqa::overlayNextEvent() { return nextEventPacing; }
+void motionqa::overlayReceived() { ++gui.overlayReceivedTotal; }
 void motionqa::overlayCoalesced() {
+    ++gui.overlayCoalescedTotal;
     if (timingWindow())
         ++gui.overlayCoalesced;
 }
-void motionqa::overlayDispatched(qint64 receivedAtUs) {
-    if (timingWindow())
-        gui.overlayDispatch.append(now() - receivedAtUs);
+void motionqa::overlayDispatched(qint64 firstReceivedAtUs, qint64 latestReceivedAtUs) {
+    ++gui.overlayDispatchedTotal;
+    if (timingWindow()) {
+        const auto dispatchedAtUs = now();
+        gui.overlayDispatch.append(dispatchedAtUs - firstReceivedAtUs);
+        gui.overlayLatestDispatch.append(dispatchedAtUs - latestReceivedAtUs);
+    }
 }
 
 void motionqa::videoUpdate() {
@@ -576,8 +591,12 @@ int motionqa::writeReport(int applicationStatus) {
     }
     if (pacingDelayMs >= 0) {
         report.insert("overlay_pacing", QJsonObject{
-            {"delay_ms", pacingDelayMs}, {"delay_observed", samples(gui.overlayDispatch)},
+            {"delay_ms", pacingDelayMs}, {"next_event", nextEventPacing}, {"delay_observed", samples(gui.overlayDispatch)},
+            {"latest_delay_observed", samples(gui.overlayLatestDispatch)},
             {"coalesced_while_pending", gui.overlayCoalesced},
+            {"received_total", gui.overlayReceivedTotal}, {"coalesced_total", gui.overlayCoalescedTotal},
+            {"dispatched_total", gui.overlayDispatchedTotal},
+            {"pending_at_report", gui.overlayReceivedTotal - gui.overlayCoalescedTotal - gui.overlayDispatchedTotal},
         });
     }
     QSaveFile output(resultPath);

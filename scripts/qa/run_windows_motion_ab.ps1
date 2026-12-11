@@ -8,11 +8,15 @@ param(
     [switch] $CapReplay,
     [switch] $Cadence,
     [switch] $WorkerOff,
-    [switch] $OverlayPacing
+    [switch] $OverlayPacing,
+    [ValidateSet('delay-4ms','next-event')] [string] $OverlayPacingMode = 'delay-4ms'
 )
 $ErrorActionPreference = 'Stop'
 if ($OverlayPacing -and (-not $Cadence -or $WorkerOff -or $CapReplay -or (-not $Smoke -and ($Rate.Count -ne 1 -or $Rate[0] -ne 400)))) {
     throw 'Overlay pacing requires worker-on cadence at 400/s (or the hosted smoke)'
+}
+if ($PSBoundParameters.ContainsKey('OverlayPacingMode') -and -not $OverlayPacing) {
+    throw 'OverlayPacingMode requires OverlayPacing'
 }
 if ($WorkerOff -and (-not $Cadence -or $CapReplay)) {
     throw 'Worker-off is an isolated cadence control and cannot test worker-cap recovery'
@@ -145,7 +149,7 @@ try {
     foreach ($cps in $rates) {
         $seconds = if ($CapReplay) { 0 } elseif ($Smoke) { 1 } elseif ($cps -eq 600) { 9 } else { 30 }
         if ($OverlayPacing) {
-            $policies = if ($Order -eq 'AB') { @('immediate','delay-4ms') } else { @('delay-4ms','immediate') }
+            $policies = if ($Order -eq 'AB') { @('immediate',$OverlayPacingMode) } else { @($OverlayPacingMode,'immediate') }
             foreach ($pacing in $policies) {
                 try { Invoke-Trial "$Order-$cps-$pacing" baseline $cps $seconds $mode $pacing }
                 catch { $failed += $_.Exception.Message }

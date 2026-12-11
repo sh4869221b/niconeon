@@ -89,20 +89,22 @@ correlated clock is needed on the test device. Do not compare worker-off timing 
 ## Overlay update pacing control
 
 The pacing kit contains only `baseline.exe`. Both arms use that exact executable with the worker enabled. The
-immediate arm calls the usual overlay item update as soon as the GUI receives a snapshot notification. The delayed
-arm schedules that call through one 4 ms precise Qt timer. Additional notifications while it is pending are counted
-and can share the same update. mpv update requests and motion computation keep their original scheduling.
+immediate arm calls the usual overlay item update as soon as the GUI receives a snapshot notification. With
+`-OverlayPacingMode next-event`, the other arm posts one context-bound GUI callback per pending group. That callback
+explicitly updates the overlay, without a timer. Further notifications while it is pending share the same update.
+mpv update requests and motion computation keep their original scheduling.
 
 Run one pair, using the same clip, runtime and 1264×661 overlay at DPR 1:
 
 ```powershell
-./run_windows_motion_ab.ps1 -Cadence -OverlayPacing -Rate 400 -Order AB -RuntimeArchive ./runtime.zip -Clip ./sm90001.mp4 -OutputDirectory ./pacing-ab
+./run_windows_motion_ab.ps1 -Cadence -OverlayPacing -OverlayPacingMode next-event -Rate 400 -Order AB -RuntimeArchive ./runtime.zip -Clip ./sm90001.mp4 -OutputDirectory ./pacing-ab
 python overlay_pacing.py ./pacing-ab
 ```
 
-The analyzer checks the original exact admission and GL ID gate, executable hash, actual dispatch delay, consecutive Qt
-swap intervals, and whether overlay and video update requests were observed between consecutive render-frame starts.
-Those observations do not identify which request triggered a frame. A second order is useful
-only if the first pair passes these checks and its result merits confirmation. Sensitivity to the delay can motivate a
-scheduling investigation. This control does not identify the cause of the prior worker A/B result, inspect DWM, or measure
-physical display timing.
+The analyzer verifies exact admission and GL ID coverage. It accounts for every GUI notification as dispatched,
+coalesced or still pending. In the fixed media window it reports both the first and the latest receipt-to-dispatch
+delay for each dispatched group. Snapshot publication-to-sync and Qt swap timings come from the existing frame join.
+The Windows hosted smoke uses 100 IDs and checks the wiring. A substantial amount of natural coalescing requires
+measurement at the target 400 IDs/s. The original `delay-4ms` arm remains available for replaying archived diagnostics.
+Keep each order separate. The overlay and video request counters show when requests occurred around render-frame starts.
+The trace measures Qt scheduling and GL submission. DWM presentation and physical display timing remain outside its scope.

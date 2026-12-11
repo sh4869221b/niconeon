@@ -254,17 +254,25 @@ def main():
         update();
         return;
     }
+    motionqa::overlayReceived();
+    const auto receivedAtUs = motionqa::now();
+    m_qaOverlayLatestReceivedAtUs = receivedAtUs;
     if (m_qaOverlayUpdatePending) {
         motionqa::overlayCoalesced();
         return;
     }
-    const auto receivedAtUs = motionqa::now();
     const auto dispatch = [this, receivedAtUs] {
         m_qaOverlayUpdatePending = false;
-        motionqa::overlayDispatched(receivedAtUs);
+        motionqa::overlayDispatched(receivedAtUs, m_qaOverlayLatestReceivedAtUs);
         motionqa::overlayUpdate();
         update();
     };
+    if (motionqa::overlayNextEvent()) {
+        m_qaOverlayUpdatePending = true;
+        if (!QMetaObject::invokeMethod(this, dispatch, Qt::QueuedConnection))
+            dispatch();
+        return;
+    }
     if (!delayMs) {
         dispatch();
         return;
@@ -304,7 +312,7 @@ def main():
     change(root, "src/danmaku/DanmakuRenderNodeItem.cpp", overlay)
     change(root, "src/danmaku/DanmakuRenderNodeItem.hpp", [
         ("    QPointer<DanmakuController> m_controller;",
-         "    bool m_qaOverlayUpdatePending = false;\n    QPointer<DanmakuController> m_controller;"),
+         "    bool m_qaOverlayUpdatePending = false;\n    qint64 m_qaOverlayLatestReceivedAtUs = 0;\n    QPointer<DanmakuController> m_controller;"),
     ], include=False)
 
 
