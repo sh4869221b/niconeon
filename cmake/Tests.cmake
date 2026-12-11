@@ -93,5 +93,8 @@ if(UNIX AND NOT APPLE)
     add_test(NAME application_exit_test COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/packaging/application_exit_test.py" "$<TARGET_FILE:niconeon>")
     set_tests_properties(application_exit_test PROPERTIES TIMEOUT 20 LABELS "qml;integration")
+    add_test(NAME application_settings_restart_test COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tests/packaging/application_settings_restart_test.py" "$<TARGET_FILE:niconeon>")
+    set_tests_properties(application_settings_restart_test PROPERTIES TIMEOUT 45 LABELS "qml;integration")
   endif()
 endif()

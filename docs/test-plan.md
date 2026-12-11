@@ -12,6 +12,9 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
 - Fetcher: two-stage local mock HTTP, request DTO/headers, response validation, anonymous user, redirects/trust boundary, timeout/cancel/replacement
 - Service: network/cache/none, saved filters during cache startup/migration failures, fail-closed when data DB or filters are unreadable, queue saturation, latest pending open, stale generation/revision, queued shutdown, repeated start/stop
 - Controller: file URLs, speed presets/settings, visibility, runtime profile and shutdown
+- Linux process restart: an isolated settings profile retains the performance-log toggle
+  across normal exit and relaunch; an independent fresh profile remains at its default.
+  This headless check does not replace resizing, native DPI or Windows-profile qualification.
 - Qt Quick Test: complete Main.qml import/load, Settings/About/Filter open/close, visible and clickable NG Undo toast over the player at scale factors 1, 1.5 and 2, native C++ types and license resources
 - Preserved renderer tests: spatial grid, text width/seek lag, NG rollback, sprite cache
 - Packaging: single application executable, required licenses, AppRun local paths and Unicode/spaced arguments
