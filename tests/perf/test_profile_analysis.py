@@ -85,6 +85,29 @@ pathlib.Path(args.output).write_text(json.dumps(raw), encoding='utf-8')
 
 
 class StatisticsTests(unittest.TestCase):
+    def test_terminal_atlas_reason_evidence_checks_bounds_and_closure(self):
+        budget = 2048 ** 2
+        rows = []
+        for reason, protected, max_width, recovered in (
+            ("area_limit", budget, 100, 0),
+            ("shelf_geometry", budget - 500, 100, 0),
+            ("recovery_exhausted", budget - 500, 100, 1),
+            ("oversize_tile", budget, 2049, 0),
+        ):
+            rows.append(dict(comment_id=reason, outcome="capacity_skip", rejection=dict(
+                reason=reason, protected_pixels=protected, additional_pixels=500, budget_pixels=budget,
+                first_failed_tile_width=100, first_failed_tile_height=5,
+                max_candidate_tile_width=max_width, max_candidate_tile_height=5, tested_recovery_pages=recovered)))
+        raw = dict(summary=dict(policy_atlas_page_budget=1, atlas_capacity_skipped=4),
+                   atlas_placement_events=rows + [dict(comment_id="drawn", outcome="adopted")])
+        result = residency.placement_rejection_reasons(raw)
+        self.assertEqual(result["error_count"], 0)
+        self.assertEqual(result["counts"], dict.fromkeys(
+            ("area_limit", "shelf_geometry", "recovery_exhausted", "oversize_tile"), 1))
+        rows[1]["rejection"]["reason"] = "area_limit"
+        rows[3].pop("rejection")
+        self.assertEqual(residency.placement_rejection_reasons(raw)["error_count"], 3)
+
     def test_nearest_rank(self):
         self.assertEqual(analysis.nearest_rank(list(range(1, 101)), 0.95), 95)
         self.assertEqual(analysis.nearest_rank(list(range(1, 101)), 0.99), 99)

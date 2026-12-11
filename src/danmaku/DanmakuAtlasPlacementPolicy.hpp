@@ -2,6 +2,7 @@
 
 #include "danmaku/DanmakuAtlasPacker.hpp"
 
+#include <QHash>
 #include <QSet>
 #include <QSize>
 #include <QVector>
@@ -21,11 +22,27 @@ class DanmakuAtlasPlacementPolicy {
         bool alreadyPlaced = false;
         QVector<DanmakuAtlasRepackCandidate> tiles;
     };
+#ifdef NICONEON_ATLAS_REASON_QA
+    enum class RejectReason { InvalidTiles, OversizeTile, AreaLimit, ShelfGeometry, RecoveryExhausted };
+    struct Rejection {
+        RejectReason reason = RejectReason::InvalidTiles;
+        quint64 protectedPixels = 0;
+        quint64 additionalPixels = 0;
+        quint64 budgetPixels = 0;
+        QSize firstFailedTile;
+        QSize maxCandidateTile = {0, 0};
+        int testedRecoveryPages = 0;
+    };
+    void enableRejectionDiagnostics() { m_traceRejections = true; }
+#endif
     struct Selection {
         QVector<bool> accepted;
         QVector<qsizetype> attemptOrder;
         QVector<bool> reusePriority;
         bool pressured = false;
+#ifdef NICONEON_ATLAS_REASON_QA
+        QHash<qsizetype, Rejection> rejections;
+#endif
     };
 
     DanmakuAtlasPlacementPolicy(QSize pageSize, int pageLimit, QVector<Page> pages);
@@ -41,9 +58,18 @@ class DanmakuAtlasPlacementPolicy {
     }
 
   private:
+    struct FailedTile {
+        QSize size;
+        int recoveryPages = 0;
+    };
     // Mutates only a trial. The caller discards it if any tile fails to fit.
-    bool stageSprite(const Sprite &sprite);
-    bool placeTile(QVector<Page> &pages, const DanmakuAtlasRepackCandidate &tile) const;
+    bool stageSprite(const Sprite &sprite, FailedTile *failure = nullptr);
+    bool placeTile(QVector<Page> &pages, const DanmakuAtlasRepackCandidate &tile, FailedTile *failure) const;
+    bool tryPlace(const Sprite &sprite, FailedTile *failure);
+#ifdef NICONEON_ATLAS_REASON_QA
+    Rejection classifyRejection(const Sprite &sprite, const FailedTile &failure) const;
+    bool m_traceRejections = false;
+#endif
     QSize m_pageSize;
     int m_pageLimit;
     QVector<Page> m_pages;

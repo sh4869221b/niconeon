@@ -22,6 +22,13 @@ int main(int argc, char *argv[]) {
     const bool temporaryProfile = qEnvironmentVariableIsSet("NICONEON_PERF_TEMP_PROFILE");
     const bool atlasResidencyTrace = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_RESIDENCY_TRACE");
     const bool atlasPlacementPolicy = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_PLACEMENT_POLICY");
+#ifdef NICONEON_ATLAS_REASON_QA
+    if (qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_REJECTION_REASONS") &&
+        (!atlasPlacementPolicy || qEnvironmentVariable("NICONEON_APP_ATLAS_REJECTION_REASONS") != QStringLiteral("1"))) {
+        qCritical("Placement reasons require the isolated atlas placement policy");
+        return 2;
+    }
+#endif
     const bool atlasMixedFixture = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_MIXED_FIXTURE");
     const bool hasTestPageLimit = qEnvironmentVariableIsSet("NICONEON_APP_ATLAS_POLICY_TEST_PAGES");
     bool pageLimitOk = false;

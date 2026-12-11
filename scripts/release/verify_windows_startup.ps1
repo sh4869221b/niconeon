@@ -7,6 +7,7 @@ param(
     [string]$ProfilerOverride,
     [string]$AppResidencyOverride,
     [switch]$AtlasPlacementPolicy,
+    [switch]$AtlasRejectionReasons,
     [switch]$AtlasResidencyTrace
 )
 $ErrorActionPreference = "Stop"
@@ -69,7 +70,7 @@ try {
                          "NICONEON_SYNTHETIC_COMMENTS", "NICONEON_AUTO_PERF_LOG", "NICONICO_COOKIE",
                          "NICONEON_NICONICO_COOKIE", "NICONEON_APP_ATLAS_RESIDENCY_TRACE",
                          "NICONEON_APP_ATLAS_PLACEMENT_POLICY", "NICONEON_APP_ATLAS_MIXED_FIXTURE",
-                         "NICONEON_APP_ATLAS_POLICY_TEST_PAGES")) {
+                         "NICONEON_APP_ATLAS_POLICY_TEST_PAGES", "NICONEON_APP_ATLAS_REJECTION_REASONS")) {
         $null = $start.Environment.Remove($name)
     }
     $start.Environment["NICONEON_AUTO_EXIT_MS"] = "1500"
@@ -97,6 +98,10 @@ try {
             if (-not $AppResidencyOverride) { throw "Placement-policy smoke requires the QA application override" }
             $start.Environment["NICONEON_APP_ATLAS_PLACEMENT_POLICY"] = "1"
             $start.Environment["NICONEON_APP_ATLAS_MIXED_FIXTURE"] = "1"
+        }
+        if ($AtlasRejectionReasons) {
+            if (-not $AtlasPlacementPolicy) { throw "Placement reason smoke requires the isolated placement policy" }
+            $start.Environment["NICONEON_APP_ATLAS_REJECTION_REASONS"] = "1"
         }
         $start.Environment["NICONEON_AUTO_VIDEO_PATH"] = $fixture
         $start.Environment["NICONEON_AUTO_EXIT_MS"] = "9000"
@@ -161,6 +166,12 @@ try {
             }
             Write-Host "RASTER_APP_PLACEMENT adopted=15 capacity_skipped=0 same_style_shared=True different_style_separate=True"
         }
+        if ($AtlasRejectionReasons) {
+            if ($profile.atlas_rejection_reasons_schema -ne 1 -or
+                @($profile.atlas_placement_events | Where-Object { $_.rejection }).Count -ne 0) {
+                throw "Placement reason schema missing or produced evidence without skips"
+            }
+        }
         if ($AppResidencyOverride) {
             $trace = $profile.atlas_residency_trace
             $atlasSubmissions = @($profile.submission_samples | Where-Object { $_.atlas_page_mask -ne 0 })
@@ -171,6 +182,7 @@ try {
             Write-Host "RASTER_APP_TRACE admitted=$($profile.summary.admitted) submitted=$($profile.summary.submitted_unique) atlas_submitted=$($atlasSubmissions.Count) frames=$($trace.frames.Count) dropped=$($trace.dropped_observations)"
         }
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_PLACEMENT_POLICY")
+        $null = $start.Environment.Remove("NICONEON_APP_ATLAS_REJECTION_REASONS")
         $null = $start.Environment.Remove("NICONEON_APP_ATLAS_MIXED_FIXTURE")
         $start.FileName = Join-Path $appDirectory "real_render_profile.exe"
         if ($ProfilerOverride) {

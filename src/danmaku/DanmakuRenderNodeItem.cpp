@@ -58,6 +58,9 @@ struct DanmakuRenderDiagnosticsState {
     std::unique_ptr<DanmakuAtlasResidencyTrace> residency;
     bool tryJointRepack = false;
     bool placementPolicy = false;
+#ifdef NICONEON_ATLAS_REASON_QA
+    bool traceRejections = false;
+#endif
     int placementPageLimit = 8;
     QHash<quint64, DanmakuSpriteId> placementByInstance; // Render owner only; zero is a terminal skip.
     DanmakuAtlasInteractionUpdate placementInteraction;
@@ -1158,6 +1161,10 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
         DanmakuAtlasPlacementPolicy plan(QSize(kAtlasPagePixelSize, kAtlasPagePixelSize),
                                          m_diagnostics->placementPageLimit, std::move(pages));
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_diagnostics->traceRejections)
+            plan.enableRejectionDiagnostics();
+#endif
         QHash<quint64, DanmakuSpriteId> replacements;
         for (const auto &instance : source) {
             const auto prior = known.value(instance.placementInstance);
@@ -1198,9 +1205,15 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             m_frameDiagnostics.placementPressureTicks += result.pressured;
             for (const qsizetype index : result.attemptOrder) {
                 const auto &instance = *eligible.at(index);
-                events.push_back({instance.commentId, instance.placementInstance, instance.spriteId, tick,
-                                  result.accepted.at(index) ? Outcome::Adopted : Outcome::CapacitySkip,
-                                  result.pressured, result.reusePriority.at(index), m_frameSequence});
+                Batch::PlacementEvent event{instance.commentId, instance.placementInstance, instance.spriteId, tick,
+                                            result.accepted.at(index) ? Outcome::Adopted : Outcome::CapacitySkip,
+                                            result.pressured, result.reusePriority.at(index), m_frameSequence};
+#ifdef NICONEON_ATLAS_REASON_QA
+                const auto rejection = result.rejections.constFind(index);
+                if (rejection != result.rejections.cend())
+                    event.rejection = *rejection;
+#endif
+                events.push_back(std::move(event));
             }
             start = end;
         }
@@ -1842,6 +1855,13 @@ void DanmakuRenderNodeItem::configureAtlasDiagnostics(bool traceResidency, bool 
     m_diagnostics->placementPolicy = placementPolicy;
     m_diagnostics->placementPageLimit = std::clamp(placementPageLimit, 1, kMaxAtlasPages);
 }
+
+#ifdef NICONEON_ATLAS_REASON_QA
+void DanmakuRenderNodeItem::enableAtlasRejectionDiagnostics() {
+    Q_ASSERT(m_diagnostics && m_diagnostics->placementPolicy);
+    m_diagnostics->traceRejections = true;
+}
+#endif
 
 DanmakuAtlasInteractionUpdate DanmakuRenderNodeItem::takeAtlasPlacementInteraction() {
     if (!m_diagnostics || !m_diagnostics->mutex.tryLock())

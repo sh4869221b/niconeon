@@ -44,6 +44,10 @@ class AppProfile final {
                 if (m_overlay && (m_traceResidency || m_placementController))
                     m_overlay->configureAtlasDiagnostics(m_traceResidency, false, m_placementController,
                                                          m_placementPageLimit);
+#ifdef NICONEON_ATLAS_REASON_QA
+                if (m_overlay && m_traceRejections)
+                    m_overlay->enableAtlasRejectionDiagnostics();
+#endif
                 m_player = window->findChild<MpvItem *>();
                 m_connection = QObject::connect(
                     window, &QQuickWindow::frameSwapped, window,
@@ -144,6 +148,9 @@ class AppProfile final {
                                        {"submitted_instances", f.submittedInstances}});
         }
         QSet<QString> displayAdopted, capacitySkipped, duplicateSkipped, allocationFailed;
+#ifdef NICONEON_ATLAS_REASON_QA
+        bool invalidRejection = false;
+#endif
         for (const auto &event : diagnostics.placements) {
             using Placement = DanmakuRenderDiagnosticsBatch::Placement;
             auto &ids = event.outcome == Placement::Adopted        ? displayAdopted
@@ -151,8 +158,7 @@ class AppProfile final {
                         : event.outcome == Placement::DuplicateId  ? duplicateSkipped
                                                                    : allocationFailed;
             ids.insert(event.commentId);
-            placements.append(
-                QJsonObject{{"comment_id", event.commentId},
+            QJsonObject placement{{"comment_id", event.commentId},
                             {"instance", qint64(event.instance)},
                             {"sprite_id", qint64(event.sprite)},
                             {"source_tick", qint64(event.sourceTick)},
@@ -162,7 +168,27 @@ class AppProfile final {
                             {"outcome", event.outcome == Placement::Adopted        ? "adopted"
                                         : event.outcome == Placement::CapacitySkip ? "capacity_skip"
                                         : event.outcome == Placement::DuplicateId  ? "duplicate_id"
-                                                                                   : "allocation_failure"}});
+                                                                                   : "allocation_failure"}};
+#ifdef NICONEON_ATLAS_REASON_QA
+            if (m_traceRejections && event.outcome == Placement::CapacitySkip) {
+                if (!event.rejection || event.rejection->reason == DanmakuAtlasPlacementPolicy::RejectReason::InvalidTiles) {
+                    invalidRejection = true;
+                } else {
+                    const auto &reason = *event.rejection;
+                    placement["rejection"] = QJsonObject{
+                        {"reason", rejectionName(reason.reason)},
+                        {"protected_pixels", qint64(reason.protectedPixels)},
+                        {"additional_pixels", qint64(reason.additionalPixels)},
+                        {"budget_pixels", qint64(reason.budgetPixels)},
+                        {"first_failed_tile_width", reason.firstFailedTile.width()},
+                        {"first_failed_tile_height", reason.firstFailedTile.height()},
+                        {"max_candidate_tile_width", reason.maxCandidateTile.width()},
+                        {"max_candidate_tile_height", reason.maxCandidateTile.height()},
+                        {"tested_recovery_pages", reason.testedRecoveryPages}};
+                }
+            }
+#endif
+            placements.append(placement);
         }
         for (const auto &event : diagnostics.submissions)
             submissions.append(QJsonObject{{"elapsed_ns", event.capturedAtNs - m_state->epoch},
@@ -202,6 +228,10 @@ class AppProfile final {
             {"diagnostics_overflow", qint64(diagnostics.droppedFrames + diagnostics.droppedSubmissionObservations)},
             {"sample_overflow", qint64(m_state->overflow.load())}};
         QStringList errors;
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (invalidRejection)
+            errors.append(QStringLiteral("A terminal placement skip lacks a valid reason"));
+#endif
         if (!m_window || !m_overlay || !m_player)
             errors.append(QStringLiteral("Application observer could not resolve window, overlay, or player"));
         if (!diagnostics.enabled || diagnostics.frames.size() < 10 || frames.size() < 10)
@@ -297,6 +327,10 @@ class AppProfile final {
             {"submission_samples", submissions}};
         if (residencyTrace)
             profile["atlas_residency_trace"] = residency;
+#ifdef NICONEON_ATLAS_REASON_QA
+        if (m_traceRejections)
+            profile["atlas_rejection_reasons_schema"] = 1;
+#endif
         const QJsonDocument document(profile);
         const bool written = file.open(QIODevice::WriteOnly) && file.write(document.toJson()) >= 0 && file.commit();
         return written && errors.isEmpty();
@@ -308,6 +342,20 @@ class AppProfile final {
     bool m_traceResidency;
     QPointer<DanmakuController> m_placementController;
     int m_placementPageLimit;
+#ifdef NICONEON_ATLAS_REASON_QA
+    const bool m_traceRejections = qEnvironmentVariableIntValue("NICONEON_APP_ATLAS_REJECTION_REASONS") == 1;
+    static QString rejectionName(DanmakuAtlasPlacementPolicy::RejectReason reason) {
+        using Reason = DanmakuAtlasPlacementPolicy::RejectReason;
+        switch (reason) {
+        case Reason::OversizeTile: return QStringLiteral("oversize_tile");
+        case Reason::AreaLimit: return QStringLiteral("area_limit");
+        case Reason::ShelfGeometry: return QStringLiteral("shelf_geometry");
+        case Reason::RecoveryExhausted: return QStringLiteral("recovery_exhausted");
+        case Reason::InvalidTiles: return QStringLiteral("invalid_tiles");
+        }
+        Q_UNREACHABLE_RETURN(QString{});
+    }
+#endif
     QPointer<QQuickWindow> m_window;
     QPointer<DanmakuRenderNodeItem> m_overlay;
     QPointer<MpvItem> m_player;

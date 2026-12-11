@@ -77,6 +77,68 @@ class DanmakuAtlasRepackTest : public QObject {
         QCOMPARE(policy.pages().first().placed.at(1).spriteId, quint64(21));
     }
 
+#ifdef NICONEON_ATLAS_REASON_QA
+    void terminalRejectionDistinguishesAreaGeometryRecoveryAndOversize() {
+        using Policy = DanmakuAtlasPlacementPolicy;
+        using Reason = Policy::RejectReason;
+        const QSize pageSize(100, 100);
+        DanmakuAtlasPacker shelf(pageSize);
+        const QRect pinned = shelf.insert({60, 100});
+        Policy geometry(pageSize, 1, {{shelf, {{10, pinned}}, 0, false}});
+        const auto shape = Policy::Sprite{4, false, {{41, {100, 40}}}};
+        const auto withoutTrace = geometry.placeTick({shape});
+        QVERIFY(withoutTrace.rejections.isEmpty());
+        geometry.enableRejectionDiagnostics();
+        const auto exactArea = geometry.placeTick({shape});
+        QCOMPARE(exactArea.accepted, withoutTrace.accepted);
+        QCOMPARE(exactArea.attemptOrder, withoutTrace.attemptOrder);
+        QCOMPARE(exactArea.rejections.size(), 1);
+        const auto outsideShelf = exactArea.rejections.value(0);
+        QCOMPARE(outsideShelf.reason, Reason::ShelfGeometry);
+        QCOMPARE(outsideShelf.protectedPixels + outsideShelf.additionalPixels, outsideShelf.budgetPixels);
+        QCOMPARE(outsideShelf.testedRecoveryPages, 0);
+
+        const auto multi = geometry.placeTick({{5, false, {{51, {40, 60}}, {52, {40, 50}}}}});
+        const auto area = multi.rejections.value(0);
+        QCOMPARE(area.reason, Reason::AreaLimit);
+        QCOMPARE(area.protectedPixels, quint64(6000));
+        QCOMPARE(area.additionalPixels, quint64(4400));
+        QCOMPARE(area.firstFailedTile, QSize(40, 50));
+        QCOMPARE(geometry.pages().first().placed.size(), 1);
+        QCOMPARE(geometry.pages().first().placed.first().rect, pinned);
+
+        const auto oversize = geometry.placeTick({{6, false, {{61, {101, 70}}}}}).rejections.value(0);
+        QCOMPARE(oversize.reason, Reason::OversizeTile);
+        QVERIFY(oversize.protectedPixels + oversize.additionalPixels > oversize.budgetPixels);
+        const auto invalid = geometry.placeTick({{7, false, {{71, {0, 1}}}}}).rejections.value(0);
+        QCOMPARE(invalid.reason, Reason::InvalidTiles);
+
+        const auto inactive = shelf.insert({40, 100});
+        QVERIFY(inactive.isValid());
+        Policy recovery(pageSize, 1, {{shelf, {{10, pinned}}, 4000, false}});
+        recovery.enableRejectionDiagnostics();
+        const auto exhausted = recovery.placeTick({shape}).rejections.value(0);
+        QCOMPARE(exhausted.reason, Reason::RecoveryExhausted);
+        QCOMPARE(exhausted.protectedPixels, quint64(6000));
+        QCOMPARE(exhausted.testedRecoveryPages, 1);
+    }
+
+    void reasonEvidenceFollowsActualAttemptOrderAndSharedTileIdentity() {
+        using Policy = DanmakuAtlasPlacementPolicy;
+        Policy policy({100, 100}, 1, {});
+        policy.enableRejectionDiagnostics();
+        const Policy::Sprite first{1, false, {{11, {100, 70}}}};
+        const Policy::Sprite shared{2, false, {{21, {100, 40}}}};
+        const auto trial = policy.placeTick({first, shared, shared});
+        QCOMPARE(trial.attemptOrder, (QVector<qsizetype>{1, 2, 0}));
+        QCOMPARE(trial.accepted, (QVector<bool>{false, true, true}));
+        QCOMPARE(trial.rejections.size(), 1);
+        QCOMPARE(trial.rejections.value(0).protectedPixels, quint64(4000));
+        QCOMPARE(trial.rejections.value(0).additionalPixels, quint64(7000));
+        QCOMPARE(policy.pages().first().placed.size(), 1);
+    }
+#endif
+
     void jointOrderRescuesShapeIncompatibleProtectedFirstShelves() {
         const QSize page(100, 100);
         const QVector<DanmakuAtlasRepackCandidate> active{{1, {70, 30}}, {2, {80, 25}}};

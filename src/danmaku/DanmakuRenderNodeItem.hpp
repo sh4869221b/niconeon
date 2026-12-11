@@ -1,4 +1,8 @@
 #pragma once
+#ifdef NICONEON_ATLAS_REASON_QA
+#include "danmaku/DanmakuAtlasPlacementPolicy.hpp"
+#include <optional>
+#endif
 
 #include "danmaku/DanmakuAtlasResidencyTrace.hpp"
 #include "danmaku/DanmakuRenderFrame.hpp"
@@ -88,6 +92,9 @@ struct DanmakuRenderDiagnosticsBatch {
         bool pressured = false;
         bool reusePriority = false;
         quint64 snapshotSequence = 0;
+#ifdef NICONEON_ATLAS_REASON_QA
+        std::optional<DanmakuAtlasPlacementPolicy::Rejection> rejection = std::nullopt;
+#endif
     };
 
     bool enabled = false;
@@ -120,6 +127,9 @@ class DanmakuRenderNodeItem : public QQuickItem {
     // Benchmark-only opt-in before the item can synchronize with the render thread.
     void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, bool placementPolicy = false,
                                    int placementPageLimit = 8);
+#ifdef NICONEON_ATLAS_REASON_QA
+    void enableAtlasRejectionDiagnostics();
+#endif
     DanmakuAtlasInteractionUpdate takeAtlasPlacementInteraction();
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
 

@@ -84,3 +84,42 @@ class counts a conservative right-side strip of 64 logical pixels on visible
 lanes. The rectangle uses the full logical sprite, so it may include transparent
 pixels. These are area estimates, not shelf feasibility or a rule for early
 admission. Trace trials are diagnostic only.
+
+## Terminal placement reason diagnostics
+
+In the reason QA artifact, add `NICONEON_APP_ATLAS_REJECTION_REASONS=1`
+to the isolated placement run above. Use the existing Windows candidate
+runtime archive from run 48750360009, artifact 16504855750. Verify the QA
+helper SHA-256 manifest, replace only its `niconeon.exe` with
+`niconeon-atlas-diagnostic.exe`, and run in the fresh extracted copy. Leave
+all policy, page-budget, renderer and font settings fixed. Use the original
+180-second synthetic clip and the same 400/s all-unique and mixed inputs,
+30-second feed and 48-second process timer. Separate the normal eight-page
+arms from the optional one-page mixed witness.
+
+Run `python .\summarize_atlas_residency.py --require-rejection-reasons $outputJson`.
+The existing exact admission and first GL rules still apply. The parser
+checks the evidence for each exact terminal capacity-skip ID, including
+zero skips, and returns nonzero on an incomplete or inconsistent record.
+Only the final attempt in actual priority order contributes. Successful,
+duplicate and backing-allocation outcomes keep their existing meanings.
+
+- `oversize_tile` uses physical tile dimensions, including any source tile
+  border, against one empty page.
+- `area_limit` proves the pre-attempt protected tiles plus all needed
+  candidate tiles exceed the effective page budget. It deduplicates physical
+  tile keys and excludes inactive pixels and rolled-back partial placements.
+- `shelf_geometry` means existing shelves and the page budget could not
+  accommodate the candidate and there were no eligible reclaimable pages
+  on the failing tile. Another packer or layout may succeed.
+- `recovery_exhausted` means the existing bounded per-page recovery
+  exhausted eligible pages on the failing tile. The current policy has no
+  additional time cutoff or cross-page solver. A repack miss under budget
+  does not establish impossibility.
+- Invalid evidence makes the diagnostic fail. Rejection counts do not
+  convert skips into original all-work acceptance. Timing with this
+  observer enabled is for diagnostic use.
+
+Reason collection is compiled only with `NICONEON_BUILD_ATLAS_REASON_QA=ON`
+and activated only by the isolated profile above. You can use the new binary
+with the reason variable absent as an additional overhead control.

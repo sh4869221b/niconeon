@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Attribute renderer pressure without treating diagnostic timing as acceptance."""
 import argparse
+from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -136,6 +137,54 @@ def admission_outcomes(raw):
     return result
 
 
+def placement_rejection_reasons(raw):
+    summary = raw["summary"]
+    pages = summary["policy_atlas_page_budget"]
+    assert 1 <= pages <= 8
+    budget = pages * 2048 * 2048
+    counts = Counter({"oversize_tile": 0, "area_limit": 0, "shelf_geometry": 0, "recovery_exhausted": 0})
+    max_required = 0
+    skips = set()
+    errors = []
+    for row in raw["atlas_placement_events"]:
+        evidence = row.get("rejection")
+        if row["outcome"] != "capacity_skip":
+            if evidence is not None:
+                errors.append(f"Non-skip carried evidence: {row['comment_id']}")
+            continue
+        ident = row["comment_id"]
+        if ident in skips:
+            errors.append(f"Repeated skipped ID: {ident}")
+        skips.add(ident)
+        if not isinstance(evidence, dict):
+            errors.append(f"Missing reason: {ident}")
+            continue
+        fields = ("protected_pixels", "additional_pixels", "budget_pixels",
+                  "first_failed_tile_width", "first_failed_tile_height",
+                  "max_candidate_tile_width", "max_candidate_tile_height", "tested_recovery_pages")
+        if any(type(evidence.get(key)) is not int or evidence[key] < 0 for key in fields):
+            errors.append(f"Malformed evidence: {ident}")
+            continue
+        protected, additional, actual_budget, failed_w, failed_h, max_w, max_h, recoveries = (
+            evidence[key] for key in fields)
+        if actual_budget != budget or not (0 < failed_w <= max_w and 0 < failed_h <= max_h) or recoveries > pages:
+            errors.append(f"Invalid dimensions/budget/recovery count: {ident}")
+            continue
+        required = protected + additional
+        expected = ("oversize_tile" if max(max_w, max_h) > 2048 else
+                    "area_limit" if required > budget else
+                    "recovery_exhausted" if recoveries else "shelf_geometry")
+        if evidence.get("reason") != expected:
+            errors.append(f"Reason does not match evidence: {ident}")
+            continue
+        counts[expected] += 1
+        max_required = max(max_required, required)
+    if sum(counts.values()) != len(skips) or len(skips) != summary["atlas_capacity_skipped"]:
+        errors.append("Reason evidence does not close the exact capacity-skip count")
+    return {"counts": dict(counts), "maximum_required_pixels": max_required,
+            "page_budget_pixels": budget, "error_count": len(errors), "errors": errors[:8]}
+
+
 def summarize(raw):
     frames = raw["render_samples"]
     unresident = [frame for frame in frames if frame["unresident_unique"] > 0]
@@ -219,6 +268,8 @@ def summarize(raw):
                 for group in groups.values())
             witnesses = reordered or contested
             policy["first_contested_tick_in_attempt_order"] = witnesses[0] if witnesses else None
+        if raw.get("atlas_rejection_reasons_schema") == 1:
+            result["placement_rejection_reasons"] = placement_rejection_reasons(raw)
     return result
 
 
@@ -226,6 +277,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-placement-pressure", action="store_true",
                         help="fail unless exact accounting passed and reuse won a saturated source-tick cohort")
+    parser.add_argument("--require-rejection-reasons", action="store_true",
+                        help="fail unless the isolated reason observer closes all capacity skips")
     parser.add_argument("raw", nargs="+", type=Path)
     args = parser.parse_args()
     results = [{"input": str(path), **summarize(json.loads(path.read_text(encoding="utf-8-sig")))}
@@ -234,6 +287,10 @@ def main():
     if args.require_placement_pressure and any(not result["strict_success"] or
            not result.get("placement_policy", {}).get("reordered_contested_ticks") or
            result.get("placement_policy", {}).get("pressure_order_violations") for result in results):
+        raise SystemExit(3)
+    if args.require_rejection_reasons and any(not result["strict_success"] or
+          "placement_rejection_reasons" not in result or
+          result["placement_rejection_reasons"]["error_count"] for result in results):
         raise SystemExit(3)
 
 
