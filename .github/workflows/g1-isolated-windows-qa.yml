@@ -99,11 +99,15 @@ jobs:
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > g1-kit/toolchain.txt
           printf '{"head":"%s","tree":"%s","base":"%s","base_tree":"%s","runtime":"%s","media":"%s","run":"%s"}\n' \
             "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$BASELINE" "$BASELINE_TREE" "$RUNTIME_ID" "$CLIP_ARCHIVE_ID" "$GITHUB_RUN_ID" > g1-kit/source.json
-          (cd g1-kit && find . -type f ! -name SHA256SUMS -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - name: Guard, autoload, playback controls, About resources and clean exit
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $kit = (Resolve-Path g1-kit).Path
+          Get-ChildItem -LiteralPath $kit -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($kit, $_.FullName).Replace('\','/')
+            "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $relative"
+          } | Set-Content -LiteralPath "$kit/SHA256SUMS" -Encoding ascii
           $guard = Start-Process -FilePath (Resolve-Path g1-kit/app/niconeon-g1-qa.exe) -ArgumentList 'invalid' -Wait -PassThru
           if ($guard.ExitCode -ne 64) { throw 'Missing argument guard' }
           pwsh -NoProfile -File g1-kit/run-g1.ps1 -Hosted

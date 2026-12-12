@@ -2,10 +2,18 @@
 param([switch]$Hosted)
 $ErrorActionPreference = 'Stop'
 $kit = $PSScriptRoot
+$paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($line in Get-Content -LiteralPath "$kit/SHA256SUMS") {
-    if ($line -cnotmatch '^([a-f0-9]{64})  ((?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9._@ +()-]+)$') { throw 'Invalid manifest' }
-    if ($Matches[2] -match '(^|/)\.{1,2}(/|$)') { throw 'Invalid manifest path' }
-    if ((Get-FileHash -LiteralPath (Join-Path $kit $Matches[2])).Hash -ine $Matches[1]) { throw 'Kit changed' }
+    if ($line -cnotmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid manifest line' }
+    $digest = $Matches[1]
+    $relative = $Matches[2]
+    if ($relative -match '(^|/)\.{1,2}(/|$)|^/|[\\:]|//' -or !$paths.Add($relative)) { throw 'Invalid manifest path' }
+    $file = Get-Item -LiteralPath (Join-Path $kit $relative)
+    if ($file.PSIsContainer -or $file.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        (Get-FileHash -LiteralPath $file.FullName).Hash -ine $digest) { throw 'Kit changed' }
+}
+foreach ($required in 'app/niconeon-g1-qa.exe','media/sm90001.mp4','run-g1.ps1','source.json') {
+    if (!$paths.Contains($required)) { throw 'Incomplete manifest' }
 }
 $exe = Join-Path $kit 'app/niconeon-g1-qa.exe'
 $clip = Join-Path $kit 'media/sm90001.mp4'
