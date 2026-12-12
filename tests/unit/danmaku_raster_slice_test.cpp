@@ -53,6 +53,8 @@ class DanmakuRasterSliceTest : public QObject {
     Q_OBJECT
   private slots:
     void initTestCase();
+    void inFlightExitAndRebind();
+    void failedImageCanRetry();
     void multipleExitsAndRebind();
     void boundedBurstPreservesIdsAndPixels();
     void restartsGeneration_data();
@@ -521,6 +523,62 @@ void DanmakuRasterSliceTest::multipleExitsAndRebind() {
     for (const auto &i : c.renderSnapshot()->instances)
         QVERIFY(replay.contains(i.spriteId));
     QVERIFY(!c.rasterizePendingSpritesWithinBudget());
+}
+
+void DanmakuRasterSliceTest::inFlightExitAndRebind() {
+    PaintGate first(1), urgent(9);
+    DanmakuController c(nullptr, [&] {
+        first.beforePaint();
+        urgent.beforePaint();
+    });
+    c.m_frameTimer.stop();
+    c.setViewportSize(640, 1000);
+    c.setPlaybackPaused(false);
+    QVariantList rows;
+    for (int i = 0; i < 8; ++i)
+        rows.append(comment(QString::number(i), QStringLiteral("old-%1").arg(i), 11000));
+    c.appendComments(rows, 12000);
+    QTRY_VERIFY(first.entered.load());
+    const QString id = QStringLiteral("exit");
+    const int width = c.m_textSpriteCache.registerSprite(id, DanmakuRenderStyle::kTextPixelSize, 1).widthEstimate;
+    c.appendComments({comment(id, id, 12000 - (qint64((652 + width) * 1000.0 / (120 + qHash(id) % 70)) - 25))}, 12000);
+    first.release.release();
+    QTRY_VERIFY(urgent.entered.load());
+    const auto old = c.takePendingSpriteUploads(1);
+    QCOMPARE(old.size(), 7);
+    QVERIFY(c.takePendingSpriteUploads(2).isEmpty());
+    urgent.release.release();
+    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
+    QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+    const auto now = c.takePendingSpriteUploads(2);
+    QCOMPARE(now.size(), 1);
+    QCOMPARE(now.front().spriteId, DanmakuSpriteId{9});
+    QVERIFY(c.rasterizePendingSpritesWithinBudget());
+    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 8);
+    const auto replay = c.takePendingSpriteUploads(2);
+    QSet<DanmakuSpriteId> ids{9};
+    for (const auto &u : replay)
+        ids.insert(u.spriteId);
+    QCOMPARE(ids.size(), 9);
+    QVERIFY(!c.rasterizePendingSpritesWithinBudget());
+}
+void DanmakuRasterSliceTest::failedImageCanRetry() {
+    DanmakuController c;
+    c.m_frameTimer.stop();
+    c.appendComments({comment("failure", "retry me")}, 0);
+    QDeadlineTimer deadline(3000);
+    while (!c.m_rasterWorker.hasReadyResult() && !deadline.hasExpired())
+        QThread::yieldCurrentThread();
+    QVERIFY(c.m_rasterWorker.hasReadyResult());
+    // Release/acquire ownership is with the GUI here. Inject allocation failure before adoption.
+    c.m_rasterWorker.m_result->uploads.front().image = QImage{};
+    QVERIFY(!c.collectReadySpriteRaster());
+    QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+    QVERIFY(c.rasterizePendingSpritesWithinBudget());
+    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
+    const auto result = c.takePendingSpriteUploads(1);
+    QVERIFY(!result.front().image.isNull());
+    QCOMPARE(result.front().spriteId, c.renderSnapshot()->instances.front().spriteId);
 }
 
 QTEST_MAIN(DanmakuRasterSliceTest)

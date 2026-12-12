@@ -1337,6 +1337,7 @@ bool DanmakuController::collectSpriteRaster(bool acknowledgeWake) {
     if (!result)
         return false;
     m_paintingSpriteIds.clear();
+    const bool revisit = std::exchange(m_revisitRaster, false);
     if (result->generation != m_rasterGeneration) {
         uploadsLock.unlock();
         result.reset();
@@ -1347,7 +1348,13 @@ bool DanmakuController::collectSpriteRaster(bool acknowledgeWake) {
         return false;
     }
 
-    result->uploads.removeIf([this](const auto &upload) { return !m_textSpriteCache.finishPaint(upload); });
+    result->uploads.removeIf([this](const auto &upload) {
+        if (m_textSpriteCache.finishPaint(upload))
+            return false;
+        if (m_activeSpriteReferences.contains(upload.spriteId))
+            m_textSpriteCache.requestRaster(upload.spriteId);
+        return true;
+    });
     if (result->uploads.isEmpty())
         return false;
 
@@ -1359,6 +1366,10 @@ bool DanmakuController::collectSpriteRaster(bool acknowledgeWake) {
     uploadsLock.unlock();
     for (const auto id : std::as_const(received))
         m_textSpriteCache.markDelivered(id, consumer);
+    // A GUI scheduling opportunity while the only slot was occupied may
+    // have introduced new exit deadlines. Recheck before the next timer.
+    if (revisit)
+        rasterizePendingSpritesWithinBudget();
     emit renderSnapshotChanged();
     return true;
 }
@@ -1465,9 +1476,13 @@ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
     if (m_stoppingRaster)
         return false;
     if (m_asyncRaster && !m_paintingSpriteIds.isEmpty()) {
+        // This invocation already performs the deferred scheduling pass.
+        m_revisitRaster = false;
         collectReadySpriteRaster();
-        if (!m_paintingSpriteIds.isEmpty())
+        if (!m_paintingSpriteIds.isEmpty()) {
+            m_revisitRaster = true;
             return false;
+        }
     }
     QVector<DanmakuSpriteId> received;
     quint64 receiptConsumer;

@@ -34,6 +34,7 @@ class DanmakuRasterWorker final : public QThread {
     void resultReady();
 
   private:
+    friend class DanmakuRasterSliceTest;
     void run() override;
     std::optional<Result> claimResult();
 

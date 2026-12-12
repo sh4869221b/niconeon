@@ -265,6 +265,7 @@ class DanmakuController : public QObject {
     DanmakuRasterWorker m_rasterWorker;
     QVector<DanmakuSpriteId> m_paintingSpriteIds;
     quint64 m_rasterGeneration = 0;
+    bool m_revisitRaster = false;
     bool m_asyncRaster = false;
     bool m_stoppingRaster = false;
     qreal m_renderDevicePixelRatio = 1.0;
