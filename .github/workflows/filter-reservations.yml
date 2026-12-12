@@ -11,7 +11,8 @@ jobs:
     timeout-minutes: 16
     env:
       PRIOR: 95bdd573426da261370a54acf33d0e61d7e3de76
-      ARMS: PRIOR
+      FIXED: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
+      ARMS: PRIOR FIXED
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -24,6 +25,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git diff --exit-code "$PRIOR" HEAD -- . ':!tests/qa/filter-reservations' ':!.github/workflows/filter-reservations.yml'
           test "$(git rev-parse "$PRIOR^{tree}")" = 7933380ec6ab5002ef52120874ec0ea25b36a2a6
+          test "$(git rev-parse "$FIXED^")" = "$PRIOR"
+          test "$(git rev-parse "$FIXED^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
+          git diff --exit-code "$PRIOR" "$FIXED" -- . ':!docs/application-contracts.md' ':!src/filters/FilterManager.cpp' ':!src/storage/Store.cpp' ':!src/storage/Store.hpp' ':!tests/unit/filter_manager_test.cpp'
+          git diff --exit-code e89cac3a2103722edfece39c1ef0099b2b2e2686 HEAD -- tests/qa/filter-reservations
           mkdir -p evidence
           echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID" | tee evidence/source.txt
           for arm in $ARMS; do
@@ -78,6 +83,8 @@ jobs:
                 test "$(grep -c 'peak=10032 final=10032 total=320528' "$file.txt")" = 2
               else
                 test "$rc" = 0
+                grep -q 'duplicate pending=32 db=10000 peak=10000 final=10000 total=320000' "$file.txt"
+                grep -q 'insert pending=32 db=10000 peak=10000 final=10000 total=319504' "$file.txt"
                 grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
               fi
             done
