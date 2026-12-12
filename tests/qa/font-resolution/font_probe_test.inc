@@ -278,32 +278,52 @@ class FontProbeTest : public QObject {
             paint(recipes.last(), gui.last(), "none");
         }
         // Capture *all* direct paints before inspecting fallback or drawing a diagnostic glyph run.
-        for (int i = 0; i < recipes.size(); ++i)
-            inspect(recipes.at(i), gui[i]);
+        struct StageCut {
+            QSemaphore done;
+            QSemaphore resume;
+            QList<Plan> plans;
+            QList<QImage> references;
+            bool replayFinished = false;
+        };
+        const auto barrier = std::make_shared<StageCut>();
         auto readings = std::make_shared<QList<Reading>>();
-        auto *worker = QThread::create([recipes, gui, mode, readings] {
+        auto *worker = QThread::create([recipes, barrier, mode, readings] {
             for (const auto &r : recipes) {
                 readings->append(Reading{});
                 paint(r, readings->last(), mode);
             }
             for (int i = 0; i < recipes.size(); ++i)
                 inspect(recipes.at(i), (*readings)[i]);
+            barrier->done.release();
+            if (!barrier->resume.tryAcquire(1, 10000))
+                return;
             for (int i = 0; i < recipes.size(); ++i) {
                 auto &result = (*readings)[i];
                 QImage image;
                 QElapsedTimer t;
                 t.start();
-                result.resolved = replay(recipes.at(i), gui.at(i).plan, image);
+                result.resolved = replay(recipes.at(i), barrier->plans.at(i), image);
                 result.resolveNs = t.nsecsElapsed();
-                result.replayOk = result.resolved && image == gui.at(i).first.image;
+                result.replayOk = result.resolved && image == barrier->references.at(i);
             }
+            barrier->replayFinished = true;
         });
         worker->start();
+        const bool arrived = barrier->done.tryAcquire(1, 10000);
+        if (arrived) {
+            for (int i = 0; i < recipes.size(); ++i) {
+                inspect(recipes.at(i), gui[i]);
+                barrier->plans.append(gui.at(i).plan);
+                barrier->references.append(gui.at(i).first.image);
+            }
+            barrier->resume.release();
+        }
         if (!worker->wait(10000)) {
             connect(worker, &QThread::finished, worker, &QObject::deleteLater);
             QFAIL("bounded diagnostic timed out");
         }
         delete worker;
+        QVERIFY(arrived && barrier->replayFinished);
         QCOMPARE(readings->size(), 8);
         bool negative = false;
         for (int i = 0; i < recipes.size(); ++i) {
@@ -311,14 +331,20 @@ class FontProbeTest : public QObject {
             const auto &w = readings->at(i);
             const auto pixel = PixelAudit::compare("font-probe", i, w.first, g.first);
             const auto delta = differences(g.plan, w.plan);
-            if (g.plan.usable && !negative) {
+            QImage control;
+            if (!negative && g.plan.usable && !g.plan.runs.first().points.isEmpty() &&
+                replay(recipes.at(i), g.plan, control) && control == g.first.image) {
                 auto bad = g.plan;
                 bad.runs.first().face.identity[0] ^= 1;
                 QImage image;
                 QVERIFY(!replay(recipes.at(i), bad, image));
                 bad = g.plan;
-                bad.runs.first().points.first().rx() += 1;
+                for (auto &run : bad.runs)
+                    for (auto &point : run.points)
+                        point.rx() += 2;
                 QVERIFY(!differences(g.plan, bad)["points"].toBool());
+                QVERIFY(replay(recipes.at(i), bad, image));
+                QVERIFY(image != control);
                 negative = true;
             }
             QJsonObject row{{"mode", mode},
@@ -327,6 +353,7 @@ class FontProbeTest : public QObject {
                             {"index", i},
                             {"key", labels.at(sequence.at(i))},
                             {"dpr", recipes.at(i).dpr},
+                            {"controlValidated", negative},
                             {"equal", pixel["equal"]},
                             {"changed", pixel["changed"]},
                             {"delta", delta},
@@ -338,15 +365,14 @@ class FontProbeTest : public QObject {
             qInfo().noquote() << "FONT_PROBE" << QJsonDocument(row).toJson(QJsonDocument::Compact);
             QVERIFY(!g.first.image.isNull() && !w.first.image.isNull());
         }
-        QVERIFY(negative);
 
         // A deterministic cut after the extra metric call and before real paint.
         // This test driver alone waits. Check cancellation, ownership and the 128-unit boundary.
         Cache cache;
-        cache.ensureSprite(QString(128, 'a'), 24, 1.0);
-        cache.ensureSprite(QString(129, 'a'), 24, 1.0);
-        const auto requests = cache.takePaintRecipes(2, 512 * 1024, {});
-        QCOMPARE(requests.size(), 2);
+        const auto first = cache.ensureSprite(QString(128, 'a'), 24, 1.0);
+        const auto requests = cache.takePaintRecipes(1, 512 * 1024, {});
+        QCOMPARE(requests.size(), 1);
+        QCOMPARE(requests.first().id, first.spriteId);
         QSemaphore cut, release, published;
         std::atomic<int> attempts{0};
         std::atomic<bool> timedOut{false};
@@ -378,14 +404,27 @@ class FontProbeTest : public QObject {
         auto prior = actual.takeResult(true);
         QVERIFY(prior && prior->generation == 0 && prior->uploads.isEmpty());
         QCOMPARE(attempts.load(), 1);
-        actual.submit(1, requests);
-        QVERIFY(published.tryAcquire(1, 2000));
-        auto fresh = actual.takeResult(true);
-        QVERIFY(fresh && fresh->generation == 1 && fresh->uploads.size() == 2 && !timedOut.load());
-        for (int i = 0; i < 2; ++i) {
-            QCOMPARE(fresh->uploads[i].spriteId, requests.at(i).id);
-            QCOMPARE(fresh->uploads[i].image, Cache::paint(requests.at(i)).image);
+        cache.cancelPaint(first.spriteId);
+        QVERIFY(cache.requestRaster(first.spriteId));
+        const auto second = cache.ensureSprite(QString(129, 'a'), 24, 1.0);
+        qint64 pairBytes = 0;
+        // Width and thus combined bytes depend on platform fonts. Use two FIFO receipts.
+        for (const auto id : {first.spriteId, second.spriteId}) {
+            const auto one = cache.takePaintRecipes(1, 512 * 1024, {});
+            QCOMPARE(one.size(), 1);
+            QCOMPARE(one.first().id, id);
+            actual.submit(1, one);
+            QVERIFY(published.tryAcquire(1, 2000));
+            auto fresh = actual.takeResult(true);
+            QVERIFY(fresh && fresh->generation == 1 && fresh->uploads.size() == 1 && !timedOut.load());
+            const auto &upload = fresh->uploads.first();
+            QCOMPARE(upload.spriteId, id);
+            QCOMPARE(upload.image, Cache::paint(one.first()).image);
+            pairBytes += upload.image.sizeInBytes();
+            QVERIFY(cache.finishPaint(upload));
+            cache.markDelivered(id, 1);
         }
+        QVERIFY(!cache.hasPendingRasters());
         QCOMPARE(actual.m_metricCalls.load(), quint64(2));
         QCOMPARE(actual.m_metricSkipped.load(), quint64(1));
         QCOMPARE(attempts.load(), 3);
@@ -393,8 +432,10 @@ class FontProbeTest : public QObject {
         actual.stop();
         QVERIFY(actual.wait(2000));
         const auto joinNs = t.nsecsElapsed();
-        qInfo() << "METRIC_CANCEL firstNs" << firstNs << "afterCutNs" << cancellationNs << "idleJoinNs" << joinNs;
+        qInfo() << "METRIC_CANCEL firstNs" << firstNs << "afterCutNs" << cancellationNs << "idleJoinNs" << joinNs
+                << "pairBytes" << pairBytes;
 
+        QVERIFY(negative);
         // This command collects evidence only. Independent strict CPU/GL jobs retain every assertion.
     }
 };

@@ -99,6 +99,7 @@ def probes(qpa, order, mode):
     j = keys.index(order)
     keys[0], keys[j] = keys[j], keys[0]
     require(junit(folder, label) and len(images) == 8 and [r["key"] for r in rows] == keys, label)
+    require(any(r.get("controlValidated") for r in rows), label+" geometry negative controls")
     for i, (r, pixel) in enumerate(zip(rows, images, strict=True)):
         require((r["qpa"],r["order"],r["mode"],r["index"]) == (qpa,order,mode,i), label+" identity")
         require(pixel["index"] == i and r["equal"] == pixel["equal"] and r["changed"] == pixel["changed"],
