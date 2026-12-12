@@ -613,9 +613,13 @@ DanmakuRenderFrameConstPtr DanmakuController::renderSnapshot() const {
     return m_renderSnapshot;
 }
 
-QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads() {
+QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads(quint64 consumerId) {
     QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+    if (consumerId < m_observedSpriteConsumerId)
+        return {};
+    m_observedSpriteConsumerId = consumerId;
     if (!m_pendingSpriteUploads.isEmpty()) {
+        m_receiptConsumerId = consumerId;
         // The consumer takes at most one batch before the GUI observes its receipt.
         Q_ASSERT(m_receivedSpriteUploads.isEmpty());
         for (const auto &upload : std::as_const(m_pendingSpriteUploads)) {
@@ -995,6 +999,7 @@ void DanmakuController::clearSpriteRasterState() {
         QMutexLocker locker(&m_pendingSpriteUploadsMutex);
         retired.swap(m_pendingSpriteUploads);
         m_receivedSpriteUploads.clear();
+        m_receiptConsumerId = 0;
     }
 }
 
@@ -1348,24 +1353,42 @@ bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::
 
 bool DanmakuController::rasterizePendingSpritesWithinBudget() {
     QVector<DanmakuSpriteId> received;
+    quint64 receiptConsumer;
+    quint64 observedConsumer;
+    const auto takeReceiptLocked = [&] {
+        received.clear();
+        received.swap(m_receivedSpriteUploads);
+        receiptConsumer = m_receiptConsumerId;
+        observedConsumer = m_observedSpriteConsumerId;
+    };
+    const auto applyReceipt = [&] {
+        for (const auto id : std::as_const(received))
+            m_textSpriteCache.markDelivered(id, receiptConsumer);
+        if (!m_textSpriteCache.setSpriteConsumer(observedConsumer))
+            return false;
+        // Only the live overlay needs immediate recovery. Other keys are retried on reuse.
+        for (const auto &item : std::as_const(m_items)) {
+            if (item.active)
+                m_textSpriteCache.requestRaster(item.spriteId);
+        }
+        return true;
+    };
     bool waitingForActiveUpload = false;
     bool hasUndelivered = false;
     {
         QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-        received.swap(m_receivedSpriteUploads);
+        takeReceiptLocked();
         hasUndelivered = !m_pendingSpriteUploads.isEmpty();
         waitingForActiveUpload =
             std::any_of(m_pendingSpriteUploads.cbegin(), m_pendingSpriteUploads.cend(),
                         [this](const auto &upload) { return m_activeSpriteReferences.contains(upload.spriteId); });
     }
-    for (const auto id : std::as_const(received)) {
-        m_textSpriteCache.markDelivered(id);
-    }
+    applyReceipt();
     if (!m_textSpriteCache.hasPendingRasters()) {
         return false;
     }
 
-    const auto priorities = pendingRasterPriorities();
+    auto priorities = pendingRasterPriorities();
     if (waitingForActiveUpload) {
         return promotePendingExitRasters(priorities);
     }
@@ -1379,12 +1402,10 @@ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
         {
             QMutexLocker locker(&m_pendingSpriteUploadsMutex);
             stale.swap(m_pendingSpriteUploads);
-            received.clear();
-            received.swap(m_receivedSpriteUploads);
+            takeReceiptLocked();
         }
-        for (const auto id : std::as_const(received)) {
-            m_textSpriteCache.markDelivered(id);
-        }
+        if (applyReceipt())
+            priorities = pendingRasterPriorities();
         for (const auto &upload : std::as_const(stale)) {
             m_textSpriteCache.discardBakedRaster(upload.spriteId);
         }

@@ -60,7 +60,8 @@ class DanmakuTextSpriteCache {
     bool hasPendingRasters() const;
     void suspendPendingRasters();
     void discardBakedRaster(DanmakuSpriteId id);
-    void markDelivered(DanmakuSpriteId id);
+    void markDelivered(DanmakuSpriteId id, quint64 consumerId);
+    bool setSpriteConsumer(quint64 consumerId);
     QVector<DanmakuSpriteUpload> rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes,
                                                          const RasterPriorities &priorities = {});
     int widthMeasurementCountForTesting() const;
@@ -74,6 +75,7 @@ class DanmakuTextSpriteCache {
         int widthEstimate;
         RasterState state = RasterState::Registered;
         quint64 requestOrder = 0;
+        quint64 deliveredTo = 0;
     };
 
     DanmakuSpriteUpload bakeSprite(DanmakuSpriteId id, const Raster &raster, const QSize &pixelSize, qreal dpr) const;
@@ -89,6 +91,7 @@ class DanmakuTextSpriteCache {
     QHash<DanmakuSpriteId, Raster> m_rasters;
     std::map<quint64, DanmakuSpriteId> m_pendingRasters;
     quint64 m_nextRequestOrder = 0;
+    quint64 m_spriteConsumerId = 0;
     quint32 m_nextSpriteId = 1;
     int m_widthMeasurementCount = 0;
 };

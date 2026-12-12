@@ -22,6 +22,10 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
   from the full atlas while all shelves remain active. The test checks seek
   clearing, repacked and newly inserted pixels against the direct reference,
   and both near-exit texts on the first sync with the worker enabled and disabled.
+  Node recreation checks two paused rows sharing a raster against their original
+  pixels. Controller swaps check that the previous binding cannot leak pixels,
+  including after a repack. Delayed receipts, rapid replacements, replay under
+  deadline pressure and re-entry after an oversized exit share the same batch tests.
   The controller test restores 64 + 2 comments and checks the first handoff
   before a 120 ms step at 1× or 60 ms at 3×. It covers shared text, FIFO retries,
   fully protected batches, multiple displacements at DPR 2, an oversized pending

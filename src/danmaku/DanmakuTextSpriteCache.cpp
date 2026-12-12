@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 constexpr qint64 kRgbaBytesPerPixel = 4;
@@ -61,9 +62,17 @@ DanmakuTextSpriteCache::EnsureResult DanmakuTextSpriteCache::ensureSprite(const 
     return result;
 }
 
+bool DanmakuTextSpriteCache::setSpriteConsumer(quint64 consumerId) {
+    return std::exchange(m_spriteConsumerId, consumerId) != consumerId;
+}
+
 bool DanmakuTextSpriteCache::requestRaster(DanmakuSpriteId id) {
     auto raster = m_rasters.find(id);
-    if (raster == m_rasters.end() || raster->state != RasterState::Registered) {
+    if (raster == m_rasters.end()) {
+        return false;
+    }
+    const bool needsReplay = raster->state == RasterState::Delivered && raster->deliveredTo != m_spriteConsumerId;
+    if (raster->state != RasterState::Registered && !needsReplay) {
         return false;
     }
     raster->state = RasterState::Pending;
@@ -131,10 +140,11 @@ void DanmakuTextSpriteCache::discardBakedRaster(DanmakuSpriteId id) {
     }
 }
 
-void DanmakuTextSpriteCache::markDelivered(DanmakuSpriteId id) {
+void DanmakuTextSpriteCache::markDelivered(DanmakuSpriteId id, quint64 consumerId) {
     auto raster = m_rasters.find(id);
     if (raster != m_rasters.end() && raster->state == RasterState::Baked) {
         raster->state = RasterState::Delivered;
+        raster->deliveredTo = consumerId;
     }
 }
 
@@ -163,6 +173,7 @@ DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &tex
     auto upload = bakeSprite(id, *raster, rasterPixelSize(raster->widthEstimate, dpr), dpr);
     m_pendingRasters.erase(raster->requestOrder);
     raster->state = upload.image.isNull() ? RasterState::Registered : RasterState::Delivered;
+    raster->deliveredTo = m_spriteConsumerId;
     return upload;
 }
 
@@ -190,8 +201,20 @@ QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int
                       });
 
     qint64 remainingBytes = maxUploadBytes;
+    bool fillingExitGaps = false;
     for (int attempt = 0; attempt < maxSprites && !m_pendingRasters.empty(); ++attempt) {
-        const auto id = attempt < preferredCount ? preferred[attempt] : m_pendingRasters.begin()->second;
+        auto id = attempt < preferredCount ? preferred[attempt] : m_pendingRasters.begin()->second;
+        // A new node may need several near-exit sprites in a single sync. After
+        // skipping a non-fitting exit the prefix can contain already baked IDs.
+        // Select only pending exits from then on, preserving the first-image allowance.
+        if (!fillingExitGaps && !uploads.isEmpty() && maxUploadBytes > 0 &&
+            priorities.value(id).rank == RasterPriority::NearExit && !pendingRasterFits(id, remainingBytes))
+            fillingExitGaps = true;
+        if (fillingExitGaps) {
+            id = earliestPendingExit(priorities, remainingBytes);
+            if (!id)
+                break;
+        }
         auto raster = m_rasters.find(id);
         const qreal dpr = raster->key.devicePixelRatioMilli / 1000.0;
         const auto pixelSize = rasterPixelSize(raster->widthEstimate, dpr);

@@ -124,3 +124,31 @@ queued for a later batch without blocking smaller eligible images.
 At most eight images and 512 KiB are handed off together, except for a
 single oversized leading image. Neither a stalled renderer nor a batch full
 of protected images guarantees that every pending image will arrive before exit.
+
+### Danmaku node rehydration
+
+A live overlay takes CPU sprite uploads under a render-node consumer identity. A
+controller binding change invalidates the node's CPU sprite and atlas mappings
+because sprite IDs are controller-local. Binding-specific queued notifications
+are applied only to the current binding. The node retains its existing graphics
+resources through this mapping change.
+
+Each binding gets a monotonically increasing consumer ID. A nonempty transfer
+records its recipient under the same mutex as the batch. A newer empty sync
+advances the live consumer without changing the earlier receipt. Superseded
+consumers cannot withdraw a new batch. The next GUI raster pass, including
+during pause, applies the receipt to its actual recipient before requesting
+replacement images for active rows delivered elsewhere. Inactive keys retry
+only on reuse. A receipt records CPU handoff. Drawing and presentation follow.
+
+Recovery uses the existing queue, deadline ranking and single batch budget.
+A replay and an ordinary request for the same sprite share one raster. When
+several exits become pending together, a non-fitting exit after the leading
+image stays queued while smaller imminent exits can use the remaining space.
+Displaced images retain their pending order. The producer keeps no extra
+image history. Source and DPR resets retire receipts with the raster keys.
+
+This protocol models the application's single live overlay per controller. It
+leaves inactive renderer cache byte bounds and same-node GL resource recovery
+as separate concerns. Qt allows a retained render node to render after
+`releaseResources()`. The node-replacement path does not qualify that path.

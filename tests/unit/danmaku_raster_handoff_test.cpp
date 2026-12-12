@@ -44,6 +44,16 @@ QVariantMap comment(const QString &id, const QString &text, qint64 atMs) {
     return {{"comment_id", id}, {"user_id", id}, {"text", text}, {"at_ms", atMs}};
 }
 
+bool hasVisibleInk(const QImage &image, qreal x) {
+    const int left = std::max(0, int(std::ceil(-x * image.devicePixelRatio())));
+    const int right = std::min(image.width(), int(std::floor((viewportWidth - x) * image.devicePixelRatio())));
+    for (int y = 0; y < image.height(); ++y)
+        for (int column = left; column < right; ++column)
+            if (image.pixelColor(column, y).alpha() > 0)
+                return true;
+    return false;
+}
+
 void verifyBatch(const QVector<DanmakuSpriteUpload> &batch) {
     qint64 bytes = 0;
     QSet<DanmakuSpriteId> ids;
@@ -67,6 +77,8 @@ class DanmakuRasterHandoffTest : public QObject {
     void protectedBatchDefersOverflowAcrossSeek();
     void oversizedHeadCannotBlockAFittingExit();
     void bytePressureRequeuesTwoLowerPriorityImages();
+    void replayYieldsToNewExitsAndRetriesInOrder();
+    void replayDoesNotBlockSmallerExits();
 };
 
 void DanmakuRasterHandoffTest::seekSiblingsBeforeFirstSync_data() {
@@ -124,7 +136,7 @@ void DanmakuRasterHandoffTest::seekSiblingsBeforeFirstSync() {
     }
     const auto first = controller.renderSnapshot();
     QCOMPARE(first->instances.size(), 66);
-    const auto batch = controller.takePendingSpriteUploads();
+    const auto batch = controller.takePendingSpriteUploads(1);
     verifyBatch(batch);
     QCOMPARE(batch.size(), 3);
     QHash<DanmakuSpriteId, QImage> images;
@@ -138,11 +150,7 @@ void DanmakuRasterHandoffTest::seekSiblingsBeforeFirstSync() {
             continue;
         const QImage &image = images[item.spriteId];
         QVERIFY(item.y >= 0 && item.y + image.height() <= 661);
-        bool hasInk = false;
-        for (int y = 0; y < image.height() && !hasInk; ++y)
-            for (int x = std::max(0, int(std::ceil(-item.x))); x < image.width(); ++x)
-                hasInk |= image.pixelColor(x, y).alpha() > 0;
-        QVERIFY(hasInk);
+        QVERIFY(hasVisibleInk(image, item.x));
     }
     QCOMPARE(actual.size(), 66);
     for (const auto &row : result->emitComments)
@@ -162,7 +170,7 @@ void DanmakuRasterHandoffTest::seekSiblingsBeforeFirstSync() {
         if (item.spriteId != first->instances.first().spriteId)
             QVERIFY(item.x + item.widthEstimate <= 0);
     }
-    QVERIFY(controller.takePendingSpriteUploads().isEmpty());
+    QVERIFY(controller.takePendingSpriteUploads(1).isEmpty());
 }
 
 void DanmakuRasterHandoffTest::fullBatchRespectsDeadlinesAndRetriesInOrder() {
@@ -194,7 +202,7 @@ void DanmakuRasterHandoffTest::fullBatchRespectsDeadlinesAndRetriesInOrder() {
     for (int i = 0; i < 10; ++i)
         QCOMPARE(rows[i].spriteId, original->instances[i].spriteId);
 
-    const auto first = controller.takePendingSpriteUploads();
+    const auto first = controller.takePendingSpriteUploads(1);
     verifyBatch(first);
     QCOMPARE(first.size(), 8);
     for (int i = 0; i < 6; ++i)
@@ -203,13 +211,13 @@ void DanmakuRasterHandoffTest::fullBatchRespectsDeadlinesAndRetriesInOrder() {
     QCOMPARE(first[7].spriteId, rows[11].spriteId);
 
     QVERIFY(controller.rasterizePendingSpritesWithinBudget());
-    const auto retried = controller.takePendingSpriteUploads();
+    const auto retried = controller.takePendingSpriteUploads(1);
     verifyBatch(retried);
     QCOMPARE(retried.size(), 4);
     for (int i = 0; i < 4; ++i)
         QCOMPARE(retried[i].spriteId, rows[i + 6].spriteId);
     QVERIFY(!controller.rasterizePendingSpritesWithinBudget());
-    QVERIFY(controller.takePendingSpriteUploads().isEmpty());
+    QVERIFY(controller.takePendingSpriteUploads(1).isEmpty());
 }
 
 void DanmakuRasterHandoffTest::protectedBatchDefersOverflowAcrossSeek() {
@@ -229,7 +237,7 @@ void DanmakuRasterHandoffTest::protectedBatchDefersOverflowAcrossSeek() {
     QCOMPARE(before->instances.size(), 9);
     const auto pending = before->instances.last().spriteId;
     QVERIFY(controller.m_textSpriteCache.isPending(pending));
-    const auto full = controller.takePendingSpriteUploads();
+    const auto full = controller.takePendingSpriteUploads(1);
     verifyBatch(full);
     QCOMPARE(full.size(), 8);
     for (int i = 0; i < 8; ++i)
@@ -238,7 +246,7 @@ void DanmakuRasterHandoffTest::protectedBatchDefersOverflowAcrossSeek() {
     controller.resetForSeek();
     QVERIFY(!controller.m_textSpriteCache.isPending(pending));
     controller.appendComments({late, nearExit.first()}, position);
-    const auto restored = controller.takePendingSpriteUploads();
+    const auto restored = controller.takePendingSpriteUploads(1);
     QCOMPARE(restored.size(), 1);
     QCOMPARE(restored.first().spriteId, pending);
     // Retire an unacknowledged receipt and then an undelivered DPR batch.
@@ -248,7 +256,7 @@ void DanmakuRasterHandoffTest::protectedBatchDefersOverflowAcrossSeek() {
     controller.resetForSeek();
     controller.resetGlyphSession();
     controller.appendComments({late}, position);
-    const auto fresh = controller.takePendingSpriteUploads();
+    const auto fresh = controller.takePendingSpriteUploads(1);
     QCOMPARE(fresh.size(), 1);
     QCOMPARE(fresh.first().image.devicePixelRatio(), 1.25);
     QCOMPARE(fresh.first().spriteId, controller.renderSnapshot()->instances.first().spriteId);
@@ -271,13 +279,13 @@ void DanmakuRasterHandoffTest::oversizedHeadCannotBlockAFittingExit() {
     controller.appendComments({nearExit(1, wideText(900), 60), nearExit(2, "short", 100)}, position);
     const auto snapshot = controller.renderSnapshot();
     QCOMPARE(snapshot->instances.size(), 3);
-    const auto first = controller.takePendingSpriteUploads();
+    const auto first = controller.takePendingSpriteUploads(1);
     verifyBatch(first);
     QCOMPARE(first.size(), 2);
     QCOMPARE(first.first().spriteId, snapshot->instances[0].spriteId);
     QCOMPARE(first.last().spriteId, snapshot->instances[2].spriteId);
     QVERIFY(controller.rasterizePendingSpritesWithinBudget());
-    const auto next = controller.takePendingSpriteUploads();
+    const auto next = controller.takePendingSpriteUploads(1);
     QCOMPARE(next.size(), 1);
     QVERIFY(next.first().image.sizeInBytes() > 512 * 1024);
     QCOMPARE(next.first().spriteId, snapshot->instances[1].spriteId);
@@ -307,7 +315,7 @@ void DanmakuRasterHandoffTest::bytePressureRequeuesTwoLowerPriorityImages() {
     QVERIFY(7 * ordinaryBytes + urgentBytes > 512 * 1024);
     QVERIFY(6 * ordinaryBytes + urgentBytes <= 512 * 1024);
 
-    const auto batch = controller.takePendingSpriteUploads();
+    const auto batch = controller.takePendingSpriteUploads(1);
     verifyBatch(batch);
     QCOMPARE(batch.size(), 7);
     for (int i = 0; i < 6; ++i)
@@ -315,10 +323,99 @@ void DanmakuRasterHandoffTest::bytePressureRequeuesTwoLowerPriorityImages() {
     QCOMPARE(batch.last().spriteId, rows.last().spriteId);
     QCOMPARE(batch.last().image.sizeInBytes(), urgentBytes);
     QVERIFY(controller.rasterizePendingSpritesWithinBudget());
-    const auto retried = controller.takePendingSpriteUploads();
+    const auto retried = controller.takePendingSpriteUploads(1);
     QCOMPARE(retried.size(), 2);
     QCOMPARE(retried[0].spriteId, rows[6].spriteId);
     QCOMPARE(retried[1].spriteId, rows[7].spriteId);
+    QVERIFY(!controller.rasterizePendingSpritesWithinBudget());
+}
+
+void DanmakuRasterHandoffTest::replayYieldsToNewExitsAndRetriesInOrder() {
+    DanmakuController controller;
+    controller.m_frameTimer.stop();
+    controller.setViewportSize(viewportWidth, 661);
+    controller.setPlaybackPaused(false);
+    QVariantList ordinary;
+    for (int i = 0; i < 8; ++i)
+        ordinary.append(comment(idAtSpeed(i, 120), QString::number(i), position - 1000));
+    controller.appendComments(ordinary, position);
+    const auto original = controller.takePendingSpriteUploads(10);
+    QCOMPARE(original.size(), 8);
+    // The original receipt is still outstanding when the next node starts.
+    QVERIFY(controller.takePendingSpriteUploads(11).isEmpty());
+    QVERIFY(controller.rasterizePendingSpritesWithinBudget());
+    for (int i = 0; i < 4; ++i)
+        QVERIFY(!controller.rasterizePendingSpritesWithinBudget());
+
+    QVariantList urgent;
+    for (const auto &text : {QStringLiteral("12345"), QStringLiteral("54321"), QStringLiteral("12345")})
+        urgent.append(comment(idAtSpeed(8 + urgent.size(), 189), text, position - lagForExit(text, 1, 150)));
+    controller.appendComments(urgent, position);
+    const auto snapshot = controller.renderSnapshot();
+    QCOMPARE(snapshot->instances.size(), 11);
+    QCOMPARE(snapshot->instances[8].spriteId, snapshot->instances[10].spriteId);
+    // An obsolete sync cannot consume the new batch or move the observer backwards.
+    QVERIFY(controller.takePendingSpriteUploads(10).isEmpty());
+    const auto batch = controller.takePendingSpriteUploads(11);
+    verifyBatch(batch);
+    QCOMPARE(batch.size(), 8);
+    for (int i = 0; i < 6; ++i) {
+        QCOMPARE(batch[i].spriteId, original[i].spriteId);
+        QCOMPARE(batch[i].image, original[i].image);
+    }
+    QCOMPARE(batch[6].spriteId, snapshot->instances[8].spriteId);
+    QCOMPARE(batch[7].spriteId, snapshot->instances[9].spriteId);
+    QVERIFY(hasVisibleInk(batch[6].image, snapshot->instances[8].x));
+    QVERIFY(hasVisibleInk(batch[7].image, snapshot->instances[9].x));
+    QVERIFY(controller.rasterizePendingSpritesWithinBudget());
+    const auto retried = controller.takePendingSpriteUploads(11);
+    verifyBatch(retried);
+    QCOMPARE(retried.size(), 2);
+    for (int i = 0; i < 2; ++i) {
+        QCOMPARE(retried[i].spriteId, original[i + 6].spriteId);
+        QCOMPARE(retried[i].image, original[i + 6].image);
+    }
+    QVERIFY(!controller.rasterizePendingSpritesWithinBudget());
+    QVERIFY(controller.takePendingSpriteUploads(11).isEmpty());
+    QCOMPARE(controller.renderSnapshot().get(), snapshot.get());
+}
+
+void DanmakuRasterHandoffTest::replayDoesNotBlockSmallerExits() {
+    DanmakuController controller;
+    controller.m_frameTimer.stop();
+    controller.setViewportSize(viewportWidth, 661);
+    controller.setPlaybackPaused(false);
+    controller.setPlaybackRate(2);
+    controller.setRenderDevicePixelRatio(2);
+    const QStringList texts{QStringLiteral("12345"), wideText(900), QStringLiteral("54321")};
+    QVector<DanmakuSpriteUpload> originals;
+    for (int i = 0; i < texts.size(); ++i) {
+        const int lag = lagForExit(texts[i], 2, 100 + i * 30);
+        controller.appendComments({comment(idAtSpeed(i, 189), texts[i], position - lag)}, position);
+        const auto batch = controller.takePendingSpriteUploads(20);
+        QCOMPARE(batch.size(), 1);
+        originals.append(batch.first());
+    }
+    QVERIFY(originals[1].image.sizeInBytes() > 512 * 1024);
+    QVERIFY(controller.takePendingSpriteUploads(21).isEmpty());
+    QVERIFY(controller.rasterizePendingSpritesWithinBudget());
+    const auto batch = controller.takePendingSpriteUploads(21);
+    verifyBatch(batch);
+    QCOMPARE(batch.size(), 2);
+    QCOMPARE(batch[0].spriteId, originals[0].spriteId);
+    QCOMPARE(batch[1].spriteId, originals[2].spriteId);
+    QCOMPARE(batch[0].image, originals[0].image);
+    QCOMPARE(batch[1].image, originals[2].image);
+    const auto snapshot = controller.renderSnapshot();
+    QCOMPARE(snapshot->instances.size(), 3);
+    QVERIFY(hasVisibleInk(batch[0].image, snapshot->instances[0].x));
+    QVERIFY(hasVisibleInk(batch[1].image, snapshot->instances[2].x));
+    QVERIFY(controller.rasterizePendingSpritesWithinBudget());
+    const auto remaining = controller.takePendingSpriteUploads(21);
+    verifyBatch(remaining);
+    QCOMPARE(remaining.size(), 1);
+    QCOMPARE(remaining[0].spriteId, originals[1].spriteId);
+    QCOMPARE(remaining[0].image, originals[1].image);
     QVERIFY(!controller.rasterizePendingSpritesWithinBudget());
 }
 
