@@ -61,6 +61,9 @@ cursor unchanged and discard partial output. NG-user filtering still short-circu
 - Every video load (including no-ID local video) advances the session generation
 - A seek advances the tick revision, invalidates already queued output, resets visible renderer state
 - Newest navigation is retained under queue saturation; stale HTTP/parser output cannot commit
+- Video mapping, fetch and cache warnings carry the video generation. The GUI checks it
+  again on delivery and counts stale warnings alongside stale results. Startup diagnostics
+  and filter mutations belong to the application and survive a video switch.
 - Pending render preparation is cleared on seek/hide/video switch
 - An absolute seek restores comments at the fresh `time-pos` sampled after the latest
   request's successful libmpv command reply, seek start, and playback restart, in that order.
