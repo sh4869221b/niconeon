@@ -32,7 +32,7 @@ static QByteArray digest(const QImage &image) {
         QCryptographicHash::Sha256);
 }
 
-enum Case { Entry, Shared, Drag, Resize, Seek, HideShow, Dpr, Source, Recreate, Edge };
+enum Case { Entry, Shared, Drag, Resize, Seek, HideShow, Dpr, Source, Recreate, Edge, EdgeInk };
 
 static QMap<Id, QByteArray> witness(bool candidate, Case mode) {
     DanmakuController c;
@@ -55,6 +55,8 @@ static QMap<Id, QByteArray> witness(bool candidate, Case mode) {
     require(c.m_pendingSpriteUploads.size() == 8, "seed incomplete");
     const auto a = c.m_items.at(0).spriteId;
     const auto original = digest(c.m_pendingSpriteUploads.first().image);
+    Stamp ink;
+    ink.readRaster(c.m_pendingSpriteUploads.first().image);
     require(c.m_pendingSpriteUploads.first().spriteId == a && !left(c, a), "invalid seed order");
     for (int i = 1; i <= 3; ++i)
         c.runFrameSingleThread(17, 12000 + 17 * i);
@@ -72,6 +74,8 @@ static QMap<Id, QByteArray> witness(bool candidate, Case mode) {
     if (mode == Recreate) {
         require(c.takePendingSpriteUploads(2).isEmpty(), "unexpected consumer batch");
         c.rasterizePendingSpritesWithinBudget();
+        require(c.m_pendingSpriteUploads.size() == 8 && c.takePendingSpriteUploads(1).isEmpty(),
+                "old consumer must not steal a ready batch");
         const auto replay = c.takePendingSpriteUploads(2);
         budget(replay);
         require(replay.size() == 8, "consumer replay missing");
@@ -109,14 +113,25 @@ static QMap<Id, QByteArray> witness(bool candidate, Case mode) {
     }
     if (mode == Shared)
         rows.append(row(61, 189, text, 21));
-    if (mode == Drag || mode == Resize || mode == Edge) {
+    if (mode == Drag || mode == Resize || mode == Edge || mode == EdgeInk) {
         require(c.beginDragInternal(0, 0, 0, false), "cannot restore dragged row");
         if (mode == Resize)
             c.setViewportSize(620, 661);
-        c.moveActiveDrag(mode == Resize ? 800 : mode == Edge ? -width(text) + .125 : 12, 10);
-        if (mode == Resize)
+        // Edge probes a .125 pixel rectangle sliver at selection. EdgeInk leaves
+        // the last actual alpha column on screen at the 34 ms consumer boundary.
+        const qreal x = mode == EdgeInk  ? -ink.rightInk + 1.25 + .36 * 34
+                        : mode == Edge   ? -width(text) + .125
+                        : mode == Resize ? 800
+                                         : 12;
+        c.moveActiveDrag(x, 10);
+        if (mode == Resize) {
+            c.cancelActiveDrag();
+            require(!c.m_items.at(0).frozen && c.m_items.at(0).x >= c.m_viewportWidth,
+                    "expected an offscreen unfrozen reference before widening");
             c.setViewportSize(1264, 661);
-        if (mode == Edge) {
+            require(c.m_items.at(0).x + ink.leftInk < c.m_viewportWidth, "missing re-entry");
+        }
+        if (mode == Edge || mode == EdgeInk) {
             c.cancelActiveDrag();
             require(!c.m_items.at(0).frozen && c.m_items.at(0).x + width(text) > 0, "edge not restored");
         }
@@ -138,6 +153,22 @@ static QMap<Id, QByteArray> witness(bool candidate, Case mode) {
     int enteringInk = 0;
     for (const auto &u : first) {
         pixels.insert(u.spriteId, digest(u.image));
+        if (mode == EdgeInk && u.spriteId == a) {
+            const auto &restored = c.m_items.at(0);
+            require(restored.active && restored.spriteId == a && !restored.frozen &&
+                        std::abs(restored.x + ink.rightInk - 1.25) < .000001,
+                    "glyph left the viewport");
+            QImage viewport(1264, 661, QImage::Format_RGBA8888_Premultiplied);
+            viewport.fill(Qt::transparent);
+            QPainter painter(&viewport);
+            require(painter.isActive(), "cannot paint edge reference");
+            painter.drawImage(QPointF(restored.x, restored.y), u.image);
+            painter.end();
+            bool visible = false;
+            for (int y = 0; y < viewport.height(); ++y)
+                visible |= viewport.pixelColor(0, y).alpha() != 0;
+            require(visible, "no actual edge ink at receipt");
+        }
         if (u.spriteId <= 9)
             continue;
         for (const auto &i : c.renderSnapshot()->instances) {
@@ -164,7 +195,7 @@ static QMap<Id, QByteArray> witness(bool candidate, Case mode) {
 }
 
 static void controls() {
-    for (auto mode : {Entry, Shared, Drag, Resize, Seek, HideShow, Dpr, Source, Recreate, Edge}) {
+    for (auto mode : {Entry, Shared, Drag, Resize, Seek, HideShow, Dpr, Source, Recreate, Edge, EdgeInk}) {
         const auto control = witness(false, mode);
         require(control == witness(true, mode), "different control pixels");
         qInfo() << "control" << int(mode) << "passed";

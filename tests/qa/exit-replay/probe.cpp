@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMap>
+#include <QPainter>
 #include <QTextStream>
 #include <algorithm>
 #include <cmath>
@@ -277,7 +278,7 @@ class DanmakuRasterHandoffTest {
                                       {"with_exited_retry", opportunity},
                                       {"other_live_work", hasOtherActive},
                                       {"visible_full", alreadyFull},
-                                      {"partial_live_work", competing},
+                                      {"one_to_seven_other_active", competing},
                                       {"rebaked_active_exit", selectedActive},
                                       {"rebaked_retired_exit", selectedRetired},
                                       {"rebakes_while_live_pending", selectedWithLiveAlternative},

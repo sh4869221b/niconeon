@@ -1,4 +1,5 @@
 """Same inputs, same callback schedule. Only simulated timestamps, CPU pixels and atlas commands."""
+from bisect import bisect_right
 from collections import Counter
 import csv
 import hashlib
@@ -82,6 +83,24 @@ def load(path, rate, period):
     return rows, metrics
 
 
+def schedule_bound(rows):
+    # Prefix bound for distinct-image handoffs. Every callback can take at most
+    # eight of the images offered up to t. Ignore bytes, CPU, atlas and withdrawals.
+    step = rows[0]['period_ms']
+    release = [r['admit_ms'] for r in rows]
+    deadlines = sorted(r['last_ink_ms'] for r in rows)
+    possible = 0
+    worst = dict(missing=0)
+    for t in range(0, deadlines[-1]+1, step):
+        possible = min(possible+8, bisect_right(release,t))
+        due = bisect_right(deadlines,t)
+        if due-possible > worst['missing']:
+            worst = dict(missing=due-possible, by_ms=t, due=due, possible=possible)
+    maximum = len(rows)-worst['missing']
+    check(sum(r["first_ink_receipt_ms"] >= 0 for r in rows) <= maximum, "impossible handoff count")
+    return dict(upper_bound=maximum, limiting_prefix=worst)
+
+
 def summarize(rows):
     groups = Counter()
     for r in rows:
@@ -94,7 +113,11 @@ def summarize(rows):
         else:
             groups["placed_during_ink_window"] += 1
     check(sum(groups.values()) == len(rows), "disposition")
-    return dict(n=len(rows), first_by_ink_end=sum(r["first_ready_ms"] <= r["last_ink_ms"] for r in rows),
+    return dict(n=len(rows), optimistic_handoff=schedule_bound(rows),
+                first_before_ink_entry=sum(r["first_ready_ms"] < r["first_ink_ms"] for r in rows),
+                first_by_rect_end=sum(r["first_ready_ms"] <= r["last_rect_ms"] for r in rows),
+                take_by_rect_end=sum(r["take_ms"] <= r["last_rect_ms"] for r in rows),
+                first_by_ink_end=sum(r["first_ready_ms"] <= r["last_ink_ms"] for r in rows),
                 taken_by_ink_end=sum(r["first_ink_receipt_ms"] >= 0 for r in rows),
                 before_snapshot_exit=sum(r["active_at_take"] for r in rows),
                 first_by_snapshot_exit=sum(r["first_ready_ms"] <= r["last_snapshot_ms"] for r in rows),
@@ -107,7 +130,7 @@ def summarize(rows):
                 first_snapshot_to_first_ms=quantiles(r['first_ready_ms']-r['first_snapshot_ms'] for r in rows
                                                      if r['first_ready_ms'] >= r['first_snapshot_ms']),
                 first_before_snapshot=sum(r["first_ready_ms"] < r["first_snapshot_ms"] for r in rows),
-                after_withdrawal_ms=quantiles(r["last_ready_ms"]-r["first_ready_ms"] for r in rows if r["withdrawals"]))
+                first_to_last_ready_for_withdrawn_ms=quantiles(r["last_ready_ms"]-r["first_ready_ms"] for r in rows if r["withdrawals"]))
 
 
 def compare(out, rate, period):
@@ -127,6 +150,9 @@ def compare(out, rate, period):
                        for r,s in zip(a,b) if r["first_ready_ms"] != s["first_ready_ms"])
     live_delta = sum(r["take_ms"] != s["take_ms"] and min(r["take_ms"],s["take_ms"]) <= r["last_snapshot_ms"]
                      for r,s in zip(a,b))
+    changed_live_first = sum(r["first_ready_ms"] != s["first_ready_ms"]
+                             and min(r["first_ready_ms"],s["first_ready_ms"]) <= r["last_snapshot_ms"]
+                             for r,s in zip(a,b))
     gained = sum(r["placed_ink_ms"] < 0 <= s["placed_ink_ms"] for r,s in zip(a,b))
     lost = sum(s["placed_ink_ms"] < 0 <= r["placed_ink_ms"] for r,s in zip(a,b))
     equal_commands = x["page_commands"] == y["page_commands"]
@@ -136,7 +162,7 @@ def compare(out, rate, period):
                                                                              (original,current,deferred)},
                 input_geometry_rasters_equal=True, page_commands_equal=equal_commands,
                 sampled_backing_and_composites_equal=equal_samples, changed_fields=changes,
-                changed_first_opportunity=by_first, changed_take_before_snapshot_exit=live_delta,
+                changed_first_opportunity=by_first, changed_first_by_snapshot_exit=changed_live_first, changed_take_before_snapshot_exit=live_delta,
                 ink_placement_gained=gained,ink_placement_lost=lost,
                 current=dict(**summarize(a),probe=x),defer=dict(**summarize(b),probe=y))
 
