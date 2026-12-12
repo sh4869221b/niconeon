@@ -1,0 +1,2 @@
+e6d0221cb62f0b3afc76b1f0b3d00d1f10cbbac45db2d788103e5ab693b8fd3d *platforms/qwindows.dll
+41930ae7d1c2239da5951b59136ed84ecb77b69652fba31453bf8fd1744ca50a *qt.conf

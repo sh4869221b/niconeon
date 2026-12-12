@@ -1,0 +1,150 @@
+name: Windows QA native raster qualification
+
+on:
+  push:
+    branches: [qa/windows-native-raster-03c]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  native-ink:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      ORIGINAL_KIT_ID: '16603825375'
+      ORIGINAL_KIT_SHA256: b0ed75547d0878a59098f604c71bb1cbc879384b0a8df930b72de1c659fe2588
+      NICONEON_TEST_SOURCE: 40564820f9ed97982b4ece637275df37433d9b97
+      STANDARD_RUNTIME_ID: '16598159981'
+      STANDARD_RUNTIME_SHA256: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage source-checked GUI and worker trees
+        shell: pwsh
+        run: |
+          git diff --exit-code 40564820f9ed97982b4ece637275df37433d9b97 HEAD -- . ':!tests/qa/native-ink' ':!.github/workflows/native-ink.yml'
+          if ($LASTEXITCODE) { throw 'Non-QA change' }
+          python -B tests/qa/first-ink/test_check.py
+          if ($LASTEXITCODE) { throw 'Parser regression' }
+          python -B tests/qa/first-ink/stage.py D:/ink
+          if ($LASTEXITCODE) { throw 'Failed to stage pinned sources' }
+          python -B tests/qa/native-ink/test_native.py
+          if ($LASTEXITCODE) { throw 'Native parser regression' }
+          python -B tests/qa/native-ink/stage.py D:/ink
+          if ($LASTEXITCODE) { throw 'Native test stage' }
+          python -B tests/qa/native-ink/runner.py D:/ink/native.ps1
+          if ($LASTEXITCODE) { throw 'Runner guard' }
+      - name: Reuse exact original CPU and GL executables
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'original-ink.zip'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ORIGINAL_KIT_ID/zip" -Headers $headers -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:ORIGINAL_KIT_SHA256) { throw 'Prior test kit hash mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath node-test
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - name: Restore pinned Windows Qt downloads
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify prebuilt Qt and build the exact test source
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$NICONEON_TEST_SOURCE" HEAD
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = \
+            'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+          (cd node-test && sha256sum -c SHA256SUMS && sha256sum -c AUDIT-SHA256SUMS)
+          cmp node-test/source.json /d/ink/source.json
+          for arm in gui worker; do
+            (cd /d/ink/"$arm"
+             cmake --preset windows-release -DNICONEON_BUILD_APP=OFF -DNICONEON_BUILD_UI_E2E=ON
+             cmake --build --preset windows-release --target rendernode_alignment_e2e --parallel 4)
+            cp "/d/ink/$arm/build/windows-release/rendernode_alignment_e2e.exe" "node-test/native-$arm.exe"
+          done
+          cp /d/ink/{native.ps1,native.json} tests/qa/native-ink/{native.py,NATIVE.md,shipping-sha256.txt} node-test/
+          printf 'workflow=%s\ntree=%s\nparent=%s\noriginal=%s\nsha256=%s\n' \
+            "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$NICONEON_TEST_SOURCE" "$ORIGINAL_KIT_ID" "$ORIGINAL_KIT_SHA256" > node-test/native.txt
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > node-test/native-toolchain.txt
+          cmp node-test/Qt6Test.dll /ucrt64/bin/Qt6Test.dll
+          manifest="$PWD/node-test/runtime-sha256.txt"
+          (cd /ucrt64/bin && sha256sum -c "$manifest")
+          (cd node-test && sha256sum native-{gui,worker}.exe native.ps1 native.py NATIVE.md native.json native.txt native-toolchain.txt shipping-sha256.txt AUDIT-SHA256SUMS > NATIVE-SHA256SUMS)
+      - name: Download verified project runtime for the test executables
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:STANDARD_RUNTIME_ID/zip" -Headers $headers -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:STANDARD_RUNTIME_SHA256) { throw 'Project runtime archive hash mismatch' }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qa-native-ink-test-only
+          path: node-test/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run Windows CPU and both native-window and fixed GL test arms on hosted Mesa
+        shell: pwsh
+        run: |
+          node-test/native.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -SoftwareOpenGL
+      - name: Require identical native and fixed first-visible frames
+        if: always() && hashFiles('node-test/native-*/*.log') != ''
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem -Path node-test -Directory -Filter 'native-*'
+          python -B node-test/native.py "$($dir.FullName)" --hosted
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('node-test/native-*/*.log') != ''
+        with:
+          name: qa-native-ink-evidence
+          path: node-test/native-*/
+          retention-days: 14
+      - name: Independent prior offscreen diagnostic with original binaries and gates
+        if: always() && hashFiles('node-test/NATIVE-SHA256SUMS') != ''
+        shell: pwsh
+        run: |
+          node-test/audit.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -SoftwareOpenGL
+      - name: Require original offscreen diagnostics and cold qualification
+        if: always() && hashFiles('node-test/observations-*/CPU.log') != ''
+        shell: pwsh
+        run: |
+          $dir = (Get-ChildItem -Path node-test -Directory -Filter 'observations-*').FullName
+          python -B node-test/audit.py "$dir" | Tee-Object -FilePath "$dir/audit.json"
+          if ($LASTEXITCODE) { throw 'Offscreen CPU rejected' }
+          python -B node-test/check.py "$dir/gui.log" "$dir/worker.log" | Tee-Object -FilePath "$dir/comparison.json"
+          $cold = $LASTEXITCODE
+          python -B node-test/window.py "$dir/timeline-gui.log" "$dir/timeline-worker.log" | Tee-Object -FilePath "$dir/timeline.json"
+          if ($cold -or $LASTEXITCODE) { throw 'Original comparison rejected' }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('node-test/observations-*/CPU.log') != ''
+        with:
+          name: qa-offscreen-original-evidence
+          path: node-test/observations-*/
+          retention-days: 14
