@@ -93,6 +93,9 @@ jobs:
           $gui = Read-PinnedFixture 16609128493 73ec81ac71f0230771f84c66fd7cf615ce39b11bb7d76220a1a0fbf6e16b43ed
           python -B tests/qa/opportunity/fault/replay.py $traces $gui kit/fixed.json
           if ($LASTEXITCODE) { throw 'Prior classifications or missing witness' }
+          $stale = Read-PinnedFixture 16612634279 06af34f79dceb9ac639105e26ac5fc9ed5473ac3b82a8b26292e5635e74c78fb
+          python -B tests/qa/opportunity/fault/drift.py $stale kit/drift.json
+          if ($LASTEXITCODE) { throw 'Opening reissue counterexample changed' }
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -135,7 +138,7 @@ jobs:
           cp /d/ink/gui/build/windows-release/fault_test.exe kit/fault-gui.exe
           bin=/d/ink/worker/build/windows-release
           cp "$bin/fault_test.exe" kit/fault-worker.exe
-          cp /d/ink/fault.json tests/qa/opportunity/fault/{replay.py,qualify.py,FAULT.md} kit/
+          cp /d/ink/fault.json tests/qa/opportunity/fault/{replay.py,qualify.py,drift.py,FAULT.md} kit/
           cp "$bin/niconeon.exe" kit/worker.exe
           cp "$bin"/{early_strict_test,early_contract_test}.exe /ucrt64/bin/Qt6Test.dll kit/
           echo 'e697a991ec014c0defbf21db4b180be41e2ff5efba84d9a9ba8b6bc58c0fa024  kit/Qt6Test.dll' | sha256sum -c -

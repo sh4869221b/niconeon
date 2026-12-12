@@ -83,13 +83,18 @@ for tree in ('gui','worker'):
     changes[tree+'-probe'] = hashlib.sha256(p.read_bytes()).hexdigest()
     with (root/tree/'cmake/Tests.cmake').open('a',encoding='utf8') as out:
         out.write('\nniconeon_test(fault_test tests/unit/fault_test.cpp niconeon_render niconeon_domain)\n')
+changes['held']=digest(worker/'src')
+assert changes['held']=='938cc4bded0982d1ceab4f12ec1dd2594a11cd30e0658c75572f11176e79b984'
+import opening
+opening.apply(change,worker)
 changes['after']=digest(worker/'src')
+changes['contracts']=hashlib.sha256((worker/'tests/unit/early_contract_test.cpp').read_bytes()).hexdigest()
 (root/'fault.json').write_text(json.dumps(changes,indent=2),encoding='utf8')
 
 run = (root/'run.ps1').read_text(encoding='utf8')
 assert run.count("'worker.exe'")==2
 run=run.replace("'worker.exe'", "'worker.exe','fault-gui.exe','fault-worker.exe'")
-run=run.replace("'original.json'", "'original.json','fault.json','fixed.json','qualify.py'")
+run=run.replace("'original.json'", "'original.json','fault.json','fixed.json','drift.json','qualify.py'")
 lo,hi=run.index("    $arms = @("),run.index("} finally {")
 run=run[:lo]+"""    $probes = @('fault-gui','fault-worker')
     if ($Reverse) { [array]::Reverse($probes) }
@@ -99,8 +104,8 @@ run=run[:lo]+"""    $probes = @('fault-gui','fault-worker')
     $arms=@('prior','one')
     if ($Reverse) { [array]::Reverse($arms) }
     foreach ($name in $arms) { New-Item -ItemType Directory -Path "$out/$name" | Out-Null }
-    # Matched cold delivery and confirmed-only seek; actual intent lead with pixels.
-    foreach ($case in 'fresh-confirmed-timing','late-direct-timing','fresh-lead-pixels','late-lead-pixels') {
+    # Matched stale-sample opportunity with handoff on in both arms.
+    foreach ($case in 'late-lead-timing','late-lead-pixels') {
         $scenario,$arm,$sample=$case.Split('-')
         foreach ($policy in $arms) {
             $results=Join-Path $out $policy
@@ -113,7 +118,10 @@ run=run[:lo]+"""    $probes = @('fault-gui','fault-worker')
 run=run.replace('Run dense.py','Run qualify.py')
 child=(root/'child.ps1').read_text(encoding='utf8')
 child=child.replace("$child.Environment['NICONEON_ENTRY_ORDER']", """$child.Environment['NICONEON_QA_DEVICE']=$(if ($Hosted) { 'hosted' } else { 'intel' })
-if ($Sample -ne 'unit') { $child.Environment['NICONEON_HELD_RECEIPT']=$policy }
+if ($Sample -ne 'unit') {
+    $child.Environment['NICONEON_HELD_RECEIPT']='one'
+    if ($policy -eq 'one') { $child.Environment['NICONEON_OPENING']='window' }
+}
 $child.Environment['NICONEON_ENTRY_ORDER']""")
 child=child.replace("SKIP |Totals:)'",r"SKIP |Totals:|QINFO +: [^ ]+ (FAULT_JSON|NATIVE_GL) \{)'")
 for name,src in [('run.ps1',run),('child.ps1',child)]:

@@ -7,7 +7,7 @@ from opportunity import evidence
 from reservations import report
 
 STAGES=['after-ack','before-ack','after-pull','before-pull','after-direct','before-presync','lead']
-CASES=['fresh-confirmed-timing','late-direct-timing','fresh-lead-pixels','late-lead-pixels']
+CASES=['late-lead-timing','late-lead-pixels']
 
 def probes(root,hosted):
     def read(name,size):
@@ -17,7 +17,7 @@ def probes(root,hosted):
               'missing or failed tests '+name)
         return lines
     tests={}
-    for name,count in [('early_contract_test',40),('early_strict_test',31)]:
+    for name,count in [('early_contract_test',43),('early_strict_test',31)]:
         lines=(root/(name+'.log')).read_text(encoding='utf-8-sig').splitlines()
         n=sum(l.startswith('PASS ') for l in lines)
         check(n==count,'missing contract tests')
@@ -100,7 +100,7 @@ def receipts(data,ids):
     return result
 
 def natural(root,hosted,dev):
-    rejected=[]; dormant=[]; invalid={}; samples={}; ref=None
+    rejected=[]; dormant=[]; invalid={}; samples={}; observations={}; ref=None
     for arm in ['prior','one']:
         for case in CASES:
             k=arm+'/'+case
@@ -112,12 +112,31 @@ def natural(root,hosted,dev):
                 if ref is None: ref=basis
                 check(basis==ref and dev['renderer']==data['renderer'],'different renderer, viewport or pixels')
                 log=data['events']
-                check([e[2] for e in log if e[1]=='rescue']==[int(arm=='one')],'wrong policy')
+                check([e[2] for e in log if e[1]=='rescue']==[1] and
+                      [e[2] for e in log if e[1]=='alignOpening']==[int(arm=='one')],'wrong policy')
                 pulses=[e for e in log if e[1]=='heldPulse']
-                check((not pulses or arm=='one') and len({e[2] for e in pulses})==len(pulses),'repeated intervention')
+                check(len({e[2] for e in pulses})==len(pulses),'repeated intervention')
                 ev=evidence(data,r)
                 taken=report(data,r['ids'])
-                dense=account(data,json.loads(json.dumps(r)),'entry')
+                metadata=[e for e in log if e[1]=='openingMetadata']
+                picks=[e for e in log if e[1]=='openingPick']
+                check(len(metadata)==len(picks)==1,'opening not measured')
+                material=next(e for e in log if e[1]=='material')
+                start=next(e for e in log if e[1]=='admit')
+                chosen=picks[0]
+                n,at_sample=metadata[0][2:4]
+                check(0<=chosen[2]<=n<=8 and 0<=at_sample==material[2]<=n and
+                      chosen[3]==start[3]+1,'metadata bound or wrong landing')
+                actual=len({r['ids'][i]['sprite'] for i in taken['opening']['ids'] if i in r['ids']})
+                observations[k]=dict(material=material[3],atSample=at_sample,metadata=n,landing=chosen[3],
+                        chosen=chosen[2],actual=actual,changed=chosen[2]!=at_sample,first_miss=r['first_miss'],
+                        received=sum(e[1]=='receive' for e in log),claims=sum(e[2] for e in log if e[1]=='claim'),
+                        unobserved=r['unobserved'],pixels_missing=r['unproven_pixels'],
+                        opening=taken['opening'],seek=taken['seek'])
+                if chosen[2] and chosen[2]!=actual:
+                    rejected.append(k+'/mismatch')
+                if not pulses: dormant.append(k+'/held')
+                if r['activation_unobserved']: dormant.append(k+'/confirmed')
                 if any(r[key] for key in ('first_miss','sync_miss','later_holes','unobserved',
                                           'unproven_pixels','first_visible_sync_replaced','activation_unobserved')):
                     rejected.append(k)
@@ -126,8 +145,7 @@ def natural(root,hosted,dev):
                 if scenario=='late' and mode=='lead' and not taken['opening']['claimed']: dormant.append(k+'/opening')
                 for item in taken.values():
                     if item['reserved'] and (not item['claimed'] or item['replacement']): rejected.append(k+'/reuse')
-                if arm=='one' and not pulses: dormant.append(k+'/held')
-                if r['activation_unobserved']: dormant.append(k+'/confirmed')
+                dense=account(data,json.loads(json.dumps(r)),'entry')
                 details=receipts(data,r['ids'])
                 r.update(reservations=taken,windows=ev,dense=dense,held=len(pulses),
                          pulse_receipts=details,unopposed=sum(x['unopposed'] for x in details),
@@ -137,7 +155,11 @@ def natural(root,hosted,dev):
                       'requests beyond split or pull',r['requests_outside_pull_or_split'],'activation_unobserved',r['activation_unobserved'])
             except (KeyError,ValueError,OSError,IndexError,TypeError,StopIteration) as ex:
                 invalid[k]=str(ex)
-    return dict(invalid=invalid,rejected=rejected,unexercised=dormant,samples=samples)
+    drift=[k for k,o in observations.items() if k.startswith('one/') and o['changed'] and o['chosen']]
+    if not drift: dormant.append('one/live-opening-change')
+    print('Live cohort adjustments',drift,'(a lack of adjustment is not a successful repair)')
+    return dict(invalid=invalid,rejected=rejected,unexercised=dormant,samples=samples,
+                live_adjustments=drift,observations=observations)
 
 def main():
     p=argparse.ArgumentParser()
