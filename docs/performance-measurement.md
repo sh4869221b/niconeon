@@ -1,6 +1,6 @@
 # Performance Measurement Guide
 
-> #59移行後も比較条件を固定するためのガイドです。旧測定値は履歴であり、新構成の性能passを意味しません。
+> アプリの実行と性能の正式判定は Windows のみで行います。Linux は開発環境です。旧測定値は履歴であり、新構成の性能passを意味しません。
 
 ## Goal
 
@@ -8,7 +8,7 @@ Issue `#4` の目的は、同一条件で再現可能なログを取り、ボト
 
 ## Prerequisites
 
-- `cmake --preset release && cmake --build --preset release` でbuild済みであること。
+- `cmake --preset windows-release && cmake --build --preset windows-release` でbuild済みであること。
 - 動画ファイル名にニコニコ動画ID（`sm|nm|so + 数字`）が含まれていること
 - 初回再生でコメントキャッシュが作成されること
 
@@ -44,12 +44,12 @@ Issue `#4` の目的は、同一条件で再現可能なログを取り、ボト
 - 目安として `[perf-danmaku]` の `active` が Normal より明確に高い区間を選ぶ。
 - 比較時は「同じ動画・同じ区間」を固定する。
 
-## Profile Commands (Linux)
+## Profile Commands (Windows, MSYS2 UCRT64)
 
 すべて `LC_NUMERIC=C` を付与してください。単一のアプリ実行ファイルを指定します。
 
 ```bash
-APP_BIN="$PWD/build/release/niconeon"
+APP_BIN="$PWD/build/windows-release/niconeon.exe"
 ```
 
 ### 1) baseline
@@ -110,31 +110,17 @@ NICONEON_DANMAKU_RENDERER=frame_image \
 "$APP_BIN" 2>&1 | tee perf-renderer-frame-image.log
 ```
 
-## CLI-only Dummy Profile
+## Windows 合成負荷
 
-ダミー動画 + ダミーコメント（秒ごとにコメント数が増加する ramp）で、手操作なしに計測できます。
-
-Prerequisites:
-- `ffmpeg`
-- ヘッドレス環境の場合は `xvfb-run`
-- 環境によってはログファイルが空のまま完走することがあるため、`perf-dummy.log` のサイズも結果と合わせて確認する
-
-Run:
+Windows の UCRT64 シェルで同じ動画と試験専用プロファイルを使います。
+ログが空の場合や必要な計測項目が出ない場合は未確認とします。
+既存の計測記録と比較する場合は素材と実行条件を照合してください。
 
 ```bash
-scripts/perf/run_dummy_profile.sh perf-dummy.log 60
+LC_NUMERIC=C NICONEON_AUTO_VIDEO_PATH="C:/qa/sm9.mp4" \
+NICONEON_SYNTHETIC_COMMENTS=ramp NICONEON_AUTO_PERF_LOG=1 \
+NICONEON_AUTO_EXIT_MS=60000 "$APP_BIN" 2>&1 | tee perf-dummy.log
 ```
-
-このコマンドは以下を自動実行します。
-- `sm9` を含むダミー動画を生成（未作成時）
-- `NICONEON_SYNTHETIC_COMMENTS=ramp` で Core 側の合成コメントを有効化
-- `NICONEON_AUTO_VIDEO_PATH` で UI 起動時に自動再生
-- `NICONEON_AUTO_PERF_LOG=1` で計測ログを自動有効化
-- 指定秒数後に自動終了し、`perf-dummy.log` へ出力
-
-`[perf-ui]` / `[perf-danmaku]` / `[perf-render]` が出ない完走は失敗として扱います。
-`DISPLAY` / `WAYLAND_DISPLAY` が無く、`xvfb-run` も無く、offscreen fallback でも perf marker が出ない環境では、既定で非ゼロ終了します。
-その制約自体を final evidence として記録する場合だけ、`NICONEON_ALLOW_HEADLESS_PERF_CONSTRAINT=1` を明示してください。
 
 比較時は必要に応じて `NICONEON_DANMAKU_RENDERER=atlas|frame_image` を付与してください。
 

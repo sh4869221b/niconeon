@@ -14,7 +14,7 @@
 The supported application is one native executable, `niconeon` (`niconeon.exe` on Windows).
 CMake is the only build entry point. No generated RPC bridge or separate core executable is needed.
 
-## Linux (Debian 13)
+## Linux development (Debian 13)
 
 ```sh
 sudo apt-get install g++ cmake ninja-build meson curl patch pkgconf qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
@@ -31,7 +31,6 @@ export NICONEON_MPV_SOURCE_DIR="$PWD/build/mpv-runtime/share/niconeon/libmpv-sou
 cmake --preset debug
 cmake --build --preset debug --parallel
 ctest --preset debug
-./build/debug/niconeon
 ```
 
 An existing workspace-local toolchain can be selected by sourcing its environment script before
@@ -62,19 +61,21 @@ Explicit platform aliases are also provided: `linux-debug` / `linux-release` sha
 `build/debug` / `build/release` directories, while `windows-debug` / `windows-release` have
 platform-named build directories. Platform presets are available only on the matching host OS.
 
-The default unit and QML tests use the offscreen Qt platform. They exercise application logic,
-SQLite, rendering data and controls but do not establish that a hardware/OpenGL playback path works.
-
-The actual OpenGL renderer integration test is opt-in and requires a working display:
+Windows is the only platform for application runtime qualification. Windows CI runs
+the unit suite, Qt Quick tests including the scaled views, and packaged startup.
+The opt-in graphics tests need an OpenGL desktop. Run them from UCRT64 on Windows.
 
 ```sh
-cmake --preset debug -DNICONEON_BUILD_UI_E2E=ON
-cmake --build --preset debug --parallel
-xvfb-run -a -s '-screen 0 1280x1024x24 -ac' ctest --preset debug -L opengl
+cmake --preset windows-debug -DNICONEON_BUILD_UI_E2E=ON
+cmake --build --preset windows-debug --parallel
+NICONEON_REQUIRE_OPENGL=1 ctest --preset windows-debug -L opengl --no-tests=error
 ```
 
-A missing or blocked display is an unverified integration stage; passing software/offscreen tests
-must not be reported as GPU/OpenGL validation. Linux CI runs this separately using Mesa + Xvfb.
+Linux CI compiles the application and UI test targets for development. CTest runs
+the `unit` and `packaging` labels, including sanitizer builds. The controller tests
+exercise C++ objects without opening Main.qml. Package tests use fixture executables.
+Linux skips application startup, QML views, OpenGL playback and AppImage launches.
+Dependency, source, license, static analysis and packaging checks remain required.
 
 ## Optional software-renderer scaling workaround
 
@@ -88,19 +89,8 @@ produced incorrect video pixels; five interleaved complete video/overlay runs pa
 bilinear scaling, while five default runs failed. Bilinear sampling is softer than Lanczos.
 This is an opt-in compatibility workaround, not hardware-GPU, HDR, or general quality
 qualification. Chroma/downscaling, hardware decoding and other rendering settings remain
-unchanged. The default strict integration test continues to expose the affected path:
-
-```sh
-ctest --preset debug -L opengl
-# Explicit compatibility validation, with identical pixel and seek assertions:
-NICONEON_MPV_SCALE=bilinear ctest --preset debug -L opengl
-NICONEON_MPV_SCALE=bilinear ./build/debug/niconeon
-```
-
-CI records default and explicit compatibility runs separately, with the same strict assertions.
-A default failure still fails the job even if compatibility passes. After a successful build,
-Release packaging and artifact collection can continue despite a graphics-test failure; this
-preserves distribution evidence without converting the failed graphics gate into a pass.
+unchanged. Record Windows default and explicit compatibility results separately.
+A compatibility pass cannot stand in for a failed default run.
 
 ## Sanitizers and analysis
 
@@ -140,7 +130,7 @@ All scripts take `NICONEON_BUILD_DIR` (default `build/release`). The Linux ZIP i
 artifact containing only the application and license/source metadata, without runtime libraries.
 CI-produced ZIPs require the same Qt 6.12 SDK (including its GuiPrivate private ABI) and media
 SDK used for the build; Debian 13's standard Qt 6.8 packages are not sufficient.
-Use the AppImage for ordinary Linux installations.
+The AppImage is also a development artifact.
 AppImage and Windows packaging collect dynamic dependencies. AppImage `AppRun` sets local library,
 plugin and QML paths and executes only `usr/bin/niconeon`. The Windows bundle includes `qt.conf`,
 Qt QML imports, the SQLite driver, libmpv and its recursive UCRT64 dependency tree.
@@ -183,7 +173,7 @@ or add per-frame GL state queries. No new non-Qt runtime library is introduced.
 On Debian, install `qt6-base-private-dev` matching the exact installed Qt build. The UCRT64
 `mingw-w64-ucrt-x86_64-qt6-base` package already supplies the private headers and CMake config.
 These private interfaces are not guaranteed source/ABI-stable between Qt minor releases: rebuild
-against matching headers/runtime and rerun both strict OpenGL integration tests on every Qt upgrade.
+against matching headers/runtime and rerun both strict OpenGL integration tests on Windows on every Qt upgrade.
 
 ## Windows OpenGL fallback packaging
 
@@ -226,8 +216,7 @@ the exact corresponding source archive, integration patch, build script and lice
 On Linux/X11 the application prefers Qt's real EGL/OpenGL integration; Qt can fall
 back to GLX if EGL cannot initialize. An explicit `QT_XCB_GL_INTEGRATION` is preserved.
 This avoids the independently reproduced GLX driver teardown leak without disabling
-sanitizers or reducing raster quality. OpenGL CI uses an ephemeral D-Bus session,
-matching a desktop environment and letting Qt's portal queries complete and clean up.
+sanitizers or reducing raster quality.
 On Windows `GALLIUM_DRIVER=llvmpipe` is selected only if unset: proprietary system
 OpenGL drivers ignore this Mesa-specific setting, so Qt remains hardware-first,
 while its bundled Mesa software fallback does not route through D3D12/WARP.

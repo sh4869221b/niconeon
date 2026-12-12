@@ -34,13 +34,14 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
   an oversized first image, and exact pixels at fractional DPR.
 - Packaging: single application executable, required licenses, AppRun local paths and Unicode/spaced arguments
 
-## Actual OpenGL gate (never infer from headless tests)
+## Windows application and OpenGL qualification
 
-Build with `NICONEON_BUILD_UI_E2E=ON`, use a working desktop or Xvfb OpenGL display,
-and run the `opengl` CTest label. CI explicitly requires OpenGL and no longer silently
-skips solely because `GITHUB_ACTIONS` exists. A skipped unsupported backend is not a pass.
+Run the Qt Quick views, application, graphics and playback checks on Windows.
+For the OpenGL tests, build with `NICONEON_BUILD_UI_E2E=ON` and run the `opengl`
+CTest label with `NICONEON_REQUIRE_OPENGL=1`. A skipped backend cannot qualify.
+Linux development builds retain unit, packaging, dependency and static checks.
 
-G1 manual steps on a formally built `niconeon` and final AppImage/Windows artifact:
+G1 manual steps on the final Windows bundle:
 
 1. Initial auto-load of a deterministic local fixture without reopen; confirm media time advances
 2. Read actual synthetic comment text on screen (not just active count/FPS)
@@ -54,7 +55,7 @@ G1 manual steps on a formally built `niconeon` and final AppImage/Windows artifa
 
 The migration does not certify all #78 runtime contracts: GUI sprite raster and inherited
 renderer caches/queues remain explicit #65/#78 work. 60fps is a target, not inferred from
-CTest. Real Windows GPUs, native Wayland (not XWayland), high-refresh/HDR, 8h/24h soak,
+CTest. Real Windows GPUs, high-refresh/HDR, 8h/24h soak,
 10k random seeks and clean end-user distribution licensing belong to #81–#85/#75.
 
 Sanitizer results must say whether address/undefined/thread/leak checks actually ran.

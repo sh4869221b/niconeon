@@ -1,6 +1,6 @@
 # Niconeon
 
-Niconeon は、ローカル動画を再生しながらニコニココメントを時刻同期で弾幕表示する Windows / Linux 向けデスクトップアプリです。
+Niconeon は、ローカル動画を再生しながらニコニココメントを時刻同期で弾幕表示する Windows 向けデスクトップアプリです。
 
 ## 構成
 
@@ -35,7 +35,7 @@ Linux CIはDebian 13上でQt 6.12.0と公式セキュリティ修正をソース
 
 Linux CIのメディアSDKはFFmpeg 9.0.2、libass 0.17.5、LittleCMS 2.20もソースから構築し、対応ソースと実際の配布ライブラリを検証します。FFmpegの旧Sonic/ppなど上流で削除された機能は[更新時の互換性注意](docs/build-and-validation.md#latest-linux-media-sdk)を参照してください。
 
-Linuxで通常利用する場合はAppImageを推奨します。Linuxの`*-binaries.zip`は依存ライブラリを同梱しない開発者向け成果物で、ビルド時と同一のQt 6.12 SDK（GuiPrivateのprivate ABIを含む）とメディアSDKが必要です。Debian 13標準のQt 6.8だけでは利用できません。
+アプリの起動・操作・描画・性能の正式な検証対象は Windows のみです。Linux は開発用で、AppImage も開発用成果物として残します。Linuxの`*-binaries.zip`は依存ライブラリを同梱しない開発者向け成果物で、ビルド時と同一のQt 6.12 SDK（GuiPrivateのprivate ABIを含む）とメディアSDKが必要です。Debian 13標準のQt 6.8だけでは利用できません。
 
 libmpv は補間テーブル初期化修正を含む公式 0.42.0 を使用します。Linuxではlibplaceboも公式7.387.0へ更新します。Meson はこれら外部依存の build に使い、アプリ本体は CMake で build します。
 
@@ -50,7 +50,6 @@ export NICONEON_MPV_SOURCE_DIR="$PWD/build/mpv-runtime/share/niconeon/libmpv-sou
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 ctest --preset linux-debug
-./build/debug/niconeon
 
 cmake --preset linux-release
 cmake --build --preset linux-release
@@ -73,10 +72,12 @@ NG登録ごとのUndoを識別するため、既存の `ng_users` には登録ID
 
 ## 計測・再現
 
+Windows の MSYS2 UCRT64 シェルで Windows Release ビルドを使います。
+
 ```sh
-NICONEON_AUTO_VIDEO_PATH=/path/to/movie_sm9.mp4 \
+NICONEON_AUTO_VIDEO_PATH="C:/path/to/movie_sm9.mp4" \
 NICONEON_SYNTHETIC_COMMENTS=ramp NICONEON_AUTO_PERF_LOG=1 \
-NICONEON_AUTO_EXIT_MS=60000 ./build/release/niconeon
+NICONEON_AUTO_EXIT_MS=60000 ./build/windows-release/niconeon.exe
 ```
 
 描画targetは既定60fpsです。`NICONEON_DANMAKU_RENDERER=atlas|frame_image`、`NICONEON_DANMAKU_WORKER=on|off`、`NICONEON_SIMD_MODE=auto|scalar|avx2` を維持しています。
@@ -87,7 +88,7 @@ NICONEON_AUTO_EXIT_MS=60000 ./build/release/niconeon
 この変更は [#59](https://github.com/sh4869221b/niconeon/issues/59) の移行です。
 新規network/JSON/SQLite/filter処理は専有workerで実行し、queue上限・generation cancellation・停止処理を実装しています。
 既存rendererのGUI raster・cache/queue上限を含む全runtime qualificationは [#65](https://github.com/sh4869221b/niconeon/issues/65) / [#78](https://github.com/sh4869221b/niconeon/issues/78) のblocking follow-upです。
-media clock/cursor、production video/text方式、60fps性能、Windows実GPU、Wayland、HDR、長時間安定性の正式gateは [#75](https://github.com/sh4869221b/niconeon/issues/75) に従います。
+media clock/cursor、production video/text方式、60fps性能、Windows実GPU、HDR、長時間安定性の正式gateは [#75](https://github.com/sh4869221b/niconeon/issues/75) に従います。
 
 [Architecture / ownership](docs/architecture.md) と [test plan](docs/test-plan.md) に検証範囲と残件を記載しています。
 
