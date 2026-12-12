@@ -13,8 +13,8 @@ jobs:
     timeout-minutes: 26
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
-      CANDIDATE: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
-      PRIOR: 95bdd573426da261370a54acf33d0e61d7e3de76
+      CANDIDATE: 033a17a863083f01fbc6c9271a52936dd0bd6114
+      PRIOR: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -29,12 +29,12 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$BASE" "$CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$PRIOR"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = e28db3987e988f73fcb017bba373801bfcd65803
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           git diff --exit-code HEAD
           git diff --check "$BASE" HEAD
-          git diff --exit-code "$PRIOR" HEAD -- . ':!docs/application-contracts.md' ':!src/filters/FilterManager.cpp' ':!src/storage/Store.cpp' ':!src/storage/Store.hpp' ':!tests/unit/filter_manager_test.cpp'
-          test "$(git rev-parse "$PRIOR^{tree}")" = 7933380ec6ab5002ef52120874ec0ea25b36a2a6
+          git diff --exit-code "$PRIOR" HEAD -- . ':!docs/architecture.md' ':!src/app/ApplicationController.cpp' ':!src/app/ApplicationController.hpp' ':!src/app/main.cpp' ':!tests/unit/application_controller_test.cpp'
+          test "$(git rev-parse "$PRIOR^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
           git diff --exit-code "$BASE" "$CANDIDATE" -- src/danmaku/DanmakuTextSpriteCache.* src/danmaku/DanmakuRenderNodeItem.* src/ui src/playback .github scripts/deps
           mkdir -p evidence
           # Git for Windows and MSYS Git use different checkout normalization.
@@ -107,17 +107,16 @@ jobs:
           ctest --test-dir build/candidate --output-on-failure --no-tests=error --repeat until-fail:3 \
             -R '^(danmaku_motion_queue|store|filter_manager|application_controller|comment_service|service_regression)_test$' \
             --output-junit "$(cygpath -am evidence)/repeat.xml" | tee evidence/repeat.txt
-      - name: Record the full-engine replacement and rollback regressions with the Windows Qt file reporter
+      - name: Record the independent exit and ordinary shutdown regressions
         shell: msys2 {0}
         run: |
           set -euo pipefail
           media="$(cygpath -u "$RUNNER_TEMP")/motion-runtime"
           export PATH="$PATH:$media/bin/niconeon-windows-x86_64"
-          unset NICONEON_SYNTHETIC_COMMENTS NICONEON_NICONICO_COOKIE NICONICO_COOKIE
-          build/candidate/filter_manager_test.exe fullEngineReconcilesNgBeforePublishing regexAdditionReconcilesAFullStaleEngine \
-            -o evidence/full-engine.txt,txt -o evidence/full-engine.xml,junitxml
-          cat evidence/full-engine.txt
-          grep -q '6 passed, 0 failed, 0 skipped' evidence/full-engine.txt
+          export QT_QPA_PLATFORM=windows
+          build/candidate/application_controller_test.exe earlyExitDrainsOwners quitAfterBothOwners -o evidence/drain.txt,txt -o evidence/drain.xml,junitxml
+          cat evidence/drain.txt
+          grep -q '7 passed, 0 failed, 0 skipped' evidence/drain.txt
       - name: Verify source after CTest with the original Git for Windows
         shell: bash
         run: |
