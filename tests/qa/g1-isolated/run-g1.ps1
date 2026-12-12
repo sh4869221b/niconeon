@@ -17,9 +17,11 @@ foreach ($required in 'app/niconeon-g1-qa.exe','media/sm90001.mp4','run-g1.ps1',
 }
 $exe = Join-Path $kit 'app/niconeon-g1-qa.exe'
 $clip = Join-Path $kit 'media/sm90001.mp4'
-$tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
-$scratchPath = [IO.Path]::Combine($tempRoot, ('niconeon-g1-' + [Guid]::NewGuid().ToString('N')))
+$hostTemp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+$tempRoot = [IO.Path]::Combine($hostTemp, ('niconeon-g1-' + [Guid]::NewGuid().ToString('N')))
+$scratchPath = [IO.Path]::Combine($tempRoot, 'scratch')
 $sessionPath = [IO.Path]::Combine($scratchPath, 'session')
+$createdTemp = (New-Item -ItemType Directory -Path $tempRoot).FullName
 $scratch = (New-Item -ItemType Directory -Path $scratchPath).FullName
 $session = New-Item -ItemType Directory -Path $sessionPath
 
@@ -32,6 +34,9 @@ function Assert-OwnedWorkspace {
         !$scratchInfo.PSIsContainer -or !$sessionInfo.PSIsContainer -or
         $scratchInfo.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
         $sessionInfo.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        ![string]::Equals($tempInfo.FullName, $createdTemp, $compare) -or
+        ![string]::Equals($tempInfo.FullName, $tempRoot, $compare) -or
+        ![string]::Equals($tempInfo.Parent.FullName, $hostTemp, $compare) -or
         ![string]::Equals($scratchInfo.FullName, $scratch, $compare) -or
         ![string]::Equals($sessionInfo.FullName, $session.FullName, $compare) -or
         ![string]::Equals($scratchInfo.FullName, $scratchPath, $compare) -or
@@ -116,7 +121,8 @@ try {
     Assert-OwnedWorkspace
     Remove-Item -LiteralPath $sessionPath -Force -Recurse
     [IO.Directory]::Delete($scratchPath, $false)
-    $remaining = Test-Path -LiteralPath $scratch
+    [IO.Directory]::Delete($tempRoot, $false)
+    $remaining = Test-Path -LiteralPath $tempRoot
     Write-Host "G1 QA workspace_remaining=$remaining"
     if ($remaining) { throw 'G1 QA workspace cleanup failed' }
 } finally {
