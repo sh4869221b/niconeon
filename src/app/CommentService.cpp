@@ -224,7 +224,8 @@ class CommentWorker : public QObject {
 };
 
 CommentService::CommentService(ServiceOptions options, QObject *parent)
-    : QObject(parent), m_control(std::make_shared<SessionControl>()), m_thread(new WorkerThread(QStringLiteral("comment-network-storage"))) {
+    : QObject(parent), m_control(std::make_shared<SessionControl>()),
+      m_thread(new WorkerThread(QStringLiteral("comment-network-storage"))) {
     qRegisterMetaType<CommentList>();
     qRegisterMetaType<PlaybackBatchResult>();
     qRegisterMetaType<FilterSnapshot>();

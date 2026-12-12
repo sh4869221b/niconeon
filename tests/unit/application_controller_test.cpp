@@ -380,9 +380,8 @@ class ControllerTest : public QObject {
         QVERIFY(!motion->isMotionWorkerStopped());
         QSignalSpy quit(&controller, &ApplicationController::readyToQuit);
         bool joined = false;
-        connect(&controller, &ApplicationController::readyToQuit, &controller, [&] {
-            joined = service->isStopped() && motion->isMotionWorkerStopped();
-        });
+        connect(&controller, &ApplicationController::readyToQuit, &controller,
+                [&] { joined = service->isStopped() && motion->isMotionWorkerStopped(); });
         if (first == 1) {
             motion->stopMotionWorker();
             QTRY_VERIFY(motion->isMotionWorkerStopped());
