@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QVector>
 #include <QtGlobal>
+#include <functional>
 
 class DanmakuUpdateWorker : public QObject {
     Q_OBJECT
@@ -16,9 +17,8 @@ class DanmakuUpdateWorker : public QObject {
 
     void setSimdMode(DanmakuSimdMode mode);
 
-  public slots:
-    void syncState(DanmakuWorkerSyncBatchPtr batch);
-    void processFrame(DanmakuWorkerFramePtr frame);
+    void processFrame(const DanmakuWorkerSyncBatch &batch, DanmakuWorkerFramePtr frame,
+                      const std::function<bool()> &obsolete);
 
   signals:
     void frameProcessed(DanmakuWorkerFramePtr frame);

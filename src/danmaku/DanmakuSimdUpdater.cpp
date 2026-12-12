@@ -1,5 +1,6 @@
 #include "danmaku/DanmakuSimdUpdater.hpp"
 
+#include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
 
@@ -15,8 +16,8 @@ DanmakuSimdMode normalizeMode(DanmakuSimdMode mode) {
     return DanmakuSimdUpdater::resolveMode(mode);
 }
 
-void updateScalar(QVector<qreal> &x, const QVector<qreal> &speed, const QVector<quint8> &movableMask,
-                  qreal movementFactor, QVector<quint8> &changedMask) {
+void updateScalar(std::span<qreal> x, std::span<const qreal> speed, std::span<const quint8> movableMask,
+                  qreal movementFactor, std::span<quint8> changedMask) {
     const int count = std::min({x.size(), speed.size(), movableMask.size(), changedMask.size()});
     for (int i = 0; i < count; ++i) {
         if (!movableMask[i]) {
@@ -28,15 +29,15 @@ void updateScalar(QVector<qreal> &x, const QVector<qreal> &speed, const QVector<
 }
 
 #if defined(NICONEON_HAS_AVX2_IMPL)
-__attribute__((target("avx2"))) void updateAvx2Doubles(QVector<qreal> &x, const QVector<qreal> &speed,
-                                                       const QVector<quint8> &movableMask, qreal movementFactor,
-                                                       QVector<quint8> &changedMask) {
+__attribute__((target("avx2"))) void updateAvx2Doubles(std::span<qreal> x, std::span<const qreal> speed,
+                                                       std::span<const quint8> movableMask, qreal movementFactor,
+                                                       std::span<quint8> changedMask) {
     const int count = std::min({x.size(), speed.size(), movableMask.size(), changedMask.size()});
     if (count <= 0) {
         return;
     }
 
-    QVector<qreal> effectiveSpeed(count);
+    QVarLengthArray<qreal, 128> effectiveSpeed(count);
     for (int i = 0; i < count; ++i) {
         effectiveSpeed[i] = movableMask[i] ? speed[i] : 0.0;
     }
@@ -96,10 +97,10 @@ DanmakuSimdMode DanmakuSimdUpdater::resolveMode(DanmakuSimdMode requested) {
     return requested;
 }
 
-void DanmakuSimdUpdater::updatePositions(QVector<qreal> &x, const QVector<qreal> &speed,
-                                         const QVector<quint8> &movableMask, qreal movementFactor,
-                                         QVector<quint8> &changedMask, DanmakuSimdMode mode) {
-    if (x.isEmpty()) {
+void DanmakuSimdUpdater::updatePositions(std::span<qreal> x, std::span<const qreal> speed,
+                                         std::span<const quint8> movableMask, qreal movementFactor,
+                                         std::span<quint8> changedMask, DanmakuSimdMode mode) {
+    if (x.empty()) {
         return;
     }
 

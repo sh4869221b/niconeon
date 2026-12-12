@@ -24,7 +24,7 @@ The retained renderer takes a QVariant view adapter constructed in bounded GUI c
 |---|---|---|
 | GUI | ApplicationController, settings, presentation models, user commands, renderer controller | Lightweight state/notifications; no HTTP/large JSON/SQL/filter matching |
 | Comment worker QThread | QNetworkAccessManager/replies/deadline, JSON decode, one timeline, FilterManager, two SQLite connections | Commands and typed result signals; all SQL created, used and destroyed here |
-| Retained danmaku update worker | SoA simulation state | Existing row-diff/frame contracts; further global bounding remains #78 |
+| Retained danmaku update worker | SoA simulation state | One bounded motion request through matching GUI acknowledgement |
 | Qt Quick render thread | libmpv render context, FBO, textures/buffers, rendernode draw | No network/DB/JSON. mpv GL state reset before Quick composition |
 | Future raster workers | Whole-comment raster / shaping | #65 blocking follow-up; existing GUI raster is explicitly not qualified |
 
@@ -70,6 +70,29 @@ cursor unchanged and discard partial output. NG-user filtering still short-circu
   retire pending reconciliation.
 - Existing renderer DPR/font/resource invalidation remains part of #65/#78 qualification;
   this document does not claim those old queues are fully bounded or async-raster compliant
+
+## Motion ownership
+
+The GUI owns row membership, edit stamps and render snapshots. Each frame carries its
+own sync data to the simulation thread. The slot stays occupied through GUI receipt of
+the matching sequence, including across a seek. Each row edited during that flight
+rejects both old positions and old removals. Seek, reindexing, playback state, viewport
+height and sprite metric resets invalidate the epoch, clear elapsed debt and require a
+full replacement. Stale work checks the epoch before sync, between 128-row simulation
+chunks and before publication. Cancellation acknowledges the old sequence with no
+changes. A late GUI receipt independently checks the epoch.
+
+The GUI folds up to 512 distinct edits by row. Remove survives reuse and precedes
+the latest upsert. Edit 513 switches to a snapshot marker. The mailbox trial measured
+a peak of 4,416 live rows on Windows. Its 4,608-row envelope leaves 192 spare rows
+and limits a full request or response to 258,048 logical row bytes on Windows x64.
+A delta carries up to 512 rows plus 512 integer removals. Headers, allocator overhead,
+GUI state and worker indexes are separate. Above 4,608 active rows the existing local
+simulation preserves every row until the outstanding request returns and a replacement
+fits again. GUI cost in that path needs qualification before adoption. Frame pacing and
+the renderer's independent raster budget are unchanged. The optional `[perf-motion]`
+line reports queue occupancy, peak payload bytes, coalescing, overflow, stale replies
+and fallback frames since construction.
 
 ## Shutdown
 

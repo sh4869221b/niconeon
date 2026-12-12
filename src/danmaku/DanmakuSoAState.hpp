@@ -77,7 +77,8 @@ struct DanmakuWorkerSyncBatch {
 };
 
 struct DanmakuWorkerFrame {
-    qint64 seq = 0;
+    quint64 seq = 0;
+    quint64 generation = 0;
     bool playbackPaused = false;
     qreal playbackRate = 1.0;
     int elapsedMs = 0;
@@ -89,7 +90,5 @@ struct DanmakuWorkerFrame {
 };
 
 using DanmakuWorkerFramePtr = QSharedPointer<DanmakuWorkerFrame>;
-using DanmakuWorkerSyncBatchPtr = QSharedPointer<DanmakuWorkerSyncBatch>;
 
-Q_DECLARE_METATYPE(DanmakuWorkerSyncBatchPtr)
 Q_DECLARE_METATYPE(DanmakuWorkerFramePtr)

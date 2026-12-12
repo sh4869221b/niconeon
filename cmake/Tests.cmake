@@ -21,6 +21,7 @@ endfunction()
 
 niconeon_test(spatial_grid_incremental_test tests/unit/spatial_grid_incremental_test.cpp niconeon_render)
 niconeon_test(danmaku_text_width_test tests/unit/danmaku_text_width_test.cpp niconeon_render)
+niconeon_test(danmaku_motion_queue_test tests/unit/danmaku_motion_queue_test.cpp niconeon_render)
 niconeon_test(danmaku_ng_drop_test tests/unit/danmaku_ng_drop_test.cpp niconeon_render)
 niconeon_test(danmaku_sprite_cache_test tests/unit/danmaku_sprite_cache_test.cpp niconeon_render)
 niconeon_test(danmaku_raster_handoff_test tests/unit/danmaku_raster_handoff_test.cpp niconeon_render niconeon_domain)
