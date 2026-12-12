@@ -12,8 +12,10 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
-#include <psapi.h>
 #include <windows.h>
+
+// psapi needs Win32 types from windows.h first.
+#include <psapi.h>
 
 using namespace niconeon;
 
