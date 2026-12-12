@@ -32,7 +32,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git diff --exit-code "$MOTION_ONLY" HEAD -- . ':!tests/qa/join-gates' ':!.github/workflows/worker-join-gates.yml'
+          git diff --exit-code "$MOTION_ONLY" HEAD -- . ':!tests/qa/join-gates' ':!.github/workflows/worker-join-gates.yml' \
+            ':!tests/qa/active-shutdown' ':!.github/workflows/active-shutdown.yml'
           test "$(git rev-parse "$MOTION_ONLY^{tree}")" = 4df87408a66921714bfd18e9cd8fff468d624b65
           test "$(git rev-parse "$FALLBACK_FIXED^{tree}")" = 53a544acad6ac9fe450be8f7787ddb8267c47b1f
           git diff --exit-code "$MOTION_ONLY" "$FALLBACK_FIXED" -- . ':!src/danmaku/DanmakuController.cpp' ':!docs/architecture.md'
