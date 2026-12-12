@@ -36,13 +36,24 @@ def ledger(d,gui):
     check(all(0<e[2]<=8 and e[3]==1 and e[4]==524288 for e in d['reserveSlot']),'preview cap')
     check(all(0<=e[2]<=8 and 0<=e[4]<=524288 for e in d['built']),'build cap')
     check(all(e[3]==1 and e[6]==1 for e in d['specBake']),'off-thread painting not observed')
-    check(not d['transfer'] and not d['join'] and not d['rasterUpdate'] and not d['heldPulse'] and
+    check(sum(e[5] for e in d['specBake'])==sum(e[4] for e in d['built']) and
+          len(d['specBake'])==sum(e[2] for e in d['built']),'worker byte accounting')
+    # takePendingSpriteUploads emits a transfer marker for every nonempty
+    # handoff in the instrumented build, including a synchronous GUI bake.
+    # It is absent in the original GUI tree. Pair the actual batch receipts
+    # to those markers in chronological order, independently of paint owner.
+    delivered=[(len(v),sum(v)) for v in transfer.values()]
+    check([(e[2],e[4]) for e in d['transfer']]==([] if gui else delivered),
+          'batch marker and renderer receipt disagree')
+    check(not d['join'] and not d['rasterUpdate'] and not d['heldPulse'] and
           not d['orderedTake'] and not d['orderedReal'] and not d['fontStart'],'unexpected asynchronous path')
     active=0
     for e in sorted(d['reserveSlot']+d['claim'],key=lambda e:e[0]):
         active += 1 if e[1]=='reserveSlot' else -1
         check(0<=active<=1,'overlapping reservation or double claim')
     check(all(e[6]==1 and e[3] in (0,1) and e[5]>0 for e in d['bakeChoice']), 'synchronous owner')
+    check(len(d['built'])==len(d['work'])<=len(d['reserveSlot']) and
+          len(d['claim'])<=len(d['publish'])<=len(d['work']),'preview lifetime')
     check(Counter((e[2],e[5]) for e in d['bakeChoice'])==Counter((e[2],e[5]) for e in d['receive']),
           'image not delivered or wrong size')
     received=[e[2] for e in d['receive']]
@@ -120,6 +131,7 @@ def fixed(row,ref,arm,scene,iteration,base):
         if eligible and claim!=issued: exercise.append('not-fully-ready')
         if scene in ('dpr','style','revoked','drift') and row['prior']!=issued: exercise.append('no-complete-invalidation')
         if scene=='busy':
+            if out['unfinished_at_stop'] or out['stale']!=1: exercise.append('no-stale-receipt')
             check(len(d['unhold'])==1 and not out['reused'],'busy release')
             if not (len(d['hold'])==1 and d['hold'][0][0]<0<=f['read']<=d['unhold'][0][0] and d['forfeit']):
                 exercise.append('not-held-through-first')
@@ -167,6 +179,8 @@ def playback(data,scene,arm,sample,hosted,device):
     failures=[k for k in ('first_miss','sync_miss','later_holes','unobserved','unproven_pixels',
                             'first_visible_sync_replaced') if r[k]]
     if arm=='lead' and not use['reused']: failures.append('hybrid_not_exercised')
+    if sample=='pixels' and len(first)!=25: failures.append('first_pixel_not_attested')
+    if use['unfinished_at_stop']: failures.append('unclaimed_at_stop')
     r.update(ownership=use,first_pixels=first,later_pixels=later,failures=failures,
              private_B=[e[5] for e in d['cost']],peak_ws_B=d['cost'][-1][7],
              process_cpu_ms=ms(d['cost'][-1][4]-d['cost'][0][4]),

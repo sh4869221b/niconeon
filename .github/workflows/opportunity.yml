@@ -1,4 +1,4 @@
-name: Windows QA verified ready sprites and synchronous misses
+name: Windows QA dense replay and identical hybrid receipts
 
 on:
   push:
@@ -14,8 +14,6 @@ jobs:
     timeout-minutes: 35
     env:
       NICONEON_TEST_SOURCE: 76ce1695a0c127f84d417377e8a7aebb719ede36
-      ORIGINAL_KIT_ID: '16609759616'
-      ORIGINAL_KIT_SHA256: 3e3a9567a918fdf961936a2d37488e99ab2389731ccd1793397c9c92b776cfa4
       STANDARD_RUNTIME_ID: '16598159981'
       STANDARD_RUNTIME_SHA256: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -60,50 +58,60 @@ jobs:
           if ($LASTEXITCODE) { throw 'Reservation controls' }
           python -B -m compileall -q tests/qa/opportunity/opportunity.py
           if ($LASTEXITCODE) { throw 'Parser syntax' }
-      - name: Validate the previous controlled and natural outcomes
+      - name: Retrieve the exact Windows run and verify every archived byte
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'original-ink.zip'
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ORIGINAL_KIT_ID/zip" -Headers $headers -OutFile $archive
-          if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:ORIGINAL_KIT_SHA256) { throw 'Prior test kit hash mismatch' }
-          New-Item -ItemType Directory -Path kit/media -Force | Out-Null
-          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-          try {
-              $entry = $zip.GetEntry('media/sm90001.mp4')
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$pwd/kit/media/sm90001.mp4")
-          } finally { $zip.Dispose() }
-          if ((Get-FileHash kit/media/sm90001.mp4).Hash -ine '6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4') { throw 'Wrong clip' }
-          $negative = Join-Path $env:RUNNER_TEMP 'prior-evidence.zip'
-          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16610173961/zip" -Headers $headers -OutFile $negative
-          if ((Get-FileHash $negative).Hash -ine 'a1c08ed7424c8250ed254643b2d75fc3c70fc36dc191ebba523b34ea40ba2368') { throw 'Prior evidence hash mismatch' }
-          Expand-Archive -LiteralPath $negative -DestinationPath D:/previous
-          $env:PYTHONPATH='D:/ink'
-          $folder=Get-ChildItem -Directory D:/previous -Filter 'results-*'
-          python -B tests/qa/opportunity/dense.py --freeze "$($folder.FullName)" --hosted
-          if ($LASTEXITCODE) { throw 'Original negative or replay drifted' }
-          Copy-Item "$($folder.FullName)/original.json" kit/
-          $env:PYTHONPATH="D:/ink;$pwd/tests/qa/opportunity"
-          function Read-PinnedFixture([string]$Id,[string]$Hash) {
-              $file = Join-Path $env:RUNNER_TEMP "$Id.zip"
-              Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$Id/zip" -Headers $headers -OutFile $file
-              if ((Get-FileHash $file).Hash -ine $Hash) { throw 'Bad fixed trace' }
-              Expand-Archive -LiteralPath $file -DestinationPath "D:/$Id"
-              return (Get-ChildItem "D:/$Id" -Directory -Filter 'results-*').FullName
+          git diff --exit-code e8ea54fe29b6178a581e723b7a15eb1f2225db64 HEAD -- . ':!.github/workflows/opportunity.yml' ':!tests/qa/opportunity/hybrid'
+          if ($LASTEXITCODE) { throw 'Non-analysis change' }
+          git diff --exit-code e8ea54fe29b6178a581e723b7a15eb1f2225db64 HEAD -- tests/qa/opportunity/hybrid/stage.py
+          if ($LASTEXITCODE) { throw 'Staging source changed' }
+          $headers=@{Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json'}
+          function Get-Original([string]$Id,[string]$Sha,[string]$Name) {
+              $api="https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$Id"
+              $data=Invoke-RestMethod -Uri $api -Headers $headers
+              if ($data.workflow_run.id -ne 48974016057 -or $data.workflow_run.head_sha -ne 'e8ea54fe29b6178a581e723b7a15eb1f2225db64') { throw 'Not the original experiment' }
+              $file=Join-Path $env:RUNNER_TEMP "$Name.zip"
+              Invoke-WebRequest -Uri "$api/zip" -Headers $headers -OutFile $file
+              if ((Get-FileHash -LiteralPath $file).Hash -ine $Sha) { throw 'Wrong artifact bytes' }
+              Expand-Archive -LiteralPath $file -DestinationPath $Name
           }
-          $traces = Read-PinnedFixture 16612605223 2502645629f456905464b02e2c5c5b33094ba6689644905ff4139d4d033e8d99
-          $gui = Read-PinnedFixture 16609128493 73ec81ac71f0230771f84c66fd7cf615ce39b11bb7d76220a1a0fbf6e16b43ed
-          python -B tests/qa/opportunity/fault/replay.py $traces $gui kit/fixed.json
-          if ($LASTEXITCODE) { throw 'Prior classifications or missing witness' }
-          $stale = Read-PinnedFixture 16612634279 06af34f79dceb9ac639105e26ac5fc9ed5473ac3b82a8b26292e5635e74c78fb
-          python -B tests/qa/opportunity/fault/drift.py $stale kit/drift.json
-          if ($LASTEXITCODE) { throw 'Opening reissue counterexample changed' }
-          $previous = Read-PinnedFixture 16613549413 7fe2b1d376f3133aeaf35565adc1152cace41024a449923d51540dc02b4daf5c
-          $env:PYTHONPATH+=";$pwd/tests/qa/opportunity/fault"
-          python -B tests/qa/opportunity/draw/archive.py $previous kit/archived.json
-          if ($LASTEXITCODE) { throw 'Natural unexercised control changed' }
+          Get-Original 16616678459 ddfc469bb4316b1649261bbdf08a4972922eeb09fa57ca40d47e66ae711d0c8b kit
+          Get-Original 16617231097 a5b8273f9053b3c3aebf40828b9641202a956debaf5b37bc6209e3ff5aa8409c archive
+          if ((Get-Content kit/revision.txt)[0] -ne 'e8ea54fe29b6178a581e723b7a15eb1f2225db64') { throw 'Wrong binary source' }
+          $results=Get-ChildItem archive -Directory -Filter 'results-*'
+          if (@($results).Count -ne 1) { throw 'Wrong trace set' }
+          "RAW_RESULTS=$($results.FullName)" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory audit | Out-Null
+          Copy-Item kit/revision.txt,kit/hybrid.json,kit/build.txt audit/
+          Copy-Item kit/hybrid.py audit/collector-parser.py
+          Copy-Item "$($results.FullName)/hybrid-report.json" audit/collector-report.json
+          Copy-Item kit/SHA256SUMS audit/original.SHA256SUMS
+          Copy-Item tests/qa/opportunity/hybrid/* audit/
+          Copy-Item kit/audit.py,kit/width.py,kit/qualify.py,kit/dense.py,kit/reservations.py,kit/opportunity.py,kit/archived.json audit/
+          git rev-parse HEAD 'HEAD^{tree}' | Set-Content -Encoding utf8NoBOM audit/analysis-revision.txt
+      - name: Fail closed on missing, extra, reordered and corrupted evidence
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH="$pwd/audit"
+          python -B audit/poses.py --stage D:/ink
+          if ($LASTEXITCODE) { throw 'Wrong driver or application source' }
+          if ((Compare-Object (Get-Content kit/hybrid.json) (Get-Content D:/ink/hybrid.json))) { throw 'Generated source changed' }
+          python -B audit/test_hybrid.py "$env:RAW_RESULTS"
+          exit $LASTEXITCODE
+      - name: Re-evaluate each measured opportunity without relaunching the player
+        shell: pwsh
+        run: |
+          python -B audit/hybrid.py "$env:RAW_RESULTS" --hosted
+          $strict=$LASTEXITCODE
+          Copy-Item "$env:RAW_RESULTS/hybrid-report.json" audit/
+          if ($strict -notin 0,3) { throw 'Evidence integrity failed' }
+          python -B audit/report.py audit
+          if ($LASTEXITCODE) { throw 'No descriptive summary' }
+          "Qualification exit $strict" | Set-Content -Encoding utf8NoBOM audit/disposition.txt
+          "STRICT=$strict" >> $env:GITHUB_ENV
+          exit 0
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -133,33 +141,23 @@ jobs:
           pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
           test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = \
             'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
-          (
-            cd /d/ink/worker
-            cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=ON
-            cmake --build --preset windows-release --target niconeon early_contract_test early_strict_test fault_test width_test --parallel 4
-          )
-          (
-            cd /d/ink/gui
-            cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=ON
-            cmake --build --preset windows-release --target niconeon fault_test width_test --parallel 4
-          )
-          cp /d/ink/gui/build/windows-release/fault_test.exe kit/fault-gui.exe
-          cp /d/ink/gui/build/windows-release/niconeon.exe kit/gui.exe
-          cp /d/ink/hybrid.json tests/qa/opportunity/hybrid/{hybrid.py,HYBRID.md} kit/
-          bin=/d/ink/worker/build/windows-release
-          cp "$bin/niconeon.exe" kit/worker.exe
-          cp "$bin/fault_test.exe" kit/fault-worker.exe
-          cp /d/ink/fault.json tests/qa/opportunity/fault/{replay.py,qualify.py,drift.py,FAULT.md} kit/
-          cp /d/ink/gui/build/windows-release/width_test.exe kit/width-gui.exe
-          cp "$bin/width_test.exe" kit/width-worker.exe
-          cp /d/ink/width.json tests/qa/opportunity/width/{width.py,WIDTH.md} kit/
-          cp "$bin"/{early_strict_test,early_contract_test}.exe /ucrt64/bin/Qt6Test.dll kit/
-          echo 'e697a991ec014c0defbf21db4b180be41e2ff5efba84d9a9ba8b6bc58c0fa024  kit/Qt6Test.dll' | sha256sum -c -
-          cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt kit/
-          cp /d/ink/{early.json,natural.json,opportunity.json,child.ps1,run.ps1,audit.py} tests/qa/opportunity/{dense.py,opportunity.py,reservations.py,test_reservations.py,README.md} kit/
-          git rev-parse HEAD 'HEAD^{tree}' > kit/revision.txt
-          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv} > kit/build.txt
+          (cd kit && sha256sum --quiet -c SHA256SUMS)
+          for side in worker gui; do
+            (
+              cd "/d/ink/$side"
+              cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=ON
+              cmake --build --preset windows-release --target width_test --parallel 4
+            )
+            cp "/d/ink/$side/build/windows-release/width_test.exe" "kit/width-$side.exe"
+          done
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv} > audit/pose-build.txt
+          cmp kit/build.txt audit/pose-build.txt
+          echo 'e697a991ec014c0defbf21db4b180be41e2ff5efba84d9a9ba8b6bc58c0fa024  /ucrt64/bin/Qt6Test.dll' | sha256sum -c -
+          cp /d/ink/poses.json /d/ink/pose-run.ps1 kit/
+          cp audit/{hybrid.py,poses.py,test_hybrid.py,report.py,analysis-revision.txt,HYBRID.md} kit/
+          cp /d/ink/poses.json audit/
           (cd kit && sha256sum *.exe *.dll media/sm90001.mp4 *.ps1 *.py *.md *.txt *.json LICENSE COPYING > SHA256SUMS)
+          cp kit/SHA256SUMS audit/replay.SHA256SUMS
       - name: Download verified project runtime for the test executables
         shell: pwsh
         env:
@@ -169,26 +167,34 @@ jobs:
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:STANDARD_RUNTIME_ID/zip" -Headers $headers -OutFile $archive
           if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:STANDARD_RUNTIME_SHA256) { throw 'Project runtime archive hash mismatch' }
+      - name: Run only the new three paired poses on the same Windows runtime
+        shell: pwsh
+        run: |
+          kit/pose-run.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -Hosted
+      - name: Compare the exact poses, drawn IDs, order and framebuffer bytes
+        shell: pwsh
+        run: |
+          $dir=Get-ChildItem kit -Directory -Filter 'results-*'
+          python -B audit/poses.py --raw "$env:RAW_RESULTS" --results "$($dir.FullName)"
+          if ($LASTEXITCODE) { throw 'Dense replay qualification failed' }
+          Copy-Item "$($dir.FullName)/pose-report.json" audit/
       - uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('kit/results-*/*.log') != ''
         with:
-          name: qa-hybrid-ink-kit
-          path: kit/
+          name: qa-dense-poses-only
+          path: kit/results-*/
           if-no-files-found: error
           retention-days: 14
-      - name: Cold and repeated poses on Windows QPA and hosted GL
-        shell: pwsh
-        run: |
-          kit/run.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -Hosted
-      - name: Compare actual draws, GUI reference, negative controls and strict first coverage
-        if: always() && hashFiles('kit/results-*/*.log') != ''
-        shell: pwsh
-        run: |
-          $dir = Get-ChildItem -Path kit -Directory -Filter 'results-*'
-          python -B kit/hybrid.py "$($dir.FullName)" --hosted
-          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7.0.2
-        if: always() && hashFiles('kit/results-*/*') != ''
+        if: always() && hashFiles('audit/hybrid-report.json') != ''
         with:
-          name: qa-hybrid-ink-evidence
-          path: kit/results-*/
+          name: qa-hybrid-ink-verified-analysis
+          path: audit/
+          if-no-files-found: error
           retention-days: 14
+      - name: Preserve strict qualification failures independently of the dense control
+        shell: pwsh
+        run: |
+          if ($env:STRICT -notin '0','3') { throw 'Missing strict result' }
+          Write-Host "Windows application qualification exit $env:STRICT"
+          exit ([int]$env:STRICT)
