@@ -115,7 +115,12 @@ them with the same IDs. Source and DPR changes clear requests, uploads, and rece
 The revised #75 order is: #78 design → #59 → #65 → #78 final validation.
 These gates are separate from C++ migration correctness and must not be auto-closed by it.
 
-A near-exit raster uses spare capacity in a GUI-owned batch first. It can otherwise
-replace a lower-priority image if its pixel dimensions fit after freeing that image. Active displaced
-keys retain their FIFO position and sprite ID. Baked near-exit images keep their
-place through a stall; the consumer never waits for raster generation.
+A GUI-owned handoff protects already baked near-exit images. Before the next
+sync, pending near-exit images that fit alongside them can use spare space
+or displace lower-priority images. Selection uses earliest exit first and FIFO
+for equal deadlines. Displaced live keys keep their sprite ID and original
+request order. A request too large for the remaining protected budget stays
+queued for a later batch without blocking smaller eligible images.
+At most eight images and 512 KiB are handed off together, except for a
+single oversized leading image. Neither a stalled renderer nor a batch full
+of protected images guarantees that every pending image will arrive before exit.

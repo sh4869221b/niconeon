@@ -82,10 +82,11 @@ bool DanmakuTextSpriteCache::awaitsDelivery(DanmakuSpriteId id) const {
     return raster != m_rasters.cend() && (raster->state == RasterState::Pending || raster->state == RasterState::Baked);
 }
 
-DanmakuSpriteId DanmakuTextSpriteCache::earliestPendingExit(const RasterPriorities &priorities) const {
+DanmakuSpriteId DanmakuTextSpriteCache::earliestPendingExit(const RasterPriorities &priorities,
+                                                            qint64 availableBytes) const {
     DanmakuSpriteId earliest = 0;
     for (auto it = priorities.cbegin(); it != priorities.cend(); ++it) {
-        if (it->rank != RasterPriority::NearExit || !isPending(it.key())) {
+        if (it->rank != RasterPriority::NearExit || !pendingRasterFits(it.key(), availableBytes)) {
             continue;
         }
         const auto best = priorities.value(earliest);

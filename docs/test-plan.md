@@ -17,10 +17,15 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
   failure, and visibility changes. The OpenGL fixture also checks libmpv's landing signal.
 - Qt Quick Test: complete Main.qml import/load, Settings/About/Filter open/close, visible and clickable NG Undo toast over the player at scale factors 1, 1.5 and 2, native C++ types and license resources
 - Preserved renderer tests: spatial grid, text width/seek lag, NG rollback, sprite cache.
-  The OpenGL regression fills all atlas pages, verifies active sprites prevent
-  eviction under pressure, then compares repacked and newly inserted sprites
-  against direct frame-image composition. It also checks clearing on seek
-  and runs with the default worker and with the worker disabled.
+  The OpenGL regression counts 384 wide raster receipts across bounded syncs.
+  The next wide sprite is visible in direct frame-image composition and excluded
+  from the full atlas while all shelves remain active. The test checks seek
+  clearing, repacked and newly inserted pixels against the direct reference,
+  and both near-exit texts on the first sync with the worker enabled and disabled.
+  The controller test restores 64 + 2 comments and checks the first handoff
+  before a 120 ms step at 1× or 60 ms at 3×. It covers shared text, FIFO retries,
+  fully protected batches, multiple displacements at DPR 2, an oversized pending
+  image, and invalidation across seek, source and DPR changes.
   The sprite cache checks byte-budget boundaries, FIFO deferral, progress with
   an oversized first image, and exact pixels at fractional DPR.
 - Packaging: single application executable, required licenses, AppRun local paths and Unicode/spaced arguments

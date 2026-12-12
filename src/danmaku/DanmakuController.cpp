@@ -1264,73 +1264,86 @@ DanmakuTextSpriteCache::RasterPriorities DanmakuController::pendingRasterPriorit
     return priorities;
 }
 
-bool DanmakuController::promotePendingExitRaster(const DanmakuTextSpriteCache::RasterPriorities &priorities) {
+bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::RasterPriorities &priorities) {
     using Priority = DanmakuTextSpriteCache::RasterPriority;
-    const auto urgent = m_textSpriteCache.earliestPendingExit(priorities);
-    if (!urgent) {
-        return false;
-    }
-
+    // Qt Quick sync cannot overlap this GUI callback. Own the batch once,
+    // paint outside the mutex, and publish only the final set of images.
     QVector<DanmakuSpriteUpload> held;
-    qsizetype victim = -1;
-    qint64 availableBytes = 0;
     {
         QMutexLocker locker(&m_pendingSpriteUploadsMutex);
-        qint64 bytes = 0;
-        for (const auto &upload : std::as_const(m_pendingSpriteUploads)) {
-            bytes += upload.image.sizeInBytes();
-        }
-        if (m_pendingSpriteUploads.isEmpty()) {
-            return false;
-        }
-        const qint64 remainingBytes = kSpriteUploadBudgetBytesPerFrame - bytes;
-        if (m_pendingSpriteUploads.size() < kSpriteRasterBudgetPerFrame &&
-            m_textSpriteCache.pendingRasterFits(urgent, remainingBytes)) {
-            victim = m_pendingSpriteUploads.size();
-            availableBytes = remainingBytes;
-        } else {
-            int worstRank = Priority::NearExit;
-            for (qsizetype i = m_pendingSpriteUploads.size(); i-- > 0;) {
-                const auto &upload = m_pendingSpriteUploads[i];
-                const int rank = !m_activeSpriteReferences.contains(upload.spriteId)
-                                     ? Priority::Active + 1
-                                     : priorities.value(upload.spriteId).rank;
-                const qint64 room = remainingBytes + upload.image.sizeInBytes();
-                if (rank > worstRank && m_textSpriteCache.pendingRasterFits(urgent, room)) {
-                    victim = i;
-                    worstRank = rank;
-                    availableBytes = room;
-                }
-            }
-            if (victim < 0) {
-                return false;
-            }
-        }
-        // A Qt Quick scene graph sync waits for this GUI callback, not the other way around.
         held.swap(m_pendingSpriteUploads);
     }
+    if (held.isEmpty())
+        return false;
 
-    if (victim < held.size()) {
-        const auto demoted = held[victim].spriteId;
-        held.removeAt(victim); // Release those pixels before constructing the replacement.
-        if (m_activeSpriteReferences.contains(demoted)) {
-            m_textSpriteCache.deferBakedRaster(demoted);
-        } else {
-            m_textSpriteCache.discardBakedRaster(demoted);
+    const auto rank = [&](DanmakuSpriteId id) -> int {
+        return m_activeSpriteReferences.contains(id) ? int(priorities.value(id).rank) : Priority::Active + 1;
+    };
+    qint64 remaining = kSpriteUploadBudgetBytesPerFrame;
+    qint64 available = kSpriteUploadBudgetBytesPerFrame;
+    int availableSlots = kSpriteRasterBudgetPerFrame;
+    for (const auto &upload : std::as_const(held)) {
+        remaining -= upload.image.sizeInBytes();
+        if (rank(upload.spriteId) == Priority::NearExit) {
+            available -= upload.image.sizeInBytes();
+            --availableSlots;
         }
     }
-    auto promoted = m_textSpriteCache.rasterizePendingSprites(1, availableBytes, {{urgent, priorities.value(urgent)}});
-    if (promoted.isEmpty()) {
-        m_textSpriteCache.requestRaster(urgent);
-    } else {
-        held.insert(victim, std::move(promoted.front()));
+
+    bool changed = false;
+    // Only consider work that fits alongside all protected images. Each
+    // successful promotion consumes one slot and is itself protected.
+    for (; availableSlots > 0 && available > 0; --availableSlots) {
+        const auto urgent = m_textSpriteCache.earliestPendingExit(priorities, available);
+        if (!urgent)
+            break;
+
+        while (held.size() == kSpriteRasterBudgetPerFrame || !m_textSpriteCache.pendingRasterFits(urgent, remaining)) {
+            // Prefer stale work, then offscreen work. Within a class take
+            // the newest image that suffices, or the largest if none does.
+            qsizetype victim = -1;
+            int worstRank = Priority::NearExit;
+            qint64 bestRoom = 0;
+            for (qsizetype i = held.size(); i-- > 0;) {
+                const auto &upload = held.at(i);
+                const int candidateRank = rank(upload.spriteId);
+                if (candidateRank == Priority::NearExit)
+                    continue;
+                const qint64 room = remaining + upload.image.sizeInBytes();
+                if (candidateRank > worstRank || (candidateRank == worstRank && room > bestRoom &&
+                                                  !m_textSpriteCache.pendingRasterFits(urgent, bestRoom))) {
+                    victim = i;
+                    worstRank = candidateRank;
+                    bestRoom = room;
+                }
+            }
+            Q_ASSERT(victim >= 0);
+            const auto demoted = held.at(victim).spriteId;
+            remaining += held.at(victim).image.sizeInBytes();
+            held.removeAt(victim); // Release the old pixels before allocating the replacement.
+            if (m_activeSpriteReferences.contains(demoted))
+                m_textSpriteCache.deferBakedRaster(demoted);
+            else
+                m_textSpriteCache.discardBakedRaster(demoted);
+        }
+
+        auto promoted = m_textSpriteCache.rasterizePendingSprites(1, remaining, {{urgent, priorities.value(urgent)}});
+        if (promoted.isEmpty()) {
+            m_textSpriteCache.requestRaster(urgent);
+            break;
+        }
+        remaining -= promoted.front().image.sizeInBytes();
+        available -= promoted.front().image.sizeInBytes();
+        held.append(std::move(promoted.front()));
+        changed = true;
     }
     {
         QMutexLocker locker(&m_pendingSpriteUploadsMutex);
         m_pendingSpriteUploads.swap(held);
     }
-    emit renderSnapshotChanged();
-    return !promoted.isEmpty();
+    if (changed)
+        emit renderSnapshotChanged();
+    return changed;
 }
 
 bool DanmakuController::rasterizePendingSpritesWithinBudget() {
@@ -1354,7 +1367,7 @@ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
 
     const auto priorities = pendingRasterPriorities();
     if (waitingForActiveUpload) {
-        return promotePendingExitRaster(priorities);
+        return promotePendingExitRasters(priorities);
     }
     if (hasUndelivered) {
         if (priorities.isEmpty()) {

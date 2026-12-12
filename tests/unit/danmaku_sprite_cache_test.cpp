@@ -340,7 +340,7 @@ void DanmakuSpriteCacheTest::defersAnActiveBakedRasterInOriginalOrder() {
     const auto urgent = cache.ensureSprite(QStringLiteral("urgent"), 24, 1.25).spriteId;
     const DanmakuTextSpriteCache::RasterPriorities priorities{
         {first, {Priority::Visible}}, {next, {Priority::Visible}}, {urgent, {Priority::NearExit, 24}}};
-    QCOMPARE(cache.earliestPendingExit(priorities), urgent);
+    QCOMPARE(cache.earliestPendingExit(priorities, 512 * 1024), urgent);
     QVERIFY(!cache.pendingRasterFits(urgent, 1));
     QVERIFY(cache.pendingRasterFits(urgent, 512 * 1024));
     cache.deferBakedRaster(first);

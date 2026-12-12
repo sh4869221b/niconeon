@@ -86,6 +86,9 @@ class DanmakuController : public QObject {
     void renderSnapshotChanged();
 
   private:
+    friend class DanmakuRasterHandoffTest;
+    friend class RenderNodeAlignmentE2E;
+
     struct LaneState {
         qint64 nextAvailableAtMs = 0;
         int lastAssignedRow = -1;
@@ -176,7 +179,7 @@ class DanmakuController : public QObject {
     void refreshActiveSpriteIds();
     void clearSpriteRasterState();
     DanmakuTextSpriteCache::RasterPriorities pendingRasterPriorities() const;
-    bool promotePendingExitRaster(const DanmakuTextSpriteCache::RasterPriorities &priorities);
+    bool promotePendingExitRasters(const DanmakuTextSpriteCache::RasterPriorities &priorities);
     bool rasterizePendingSpritesWithinBudget();
 
     QVector<Item> m_items;

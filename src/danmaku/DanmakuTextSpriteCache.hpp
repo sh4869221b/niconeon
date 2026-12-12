@@ -54,7 +54,7 @@ class DanmakuTextSpriteCache {
     bool requestRaster(DanmakuSpriteId id);
     bool isPending(DanmakuSpriteId id) const;
     bool awaitsDelivery(DanmakuSpriteId id) const;
-    DanmakuSpriteId earliestPendingExit(const RasterPriorities &priorities) const;
+    DanmakuSpriteId earliestPendingExit(const RasterPriorities &priorities, qint64 availableBytes) const;
     bool pendingRasterFits(DanmakuSpriteId id, qint64 bytes) const;
     void deferBakedRaster(DanmakuSpriteId id);
     bool hasPendingRasters() const;
