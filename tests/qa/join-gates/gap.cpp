@@ -18,6 +18,7 @@ class DanmakuRasterHandoffTest final : public QObject {
         QTest::addColumn<bool>("worker");
         for (int n : {4608, 4609}) {
             QTest::addRow("regular-%d", n) << n << 16 << true;
+            QTest::addRow("boundary-%d", n) << n << 200 << true;
             QTest::addRow("late-%d", n) << n << 450 << true;
             QTest::addRow("manual-off-%d", n) << n << 450 << false;
         }
@@ -73,13 +74,39 @@ class DanmakuRasterHandoffTest final : public QObject {
         qInfo().nospace() << "GAP n=" << count << " worker=" << int(worker) << " gap_ms=" << gap
                           << " moved_ms=" << actualMs << " retained=" << int(retained) << " remaining=" << ids.size()
                           << " right=" << right;
+#if defined(FALLBACK_FIXED)
+        if (worker && count == 4609 && gap == 450) {
+            QVERIFY(d.m_motion.fallback);
+            QVERIFY(retained);
+            // The capped 200 ms tick retained the edge witness. A second
+            // capped tick legitimately retires it and leaves exactly 4608.
+            d.m_lastTickMs = QDateTime::currentMSecsSinceEpoch() - 200;
+            d.onFrame();
+            QCOMPARE(d.activeItemCount(), 4608);
+            QVERIFY(d.m_motion.fallback);
+            const auto nextX = d.m_items[1].x;
+            d.m_lastTickMs = QDateTime::currentMSecsSinceEpoch() - 16;
+            d.onFrame();
+            QVERIFY(!d.m_motion.fallback);
+            QVERIFY(d.m_workerBusy);
+            QTRY_VERIFY_WITH_TIMEOUT(!d.m_workerBusy, 3000);
+            QVERIFY(d.m_items[1].x < nextX);
+            const auto after = d.renderSnapshot();
+            QSet<QString> remaining;
+            for (const auto &item : after->instances)
+                remaining.insert(item.commentId);
+            QCOMPARE(after->instances.size(), 4608);
+            ids.remove(QStringLiteral("0"));
+            QCOMPARE(remaining, ids);
+            qInfo() << "GAP reentry=1 retired_edge=1 retained=4608";
+        }
+#endif
 #if !defined(UNCHANGED_MAIN)
         d.stopMotionWorker();
         QTRY_VERIFY_WITH_TIMEOUT(d.isMotionWorkerStopped(), 3000);
 #endif
-        // Same assertion on every tree. The wrapper requires the candidate's
-        // isolated late-4609 failure and rejects any other failure.
-        if (gap == 450 && worker) {
+        // Apply the same movement and identity assertions to every tree.
+        if (gap >= 200 && worker) {
             QVERIFY2(retained, "enabled worker path retired the near-edge witness early");
             QCOMPARE(actualMs, 200);
             QVERIFY(right > 0.);
@@ -88,7 +115,7 @@ class DanmakuRasterHandoffTest final : public QObject {
             QVERIFY(actualMs >= 450);
         } else {
             QVERIFY(retained);
-            QVERIFY(actualMs > 0 && actualMs <= 200);
+            QVERIFY(actualMs >= 16 && actualMs <= 200);
         }
     }
 };

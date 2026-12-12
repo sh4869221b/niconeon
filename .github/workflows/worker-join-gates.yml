@@ -12,10 +12,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     env:
-      HISTORICAL_RASTER: fa1e0c6805feaeb1a3f97dd35f13fd67c5498173
       MOTION_ONLY: ca6f3d4a935b7f8bcca53fa1d42c8f6f0ca8fe16
       UNCHANGED_MAIN: 03c080b5b08caac9446f4648b16967850efe7db4
-      ARMS: HISTORICAL_RASTER MOTION_ONLY UNCHANGED_MAIN
+      FALLBACK_FIXED: d691e229cdb524298630bea318c3ccc11c99f721
+      ARMS: UNCHANGED_MAIN MOTION_ONLY FALLBACK_FIXED
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -30,7 +30,8 @@ jobs:
           set -euo pipefail
           git diff --exit-code "$MOTION_ONLY" HEAD -- . ':!tests/qa/join-gates' ':!.github/workflows/worker-join-gates.yml'
           test "$(git rev-parse "$MOTION_ONLY^{tree}")" = 4df87408a66921714bfd18e9cd8fff468d624b65
-          test "$(git rev-parse "$HISTORICAL_RASTER^{tree}")" = d18f69d23ef2d82e64bb0ba4b44bb28accb756c7
+          test "$(git rev-parse "$FALLBACK_FIXED^{tree}")" = 53a544acad6ac9fe450be8f7787ddb8267c47b1f
+          git diff --exit-code "$MOTION_ONLY" "$FALLBACK_FIXED" -- . ':!src/danmaku/DanmakuController.cpp' ':!docs/architecture.md'
           test "$(git rev-parse "$UNCHANGED_MAIN^{tree}")" = 2ae1d420804f79167bc4b0e494cf17ed77120672
           mkdir -p evidence
           echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID runtime=$RUNTIME_SHA" | tee evidence/source.txt
@@ -92,7 +93,7 @@ jobs:
             cmake --build "/d/out/$arm" --parallel 4 --target ownership_probes 2>&1 | tee "evidence/$arm-build.txt"
             sha256sum "/d/out/$arm"/join_*.exe >> evidence/SHA256SUMS
           done
-      - name: Require historical failure witnesses and joined owners on candidate
+      - name: Compare unchanged main, previous failure and corrected fallback
         shell: msys2 {0}
         env:
           QT_QPA_PLATFORM: windows
@@ -107,15 +108,15 @@ jobs:
                 rc=0
                 "/d/out/$arm/join_gap.exe" -o "$name.txt,txt" -o "$name.xml,junitxml" || rc=$?
                 cat "$name.txt"
-                grep 'GAP n=' "$name.txt" | sed "s/^/$arm $run /" >> evidence/observations.txt || failed=1
+                grep 'GAP ' "$name.txt" | sed "s/^/$arm $run /" >> evidence/observations.txt || failed=1
                 if [[ "$arm" == MOTION_ONLY ]]; then
                   test "$rc" = 1 || failed=1
                   grep -F 'FAIL!  : DanmakuRasterHandoffTest::elapsed(late-4609)' "$name.txt" || failed=1
                   grep 'enabled worker path retired the near-edge witness early' "$name.txt" || failed=1
-                  grep '7 passed, 1 failed, 0 skipped' "$name.txt" || failed=1
+                  grep '9 passed, 1 failed, 0 skipped' "$name.txt" || failed=1
                 else
                   test "$rc" = 0 || failed=1
-                  grep '8 passed, 0 failed, 0 skipped' "$name.txt" || failed=1
+                  grep '10 passed, 0 failed, 0 skipped' "$name.txt" || failed=1
                 fi
               fi
               if [[ "$arm" == UNCHANGED_MAIN ]]; then continue; fi
@@ -126,12 +127,14 @@ jobs:
               grep 'JOIN ' "$name.txt" | sed "s/^/$arm $run /" >> evidence/observations.txt || failed=1
             done
           done
-          test "$(grep -c 'JOIN reference early_ready=1' evidence/observations.txt)" = 3
-          test "$(grep -c 'JOIN reference direct_destroy_waited_for_paint_watchdog=1' evidence/observations.txt)" = 3
           test "$(grep -c 'MOTION_ONLY .*owners=2 destroy=0 premature=0 ready=1' evidence/observations.txt)" = 6
           test "$(grep -c 'MOTION_ONLY .*owners=2 destroy=1 premature=0 ready=0' evidence/observations.txt)" = 3
           test "$(grep -c 'MOTION_ONLY .*GAP n=4609 worker=1 gap_ms=450 .*retained=0 remaining=4608' evidence/observations.txt)" = 3
           test "$(grep -c 'UNCHANGED_MAIN .*GAP n=4609 worker=1 gap_ms=450 moved_ms=200 retained=1 remaining=4609' evidence/observations.txt)" = 3
+          test "$(grep -c 'FALLBACK_FIXED .*GAP n=4609 worker=1 gap_ms=450 moved_ms=200 retained=1 remaining=4609' evidence/observations.txt)" = 3
+          test "$(grep -c 'FALLBACK_FIXED .*GAP reentry=1 retired_edge=1 retained=4608' evidence/observations.txt)" = 3
+          test "$(grep -c 'FALLBACK_FIXED .*owners=2 destroy=0 premature=0 ready=1' evidence/observations.txt)" = 6
+          test "$(grep -c 'FALLBACK_FIXED .*owners=2 destroy=1 premature=0 ready=0' evidence/observations.txt)" = 3
           exit "$failed"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
