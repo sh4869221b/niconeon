@@ -360,6 +360,34 @@ class ControllerTest : public QObject {
         controller.shutdown();
     }
 
+    void earlyExitDrainsOwners_data() {
+        QTest::addColumn<bool>("alreadyClosing");
+        QTest::newRow("live") << false;
+        QTest::newRow("closing") << true;
+    }
+
+    void earlyExitDrainsOwners() {
+        QFETCH(bool, alreadyClosing);
+        ServiceOptions options;
+        options.memoryStore = true;
+        ApplicationController controller(options);
+        auto *service = controller.findChild<CommentService *>();
+        QVERIFY(service);
+        QSignalSpy ready(&controller, &ApplicationController::readyToQuit);
+        QTimer::singleShot(0, &controller, [&] {
+            if (alreadyClosing)
+                controller.shutdown();
+            QCoreApplication::exit(37);
+        });
+        QCOMPARE(controller.exec(), 37);
+        QVERIFY(service->isStopped());
+        QVERIFY(controller.danmaku()->isMotionWorkerStopped());
+        QCOMPARE(ready.size(), 1);
+        QVERIFY(!service->listFilters());
+        controller.shutdown();
+        QCOMPARE(ready.size(), 1);
+    }
+
     void quitAfterBothOwners_data() {
         QTest::addColumn<int>("first");
         QTest::newRow("both-active") << 0;

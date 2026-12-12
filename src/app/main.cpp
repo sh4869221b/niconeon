@@ -33,10 +33,6 @@ int main(int argc, char *argv[]) {
     niconeon::ApplicationController controller(options);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("application"), &controller);
-    // Main.qml vetoes the initial close while the worker drains. quit() would
-    // send another close request, which that handler vetoes again.
-    QObject::connect(&controller, &niconeon::ApplicationController::readyToQuit, &app,
-                     [] { QCoreApplication::exit(0); });
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app, [&controller] { controller.shutdown(); },
         Qt::QueuedConnection);
@@ -46,6 +42,6 @@ int main(int argc, char *argv[]) {
     if (exitOk && exitMs > 0)
         QTimer::singleShot(exitMs, &controller, &niconeon::ApplicationController::shutdown);
     const bool loadFailed = engine.rootObjects().isEmpty();
-    const int exitCode = app.exec();
+    const int exitCode = controller.exec();
     return loadFailed ? 1 : exitCode;
 }

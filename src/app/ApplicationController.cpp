@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QUrl>
@@ -503,6 +504,22 @@ void ApplicationController::performanceWindow() {
     m_sent = m_results = m_overBudget = 0;
     m_dropped = m_coalesced = 0;
 }
+int ApplicationController::exec() {
+    if (m_quitNotified)
+        return 0;
+    // Main.qml vetoes the first close. quit() would send it another close.
+    const auto exit = connect(this, &ApplicationController::readyToQuit, this, [] { QCoreApplication::exit(0); });
+    const int code = QGuiApplication::exec();
+    // An independent exit can stop dispatch before either queued join runs.
+    // Keep the application and both owners alive, including across another
+    // exit request. Only readyToQuit certifies retirement. Preserve the first code.
+    shutdown();
+    while (!m_quitNotified)
+        QCoreApplication::exec();
+    disconnect(exit);
+    return code;
+}
+
 void ApplicationController::shutdown() {
     if (m_closing)
         return;
