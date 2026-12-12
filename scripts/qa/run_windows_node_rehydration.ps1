@@ -44,10 +44,13 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
     $junit = Join-Path $PSScriptRoot "$Name.xml"
     $log = Join-Path $PSScriptRoot "$Name.log"
     foreach ($arg in @('-o', "$log,txt", '-o', "$junit,junitxml")) { $start.ArgumentList.Add($arg) }
+    foreach ($file in @($log, $junit)) {
+        if (Test-Path -LiteralPath $file) { throw "Use a fresh extraction for this mode: $file" }
+    }
     $child = [Diagnostics.Process]::Start($start)
     try {
         if (-not $child.WaitForExit(90000)) { $child.Kill(); $child.WaitForExit(); throw "$Name timed out" }
-        if (Test-Path $log) { Get-Content -LiteralPath $log | Where-Object { $_ -notmatch 'BACKLOG_JSON' } }
+        if (Test-Path $log) { Get-Content -LiteralPath $log }
         if ($child.ExitCode -ne 0) { throw "$Name exited with $($child.ExitCode)" }
         [xml]$report = Get-Content -LiteralPath $junit -Raw
         if ([int]$report.testsuite.tests -lt 3 -or $report.testsuite.failures -ne '0' -or
@@ -55,18 +58,40 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
             throw "$Name reported a failure, error, or skipped case"
         }
         $cases = @($report.testsuite.testcase | ForEach-Object { $_.name })
-        if ($Name -eq 'rendernode_alignment_e2e') {
-            $required = @('recreatedNodeRestoresActivePixels', 'rebindingControllerClearsRetainedPixels')
-        } else {
-            $required = @('rapidRecreationsDoNotGrowReplayBatches',
-                'recreatesActiveRasterAcrossResets(two-recreations-before-acknowledgement)',
-                'recreatesActiveRasterAcrossResets(seek-and-same-key)',
-                'recreatesActiveRasterAcrossResets(source-switch)',
-                'recreatesActiveRasterAcrossResets(fractional-dpr-switch)',
-                'retriesAnInactiveRasterOnlyWhenRestored(before-gui-observes-new-consumer)')
+        $required = switch ($Name) {
+            'danmaku_raster_handoff_test' {
+                'seekSiblingsBeforeFirstSync(worker, 120 ms)'
+                'seekSiblingsBeforeFirstSync(no worker, 120 ms)'
+                'seekSiblingsBeforeFirstSync(worker, 60 ms at 3x)'
+                'seekSiblingsBeforeFirstSync(no worker, 60 ms at 3x)'
+                'replayYieldsToNewExitsAndRetriesInOrder'
+                'replayDoesNotBlockSmallerExits'
+                'fullBatchRespectsDeadlinesAndRetriesInOrder'
+                'protectedBatchDefersOverflowAcrossSeek'
+                'oversizedHeadCannotBlockAFittingExit'
+                'bytePressureRequeuesTwoLowerPriorityImages'
+            }
+            'rendernode_alignment_e2e' {
+                'renderNodeRespectsItemTranslation'
+                'recreatedNodeRestoresActivePixels'
+                'rebindingControllerClearsRetainedPixels'
+                'repackedSpritesMatchFrameImage(default worker)'
+                'repackedSpritesMatchFrameImage(no worker)'
+            }
+            'danmaku_sprite_cache_test' {
+                'recreatesActiveRasterAcrossResets(two-recreations-before-acknowledgement)'
+                'recreatesActiveRasterAcrossResets(seek-and-same-key)'
+                'recreatesActiveRasterAcrossResets(source-switch)'
+                'recreatesActiveRasterAcrossResets(fractional-dpr-switch)'
+                'retriesAnInactiveRasterOnlyWhenRestored(before-gui-observes-new-consumer)'
+                'retriesAnInactiveRasterOnlyWhenRestored(after-idle-gui-ticks)'
+                'rapidRecreationsDoNotGrowReplayBatches'
+                'defersAnActiveBakedRasterInOriginalOrder'
+                'rasterSizingAndByteCheckRejectOverflow'
+            }
         }
         foreach ($fixture in $required) {
-            if ($fixture -notin $cases) { throw "Missing rehydration fixture: $fixture" }
+            if ($fixture -notin $cases) { throw "Missing recovery fixture: $fixture" }
         }
     } finally {
         $child.Dispose()
@@ -74,7 +99,7 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
 }
 
 Confirm-Manifest $PSScriptRoot 'SHA256SUMS'
-$work = Join-Path ([IO.Path]::GetTempPath()) "nicon-node-rehydration-$([Guid]::NewGuid())"
+$work = Join-Path ([IO.Path]::GetTempPath()) "nicon-node-$([Guid]::NewGuid())"
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
     Expand-Archive -LiteralPath $RuntimeArchive -DestinationPath (Join-Path $work 'outer')
@@ -86,6 +111,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'platforms/qoffscreen.dll') -Destination (Join-Path $bundle 'platforms')
     if ($Mode -eq 'CPU') {
         Invoke-Test $bundle $work 'danmaku_sprite_cache_test' 'CPU'
+        Invoke-Test $bundle $work 'danmaku_raster_handoff_test' 'CPU'
     } else {
         Invoke-Test $bundle $work 'rendernode_alignment_e2e' 'GL'
     }

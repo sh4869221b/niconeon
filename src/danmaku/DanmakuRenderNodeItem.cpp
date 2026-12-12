@@ -35,6 +35,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <utility>
 
 namespace {
 constexpr int kAtlasPagePixelSize = 2048;
@@ -114,6 +115,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         for (AtlasPage &page : m_atlasPages) {
             page.residents.clear();
             page.packer.reset(page.image.size());
+            page.repaintPending = false;
             page.image.fill(Qt::transparent);
             page.textureDirty = true;
         }
@@ -179,6 +181,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                     activeSpriteIds.insert(instance.spriteId);
                 }
                 ensureActiveSpritesResident(activeSpriteIds);
+                paintRepackedPages();
             }
             if (m_atlasInstancingUnsupported) {
                 buildAtlasVertices();
@@ -475,6 +478,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         QImage image;
         QOpenGLTexture *texture = nullptr;
         bool textureDirty = true;
+        bool repaintPending = false;
         QSet<DanmakuSpriteId> residents;
     };
 
@@ -840,8 +844,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
         AtlasPage &page = m_atlasPages[pageIndex];
         SpriteRecord &record = spriteIt.value();
-        QPainter painter(&page.image);
-        painter.drawImage(rect, record.image);
+        if (!page.repaintPending)
+            paintSprite(page, rect, record.image);
         record.pageIndex = pageIndex;
         record.pixelRect = rect;
         page.residents.insert(spriteId);
@@ -935,7 +939,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             }
 
             page.packer = packer;
-            page.image.fill(Qt::transparent);
+            // Later placements in this sync need the new packing immediately.
+            // Vertices and texture uploads only use the final layout.
+            page.repaintPending = true;
             for (const DanmakuSpriteId spriteId : std::as_const(residents)) {
                 SpriteRecord &record = m_sprites[spriteId];
                 record.pageIndex = -1;
@@ -951,6 +957,28 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
 
         return false;
+    }
+
+    static void paintSprite(AtlasPage &page, const QRect &rect, const QImage &image) {
+        QPainter painter(&page.image);
+        painter.drawImage(rect, image);
+    }
+
+    void paintRepackedPages() {
+        for (AtlasPage &page : m_atlasPages) {
+            if (!std::exchange(page.repaintPending, false))
+                continue;
+
+            page.image.fill(Qt::transparent);
+            // Atlas rectangles are disjoint, so their paint order cannot
+            // affect translucent pixels or the draw order of the instances.
+            for (const DanmakuSpriteId id : std::as_const(page.residents)) {
+                const auto sprite = m_sprites.constFind(id);
+                Q_ASSERT(sprite != m_sprites.cend());
+                paintSprite(page, sprite->pixelRect, sprite->image);
+            }
+            page.textureDirty = true;
+        }
     }
 
     void createAtlasPage() {

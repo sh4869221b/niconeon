@@ -9,8 +9,10 @@ presentation properties and commands on ApplicationController.
 - Filename-only video ID extraction, case-insensitive `sm|nm|so` plus decimal digits
 - One active comment dataset; every new video invalidates prior pending work
 - Normal window emits `lastPosition < atMs <= position`; initial position is -1 so 0ms is emitted
-- Seek/backward restores `[position−15000, position)`, including during pause; exact-position comments remain for the next normal tick
-- Paused normal tick emits nothing; session position advances
+- Seek/backward restores `[position−15000, position)`, including during pause, and resets
+  the cursor to the first comment at or after the seek position
+- Paused normal ticks emit nothing and advance the sampled position. A paused poll at 0 ms
+  leaves unconsumed opening comments eligible on the first playing tick.
 - NG users precede regular expressions
 - Per-tick emission cap precedes batch-wide coalescing by `(atMs,userId,text)`; first occurrence is retained
 - `high`: 60fps, unlimited profile cap; `balanced`:60fps/96; `low_spec`:60fps/48/coalesce

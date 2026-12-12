@@ -1,19 +1,30 @@
 #include "danmaku/DanmakuController.hpp"
 #include "danmaku/DanmakuRenderNodeItem.hpp"
+#include "danmaku/DanmakuRenderStyle.hpp"
 #include "playback/GraphicsEnvironment.hpp"
 
 #include <QColor>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QImage>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFramebufferObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQuickGraphicsDevice>
 #include <QQuickItem>
+#include <QQuickRenderControl>
+#include <QQuickRenderTarget>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSGSimpleRectNode>
 #include <QScopeGuard>
+#include <QSet>
 #include <QSignalSpy>
+#include <QSurfaceFormat>
 #include <QTest>
 #include <QVariantList>
 
@@ -22,6 +33,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace {
 constexpr int kForegroundPixelMin = 120;
@@ -71,6 +83,28 @@ QRect toDeviceRect(const QRect &logicalRect, qreal devicePixelRatio) {
                  static_cast<int>(std::lround(logicalRect.height() * dpr)));
 }
 
+class BackgroundItem final : public QQuickItem {
+  public:
+    BackgroundItem(QQuickItem *parent, QColor color) : QQuickItem(parent), m_color(color) {
+        setFlag(ItemHasContents);
+    }
+
+  protected:
+    QSGNode *updatePaintNode(QSGNode *node, UpdatePaintNodeData *) override {
+        return node ? node : new QSGSimpleRectNode(boundingRect(), m_color);
+    }
+
+  private:
+    QColor m_color;
+};
+
+QVariantMap atlasComment(const QString &id, const QString &text, qint64 atMs) {
+    return {{QStringLiteral("comment_id"), id},
+            {QStringLiteral("user_id"), QStringLiteral("user")},
+            {QStringLiteral("text"), text},
+            {QStringLiteral("at_ms"), atMs}};
+}
+
 const char *graphicsApiName(QSGRendererInterface::GraphicsApi api) {
     switch (api) {
     case QSGRendererInterface::Unknown:
@@ -104,6 +138,8 @@ class RenderNodeAlignmentE2E : public QObject {
     void renderNodeRespectsItemTranslation();
     void recreatedNodeRestoresActivePixels();
     void rebindingControllerClearsRetainedPixels();
+    void repackedSpritesMatchFrameImage_data();
+    void repackedSpritesMatchFrameImage();
 };
 
 void RenderNodeAlignmentE2E::renderNodeRespectsItemTranslation() {
@@ -174,7 +210,7 @@ Item {
     window.resize(800, 480);
     window.setColor(QColor(QStringLiteral("#33AA77")));
     rootItem->setParentItem(window.contentItem());
-
+    root->setParent(window.contentItem());
     root.release();
     window.show();
     QVERIFY2(QTest::qWaitForWindowExposed(&window), "failed to expose test window");
@@ -458,6 +494,216 @@ Rectangle { width: 640; height: 192; color: "#33AA77" })",
     QCOMPARE(queuedA.size(), 1);
     QCOMPARE(queuedA.front().spriteId, controllerA.renderSnapshot()->instances.back().spriteId);
     QCOMPARE(controllerA.renderSnapshot()->instances.back().commentId, QStringLiteral("foreign-new-row"));
+}
+
+void RenderNodeAlignmentE2E::repackedSpritesMatchFrameImage_data() {
+    QTest::addColumn<QByteArray>("workerMode");
+    QTest::newRow("default worker") << QByteArray{};
+    QTest::newRow("no worker") << QByteArray("off");
+}
+
+void RenderNodeAlignmentE2E::repackedSpritesMatchFrameImage() {
+    QFETCH(QByteArray, workerMode);
+    const QByteArray previousBackend = qgetenv("NICONEON_DANMAKU_RENDERER");
+    const QByteArray previousWorker = qgetenv("NICONEON_DANMAKU_WORKER");
+    const auto setEnvironment = [](const char *name, const QByteArray &value) {
+        if (value.isNull())
+            qunsetenv(name);
+        else
+            qputenv(name, value);
+    };
+    const auto restoreEnvironment = qScopeGuard([&] {
+        setEnvironment("NICONEON_DANMAKU_RENDERER", previousBackend);
+        setEnvironment("NICONEON_DANMAKU_WORKER", previousWorker);
+    });
+    qunsetenv("NICONEON_DANMAKU_RENDERER");
+    setEnvironment("NICONEON_DANMAKU_WORKER", workerMode);
+
+    QSurfaceFormat format;
+    format.setDepthBufferSize(24);
+    format.setStencilBufferSize(8);
+    QOpenGLContext context;
+    context.setFormat(format);
+    if (!context.create()) {
+        QVERIFY2(!qEnvironmentVariableIsSet("NICONEON_REQUIRE_OPENGL"), "Required OpenGL context is unavailable");
+        QSKIP("OpenGL context is required");
+    }
+    QOffscreenSurface surface;
+    surface.setFormat(context.format());
+    surface.create();
+    QVERIFY(context.makeCurrent(&surface));
+
+    const QColor background("#335577");
+    const QSize viewport(640, 256);
+    QOpenGLFramebufferObject target(viewport, QOpenGLFramebufferObject::CombinedDepthStencil);
+    QVERIFY(target.isValid());
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.setGeometry(QRect(QPoint{}, viewport));
+    window.setColor(background);
+    window.setGraphicsDevice(QQuickGraphicsDevice::fromOpenGLContext(&context));
+    auto renderTarget = QQuickRenderTarget::fromOpenGLTexture(target.texture(), viewport);
+    renderTarget.setDevicePixelRatio(1.0);
+    window.setRenderTarget(renderTarget);
+    QVERIFY(renderControl.initialize());
+    QCOMPARE(window.rendererInterface()->graphicsApi(), QSGRendererInterface::OpenGL);
+    QCOMPARE(window.effectiveDevicePixelRatio(), 1.0);
+
+    auto *backdrop = new BackgroundItem(window.contentItem(), background);
+    backdrop->setSize(viewport);
+    auto *overlay = new DanmakuRenderNodeItem(window.contentItem());
+    overlay->setSize(viewport);
+    overlay->setZ(1);
+    DanmakuController controller;
+    controller.m_frameTimer.stop();
+    overlay->setController(&controller);
+    controller.setViewportSize(viewport.width(), viewport.height());
+    controller.setPlaybackPaused(true);
+
+    const auto capture = [&] {
+        if (!context.makeCurrent(&surface))
+            return QImage{};
+        overlay->update();
+        renderControl.polishItems();
+        renderControl.beginFrame();
+        renderControl.sync();
+        renderControl.render();
+        renderControl.endFrame();
+        return target.toImage();
+    };
+    const QImage empty = capture();
+    QVERIFY(!empty.isNull());
+
+    QFont font;
+    font.setPixelSize(DanmakuRenderStyle::kTextPixelSize);
+    const QFontMetrics metrics(font);
+    const int advance = metrics.horizontalAdvance(u'M');
+    QVERIFY(advance > 0);
+    const QString padding(1050 / advance + 1, u'M');
+    const auto longText = [&](const QString &prefix) { return prefix + u' ' + padding; };
+
+    // At DPR 1 each wide raster takes a whole shelf. The 42px sprites
+    // fill 48 shelves per page. At position zero the seed is offscreen.
+    constexpr int pageSize = 2048;
+    constexpr int pages = 8;
+    constexpr int seedCount = pages * (pageSize / DanmakuRenderStyle::kItemHeightPx);
+    const auto seedText = [&](int index) { return longText(QStringLiteral("seed %1").arg(index)); };
+    // Two wide images fit one handoff. Sync on this thread before issuing
+    // the next pair and count the actual render-node receipts, not just rows.
+    QSet<DanmakuSpriteId> received;
+    for (int i = 0; i < seedCount; i += 2) {
+        controller.appendComments({atlasComment(QString::number(i), seedText(i), 0),
+                                   atlasComment(QString::number(i + 1), seedText(i + 1), 0)},
+                                  0);
+        QCOMPARE(capture(), empty);
+        QCOMPARE(controller.m_receivedSpriteUploads.size(), 2);
+        for (const auto id : std::as_const(controller.m_receivedSpriteUploads))
+            received.insert(id);
+    }
+    QCOMPARE(received.size(), seedCount);
+    const auto primed = controller.renderSnapshot();
+    QCOMPARE(primed->instances.size(), seedCount);
+    for (const auto &item : primed->instances) {
+        QVERIFY(received.contains(item.spriteId));
+        QVERIFY(item.widthEstimate > pageSize / 2 && item.widthEstimate <= 1400);
+    }
+    QCOMPARE(capture(), empty);
+
+    // This candidate would be visible, but may not evict any active tile.
+    const QString first = longText(QStringLiteral("III"));
+    controller.appendComments({atlasComment(QStringLiteral("pressure"), first, 0)}, 1000);
+    const auto underPressure = controller.renderSnapshot();
+    QCOMPARE(underPressure->instances.size(), seedCount + 1);
+    const auto &probe = underPressure->instances.last();
+    QVERIFY(probe.widthEstimate > pageSize / 2 && probe.widthEstimate <= 1400);
+    QCOMPARE(capture(), empty);
+    QCOMPARE(controller.m_receivedSpriteUploads, QVector<DanmakuSpriteId>{probe.spriteId});
+    // The same node already has the candidate's image. Only the atlas
+    // should reject this 385th shelf while all 384 are protected.
+    qputenv("NICONEON_DANMAKU_RENDERER", "frame_image");
+    const auto direct = capture();
+    QVERIFY(detectForeground(direct, direct.rect(), background).pixelCount > kForegroundPixelMin);
+    qunsetenv("NICONEON_DANMAKU_RENDERER");
+    QCOMPARE(capture(), empty);
+
+    controller.resetForSeek();
+    QCOMPARE(capture(), empty);
+
+    // Both wide misses repack page zero in this sync, then the short sprite
+    // fits an existing shelf there. A previously resident sprite is retained.
+    controller.appendComments({atlasComment(QStringLiteral("retained"), seedText(0), 0),
+                               atlasComment(QStringLiteral("first"), first, 0),
+                               atlasComment(QStringLiteral("second"), longText(QStringLiteral("WWW")), 0),
+                               atlasComment(QStringLiteral("short"), QStringLiteral("i . i"), 0)},
+                              1000);
+    const auto restored = controller.renderSnapshot();
+    QCOMPARE(restored->instances.size(), 4);
+    const QImage atlas = capture();
+    QVERIFY(!atlas.isNull());
+    QVERIFY(detectForeground(atlas, atlas.rect(), background).pixelCount > kForegroundPixelMin);
+
+    // The frame-image backend composes the same snapshot directly from the
+    // raster images, giving a pixel reference independent of atlas writes and UVs.
+    qputenv("NICONEON_DANMAKU_RENDERER", "frame_image");
+    const QImage reference = capture();
+    QCOMPARE(reference.size(), atlas.size());
+    for (const auto &item : restored->instances) {
+        const QRect lane(0, int(item.y), viewport.width(), DanmakuRenderStyle::kItemHeightPx);
+        QVERIFY(detectForeground(reference, lane, background).pixelCount > 0);
+    }
+    int differentPixels = 0;
+    for (int y = 0; y < atlas.height(); ++y)
+        for (int x = 0; x < atlas.width(); ++x)
+            differentPixels += colorDistance(atlas.pixelColor(x, y), reference.pixelColor(x, y)) > 3;
+    QCOMPARE(differentPixels, 0);
+
+    qunsetenv("NICONEON_DANMAKU_RENDERER");
+    // Replace the consumer after the partial page rebuild, before processing
+    // the last receipt. No old texture may leak through the new binding.
+    overlay->setController(nullptr);
+    QCOMPARE(capture(), empty);
+    overlay->setController(&controller);
+    QCOMPARE(capture(), empty);
+    QSet<DanmakuSpriteId> replayed;
+    for (int batch = 0; batch < restored->instances.size() && controller.rasterizePendingSpritesWithinBudget();
+         ++batch) {
+        capture();
+        for (const auto id : std::as_const(controller.m_receivedSpriteUploads)) {
+            QVERIFY(!replayed.contains(id));
+            replayed.insert(id);
+        }
+    }
+    QCOMPARE(replayed.size(), restored->instances.size());
+    for (const auto &row : restored->instances)
+        QVERIFY(replayed.contains(row.spriteId));
+    QCOMPARE(capture(), atlas);
+    QVERIFY(!controller.rasterizePendingSpritesWithinBudget());
+
+    controller.resetForSeek();
+    QCOMPARE(capture(), empty);
+
+    // One held offscreen raster and two short texts within 160 ms of exit.
+    // Both must contribute actual pixels on the first sync, before any timer.
+    controller.setPlaybackPaused(false);
+    controller.appendComments({atlasComment("held", "held", 0)}, 0);
+    QVariantList exits;
+    for (const auto &text : {QStringLiteral("WWWWWWWW"), QStringLiteral("MMMMMMMM")}) {
+        const int width = metrics.horizontalAdvance(text) + 2 * DanmakuRenderStyle::kHorizontalPaddingPx;
+        const int speed = 120 + qHash(text) % 70;
+        const int lag = int((viewport.width() + 12 + width) * 1000.0 / speed - 155);
+        exits.append(atlasComment(text, text, 12000 - lag));
+    }
+    controller.appendComments(exits, 12000);
+    const auto deadline = controller.renderSnapshot();
+    QCOMPARE(deadline->instances.size(), 3);
+    const auto visible = capture();
+    QCOMPARE(controller.m_receivedSpriteUploads.size(), 3);
+    for (const auto &row : deadline->instances) {
+        if (row.commentId == QStringLiteral("held"))
+            continue;
+        const QRect lane(0, int(row.y), viewport.width(), DanmakuRenderStyle::kItemHeightPx);
+        QVERIFY(detectForeground(visible, lane, background).pixelCount > 0);
+    }
 }
 
 int main(int argc, char **argv) {
