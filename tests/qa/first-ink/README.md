@@ -10,16 +10,23 @@
 - 60 ms は画像ができた状態で受領を確認する期限後の対照。画面内の成功に数えない。1 シーンに新規 2 画像だけで、容量飽和や既存 QoS を介さない。各レーンの実画素、受領した ID、両版で描けた際の全画素ハッシュ、空画面との一致を検査する。
 - INK_GL はタグ、合成時刻 ms、累積受領数、レーンビットマスク、画面 SHA-256、投入開始から append 終了・GUI 合流直後・sync 終了・readback 終了までの ns、手動通知フラグの順。フレームバッファ読み出し自体の時間も経過する。17 ms を実時間で越えた場合は別計上し、実機の提示間隔や利用者への発生率を推定しない。
 
-## 実行の準備
+## 検証専用キット
 
-使い捨て Windows Actions runner のみ。既存 61a5dab の worker727-gl.yml と同じ UCRT64 / Qt 6.12.1 署名照合済みプリビルド、Qt Declarative、CMake、Ninja、git、Python 3.11+、mpv 開発環境を使用する。
-標準 Windows artifact 16598159981 の外側の ZIP を取得し、windows.py 内の SHA-256 と照合する。再配布不要。過去の検証履歴と現行 main の両方を取得した checkout で、UCRT64 を PATH に設定した Windows Python から実行する。第 3 引数は未作成の結果ディレクトリ。
+標準 Windows 版の Actions 成果物 16598159981 の外側の ZIP を未展開のまま指定する。
+別途この検証キットを新しいフォルダに展開し、そのフォルダから PowerShell 7 で実行する。
+通常アプリを起動せず、実映像・ネットワーク・マイクを使用しない。テスト専用の一時展開先は終了時に削除する。
+実機では -SoftwareOpenGL を付けず、ログの INK_RENDERER を確認する。CI のみソフトウェア OpenGL を使用。
 
-```powershell
-python -B tests/qa/first-ink/test_check.py
-python -B tests/qa/first-ink/windows.py $RuntimeArchive $Ucrt64 $Results
-```
+~~~powershell
+pwsh -NoProfile -File .\verify.ps1 -RuntimeArchive $RuntimeArchive
+~~~
 
-実行ファイルは first-ink-gui.exe、first-ink-worker.exe のみ。出力はソース・バイナリ照合情報、QtTest のログと XML、比較 JSON。画像や動画は保存しない。
+生成された observations-* 内の CPU、gui、worker のログと XML を確認する。
+verify.ps1 の成功は測定成立のみ。Python 3.11+ で次を実行する。Python のない環境ではインストールせず、同じログを別環境で集計できる。
+
+~~~powershell
+python -B .\check.py "$Results\gui.log" "$Results\worker.log"
+~~~
+
 比較終了 3 は最初の可視画面で対照より欠落。後続で回復しても最初の差を消さない。その他のエラーは判定不能。0 でもこのサンプルに限る。
-Windows 実行前のローカル確認は一時ステージの作成、コンパイル、集計器の合成テストに限定する。
+Windows のビルド・通常の CTest 実行・キット生成は first-ink.yml に分離している。
