@@ -47,22 +47,34 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
     $child = [Diagnostics.Process]::Start($start)
     try {
         if (-not $child.WaitForExit(90000)) { $child.Kill(); $child.WaitForExit(); throw "$Name timed out" }
-        if (Test-Path $log) { Get-Content -LiteralPath $log | Where-Object { $_ -notmatch 'BACKLOG_JSON' } }
+        if (Test-Path $log) { Get-Content -LiteralPath $log }
         if ($child.ExitCode -ne 0) { throw "$Name exited with $($child.ExitCode)" }
         [xml]$report = Get-Content -LiteralPath $junit -Raw
         if ([int]$report.testsuite.tests -lt 3 -or $report.testsuite.failures -ne '0' -or
             $report.testsuite.errors -ne '0' -or $report.testsuite.skipped -ne '0') {
             throw "$Name reported a failure, error, or skipped case"
         }
-        if ($Name -eq 'danmaku_raster_backlog_diagnostic') {
-            $cases = @($report.testsuite.testcase | ForEach-Object { $_.name })
-            $required = @('liveBatchRecovery(no-stall)', 'liveBatchRecovery(live-batch)',
-                'liveBatchRecovery(all-near-exit)', 'liveBatchRecovery(spare-capacity)',
-                'lateCommentBehindExpiredRasters(default-width)', 'lateCommentBehindExpiredRasters(wide-span)',
-                'differentFontDoesNotShareRaster(default-width)', 'differentFontDoesNotShareRaster(forced-split)')
-            foreach ($fixture in $required) {
-                if ($fixture -notin $cases) { throw "Missing recovery fixture: $fixture" }
+        $cases = @($report.testsuite.testcase | ForEach-Object { $_.name })
+        $required = switch ($Name) {
+            'danmaku_raster_handoff_test' {
+                'seekSiblingsBeforeFirstSync(worker, 120 ms)'
+                'seekSiblingsBeforeFirstSync(no worker, 120 ms)'
+                'seekSiblingsBeforeFirstSync(worker, 60 ms at 3x)'
+                'seekSiblingsBeforeFirstSync(no worker, 60 ms at 3x)'
+                'fullBatchRespectsDeadlinesAndRetriesInOrder'
+                'protectedBatchDefersOverflowAcrossSeek'
+                'oversizedHeadCannotBlockAFittingExit'
+                'bytePressureRequeuesTwoLowerPriorityImages'
             }
+            'rendernode_alignment_e2e' {
+                'renderNodeRespectsItemTranslation'
+                'repackedSpritesMatchFrameImage(default worker)'
+                'repackedSpritesMatchFrameImage(no worker)'
+            }
+            'danmaku_sprite_cache_test' { 'defersAnActiveBakedRasterInOriginalOrder' }
+        }
+        foreach ($fixture in $required) {
+            if ($fixture -notin $cases) { throw "Missing recovery fixture: $fixture" }
         }
     } finally {
         $child.Dispose()
@@ -82,7 +94,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'platforms/qoffscreen.dll') -Destination (Join-Path $bundle 'platforms')
     if ($Mode -eq 'CPU') {
         Invoke-Test $bundle $work 'danmaku_sprite_cache_test' 'CPU'
-        Invoke-Test $bundle $work 'danmaku_raster_backlog_diagnostic' 'CPU'
+        Invoke-Test $bundle $work 'danmaku_raster_handoff_test' 'CPU'
     } else {
         Invoke-Test $bundle $work 'rendernode_alignment_e2e' 'GL'
     }
