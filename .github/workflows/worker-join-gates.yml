@@ -1,0 +1,121 @@
+name: Windows worker cleanup order controls
+on:
+  push:
+    branches: [qa/motion-join-gates-78]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  join-gates:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      HISTORICAL_RASTER: fa1e0c6805feaeb1a3f97dd35f13fd67c5498173
+      MOTION_ONLY: ca6f3d4a935b7f8bcca53fa1d42c8f6f0ca8fe16
+      ARMS: HISTORICAL_RASTER MOTION_ONLY
+      RUNTIME_ID: '16598159981'
+      RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage exact production trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$MOTION_ONLY" HEAD -- . ':!tests/qa/join-gates' ':!.github/workflows/worker-join-gates.yml'
+          test "$(git rev-parse "$MOTION_ONLY^{tree}")" = 4df87408a66921714bfd18e9cd8fff468d624b65
+          test "$(git rev-parse "$HISTORICAL_RASTER^{tree}")" = d18f69d23ef2d82e64bb0ba4b44bb28accb756c7
+          mkdir -p evidence
+          echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID runtime=$RUNTIME_SHA" | tee evidence/source.txt
+          for arm in $ARMS; do
+            mkdir -p "D:/src/$arm"
+            echo "$arm=${!arm}" | tee -a evidence/source.txt
+            git archive "${!arm}" | tee "D:/$arm.tar" | tar -xf - -C "D:/src/$arm"
+            sha256sum "D:/$arm.tar" >> evidence/source.txt
+          done
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify pinned Windows runtime
+        id: media
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $media = Join-Path $env:RUNNER_TEMP 'motion-runtime'
+          New-Item -ItemType Directory -Path $media | Out-Null
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ID/zip" -Headers $headers -OutFile "$media/runtime.zip"
+          if ((Get-FileHash -LiteralPath "$media/runtime.zip").Hash -ine $env:RUNTIME_SHA) { throw 'Runtime SHA-256 mismatch' }
+          Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
+          Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/bin"
+      - name: Compile the same shutdown probe against each immutable archive
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
+          media="$(cygpath -u "$RUNNER_TEMP")/motion-runtime"
+          runtime="$media/bin/niconeon-windows-x86_64"
+          test -f "$runtime/libmpv-2.dll"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$media/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
+          sha256sum tests/qa/join-gates/* /ucrt64/bin/Qt6{Core,Gui,Test}.dll "$runtime/libmpv-2.dll" > evidence/SHA256SUMS
+          for arm in $ARMS; do
+            cmake -S "/d/src/$arm" -B "/d/out/$arm" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PROJECT_niconeon_INCLUDE="$(cygpath -am tests/qa/join-gates/probe.cmake)" -DJOIN_PROBE="$arm" \
+              -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF \
+              -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
+              -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+            cmake --build "/d/out/$arm" --parallel 4 --target join_gates 2>&1 | tee "evidence/$arm-build.txt"
+            sha256sum "/d/out/$arm/join_gates.exe" >> evidence/SHA256SUMS
+          done
+      - name: Require historical failure witnesses and joined owners on candidate
+        shell: msys2 {0}
+        env:
+          QT_QPA_PLATFORM: windows
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:$(cygpath -u "$RUNNER_TEMP")/motion-runtime/bin/niconeon-windows-x86_64"
+          failed=0
+          for run in 1 2 3; do
+            for arm in $ARMS; do
+              name="evidence/$arm-$run"
+              if ! "/d/out/$arm/join_gates.exe" -o "$name.txt,txt" -o "$name.xml,junitxml"; then failed=1; fi
+              cat "$name.txt"
+              grep -q '0 failed, 0 skipped' "$name.txt" || failed=1
+              grep 'JOIN ' "$name.txt" | sed "s/^/$arm $run /" >> evidence/observations.txt || failed=1
+            done
+          done
+          test "$(grep -c 'JOIN reference early_ready=1' evidence/observations.txt)" = 3
+          test "$(grep -c 'JOIN reference direct_destroy_waited_for_paint_watchdog=1' evidence/observations.txt)" = 3
+          test "$(grep -c 'MOTION_ONLY .*owners=2 destroy=0 premature=0 ready=1' evidence/observations.txt)" = 6
+          test "$(grep -c 'MOTION_ONLY .*owners=2 destroy=1 premature=0 ready=0' evidence/observations.txt)" = 3
+          exit "$failed"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: join-gates-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
