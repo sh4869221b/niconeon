@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 26
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
-      CANDIDATE: ca6f3d4a935b7f8bcca53fa1d42c8f6f0ca8fe16
+      CANDIDATE: d691e229cdb524298630bea318c3ccc11c99f721
       QA: a220e6ba1e142151f07c18dae418f5a2dcb37616
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
@@ -29,7 +29,7 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$BASE" "$CANDIDATE"
           git merge-base --is-ancestor "$BASE" HEAD
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = 4df87408a66921714bfd18e9cd8fff468d624b65
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = 53a544acad6ac9fe450be8f7787ddb8267c47b1f
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           git diff --exit-code "$CANDIDATE" HEAD
           git diff --exit-code "$BASE" "$QA" -- src
