@@ -1,0 +1,437 @@
+--- a/src/app/ApplicationController.cpp
++++ b/src/app/ApplicationController.cpp
+@@ -37,4 +37,8 @@
+     m_danmaku.setGlyphWarmupEnabled(true);
+     connect(&m_service, &CommentService::ready, this, [this] { m_service.setRuntimeProfile(m_profile); });
++    connect(&m_service,&CommentService::seekKeysReady,this,[this](const QStringList &keys){
++        if (m_player && m_waitingSeek && !m_closing && m_commentsVisible && !m_player->paused())
++            m_danmaku.prepareRestoration(keys,2);
++    });
+     connect(&m_service, &CommentService::opened, this, [this](quint64, CommentSource source, qsizetype count) {
+         m_totalComments = count; Natural::note("opened",int(count),Natural::media.load());
+@@ -43,6 +47,9 @@
+         if (!m_selectedPath.isEmpty())
+             toast(QStringLiteral("コメント取得: %1 / %2件").arg(commentSourceName(source)).arg(count));
+-        if (m_player && m_commentsVisible && !m_waitingSeek)
++        if (m_player && m_commentsVisible && !m_waitingSeek) {
++            if (Natural::lead && !m_closing && !m_player->paused())
++                m_danmaku.prepareRestoration(m_service.openingKeys(),1);
+             restoreCommentsAt(m_player->positionMs());
++        }
+     });
+     connect(&m_service, &CommentService::commentsReady, this, [this](const PlaybackBatchResult &result) {
+@@ -60,5 +67,8 @@
+         if (result.replacesOverlay) {
+             m_renderQueue.clear();
+-            m_danmaku.resetForSeek();
++            if (Natural::lead)
++                m_danmaku.resetForRestoration(result.emitComments);
++            else
++                m_danmaku.resetForSeek();
+         }
+         if (!result.emitComments.isEmpty()) {
+@@ -269,4 +279,6 @@
+     // One replaceable timer bounds pending reconciliation under rapid seeks.
+     m_seekTimer.start(5000);
++    if (Natural::lead && m_commentsVisible && !m_player->paused())
++        m_service.peekSeek(target);
+ }
+ void ApplicationController::reconcileSeek(qint64 positionMs) {
+@@ -417,4 +429,6 @@
+     if (!m_player || m_closing || m_waitingSeek || !m_commentsVisible)
+         return;
++    if (Natural::condition && m_service.awaitingData() && m_player->positionMs()>0 && !m_player->paused())
++        m_danmaku.conditionIfIdle();
+     m_service.requestTick(m_player->positionMs(), m_player->paused(), false);
+     ++m_sent;
+--- a/src/app/CommentService.cpp
++++ b/src/app/CommentService.cpp
+@@ -68,4 +68,11 @@
+         commit(std::move(list),CommentSource::Network,m_generation);
+     }
++    void peekSeek(qint64 target,quint64 generation,quint64 revision) {
++        QStringList keys;
++        if (current(generation) && m_timeline && m_generation==generation && m_filters &&
++            revision==m_control->revision.load())
++            keys=m_timeline->restoreKeys(target,m_filters->engine());
++        emit peekDone(generation,revision,keys);
++    }
+     void tick(PlaybackTick tick, quint64 generation, quint64 revision) {
+         PlaybackBatchResult result;
+@@ -164,5 +171,6 @@
+   signals:
+     void ready();
+-    void opened(quint64 generation, niconeon::CommentSource source, qsizetype count);
++    void opened(quint64 generation, niconeon::CommentSource source, qsizetype count, quint64 revision, QStringList keys);
++    void peekDone(quint64 generation, quint64 revision, QStringList keys);
+     void tickCompleted(quint64 generation, quint64 revision, niconeon::PlaybackBatchResult result,
+                        const QString &error);
+@@ -191,5 +199,11 @@
+             return;
+         m_timeline = std::make_unique<CommentTimeline>(QString::number(generation), std::move(comments));
+-        emit opened(generation, source, m_timeline->size());
++        const auto revision=m_control->revision.load();
++        const auto position=m_control->lastPlayingSample.load();
++        QStringList keys;
++        if (Natural::lead && m_filters && position>0)
++            keys=m_timeline->restoreKeys(position,m_filters->engine());
++        Natural::note("material",int(keys.size()),int(position));
++        emit opened(generation, source, m_timeline->size(),revision,std::move(keys));
+     }
+     void fetchCompleted(quint64 generation, CommentList comments, const QString &error) {
+@@ -263,5 +277,12 @@
+         pumpTick();
+     });
+-    connect(m_worker, &CommentWorker::opened, this, [this](quint64 generation, CommentSource source, qsizetype count) {
++    connect(m_worker,&CommentWorker::peekDone,this,[this](quint64 generation, quint64 revision, const QStringList &keys) {
++        m_peekInFlight=false;
++        if (!m_control->stopping.load() && generation==m_control->generation.load() &&
++            revision==m_control->revision.load())
++            emit seekKeysReady(keys);
++    });
++    connect(m_worker, &CommentWorker::opened, this, [this](quint64 generation, CommentSource source, qsizetype count,
++                                                           quint64 revision, const QStringList &keys) {
+         if (m_control->stopping.load() || generation != m_control->generation.load()) {
+             ++m_staleResults;
+@@ -269,5 +290,8 @@
+         }
+         m_sessionReady = true;
++        if (revision==m_control->revision.load())
++            m_openingKeys=keys;
+         emit opened(generation, source, count);
++        m_openingKeys.clear();
+     });
+     connect(m_worker, &CommentWorker::tickCompleted, this,
+@@ -321,4 +345,5 @@
+     const auto generation = ++m_control->generation;
+     ++m_control->revision;
++    m_control->lastPlayingSample.store(-1);
+     m_sessionReady = false;
+     m_pendingTick.reset();
+@@ -341,5 +366,15 @@
+     openVideo({}, {});
+ }
++void CommentService::peekSeek(qint64 target) {
++    // One optional local peek per outstanding seek. Never admit a tick, do
++    // network I/O or displace queued service work for this hint.
++    if (m_peekInFlight || !m_sessionReady || m_pendingCommands!=0 || target<=0)
++        return;
++    const auto generation=m_control->generation.load(),revision=m_control->revision.load();
++    m_peekInFlight=post([=](CommentWorker &worker) { worker.peekSeek(target,generation,revision); });
++    Natural::note("query",int(target),m_peekInFlight);
++}
+ void CommentService::invalidatePlaybackTicks() {
++    m_control->lastPlayingSample.store(-1);
+     ++m_control->revision;
+     m_pendingTick.reset();
+@@ -347,4 +382,6 @@
+ 
+ void CommentService::requestTick(qint64 positionMs, bool paused, bool seek) {
++    if (Natural::lead && !m_sessionReady)
++        m_control->lastPlayingSample.store(paused || seek ? -1 : positionMs);
+     if (!m_sessionReady || m_control->stopping.load())
+         return;
+--- a/src/app/CommentService.hpp
++++ b/src/app/CommentService.hpp
+@@ -21,4 +21,5 @@
+ struct SessionControl {
+     std::atomic<quint64> generation{0};
++    std::atomic<qint64> lastPlayingSample{-1};
+     std::atomic<bool> stopping{false};
+     std::atomic<quint64> revision{0};
+@@ -35,4 +36,7 @@
+     void clearSession();
+     void completeSyntheticFetch();
++    bool awaitingData() const { return !m_sessionReady; }
++    const QStringList &openingKeys() const { return m_openingKeys; }
++    void peekSeek(qint64 target);
+     void invalidatePlaybackTicks();
+     void requestTick(qint64 positionMs, bool paused, bool seek);
+@@ -62,4 +66,5 @@
+     void ready();
+     void opened(quint64 generation, niconeon::CommentSource source, qsizetype count);
++    void seekKeysReady(const QStringList &keys);
+     void commentsReady(const niconeon::PlaybackBatchResult &result);
+     void filtersChanged(const niconeon::FilterSnapshot &filters);
+@@ -84,4 +89,6 @@
+     int m_highWater = 0;
+     bool m_tickInFlight = false;
++    QStringList m_openingKeys;
++    bool m_peekInFlight = false;
+     bool m_sessionReady = false;
+     quint64 m_staleResults = 0;
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -117,7 +117,10 @@
+     const QString arm=qEnvironmentVariable("NICONEON_ARM");
+     auto scenario=qgetenv("NICONEON_CASE"), mode=qgetenv("NICONEON_SAMPLE");
+-    if ((arm!="early" && arm!="confirmed") || (scenario!="fresh" && scenario!="late") ||
++    if ((arm!="direct" && arm!="lead" && arm!="warm" && arm!="confirmed") || (scenario!="fresh" && scenario!="late") ||
+         (mode!="timing" && mode!="pixels")) return 70;
+-    Natural::confirmed=arm=="confirmed";
++    Natural::confirmed=true;
++    Natural::condition=arm=="warm";
++    Natural::lead=Natural::condition || arm=="lead";
++    Natural::direct=Natural::lead || arm=="direct";
+     Natural::late=scenario=="late";
+     Natural::pixels=mode=="pixels";
+--- a/src/comments/CommentTimeline.cpp
++++ b/src/comments/CommentTimeline.cpp
+@@ -28,4 +28,26 @@
+ qsizetype CommentTimeline::size() const {
+     return m_comments.size();
++}
++
++QStringList CommentTimeline::restoreKeys(qint64 target, const FilterEngine &filters) const {
++    if (target<=0 || filters.hasRegexFilters())
++        return {};
++    const auto at=[this](qint64 pos) {
++        return std::lower_bound(m_comments.cbegin(),m_comments.cend(),pos,
++            [](const auto &comment,qint64 t){return comment.atMs<t;});
++    };
++    auto first=at(target-15000);
++    const auto last=at(target);
++    if (last-first>16)
++        return {};
++    QStringList keys;
++    for (;first!=last;++first) {
++        if (filters.containsNgUser(first->userId) || keys.contains(first->text))
++            continue;
++        if (first->text.isEmpty() || first->text.size()>128 || keys.size()==8)
++            return {};
++        keys.append(first->text);
++    }
++    return keys;
+ }
+ 
+--- a/src/comments/CommentTimeline.hpp
++++ b/src/comments/CommentTimeline.hpp
+@@ -11,4 +11,5 @@
+     const QString &id() const;
+     qsizetype size() const;
++    QStringList restoreKeys(qint64 target, const FilterEngine &filters) const;
+     QStringList upcoming(const FilterEngine &filters) const;
+     QStringList previewFor(const PlaybackTick &tick, const FilterEngine &filters) const;
+--- a/src/danmaku/DanmakuController.cpp
++++ b/src/danmaku/DanmakuController.cpp
+@@ -1298,4 +1298,5 @@
+ 
+ void DanmakuController::expirePreview() {
++    m_restorePreview=false;
+     m_previewImages.clear();
+     if (m_admittedPreview.isEmpty())
+@@ -1324,4 +1325,57 @@
+     prepareUpcoming(texts);
+     return m_previewBusy ? int(texts.size()) : 0;
++}
++
++void DanmakuController::prepareRestoration(const QStringList &keys, int origin) {
++    if (keys.isEmpty() || keys.size()>kSpriteRasterBudgetPerFrame || activeItemCount() ||
++        m_previewBusy || !m_previewImages.isEmpty() || !m_previewTexts.isEmpty() ||
++        !m_admittedPreview.isEmpty() || !m_paintingSpriteIds.isEmpty())
++        return;
++    for (const auto &key : keys)
++        if (key.isEmpty() || key.size()>128 ||
++            m_textSpriteCache.isRegistered(key, DanmakuRenderStyle::kTextPixelSize, m_renderDevicePixelRatio)) {
++            Natural::note("partialGuard",origin);
++            return;
++        }
++    prepareUpcoming(keys);
++    m_restorePreview=m_previewBusy && m_previewTexts==keys;
++    Natural::note("reserved",origin,m_restorePreview,int(keys.size()));
++}
++
++void DanmakuController::resetForRestoration(const niconeon::CommentList &events) {
++    // The user seek already removed old rows. Never carry an in-flight
++    // request across the normal replacement reset. Only a fully completed,
++    // exactly matching, as yet unregistered set is eligible.
++    if (!m_restorePreview || events.isEmpty() || events.size()>16 || activeItemCount() ||
++        m_stoppingRaster || m_playbackPaused) {
++        resetForSeek();
++        return;
++    }
++    collectReadySpriteRaster();
++    QStringList keys;
++    for (const auto &event : events) {
++        if (!keys.contains(event.text))
++            keys.append(event.text);
++    }
++    if (!m_restorePreview || m_previewBusy || m_previewTexts!=keys ||
++        m_previewImages.size()!=keys.size() || !m_admittedPreview.isEmpty() ||
++        !m_paintingSpriteIds.isEmpty() || m_textSpriteCache.hasPendingRasters()) {
++        Natural::note("decline",int(keys.size()));
++        resetForSeek();
++        return;
++    }
++    const auto generation=m_rasterGeneration;
++    const auto dpr=m_renderDevicePixelRatio;
++    auto images=std::exchange(m_previewImages,{});
++    const auto font=m_previewFont;
++    resetForSeek();
++    if (generation+1!=m_rasterGeneration || m_stoppingRaster || m_playbackPaused ||
++        dpr!=m_renderDevicePixelRatio || m_previewBusy || !m_previewTexts.isEmpty() ||
++        !m_previewImages.isEmpty() || !m_paintingSpriteIds.isEmpty() || activeItemCount())
++        return;
++    m_previewTexts=std::move(keys);
++    m_previewImages=std::move(images);
++    m_previewFont=font;
++    Natural::note("carry",int(m_previewTexts.size()));
+ }
+ 
+@@ -1423,4 +1477,5 @@
+ 
+ void DanmakuController::finishSpriteRaster() {
++    Natural::note("wake");
+     collectSpriteRaster(true);
+     if (std::exchange(m_retryPreviewWake, false))
+@@ -1447,4 +1502,5 @@
+     if (!result)
+         return false;
++    Natural::note("claim",int(result->uploads.size()),acknowledgeWake);
+     if (m_previewBusy || (!result->uploads.isEmpty() && !result->uploads.front().spriteId)) EarlyClock::claim.mark();
+     const bool preview = std::exchange(m_previewBusy, false);
+@@ -1525,7 +1581,11 @@
+     // A GUI scheduling opportunity while the only slot was occupied may
+     // have introduced new exit deadlines. Recheck before the next timer.
++    Natural::note("handoff",int(result->uploads.size()),acknowledgeWake);
+     if (revisit)
+         rasterizePendingSpritesWithinBudget();
+-    emit renderSnapshotChanged();
++    if (Natural::direct && acknowledgeWake)
++        emit completedRasterBatch();
++    else
++        emit renderSnapshotChanged();
+     return true;
+ }
+--- a/src/danmaku/DanmakuController.hpp
++++ b/src/danmaku/DanmakuController.hpp
+@@ -1,3 +1,4 @@
+ #pragma once
++#include "domain/Domain.hpp"
+ 
+ #include "danmaku/DanmakuRasterWorker.hpp"
+@@ -75,4 +76,10 @@
+     void prepareUpcoming(const QStringList &texts);
+     int prepareConfirmed(const QVariantList &);
++    void conditionIfIdle() {
++        if (m_asyncRaster && !m_playbackPaused && !m_stoppingRaster && !m_rasterWorker.isRunning())
++            m_rasterWorker.startFontConditioning();
++    }
++    void prepareRestoration(const QStringList &keys, int origin);
++    void resetForRestoration(const niconeon::CommentList &events);
+     void expirePreview();
+     bool rasterWorkerStopped() const;
+@@ -102,4 +109,5 @@
+     void ngDropRequested(const QString &userId);
+     void renderSnapshotChanged();
++    void completedRasterBatch();
+ 
+   private:
+@@ -280,4 +288,5 @@
+     bool m_revisitRaster = false;
+     bool m_previewBusy = false;
++    bool m_restorePreview = false;
+     QVector<DanmakuTextSpriteCache::PaintRecipe> m_admittedPreview;
+     bool m_retryPreviewWake = false;
+--- a/src/danmaku/DanmakuRasterWorker.cpp
++++ b/src/danmaku/DanmakuRasterWorker.cpp
+@@ -1,3 +1,5 @@
+ #include "natural/Trace.hpp"
++#include "danmaku/DanmakuRenderStyle.hpp"
++#include <QFontMetrics>
+ #include "danmaku/timing.hpp"
+ #include "danmaku/DanmakuRasterWorker.hpp"
+@@ -63,4 +65,19 @@
+ 
+ void DanmakuRasterWorker::run() { Natural::painting=1;
++    bool condition=false;
++    if (m_condition.exchange(false)) {
++        QMutexLocker lock(&m_mutex);
++        condition=!m_work && !m_stopping.load() && m_conditionGeneration==m_generation.load();
++        if (!condition)
++            Natural::note("fontDeclined");
++    }
++    if (condition) {
++        Natural::note("fontStart");
++        QFont font;
++        font.setPixelSize(DanmakuRenderStyle::kTextPixelSize);
++        // Script categories only. Not a fixture key or a retained glyph/bitmap cache.
++        const int advance = QFontMetrics(font).horizontalAdvance(QStringLiteral("あ e\u0301 سلام 🌍"));
++        Natural::note("fontEnd", int(advance>0));
++    }
+     for (;;) {
+         Work work;
+@@ -96,5 +113,8 @@
+                 work.previewBytes -= result.uploads.back().image.sizeInBytes();
+         }
+-        if (preview && interrupted()) EarlyClock::cancelled.mark();
++        if (preview && interrupted()) {
++            Natural::note("interrupted");
++            EarlyClock::cancelled.mark();
++        }
+         work.recipes.clear();
+ 
+--- a/src/danmaku/DanmakuRasterWorker.hpp
++++ b/src/danmaku/DanmakuRasterWorker.hpp
+@@ -33,4 +33,11 @@
+     std::optional<Result> takeResult(bool acknowledgeWake);
+     void stop();
++    void startFontConditioning() {
++        if (!isRunning() && !m_stopping.load()) {
++            m_conditionGeneration=m_generation.load();
++            m_condition.store(true);
++            start();
++        }
++    }
+ 
+   signals:
+@@ -50,4 +57,6 @@
+     const BeforePaint m_beforePaint;
+     std::atomic<quint64> m_generation{0};
++    quint64 m_conditionGeneration = 0;
++    std::atomic_bool m_condition{false};
+     std::atomic<bool> m_stopping{false};
+     std::atomic<bool> m_yieldPreview{false};
+--- a/src/danmaku/DanmakuRenderNodeItem.cpp
++++ b/src/danmaku/DanmakuRenderNodeItem.cpp
+@@ -1340,4 +1340,5 @@
+ 
+     if (m_controller) {
++        disconnect(m_controller, &DanmakuController::completedRasterBatch, this, nullptr);
+         disconnect(m_controller, &DanmakuController::renderSnapshotChanged, this,
+                    &DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged);
+@@ -1352,4 +1353,8 @@
+             invalidateControllerBinding();
+             emit controllerChanged();
++            update();
++        });
++        connect(m_controller, &DanmakuController::completedRasterBatch, this, [this] {
++            Natural::note("rasterUpdate");
+             update();
+         });
+@@ -1375,4 +1380,5 @@
+     }
+ 
++    Natural::note("syncEnter");
+     const auto binding = m_controllerBinding;
+     const auto consumerId = node->bindController(binding);
+@@ -1410,4 +1416,5 @@
+ 
+ void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {
++    Natural::note("queuedUpdate");
+     update();
+ }
+@@ -1433,4 +1440,5 @@
+         window, &QQuickWindow::afterAnimating, this,
+         [this] {
++            Natural::note("preSync");
+             if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())
+                 update();
+--- a/src/natural/Trace.hpp
++++ b/src/natural/Trace.hpp
+@@ -12,4 +12,5 @@
+     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - epoch).count();
+ }
++inline bool direct=false, lead=false, condition=false;
+ inline bool late = false, confirmed = false, pixels = false; // Set before Qt or any worker starts
+ inline std::atomic_bool measuring{false}, invalid{false};
