@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QCoreApplication>
 #include <QDebug>
+#include <QPointer>
 #include <QThread>
 #include <QThreadPool>
 #include <QTimer>
@@ -12,19 +14,7 @@ class WorkerThread final : public QThread {
   public:
     explicit WorkerThread(const QString &name) {
         setObjectName(name);
-        connect(
-            this, &QThread::finished, this,
-            [this] {
-                // finished() can precede worker deferred deletes and TLS cleanup.
-                // Join on a pool thread, then retire the owner on its GUI affinity.
-                QThreadPool::globalInstance()->start([this] {
-                    if (wait())
-                        deleteLater();
-                    else
-                        qCritical() << "Unable to join worker" << objectName();
-                });
-            },
-            Qt::QueuedConnection);
+        connect(this, &QThread::finished, this, &WorkerThread::scheduleJoin, Qt::QueuedConnection);
     }
 
     static void watchShutdown(QThread *owner) {
@@ -34,6 +24,25 @@ class WorkerThread final : public QThread {
     }
 
   private:
+    // Runs only on the GUI affinity, including retries. A busy global pool
+    // must not keep an already finished worker (and the window) alive.
+    void scheduleJoin() {
+        static QPointer<QThreadPool> joins;
+        if (!joins) {
+            joins = new QThreadPool(QCoreApplication::instance());
+            joins->setMaxThreadCount(2); // one lane each for comment and motion
+        }
+        // finished() precedes deferred deletion and TLS cleanup. Keep just
+        // one join per owner. A stalled cleanup yields its place in the FIFO
+        // to later owners, including after direct controller destruction.
+        joins->start([this] {
+            if (wait(100))
+                deleteLater();
+            else
+                QMetaObject::invokeMethod(this, &WorkerThread::scheduleJoin, Qt::QueuedConnection);
+        });
+    }
+
     ~WorkerThread() override = default;
 };
 } // namespace niconeon

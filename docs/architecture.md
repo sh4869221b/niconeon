@@ -102,7 +102,11 @@ queued nonstarted commands, aborts HTTP, destroys timeline/filter/SQL on its own
 then quits. Motion shutdown closes admission before interrupting the simulation and
 requesting event loop exit. Neither worker captures the controller for cleanup.
 Each QThread owner survives direct controller destruction. After the worker's finished
-signal a pool task joins native cleanup and schedules owner deletion on the GUI thread.
+signal an application-owned join pool waits for native cleanup and schedules owner
+deletion on the GUI thread. Its two slots are independent of unrelated global pool
+work. Each owner has at most one outstanding join. A 100 ms wait slice returns an
+unfinished join to the queue via the GUI event loop, allowing later owners to finish.
+This slice is neither a shutdown deadline nor permission to delete an active owner.
 The Qt event loop must remain active through both owner destructions. Only then may
 ApplicationController signal readyToQuit, once. The 2-second watchdog warns without
 reporting success or terminating a live thread. A permanently stalled worker leaves
