@@ -1,4 +1,4 @@
-name: Windows QA first draw after sync
+name: Windows QA confirmed widths and native first ink
 
 on:
   push:
@@ -49,8 +49,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Runner mismatch' }
           python -B tests/qa/opportunity/fault/stage.py D:/ink
           if ($LASTEXITCODE) { throw 'QA pre-sync staging' }
-          python -B tests/qa/opportunity/draw/stage.py D:/ink
-          if ($LASTEXITCODE) { throw 'Post-sync test staging failed' }
+          python -B tests/qa/opportunity/width/stage.py D:/ink
+          if ($LASTEXITCODE) { throw 'Width test staging failed' }
           $env:PYTHONPATH='D:/ink'
           python -B tests/qa/opportunity/test_reservations.py
           if ($LASTEXITCODE) { throw 'Reservation controls' }
@@ -123,20 +123,20 @@ jobs:
           (
             cd /d/ink/worker
             cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=ON
-            cmake --build --preset windows-release --target early_contract_test early_strict_test fault_test draw_test --parallel 4
+            cmake --build --preset windows-release --target early_contract_test early_strict_test fault_test width_test --parallel 4
           )
           (
             cd /d/ink/gui
             cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=ON
-            cmake --build --preset windows-release --target fault_test draw_test --parallel 4
+            cmake --build --preset windows-release --target fault_test width_test --parallel 4
           )
           cp /d/ink/gui/build/windows-release/fault_test.exe kit/fault-gui.exe
           bin=/d/ink/worker/build/windows-release
           cp "$bin/fault_test.exe" kit/fault-worker.exe
           cp /d/ink/fault.json tests/qa/opportunity/fault/{replay.py,qualify.py,drift.py,FAULT.md} kit/
-          cp /d/ink/gui/build/windows-release/draw_test.exe kit/draw-gui.exe
-          cp "$bin/draw_test.exe" kit/draw-worker.exe
-          cp /d/ink/draw.json tests/qa/opportunity/draw/{archive.py,draw.py,DRAW.md} kit/
+          cp /d/ink/gui/build/windows-release/width_test.exe kit/width-gui.exe
+          cp "$bin/width_test.exe" kit/width-worker.exe
+          cp /d/ink/width.json tests/qa/opportunity/width/{width.py,WIDTH.md} kit/
           cp "$bin"/{early_strict_test,early_contract_test}.exe /ucrt64/bin/Qt6Test.dll kit/
           echo 'e697a991ec014c0defbf21db4b180be41e2ff5efba84d9a9ba8b6bc58c0fa024  kit/Qt6Test.dll' | sha256sum -c -
           cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt kit/
@@ -155,11 +155,11 @@ jobs:
           if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:STANDARD_RUNTIME_SHA256) { throw 'Project runtime archive hash mismatch' }
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: qa-first-draw-kit
+          name: qa-confirmed-width-kit
           path: kit/
           if-no-files-found: error
           retention-days: 14
-      - name: Moving first poses on Windows QPA and hosted GL
+      - name: Cold and repeated poses on Windows QPA and hosted GL
         shell: pwsh
         run: |
           kit/run.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -Hosted
@@ -168,11 +168,11 @@ jobs:
         shell: pwsh
         run: |
           $dir = Get-ChildItem -Path kit -Directory -Filter 'results-*'
-          python -B kit/draw.py "$($dir.FullName)" --hosted
+          python -B kit/width.py "$($dir.FullName)" --hosted
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7.0.2
         if: always() && hashFiles('kit/results-*/*') != ''
         with:
-          name: qa-first-draw-evidence
+          name: qa-confirmed-width-evidence
           path: kit/results-*/
           retention-days: 14
