@@ -16,10 +16,10 @@ struct Row {
     double anchor = 0;
     QString id;
 };
-inline thread_local Row row;
-inline thread_local QSet<QString> cohort;
-inline thread_local QString gpu;
-inline thread_local int missed = 0;
+extern thread_local Row row;
+extern thread_local QSet<QString> cohort;
+extern thread_local QString gpu;
+extern thread_local int missed;
 inline QMutex lock;
 inline QVector<Row> rows;
 inline QSet<QString> submitted;

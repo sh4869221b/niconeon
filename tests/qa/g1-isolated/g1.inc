@@ -3,6 +3,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+namespace cadence {
+thread_local Row row;
+thread_local QSet<QString> cohort;
+thread_local QString gpu;
+thread_local int missed = 0;
+} // namespace cadence
 namespace {
 void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, const QString &clip) {
     using namespace cadence;
