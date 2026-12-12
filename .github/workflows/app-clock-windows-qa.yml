@@ -1,0 +1,173 @@
+name: Niconeon isolated app audio clocks
+on:
+  push:
+    branches: [codex/windows-app-clock-qa]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  app-clock-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      BASELINE: 727bf9e1e750d6e5174a1c7d17c698e4f3e89f49
+      BASELINE_TREE: 947947708c17c6b8cbd5d6a2172c9afe53e26462
+      HARNESS: f8a663a19531ba92c5e387d4bc1048c8a167d5c4
+      RUNTIME_ID: '16543439574'
+      RUNTIME_SHA: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify signed prebuilt Qt and exact source
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
+          git diff --exit-code "$BASELINE" HEAD -- . ':!tests/qa/app-clock/*' ':!.github/workflows/app-clock-windows-qa.yml'
+          test "$(git rev-parse "${HARNESS}^{tree}")" = ad2e8a2f029e12d572014a45542a526773fc98fb
+          scripts/deps/install_windows_qt_prebuilt.sh
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+      - name: Verify the existing Windows runtime
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $root = Join-Path $env:RUNNER_TEMP 'process-loopback-runtime'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ID/zip"
+          Invoke-WebRequest -Uri $url -Headers $headers -OutFile "$root/runtime.zip"
+          if ((Get-FileHash "$root/runtime.zip").Hash -ine $env:RUNTIME_SHA) { throw 'Runtime hash mismatch' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16591721216/zip" -Headers $headers -OutFile "$root/clock.zip"
+          if ((Get-FileHash "$root/clock.zip").Hash -ine 'f3fc2a6afdc01193aa8f6719c3c20960c61571bfce435043e08513972ea54ebe') { throw 'Clock archive mismatch' }
+          Expand-Archive -LiteralPath "$root/runtime.zip" -DestinationPath "$root/outer"
+          Expand-Archive -LiteralPath "$root/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$root/runtime"
+      - name: Build an isolated Niconeon QA executable and check the runtime DLLs
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          top="$(pwd)"
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          root="$temp/process-loopback-runtime"
+          runtime="$root/runtime/niconeon-windows-x86_64"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$root/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$root/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$root/mpv-0.42.0.tar.gz" -C "$root"
+          source="$temp/process-loopback-app"
+          git worktree add --detach "$source" "$BASELINE"
+          mkdir -p "$temp/audio-tools" qa-package
+          git archive "$HARNESS" tests/qa/process-loopback-{app-sequence,audio,clock,reference} | tar -x -C "$temp/audio-tools"
+          python tests/qa/app-clock/stage.py "$source" "$temp/audio-tools/tests/qa"
+          echo "e1cbd15e1c86d6499bdd8d6bc9e35f7033bd4d89739b6e29555f965378cb6a03  $temp/audio-tools/tests/qa/process-loopback-audio/capture.cpp" | sha256sum -c
+          (cd "$source" && printf '%s  %s\n' e3483c0817b869a313cbc2039fa86f4d5dbbb7c8e99cecf4a222b9d72f1eff1b src/app/main.cpp deb8d3d6975a25e0be5acdf6a5d6dfe0cbfb6e50405fd65dbc4525d1ba6a4e6f src/playback/MpvItem.cpp | sha256sum -c)
+          test "$(git -C "$source" diff --name-only | tr '\n' ' ')" = 'src/app/main.cpp src/playback/MpvItem.cpp '
+          (cd "$source" && sha256sum src/app/main.cpp src/playback/MpvItem.cpp) > qa-package/diagnostic-source.sha256
+          cmake -S "$source" -B build/process-loopback -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DNICONEON_BUILD_APP=ON \
+            -DMPV_INCLUDE_DIR="$(cygpath -am "$root/mpv-0.42.0/include")" \
+            -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          cmake --build build/process-loopback --target niconeon --parallel 4
+          cp build/process-loopback/niconeon.exe qa-package/niconeon-audio-qa.exe
+          (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > qa-package/runtime-sha256.txt
+          (cd "$runtime" && sha256sum libmpv-2.dll) >> qa-package/runtime-sha256.txt
+          (cd "$runtime" && sha256sum -c "$top/qa-package/runtime-sha256.txt")
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > qa-package/playback-toolchain.txt
+      - name: Build app-only process observer and private Job self-test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = "$env:RUNNER_TEMP\audio-tools\tests\qa"
+          $out = (Resolve-Path qa-package).Path
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Windows SDK compiler unavailable' }
+          $flags = '/nologo /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE'
+          $script = Join-Path $env:RUNNER_TEMP 'app-clock.cmd'
+          @"
+          @echo off
+          call "$vs\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul
+          if errorlevel 1 exit /b 1
+          cd /d "$env:RUNNER_TEMP"
+          cl $flags /Bv /DNICONEON_AUDIO_CLOCK /DNICONEON_AUDIO_NUMBERED "$tools\process-loopback-audio\capture.cpp" /Fe:"$out\capture-app-clock.exe" /link mmdevapi.lib ole32.lib
+          if errorlevel 1 exit /b 1
+          cl $flags "$tools\process-loopback-app-sequence\test_job_trace.cpp" /Fe:test_job_trace.exe
+          exit /b %errorlevel%
+          "@ | Set-Content -LiteralPath $script -Encoding ascii
+          & cmd.exe /d /c $script
+          if ($LASTEXITCODE) { throw 'Windows SDK build error' }
+          Push-Location (New-Item -ItemType Directory "$env:RUNNER_TEMP/job-check").FullName
+          try {
+            & "$env:RUNNER_TEMP/test_job_trace.exe"
+            if ($LASTEXITCODE) { throw 'Job provenance controls failed' }
+            & "$out/capture-app-clock.exe" rejected
+            if ($LASTEXITCODE -ne 2) { throw 'Observer must reject arguments' }
+          } finally { Pop-Location }
+          $qa = 'tests/qa/app-clock'
+          Copy-Item "$qa/run-app-clock.ps1","$qa/analyze_app.py","$qa/README.md",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $out
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong source pin' }
+          @{ head = $env:GITHUB_SHA; tree = $tree; run = $env:GITHUB_RUN_ID
+             app = $env:BASELINE; app_tree = $env:BASELINE_TREE; harness = $env:HARNESS
+             runtime = $env:RUNTIME_ID; clock = '16591721216'; scope = 'isolated app synthetic QA' } |
+            ConvertTo-Json | Set-Content "$out/source.json" -Encoding utf8
+          Get-ChildItem $out -File | Where-Object Name -ne 'SHA256SUMS' | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content "$out/SHA256SUMS" -Encoding ascii
+      - name: Verify isolated runner arguments, digital controls and receipt mutations
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = "$env:RUNNER_TEMP/audio-tools/tests/qa"
+          $proof = "$env:RUNNER_TEMP/digital evidence"
+          $zips = "$env:RUNNER_TEMP/process-loopback-runtime"
+          $out = (Resolve-Path qa-package).Path
+          $clock = "$tools/process-loopback-clock"
+          $app = "$tools/process-loopback-app-sequence"
+          (Get-Content -Raw "$clock/test_clock_args.ps1").Replace('analyze_clock.py','analyze_app.py') |
+            Set-Content "$env:RUNNER_TEMP/test-args.ps1" -Encoding utf8
+          & "$env:RUNNER_TEMP/test-args.ps1" -Runner "$out/run-app-clock.ps1"
+          pwsh -NoProfile -File "$out/run-app-clock.ps1" -ClockArchive "$zips/clock.zip" -OutputDirectory $proof -OfflineOnly
+          if ($LASTEXITCODE) { throw 'Packaged digital trial failed' }
+          Expand-Archive -LiteralPath "$zips/clock.zip" -DestinationPath "$zips/scripts"
+          $env:PYTHONDONTWRITEBYTECODE = '1'
+          $env:PYTHONPATH = "$out;$zips/scripts;$app"
+          python "$clock/test_clock.py" -v
+          if ($LASTEXITCODE) { throw 'Clock mutation failure' }
+          python "$app/test_verify_job.py" -v
+          if ($LASTEXITCODE) { throw 'Job mutation failure' }
+          python "$clock/test_content_clock.py" "$proof/digital"
+          if ($LASTEXITCODE) { throw 'Control classification failure' }
+          python tests/qa/app-clock/test_app.py "$proof/digital" -v
+          if ($LASTEXITCODE) { throw 'App receipt mutation failure' }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qa-private-app-clocks-${{ github.sha }}
+          path: qa-package/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Guard failures and hosted app playback smoke without recording
+        shell: pwsh
+        run: |
+          $zips = "$env:RUNNER_TEMP/process-loopback-runtime"
+          pwsh -NoProfile -File qa-package/run-app-clock.ps1 -PlayerSmoke -RuntimeArchive "$zips/runtime.zip" -ClockArchive "$zips/clock.zip" -OutputDirectory "$env:RUNNER_TEMP/playback-check"
+          if ($LASTEXITCODE) { throw 'Expected guard rejection and real media progression' }
