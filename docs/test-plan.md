@@ -8,14 +8,30 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
 - Domain: filename IDs, Unicode/limits, profile defaults/overrides, bounded synthetic fixtures
 - SQLite: split DB roundtrip, legacy cache migration, concurrent NG schema migration, migrated WAL reads during writes, simultaneous fresh and legacy WAL setup, raw-row preservation, migration failure rollback, platform paths, corrupt data and restart
 - Filters: NG-first ordering, regex validation, persistence-before-memory, duplicate sync under a writer lock, single-snapshot startup during NG/regex replacement, regex insertion with stale local capacity including rollback and Undo retention, duplicate/new/latest/single-use Undo, stale Undo after another instance replaces a row, DB failure, empty values and shared capacity under concurrent NG and regex writes
-- Timeline: zero/exact time, normal/pause/backward/seek15s window, per-tick cap before coalesce, stable ordering, transactional bounds
+- Timeline: zero/exact time, first playing tick after a paused 0 ms poll, 1 ms ordering,
+  normal/pause/backward/seek15s window, per-tick cap before coalesce, stable ordering, transactional bounds
 - Fetcher: two-stage local mock HTTP, request DTO/headers, response validation, anonymous user, redirects/trust boundary, timeout/cancel/replacement
 - Service: network/cache/none, saved filters during cache startup/migration failures, fail-closed when data DB or filters are unreadable, queue saturation, latest pending open, stale generation/revision, queued shutdown, repeated start/stop
 - Controller: file URLs, speed presets/settings, visibility, runtime profile and shutdown. Paused
   seeks cover 150 ms forward and backward, same position, zero, superseded events, timeout,
   failure, and visibility changes. The OpenGL fixture also checks libmpv's landing signal.
 - Qt Quick Test: complete Main.qml import/load, Settings/About/Filter open/close, visible and clickable NG Undo toast over the player at scale factors 1, 1.5 and 2, native C++ types and license resources
-- Preserved renderer tests: spatial grid, text width/seek lag, NG rollback, sprite cache
+- Preserved renderer tests: spatial grid, text width/seek lag, NG rollback, sprite cache.
+  The OpenGL regression counts 384 wide raster receipts across bounded syncs.
+  The next wide sprite is visible in direct frame-image composition and excluded
+  from the full atlas while all shelves remain active. The test checks seek
+  clearing, repacked and newly inserted pixels against the direct reference,
+  and both near-exit texts on the first sync with the worker enabled and disabled.
+  Node recreation checks two paused rows sharing a raster against their original
+  pixels. Controller swaps check that the previous binding cannot leak pixels,
+  including after a repack. Delayed receipts, rapid replacements, replay under
+  deadline pressure and re-entry after an oversized exit share the same batch tests.
+  The controller test restores 64 + 2 comments and checks the first handoff
+  before a 120 ms step at 1× or 60 ms at 3×. It covers shared text, FIFO retries,
+  fully protected batches, multiple displacements at DPR 2, an oversized pending
+  image, and invalidation across seek, source and DPR changes.
+  The sprite cache checks byte-budget boundaries, FIFO deferral, progress with
+  an oversized first image, and exact pixels at fractional DPR.
 - Packaging: single application executable, required licenses, AppRun local paths and Unicode/spaced arguments
 
 ## Actual OpenGL gate (never infer from headless tests)

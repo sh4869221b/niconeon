@@ -94,6 +94,17 @@ qualification across retained renderer paths remains #78.
 
 ## Explicit follow-ups / non-claims
 
+The GUI raster cache distinguishes a registered key, a pending request, a baked image
+awaiting transfer, and a raster delivered to the renderer's CPU cache. A single pending
+transfer holds at most one raster batch. The pre-existing first-image allowance permits
+an individually oversized raster. Pending live sprites near the visible exit take
+precedence over other visible sprites, offscreen live sprites, and expired work; ties
+are FIFO. An unreceived batch can yield to live work when none of its sprite IDs are
+still active. Its keys can be requested again if restored. The frame timer observes
+receipts and resumes draining during pause as
+well as playback. Seek and visibility reset suspend ungenerated requests and can restart
+them with the same IDs. Source and DPR changes clear requests, uploads, and receipts.
+
 - #65: move retained GUI text raster to bounded workers; no GUI/render worker waits
 - #78: all retained raster/update/upload/cache queues, cancellation and shutdown qualification
 - #68/#73: high precision media clock and cursor scheduling optimization; a C++ 50ms polling timer remains for compatibility, with no IPC batch transport
@@ -104,6 +115,16 @@ qualification across retained renderer paths remains #78.
 The revised #75 order is: #78 design → #59 → #65 → #78 final validation.
 These gates are separate from C++ migration correctness and must not be auto-closed by it.
 
+A GUI-owned handoff protects already baked near-exit images. Before the next
+sync, pending near-exit images that fit alongside them can use spare space
+or displace lower-priority images. Selection uses earliest exit first and FIFO
+for equal deadlines. Displaced live keys keep their sprite ID and original
+request order. A request too large for the remaining protected budget stays
+queued for a later batch without blocking smaller eligible images.
+At most eight images and 512 KiB are handed off together, except for a
+single oversized leading image. Neither a stalled renderer nor a batch full
+of protected images guarantees that every pending image will arrive before exit.
+
 ### Danmaku node rehydration
 
 A live overlay takes CPU sprite uploads under a render-node consumer identity. A
@@ -112,14 +133,20 @@ because sprite IDs are controller-local. Binding-specific queued notifications
 are applied only to the current binding. The node retains its existing graphics
 resources through this mapping change.
 
-The GUI observes the consumer identity and upload receipt on the next regular
-frame tick, including during pause. It requests replacement rasters for current
-active rows delivered to an earlier consumer. Inactive keys are requested on
-reuse. A replay uses the existing raster batch budget and waits while a previous
-handoff is pending. Key deduplication and one outstanding replay batch bound
-recovery through fast node replacements. The ordinary producer policy remains
-separate. There is no producer-side image cache for replay. A receipt marks CPU
-handoff to a particular consumer. Drawing and presentation are later stages.
+Each binding gets a monotonically increasing consumer ID. A nonempty transfer
+records its recipient under the same mutex as the batch. A newer empty sync
+advances the live consumer without changing the earlier receipt. Superseded
+consumers cannot withdraw a new batch. The next GUI raster pass, including
+during pause, applies the receipt to its actual recipient before requesting
+replacement images for active rows delivered elsewhere. Inactive keys retry
+only on reuse. A receipt records CPU handoff. Drawing and presentation follow.
+
+Recovery uses the existing queue, deadline ranking and single batch budget.
+A replay and an ordinary request for the same sprite share one raster. When
+several exits become pending together, a non-fitting exit after the leading
+image stays queued while smaller imminent exits can use the remaining space.
+Displaced images retain their pending order. The producer keeps no extra
+image history. Source and DPR resets retire receipts with the raster keys.
 
 This protocol models the application's single live overlay per controller. It
 leaves inactive renderer cache byte bounds and same-node GL resource recovery

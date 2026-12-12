@@ -86,6 +86,9 @@ class DanmakuController : public QObject {
     void renderSnapshotChanged();
 
   private:
+    friend class DanmakuRasterHandoffTest;
+    friend class RenderNodeAlignmentE2E;
+
     struct LaneState {
         qint64 nextAvailableAtMs = 0;
         int lastAssignedRow = -1;
@@ -175,6 +178,8 @@ class DanmakuController : public QObject {
     void dropDragInternal(int index, bool inNgZone);
     void refreshActiveSpriteIds();
     void clearSpriteRasterState();
+    DanmakuTextSpriteCache::RasterPriorities pendingRasterPriorities() const;
+    bool promotePendingExitRasters(const DanmakuTextSpriteCache::RasterPriorities &priorities);
     bool rasterizePendingSpritesWithinBudget();
 
     QVector<Item> m_items;
@@ -237,12 +242,11 @@ class DanmakuController : public QObject {
     QVector<int> m_renderRows;
     QVector<int> m_rowToRenderIndex;
     QVector<DanmakuSpriteUpload> m_pendingSpriteUploads;
-    struct SpriteUploadReceipt {
-        quint64 consumerId = 0;
-        QVector<DanmakuSpriteId> ids;
-    };
-    SpriteUploadReceipt m_spriteUploadReceipt;
+    // Protected with the batch. Empty syncs advance the observer but never retag a receipt.
     quint64 m_observedSpriteConsumerId = 0;
+    quint64 m_receiptConsumerId = 0;
+    QVector<DanmakuSpriteId> m_receivedSpriteUploads;
+    QHash<DanmakuSpriteId, qsizetype> m_activeSpriteReferences;
     DanmakuRenderFrameConstPtr m_renderSnapshot;
     DanmakuTextSpriteCache m_textSpriteCache;
     qreal m_renderDevicePixelRatio = 1.0;
