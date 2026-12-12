@@ -49,6 +49,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Unexpected opportunity source' }
           python -B tests/qa/opportunity/runner.py D:/ink
           if ($LASTEXITCODE) { throw 'Runner mismatch' }
+          $env:PYTHONPATH='D:/ink'
+          python -B tests/qa/opportunity/test_reservations.py
+          if ($LASTEXITCODE) { throw 'Reservation controls' }
           python -B -m compileall -q tests/qa/opportunity/opportunity.py
           if ($LASTEXITCODE) { throw 'Parser syntax' }
       - name: Extract just the approved G1 synthetic clip
@@ -106,7 +109,7 @@ jobs:
           cp "$bin"/{early_strict_test,early_contract_test}.exe /ucrt64/bin/Qt6Test.dll kit/
           echo 'e697a991ec014c0defbf21db4b180be41e2ff5efba84d9a9ba8b6bc58c0fa024  kit/Qt6Test.dll' | sha256sum -c -
           cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt kit/
-          cp /d/ink/{early.json,natural.json,opportunity.json,child.ps1,run.ps1,audit.py} tests/qa/opportunity/{opportunity.py,README.md} kit/
+          cp /d/ink/{early.json,natural.json,opportunity.json,child.ps1,run.ps1,audit.py} tests/qa/opportunity/{opportunity.py,reservations.py,test_reservations.py,README.md} kit/
           git rev-parse HEAD 'HEAD^{tree}' > kit/revision.txt
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv} > kit/build.txt
           (cd kit && sha256sum *.exe *.dll media/sm90001.mp4 *.ps1 *.py *.md *.txt *.json LICENSE COPYING > SHA256SUMS)

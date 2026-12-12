@@ -15,7 +15,7 @@ def replace(text,old,new,n=1):
 
 run=(src/'run.ps1').read_text(encoding='utf8')
 run=replace(run,"'gui.exe','worker.exe'", "'worker.exe','early_contract_test.exe','early_strict_test.exe','Qt6Test.dll'",2)
-run=replace(run,"'natural.json','compare.py'", "'natural.json','opportunity.json','opportunity.py','audit.py'")
+run=replace(run,"'natural.json','compare.py'", "'natural.json','opportunity.json','opportunity.py','audit.py','reservations.py'")
 run=replace(run,"    $arms = @('gui','early','confirmed')","""    Run-Arm 'early_strict_test' 'unit' 'unit'
     Run-Arm 'early_contract_test' 'unit' 'unit'
     $arms = @('confirmed','direct','lead','warm')""")

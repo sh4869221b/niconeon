@@ -156,3 +156,96 @@
         c.conditionIfIdle();
         QVERIFY(!c.m_rasterWorker.isRunning());
     }
+    void joinAtLanding_data() {
+        QTest::addColumn<int>("pose");
+        QTest::newRow("held-through-admission")<<0;
+        QTest::newRow("published-during-layout")<<1;
+        QTest::newRow("ready-but-first-culled")<<2;
+        QTest::newRow("in-flight-seek-again")<<3;
+        QTest::newRow("in-flight-dpr-change")<<4;
+        QTest::newRow("over-budget")<<5;
+    }
+    void joinAtLanding() {
+        QFETCH(int,pose);
+        PaintGate gate(1);
+        DanmakuController c(nullptr,[&]{gate.beforePaint();});
+        const auto release=qScopeGuard([&]{gate.release.release();});
+        c.m_frameTimer.stop();
+        c.setPlaybackPaused(false);
+        c.setViewportSize(1000,380);
+        c.setRenderDevicePixelRatio(pose==5 ? 2.0 : 1.25);
+        c.resetForSeek();
+        const auto generation=c.m_rasterGeneration;
+        const auto firstTime=pose==2 ? 10000 : 23500;
+        const auto second=pose==5 ? QString(120,'W') : QStringLiteral("B");
+        c.prepareRestoration({"A",second},2);
+        QTRY_VERIFY(gate.entered.load());
+        const niconeon::CommentList events{{"1",firstTime,"a","A"},{"2",24000,"b",second}};
+        c.resetForRestoration(events,true);
+        QCOMPARE(c.m_rasterGeneration,generation);
+        QVERIFY(c.m_previewBusy && c.m_validateRestore);
+        if (pose==1 || pose==2) {
+            gate.release.release();
+            QVERIFY(published(c)); // Ready by the post-layout check, wake not delivered yet.
+        }
+        c.appendComments({comment("1","A",firstTime),comment("2",second,24000)},24999);
+        QVERIFY(!c.m_validateRestore);
+        if (pose==2) {
+            QCOMPARE(c.activeItemCount(),1);
+            QCOMPARE(c.m_previewHits,0);
+            QTRY_COMPARE(c.m_pendingSpriteUploads.size(),1);
+            const auto image=c.takePendingSpriteUploads(1);
+            QCOMPARE(image[0].spriteId,c.renderSnapshot()->instances[0].spriteId);
+            QCOMPARE(c.renderSnapshot()->instances[0].commentId,QString("2"));
+            QCOMPARE(gate.attempts.load(),3);
+            return;
+        }
+        if (pose==5) {
+            QVERIFY(c.m_admittedPreview.isEmpty());
+            gate.release.release();
+            QTRY_COMPARE(c.m_pendingSpriteUploads.size(),1);
+            QVERIFY(batchBytes(c.takePendingSpriteUploads(1))<=kBatchBytes);
+            c.rasterizePendingSpritesWithinBudget();
+            QTRY_COMPARE(c.m_pendingSpriteUploads.size(),1);
+            QVERIFY(batchBytes(c.takePendingSpriteUploads(1))>kBatchBytes);
+            QCOMPARE(c.m_previewHits,0);
+            return;
+        }
+        if (pose==3 || pose==4) {
+            QCOMPARE(c.m_admittedPreview.size(),2);
+            if (pose==3) c.resetForSeek();
+            else c.setRenderDevicePixelRatio(1.5);
+            gate.release.release();
+            QVERIFY(published(c));
+            QVERIFY(!c.collectReadySpriteRaster());
+            QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+            QCOMPARE(c.m_previewHits,0);
+            if (pose==4) {
+                QTRY_COMPARE(c.m_pendingSpriteUploads.size(),2);
+                for (const auto &image:c.takePendingSpriteUploads(1))
+                    QCOMPARE(image.image.devicePixelRatio(),1.5);
+            }
+            return;
+        }
+        if (pose==0) {
+            QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+            QCOMPARE(c.m_admittedPreview.size(),2);
+            gate.release.release();
+            QVERIFY(published(c));
+            QVERIFY(c.collectReadySpriteRaster());
+        }
+        const auto batch=c.takePendingSpriteUploads(1);
+        QCOMPARE(batch.size(),2);
+        QCOMPARE(c.m_previewHits,2);
+        QCOMPARE(gate.attempts.load(),2);
+        Cache ref;
+        for (const auto &text:QStringList{"A","B"}) ref.ensureSprite(text,DanmakuRenderStyle::kTextPixelSize,1.25);
+        const auto expected=ref.rasterizePendingSprites(8,kBatchBytes);
+        QCOMPARE(expected.size(),2);
+        for (int i=0;i<2;++i) {
+            QCOMPARE(batch[i].spriteId,c.renderSnapshot()->instances[i].spriteId);
+            QCOMPARE(batch[i].image,expected[i].image);
+        }
+        QCoreApplication::processEvents();
+        QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+    }

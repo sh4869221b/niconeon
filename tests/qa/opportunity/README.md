@@ -26,8 +26,12 @@ the same 25 IDs and GUI raster reference computed after playback. The
 confirmed arm retains the previous worker. Direct requests an item update
 from the GUI completion callback without a second queue hop. Lead adds
 one read-only local lookup during a seek, plus a bounded list on the existing
-dataset response if playback has already advanced. Only fully completed
-reservations with exact ordered keys can cross the replacement reset.
+dataset response if playback has already advanced. A single deferred intention can wait behind earlier real commands.
+After actual landing, fully completed images can cross the overlay reset.
+A job already started in this same cleared session may join the one real
+replacement without a second raster cancellation. Actual user seek and
+source resets still cancel older work. Both paths check the ordered keys
+and compare the post-cull registered set, style and byte budget.
 Warm also conditions a worker with one independent multi-script width
 measurement while playback is moving and the late data has yet to arrive.
 That single Qt operation is non-preemptible. Report its cost and any
@@ -43,3 +47,17 @@ and first GL join. Video callbacks use the latest observed player position.
 No physical scanout or audio inference is supported. The direct arm still
 requires a GUI opportunity and a render sync. The cold worker cannot cover
 an unknown text requested after its first eligible synchronization.
+
+## Attribution
+
+The original confirmed-arm activation check remains mandatory and is
+reported independently of a successful earlier reservation. If a reservation
+replaces every confirmed issue, activation_unobserved may remain true. Do not
+interpret this alone as a missing image. A seek request alone does not
+exercise the reservation. The summary follows a unique preview, its job and
+publication, GUI claim, exact carried set and consumed images for the first
+cohort of each origin. Match first_receipt and first_gl separately.
+An interrupted marker only detects a preview observed cancelled at its
+worker boundary. Ordinary dispatch markers include first-time work. A
+replacement label requires a declined reservation and one more matching
+start before the next independent batch. Other cases are unassigned.

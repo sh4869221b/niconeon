@@ -9,41 +9,96 @@
 +    });
      connect(&m_service, &CommentService::opened, this, [this](quint64, CommentSource source, qsizetype count) {
          m_totalComments = count; Natural::note("opened",int(count),Natural::media.load());
-@@ -43,6 +47,9 @@
+@@ -43,6 +47,13 @@
          if (!m_selectedPath.isEmpty())
              toast(QStringLiteral("コメント取得: %1 / %2件").arg(commentSourceName(source)).arg(count));
 -        if (m_player && m_commentsVisible && !m_waitingSeek)
+-            restoreCommentsAt(m_player->positionMs());
 +        if (m_player && m_commentsVisible && !m_waitingSeek) {
-+            if (Natural::lead && !m_closing && !m_player->paused())
++            const auto position=m_player->positionMs();
++            m_reservationLanding=-1;
++            if (Natural::lead && !m_closing && !m_player->paused()) {
 +                m_danmaku.prepareRestoration(m_service.openingKeys(),1);
-             restoreCommentsAt(m_player->positionMs());
++                m_reservationLanding=position;
++            }
++            restoreCommentsAt(position);
 +        }
      });
      connect(&m_service, &CommentService::commentsReady, this, [this](const PlaybackBatchResult &result) {
-@@ -60,5 +67,8 @@
+@@ -58,7 +69,14 @@
+         if (!m_commentsVisible || m_waitingSeek)
+             return;
++        // The service accepts a result only for the current source and tick
++        // revision. Consume that revision's one actual landing, never the hint
++        // position. A restoration cursor reports the last millisecond before it.
++        const auto landing=std::exchange(m_reservationLanding,qint64(-1));
          if (result.replacesOverlay) {
              m_renderQueue.clear();
 -            m_danmaku.resetForSeek();
-+            if (Natural::lead)
-+                m_danmaku.resetForRestoration(result.emitComments);
++            if (Natural::lead && landing>0 && result.lastPositionMs==landing-1)
++                m_danmaku.resetForRestoration(result.emitComments,true);
 +            else
 +                m_danmaku.resetForSeek();
          }
          if (!result.emitComments.isEmpty()) {
-@@ -269,4 +279,6 @@
+@@ -181,4 +199,5 @@
+     if (m_player)
+         disconnect(m_player, nullptr, this, nullptr);
++    m_reservationLanding=-1;
+     m_waitingSeek = false;
+     m_seekRequest = 0;
+@@ -202,4 +221,5 @@
+             return;
+         m_seekRequest = 0;
++        m_reservationLanding=m_waitingSeek ? positionMs : -1;
+         // A late landing can replace a timeout recovery, unless it is the
+         // same position that was already restored.
+@@ -219,4 +239,5 @@
+     m_renderQueue.clear();
+     m_totalComments = 0;
++    m_reservationLanding=-1;
+     m_waitingSeek = false;
+     m_seekRequest = 0;
+@@ -258,4 +279,5 @@
+     // Do not restore from the requested timestamp: libmpv can land slightly
+     // earlier, and the previous image may still be on screen.
++    m_reservationLanding=-1;
+     m_service.invalidatePlaybackTicks();
+     m_renderQueue.clear();
+@@ -269,4 +291,6 @@
      // One replaceable timer bounds pending reconciliation under rapid seeks.
      m_seekTimer.start(5000);
 +    if (Natural::lead && m_commentsVisible && !m_player->paused())
 +        m_service.peekSeek(target);
  }
  void ApplicationController::reconcileSeek(qint64 positionMs) {
-@@ -417,4 +429,6 @@
+@@ -348,4 +372,5 @@
+     m_commentsVisible = visible;
+     m_settings.setValue("ui/commentsVisible", visible);
++    m_reservationLanding=-1;
+     m_service.invalidatePlaybackTicks();
+     m_renderQueue.clear();
+@@ -417,4 +442,6 @@
      if (!m_player || m_closing || m_waitingSeek || !m_commentsVisible)
          return;
 +    if (Natural::condition && m_service.awaitingData() && m_player->positionMs()>0 && !m_player->paused())
 +        m_danmaku.conditionIfIdle();
      m_service.requestTick(m_player->positionMs(), m_player->paused(), false);
      ++m_sent;
+@@ -528,4 +555,5 @@
+         return;
+     m_closing = true;
++    m_reservationLanding=-1;
+     m_waitingSeek = false;
+     m_seekRequest = 0;
+--- a/src/app/ApplicationController.hpp
++++ b/src/app/ApplicationController.hpp
+@@ -140,4 +140,5 @@
+     bool m_waitingSeek = false;
+     quint64 m_seekRequest = 0;
++    qint64 m_reservationLanding = -1;
+     qint64 m_seekFallbackPosition = 0;
+     qsizetype m_totalComments = 0;
 --- a/src/app/CommentService.cpp
 +++ b/src/app/CommentService.cpp
 @@ -68,4 +68,11 @@
@@ -79,8 +134,10 @@
 +        emit opened(generation, source, m_timeline->size(),revision,std::move(keys));
      }
      void fetchCompleted(quint64 generation, CommentList comments, const QString &error) {
-@@ -263,5 +277,12 @@
+@@ -262,6 +276,14 @@
+         pumpOpen();
          pumpTick();
++        pumpPeek();
      });
 -    connect(m_worker, &CommentWorker::opened, this, [this](quint64 generation, CommentSource source, qsizetype count) {
 +    connect(m_worker,&CommentWorker::peekDone,this,[this](quint64 generation, quint64 revision, const QStringList &keys) {
@@ -93,7 +150,7 @@
 +                                                           quint64 revision, const QStringList &keys) {
          if (m_control->stopping.load() || generation != m_control->generation.load()) {
              ++m_staleResults;
-@@ -269,5 +290,8 @@
+@@ -269,5 +291,8 @@
          }
          m_sessionReady = true;
 +        if (revision==m_control->revision.load())
@@ -102,35 +159,59 @@
 +        m_openingKeys.clear();
      });
      connect(m_worker, &CommentWorker::tickCompleted, this,
-@@ -321,4 +345,5 @@
+@@ -321,4 +346,6 @@
      const auto generation = ++m_control->generation;
      ++m_control->revision;
++    m_pendingPeek.reset();
 +    m_control->lastPlayingSample.store(-1);
      m_sessionReady = false;
      m_pendingTick.reset();
-@@ -341,5 +366,15 @@
+@@ -341,5 +368,25 @@
      openVideo({}, {});
  }
 +void CommentService::peekSeek(qint64 target) {
-+    // One optional local peek per outstanding seek. Never admit a tick, do
-+    // network I/O or displace queued service work for this hint.
-+    if (m_peekInFlight || !m_sessionReady || m_pendingCommands!=0 || target<=0)
++    // One replaceable local hint only. Do not wait or displace a real command.
++    if (!m_sessionReady || target<=0 || m_control->stopping.load())
 +        return;
-+    const auto generation=m_control->generation.load(),revision=m_control->revision.load();
-+    m_peekInFlight=post([=](CommentWorker &worker) { worker.peekSeek(target,generation,revision); });
-+    Natural::note("query",int(target),m_peekInFlight);
++    m_pendingPeek=PendingPeek{target,m_control->generation.load(),m_control->revision.load()};
++    Natural::note("intent",int(target),m_pendingCommands);
++    pumpPeek();
++}
++void CommentService::pumpPeek() {
++    if (!m_pendingPeek || m_peekInFlight || m_pendingCommands || m_pendingProfile || m_pendingOpen || m_pendingTick)
++        return;
++    const auto hint=*std::exchange(m_pendingPeek,std::nullopt);
++    if (!m_sessionReady || m_control->stopping.load() ||
++        hint.generation!=m_control->generation.load() || hint.revision!=m_control->revision.load())
++        return;
++    m_peekInFlight=post([hint](CommentWorker &worker) { worker.peekSeek(hint.target,hint.generation,hint.revision); });
++    Natural::note("query",int(hint.target),m_peekInFlight);
 +}
  void CommentService::invalidatePlaybackTicks() {
++    m_pendingPeek.reset();
 +    m_control->lastPlayingSample.store(-1);
      ++m_control->revision;
      m_pendingTick.reset();
-@@ -347,4 +382,6 @@
+@@ -347,8 +394,12 @@
  
  void CommentService::requestTick(qint64 positionMs, bool paused, bool seek) {
 +    if (Natural::lead && !m_sessionReady)
 +        m_control->lastPlayingSample.store(paused || seek ? -1 : positionMs);
      if (!m_sessionReady || m_control->stopping.load())
          return;
+-    if (seek)
++    if (seek) {
++        m_pendingPeek.reset();
+         ++m_control->revision;
++    }
+     if (m_pendingTick) {
+         ++m_coalescedTicks;
+@@ -407,4 +458,5 @@
+         return;
+     ++m_control->generation;
++    m_pendingPeek.reset();
+     m_pendingTick.reset();
+     m_pendingOpen.reset();
 --- a/src/app/CommentService.hpp
 +++ b/src/app/CommentService.hpp
 @@ -21,4 +21,5 @@
@@ -153,11 +234,17 @@
 +    void seekKeysReady(const QStringList &keys);
      void commentsReady(const niconeon::PlaybackBatchResult &result);
      void filtersChanged(const niconeon::FilterSnapshot &filters);
-@@ -84,4 +89,6 @@
+@@ -84,4 +89,12 @@
      int m_highWater = 0;
      bool m_tickInFlight = false;
 +    QStringList m_openingKeys;
 +    bool m_peekInFlight = false;
++    struct PendingPeek {
++        qint64 target;
++        quint64 generation, revision;
++    };
++    std::optional<PendingPeek> m_pendingPeek;
++    void pumpPeek();
      bool m_sessionReady = false;
      quint64 m_staleResults = 0;
 --- a/src/app/main.cpp
@@ -214,13 +301,38 @@
      QStringList previewFor(const PlaybackTick &tick, const FilterEngine &filters) const;
 --- a/src/danmaku/DanmakuController.cpp
 +++ b/src/danmaku/DanmakuController.cpp
-@@ -1298,4 +1298,5 @@
+@@ -278,4 +278,6 @@
+     }
+ 
++    if (!appendedAny && m_validateRestore)
++        expirePreview();
+     if (appendedAny) {
+         queueSpatialUpsertRows(appendedRows);
+@@ -521,4 +523,8 @@
+ 
+ void DanmakuController::resetForSeek() {
++    resetOverlay(false);
++}
++
++void DanmakuController::resetOverlay(bool keepReservation) {
+     invalidateWorkerGeneration();
+     QVector<int> activeRows;
+@@ -530,5 +536,6 @@
+     }
+     releaseRowsDescending(activeRows);
+-    cancelSpriteRaster();
++    if (!keepReservation)
++        cancelSpriteRaster();
+     m_textSpriteCache.suspendPendingRasters();
+     maybeCompactRows();
+@@ -1298,4 +1305,6 @@
  
  void DanmakuController::expirePreview() {
++    m_validateRestore=false;
 +    m_restorePreview=false;
      m_previewImages.clear();
      if (m_admittedPreview.isEmpty())
-@@ -1324,4 +1325,57 @@
+@@ -1324,4 +1333,65 @@
      prepareUpcoming(texts);
      return m_previewBusy ? int(texts.size()) : 0;
 +}
@@ -241,10 +353,10 @@
 +    Natural::note("reserved",origin,m_restorePreview,int(keys.size()));
 +}
 +
-+void DanmakuController::resetForRestoration(const niconeon::CommentList &events) {
-+    // The user seek already removed old rows. Never carry an in-flight
-+    // request across the normal replacement reset. Only a fully completed,
-+    // exactly matching, as yet unregistered set is eligible.
++void DanmakuController::resetForRestoration(const niconeon::CommentList &events, bool sameReplacement) {
++    // The real source/seek reset already cancelled all old jobs. An active
++    // speculative job may belong to this exact replacement, never a later
++    // one. Preserve the second overlay reset, including motion invalidation.
 +    if (!m_restorePreview || events.isEmpty() || events.size()>16 || activeItemCount() ||
 +        m_stoppingRaster || m_playbackPaused) {
 +        resetForSeek();
@@ -256,11 +368,18 @@
 +        if (!keys.contains(event.text))
 +            keys.append(event.text);
 +    }
-+    if (!m_restorePreview || m_previewBusy || m_previewTexts!=keys ||
-+        m_previewImages.size()!=keys.size() || !m_admittedPreview.isEmpty() ||
++    if (!m_restorePreview || (m_previewBusy && !sameReplacement) || m_previewTexts!=keys ||
++        (!m_previewBusy && m_previewImages.size()!=keys.size()) || !m_admittedPreview.isEmpty() ||
 +        !m_paintingSpriteIds.isEmpty() || m_textSpriteCache.hasPendingRasters()) {
 +        Natural::note("decline",int(keys.size()));
 +        resetForSeek();
++        return;
++    }
++    if (m_previewBusy) {
++        m_restorePreview=false;
++        m_validateRestore=true;
++        Natural::note("keep",int(keys.size()));
++        resetOverlay(true);
 +        return;
 +    }
 +    const auto generation=m_rasterGeneration;
@@ -275,22 +394,23 @@
 +    m_previewTexts=std::move(keys);
 +    m_previewImages=std::move(images);
 +    m_previewFont=font;
++    m_validateRestore=true;
 +    Natural::note("carry",int(m_previewTexts.size()));
  }
  
-@@ -1423,4 +1477,5 @@
+@@ -1423,4 +1493,5 @@
  
  void DanmakuController::finishSpriteRaster() {
 +    Natural::note("wake");
      collectSpriteRaster(true);
      if (std::exchange(m_retryPreviewWake, false))
-@@ -1447,4 +1502,5 @@
+@@ -1447,4 +1518,5 @@
      if (!result)
          return false;
 +    Natural::note("claim",int(result->uploads.size()),acknowledgeWake);
      if (m_previewBusy || (!result->uploads.isEmpty() && !result->uploads.front().spriteId)) EarlyClock::claim.mark();
      const bool preview = std::exchange(m_previewBusy, false);
-@@ -1525,7 +1581,11 @@
+@@ -1525,7 +1597,11 @@
      // A GUI scheduling opportunity while the only slot was occupied may
      // have introduced new exit deadlines. Recheck before the next timer.
 +    Natural::note("handoff",int(result->uploads.size()),acknowledgeWake);
@@ -303,6 +423,30 @@
 +        emit renderSnapshotChanged();
      return true;
  }
+@@ -1674,4 +1750,23 @@
+     }
+     applyReceipt();
++    // Only after registration, culling, rebind and byte accounting is the
++    // actual cohort known. Validate before consuming a racing completion,
++    // even when the worker finished during GUI layout.
++    if (std::exchange(m_validateRestore,false)) {
++        if (hasUndelivered || !m_textSpriteCache.pendingMatches(m_previewTexts,m_previewFont.pixelSize(),
++                            m_renderDevicePixelRatio,kSpriteUploadBudgetBytesPerFrame)) {
++            Natural::note("abandon");
++            expirePreview();
++        } else if (m_previewBusy) {
++            m_revisitRaster=false;
++            m_admittedPreview=m_textSpriteCache.takePaintRecipes(
++                kSpriteRasterBudgetPerFrame,kSpriteUploadBudgetBytesPerFrame,pendingRasterPriorities());
++            for (const auto &recipe : std::as_const(m_admittedPreview))
++                m_paintingSpriteIds.append(recipe.id);
++            m_previewBusy=false;
++            Natural::note("join",int(m_admittedPreview.size()));
++            return collectReadySpriteRaster();
++        }
++    }
+     // Observe a renderer rebind first. A replay preempts preview just like a new admission.
+     if (m_previewBusy) {
 --- a/src/danmaku/DanmakuController.hpp
 +++ b/src/danmaku/DanmakuController.hpp
 @@ -1,3 +1,4 @@
@@ -318,7 +462,7 @@
 +            m_rasterWorker.startFontConditioning();
 +    }
 +    void prepareRestoration(const QStringList &keys, int origin);
-+    void resetForRestoration(const niconeon::CommentList &events);
++    void resetForRestoration(const niconeon::CommentList &events, bool sameReplacement=false);
      void expirePreview();
      bool rasterWorkerStopped() const;
 @@ -102,4 +109,5 @@
@@ -327,10 +471,12 @@
 +    void completedRasterBatch();
  
    private:
-@@ -280,4 +288,5 @@
+@@ -280,4 +288,7 @@
      bool m_revisitRaster = false;
      bool m_previewBusy = false;
 +    bool m_restorePreview = false;
++    bool m_validateRestore = false;
++    void resetOverlay(bool keepReservation);
      QVector<DanmakuTextSpriteCache::PaintRecipe> m_admittedPreview;
      bool m_retryPreviewWake = false;
 --- a/src/danmaku/DanmakuRasterWorker.cpp

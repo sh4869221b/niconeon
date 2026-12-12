@@ -1,6 +1,7 @@
 """Analyze the unchanged natural eligibility and pixel gates plus handoff boundaries."""
 from audit import check, inspect, ms, summary
 from collections import defaultdict
+from reservations import report
 from pathlib import Path
 import argparse
 import json
@@ -19,7 +20,7 @@ def evidence(data, result):
     check(len(log['material'])==1 and available<=log['material'][0][0]<=log['opened'][0][0],'payload boundary')
     check(not log['reserved'] or arm in ('lead','warm'),'unexpected reservation')
     check(not log['query'] or arm in ('lead','warm'),'unexpected service query')
-    check(len(log['query'])<=1 and len(log['reserved'])<=2, 'unbounded query')
+    check(len(log['intent'])<=1 and len(log['query'])<=1 and len(log['reserved'])<=2, 'unbounded query')
     check(all(e[0]>=available and 0<e[4]<=8 for e in log['reserved']), 'unbounded reservation')
     check(all(e[0]>=available and 0<e[2]<=8 for e in log['carry']), 'unbounded carry')
     check(len(log['rasterUpdate'])==(0 if arm=='confirmed' else sum(e[3] for e in log['handoff'])),
@@ -44,7 +45,7 @@ def evidence(data, result):
         limit=next((e[0] for e in log['receive'] if e[2]==result['ids'].get(i,{}).get('sprite')), after)
         lo=available if i==1 else seek
         hi=min(limit,after)
-        keys={'preview','reserved','query','carry','dispatch','decline','work','interrupted','preempt',
+        keys={'preview','reserved','intent','query','carry','keep','join','abandon','dispatch','decline','work','interrupted','preempt',
               'wake','claim','hits','handoff','publish','rasterUpdate','queuedUpdate','syncEnter','preSync',
               'landed','opened','material','partialGuard','appendEnd','proposal','receive','emit','swap'}
         events=[[e[1],ms(e[0]-a),*e[2:5]] for e in rows if e[1] in keys and lo<=e[0]<=hi]
@@ -56,7 +57,7 @@ def evidence(data, result):
                 seek_lead_ms=ms(log['admit'][11][0]-seek),landed_lead_ms=ms(log['admit'][11][0]-log['landed'][0][0]),
                 direct=len(log['rasterUpdate']),queued=len(log['queuedUpdate']),queries=len(log['query']),
                 carried=[e[2] for e in log['carry']],declined=[e[2] for e in log['decline']],
-                interrupted=len(log['interrupted']),redispatch=elapsed('dispatch'),
+                interrupted=len(log['interrupted']),ordinary_dispatch_markers=elapsed('dispatch'),
                 opening=window(1),restore=window(12))
 
 
@@ -80,14 +81,16 @@ def main():
                         equal=basis
                     check(basis==equal,'unequal backend, viewport or reference')
                     result['windows']=info=evidence(data,result)
+                    result['reservations']=reservations=report(data,result['ids'])
                     if any(result[k] for k in ['first_miss','sync_miss','later_holes','unobserved','unproven_pixels',
                                                 'first_visible_sync_replaced','activation_unobserved']):
                         rejected.append(label)
                     if ((arm=='warm' and not info['font_start']) or (arm=='direct' and not info['direct']) or
-                        (arm in ('lead','warm') and not info['queries'])):
+                        (arm in ('lead','warm') and not reservations['seek']['claimed'])):
                         unexercised.append(label)
                     print(label,'miss',result['first_miss'],'sync',result['sync_miss'],
-                          'warm',info['conditioning_ms'],'carry',info['carried'],'direct',info['direct'])
+                          'warm',info['conditioning_ms'],'carry',info['carried'],'direct',info['direct'],
+                          'take',[(k,r['claimed'],r['replacement']) for k,r in reservations.items()])
                 except (IndexError,KeyError,ValueError,TypeError,OSError,StopIteration) as exc:
                     invalid[label]=type(exc).__name__+' '+str(exc)
     out=dict(arms=results,invalid=invalid,rejected=rejected,unexercised=unexercised,
