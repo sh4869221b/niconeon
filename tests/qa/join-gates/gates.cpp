@@ -84,7 +84,7 @@ QVariantList stimulus() {
 class DanmakuRasterHandoffTest final : public QObject {
     Q_OBJECT
     QTemporaryDir settings;
-#if !defined(MOTION_ONLY)
+#if defined(HISTORICAL_RASTER) || defined(INTEGRATED_HEAD)
     static QThread *ownerFrom(QThread &worker) {
         return &worker;
     }
@@ -104,7 +104,7 @@ class DanmakuRasterHandoffTest final : public QObject {
         QCoreApplication::setOrganizationName("JoinQA");
         QCoreApplication::setApplicationName("OwnerTail");
         qputenv("NICONEON_DANMAKU_WORKER", "on");
-#if !defined(MOTION_ONLY)
+#if defined(HISTORICAL_RASTER) || defined(INTEGRATED_HEAD)
         qputenv("NICONEON_QA_RASTER", "worker");
 #endif
     }
@@ -114,7 +114,7 @@ class DanmakuRasterHandoffTest final : public QObject {
         QTest::addColumn<bool>("destroy");
 #if defined(HISTORICAL_RASTER)
         QTest::newRow("reference-early-raster") << QByteArray("R") << false;
-#elif defined(MOTION_ONLY)
+#elif defined(MOTION_ONLY) || defined(FALLBACK_FIXED)
         for (auto tag : {"CM", "MC"})
             QTest::newRow(tag) << QByteArray(tag) << false;
         QTest::newRow("destroy") << QByteArray("CM") << true;
@@ -145,7 +145,7 @@ class DanmakuRasterHandoffTest final : public QObject {
         QMap<char, QPointer<QThread>> owners;
         owners['C'] = app.observed.load();
         owners['M'] = d->m_updateWorker->thread();
-#if !defined(MOTION_ONLY)
+#if defined(HISTORICAL_RASTER) || defined(INTEGRATED_HEAD)
         owners['R'] = rasterOwner(d);
 #endif
         QSet<QThread *> distinct;
