@@ -520,12 +520,30 @@ Result<bool> Store::ngUserExists(const QString &userId) {
     return found;
 }
 
-Result<std::optional<QString>> Store::addNgUser(const QString &userId) {
+Result<std::optional<QString>>
+Store::addNgUser(const QString &userId, const std::function<Result<void>(const FilterSnapshot &)> &prepareSnapshot) {
     if (auto valid = checkThread(); !valid)
         return std::unexpected(valid.error());
     if (auto valid = validateUserId(userId); !valid)
         return std::unexpected(valid.error());
-    const auto exists = ngUserExists(userId);
+    const auto stage = [&]() -> Result<void> {
+        const auto snapshot = readFilterSnapshot();
+        if (!snapshot)
+            return std::unexpected(snapshot.error());
+        return prepareSnapshot(*snapshot);
+    };
+    const auto lookup = [&]() -> Result<bool> {
+        auto found = ngUserExists(userId);
+        if (found && *found && prepareSnapshot) {
+            if (auto prepared = stage(); !prepared)
+                return std::unexpected(prepared.error());
+        }
+        return found;
+    };
+    // Keep the lookup and the optional replacement on the same committed snapshot.
+    const auto exists = prepareSnapshot
+                            ? inTransaction(m_data, TransactionMode::Read, QStringLiteral("refresh NG user"), lookup)
+                            : ngUserExists(userId);
     if (!exists)
         return std::unexpected(exists.error());
     // A duplicate observes the committed row at this read, even if another instance is deleting it.
@@ -533,7 +551,7 @@ Result<std::optional<QString>> Store::addNgUser(const QString &userId) {
         return std::nullopt;
     const auto insert = [&]() -> Result<std::optional<QString>> {
         // Another writer may have registered this user while we waited for the lock.
-        const auto current = ngUserExists(userId);
+        const auto current = lookup();
         if (!current)
             return std::unexpected(current.error());
         if (*current)
@@ -549,7 +567,13 @@ Result<std::optional<QString>> Store::addNgUser(const QString &userId) {
         query.addBindValue(registrationId);
         if (!query.exec())
             return std::unexpected(sqlError(QStringLiteral("save ng user"), query));
-        if (query.numRowsAffected() == 1)
+        const bool inserted = query.numRowsAffected() == 1;
+        if (prepareSnapshot) {
+            query.finish();
+            if (auto prepared = stage(); !prepared)
+                return std::unexpected(prepared.error());
+        }
+        if (inserted)
             return registrationId;
         return std::nullopt;
     };

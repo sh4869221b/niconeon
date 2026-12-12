@@ -17,12 +17,20 @@ Result<void> FilterManager::initialize() {
 Result<AddNgUserResult> FilterManager::addNgUser(const QString &userId) {
     if (auto valid = validateUserId(userId); !valid)
         return std::unexpected(valid.error());
-    // A failed write must not hide comments or replace the current undo token.
-    auto persisted = m_store.addNgUser(userId);
+    // A peer may have replaced a different filter. Blindly adding an unseen ID
+    // to a full local engine would grow every subsequent GUI snapshot.
+    const bool needsRefresh = m_engine.atCapacity() && !m_engine.containsNgUser(userId);
+    FilterEngine replacement;
+    const auto prepare = [&replacement](const FilterSnapshot &snapshot) {
+        return replacement.replace(snapshot.ngUsers, snapshot.regexFilters);
+    };
+    auto persisted = needsRefresh ? m_store.addNgUser(userId, prepare) : m_store.addNgUser(userId);
     if (!persisted)
         return std::unexpected(AppError{QStringLiteral("save ng user: %1").arg(persisted.error().message)});
-    // Another instance may have inserted this user since we loaded our filters.
-    m_engine.addNgUser(userId);
+    if (needsRefresh)
+        m_engine = std::move(replacement);
+    else
+        m_engine.addNgUser(userId);
     QString token;
     if (*persisted) {
         token = **persisted;

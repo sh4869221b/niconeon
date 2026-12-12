@@ -33,8 +33,10 @@ class Store {
     Result<std::optional<CommentList>> loadCommentCache(const QString &videoId);
     Result<void> saveCommentCache(const QString &videoId, const CommentList &comments);
     Result<void> upsertVideoMap(const QString &videoPath, const QString &videoId);
-    // A duplicate returns no registration ID.
-    Result<std::optional<QString>> addNgUser(const QString &userId);
+    // A duplicate returns no registration ID. When requested, stage a full snapshot in
+    // the transaction that observed the duplicate or inserted the row. Publish only on success.
+    Result<std::optional<QString>>
+    addNgUser(const QString &userId, const std::function<Result<void>(const FilterSnapshot &)> &prepareSnapshot = {});
     Result<bool> removeNgUser(const QString &userId, const std::optional<QString> &registrationId = std::nullopt);
     Result<FilterSnapshot> loadFilters();
     Result<QStringList> listNgUsers();
