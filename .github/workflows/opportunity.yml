@@ -1,8 +1,8 @@
-name: Windows QA confirmed widths and native first ink
+name: Windows QA verified ready sprites and synchronous misses
 
 on:
   push:
-    branches: [qa/windows-raster-opportunity-03c]
+    branches: [qa/windows-raster-hybrid-03c]
 
 permissions:
   actions: read
@@ -53,6 +53,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'QA pre-sync staging' }
           python -B tests/qa/opportunity/width/stage.py D:/ink
           if ($LASTEXITCODE) { throw 'Width test staging failed' }
+          python -B tests/qa/opportunity/hybrid/stage.py D:/ink
+          if ($LASTEXITCODE) { throw "Hybrid test staging failed" }
           $env:PYTHONPATH='D:/ink'
           python -B tests/qa/opportunity/test_reservations.py
           if ($LASTEXITCODE) { throw 'Reservation controls' }
@@ -139,9 +141,11 @@ jobs:
           (
             cd /d/ink/gui
             cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=ON
-            cmake --build --preset windows-release --target fault_test width_test --parallel 4
+            cmake --build --preset windows-release --target niconeon fault_test width_test --parallel 4
           )
           cp /d/ink/gui/build/windows-release/fault_test.exe kit/fault-gui.exe
+          cp /d/ink/gui/build/windows-release/niconeon.exe kit/gui.exe
+          cp /d/ink/hybrid.json tests/qa/opportunity/hybrid/{hybrid.py,HYBRID.md} kit/
           bin=/d/ink/worker/build/windows-release
           cp "$bin/niconeon.exe" kit/worker.exe
           cp "$bin/fault_test.exe" kit/fault-worker.exe
@@ -167,7 +171,7 @@ jobs:
           if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:STANDARD_RUNTIME_SHA256) { throw 'Project runtime archive hash mismatch' }
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: qa-confirmed-width-kit
+          name: qa-hybrid-ink-kit
           path: kit/
           if-no-files-found: error
           retention-days: 14
@@ -180,11 +184,11 @@ jobs:
         shell: pwsh
         run: |
           $dir = Get-ChildItem -Path kit -Directory -Filter 'results-*'
-          python -B kit/width.py "$($dir.FullName)" --hosted
+          python -B kit/hybrid.py "$($dir.FullName)" --hosted
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7.0.2
         if: always() && hashFiles('kit/results-*/*') != ''
         with:
-          name: qa-confirmed-width-evidence
+          name: qa-hybrid-ink-evidence
           path: kit/results-*/
           retention-days: 14
