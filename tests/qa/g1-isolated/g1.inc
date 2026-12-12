@@ -52,7 +52,11 @@ void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, 
         report["screen_width"] = window->screen()->size().width();
         report["screen_height"] = window->screen()->size().height();
         report["os"] = QSysInfo::prettyProductName();
-        report["source_frames"] = 960;
+        const bool local = qgetenv("NICONEON_G1_LOCAL") == "1";
+        report["input"] = local ? "local-pinned" : "synthetic";
+        report["duration_ms"] = player->durationMs();
+        if (local && qAbs(player->durationMs()-676833)>1500) qFatal("Unexpected local duration");
+        if (!local) report["source_frames"] = 960;
         QFile receipt(qEnvironmentVariable("NICONEON_G1_PROOF"));
         const auto json = QJsonDocument(report).toJson(QJsonDocument::Compact);
         if (!receipt.open(QIODevice::WriteOnly|QIODevice::NewOnly) || receipt.write(json)!=json.size() || !receipt.flush())

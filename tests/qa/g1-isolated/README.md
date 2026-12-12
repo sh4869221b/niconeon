@@ -25,3 +25,19 @@ Anchor switches are reported separately. Draw submission and intersecting bounds
 not prove visible pixels. Qt swap signals are not physical scanout. Unsynchronized
 or orphan events, unavailable video flags, window changes, software rendering,
 multi-monitor or incomplete IDs require separate review. Exit 0 only checks collection.
+
+## Authorized local clip only
+
+Use a fresh directory outside Downloads and a local non-junction TEMP.
+Do not put the input in the kit. Pass the approved SHA independently.
+
+    pwsh -NoProfile -File ./run-g1.ps1 -OutputPath "$PWD/local1.json" -LocalInput $absolutePath -ExpectedSha256 $approvedHash
+
+Only the authorized fingerprint, size and format are accepted. The launcher reads
+the original through a read-only stream, verifies that same stream, rewinds and
+copies to the owned sandbox, then checks the copy. The guarded executable checks
+the copy again. The synthetic ID comes from the private working filename sm90001.mp4.
+There are no edits to the source, network comment lookups, media excerpts or captures.
+Audio remains null. Only the same early 14.5 s of playback are observed.
+The 960-frame check is for the synthetic control only. Verify the input field is
+local-pinned and use the same monitor and unchanged viewport for repeats.

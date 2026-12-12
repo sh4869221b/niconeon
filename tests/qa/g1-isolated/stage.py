@@ -65,8 +65,14 @@ int main(int argc, char *argv[]) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     if (scratch.isEmpty() || !QDir(scratch).exists() || QFileInfo(scratch).isSymLink() ||
         QFileInfo(clip).isSymLink() || QFileInfo(clip).fileName() != QStringLiteral("sm90001.mp4") ||
-        !media.open(QIODevice::ReadOnly) || !hash.addData(&media) ||
-        hash.result().toHex() != "CLIP_HASH_FROM_BUILD")
+        QFileInfo(clip).canonicalPath() != QFileInfo(scratch).canonicalFilePath() ||
+        !media.open(QIODevice::ReadOnly) || !hash.addData(&media))
+        return 65;
+    const bool local = qgetenv("NICONEON_G1_LOCAL") == "1";
+    if (local ? (media.size() != 542416541 ||
+                 QCryptographicHash::hash(hash.result(), QCryptographicHash::Sha256).toHex() !=
+                     "0bc30d6410109e9d4402afe42fb5050069f3b467561f77b01578ca42bded23e1")
+              : hash.result().toHex() != "CLIP_HASH_FROM_BUILD")
         return 65;
     media.close();
     QTemporaryDir profile(QDir(scratch).filePath(QStringLiteral("profile-XXXXXX")));

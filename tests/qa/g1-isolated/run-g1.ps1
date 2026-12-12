@@ -1,6 +1,6 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputPath,[switch]$Hosted)
-$outFile = [IO.Path]::GetFullPath($OutputPath)
+param([Parameter(Mandatory)][string]$OutputPath,[switch]$Hosted,[string]$LocalInput,[string]$ExpectedSha256)
+$outFile = [IO.Path]::GetFullPath($OutputPath, $PWD.Path)
 if ([IO.File]::Exists($outFile)) { throw "Select a new output file" }
 $ErrorActionPreference = 'Stop'
 $kit = $PSScriptRoot
@@ -20,6 +20,27 @@ foreach ($required in 'app/niconeon-g1-qa.exe','media/sm90001.mp4','run-g1.ps1',
 $exe = Join-Path $kit 'app/niconeon-g1-qa.exe'
 $clip = Join-Path $kit 'media/sm90001.mp4'
 $hostTemp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+$localMode = $PSBoundParameters.ContainsKey('LocalInput')
+if ($Hosted -and $localMode) { throw 'Local input is never allowed in hosted mode' }
+if ($localMode) {
+    if ($env:CI -or $env:GITHUB_ACTIONS) { throw 'Local input is unavailable on CI' }
+    if ($ExpectedSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Convert]::FromHexString($ExpectedSha256))) -ine
+        '0bc30d6410109e9d4402afe42fb5050069f3b467561f77b01578ca42bded23e1') { throw 'Unrecognized local digest' }
+    if ($LocalInput -notmatch '^[A-Za-z]:\\[^:]+\.mp4$') { throw 'Provide an absolute local MP4 path' }
+    $source = Get-Item -LiteralPath $LocalInput -Force
+    if ($source.PSIsContainer -or $source.Length -ne 542416541 -or
+        $source.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected source' }
+    foreach ($dir in @($hostTemp,$kit,[IO.Path]::GetDirectoryName($outFile))) {
+        $node = Get-Item -LiteralPath $dir -Force
+        while ($node) {
+            if ($node.Name -ieq 'Downloads' -or $node.FullName -ieq $source.DirectoryName -or
+                $node.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'Keep kit, TEMP and output outside the source tree and junctions' }
+            $node = $node.Parent
+        }
+    }
+    $clip = $source.FullName
+} elseif ($ExpectedSha256) { throw 'Digest requires explicit local mode' }
 $tempRoot = [IO.Path]::Combine($hostTemp, ('niconeon-g1-' + [Guid]::NewGuid().ToString('N')))
 $scratchPath = [IO.Path]::Combine($tempRoot, 'scratch')
 $sessionPath = [IO.Path]::Combine($scratchPath, 'session')
@@ -68,7 +89,9 @@ foreach ($key in 'TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','XDG
 $child.Environment['MPV_HOME'] = $session.FullName
 $child.Environment['NICONEON_QA_PROFILE'] = 'temporary'
 $child.Environment['NICONEON_QA_WORK'] = $session.FullName
-$child.Environment['NICONEON_AUTO_VIDEO_PATH'] = $clip
+$workingClip = Join-Path $sessionPath 'sm90001.mp4'
+$child.Environment['NICONEON_AUTO_VIDEO_PATH'] = $workingClip
+if ($localMode) { $child.Environment['NICONEON_G1_LOCAL'] = '1' }
 $child.Environment['QT_QPA_PLATFORM'] = 'windows'
 if ($Hosted) {
     $child.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
@@ -79,6 +102,16 @@ $child.Environment['NICONEON_G1_PROOF'] = "$scratch/cadence.json"
 $proc = $null
 $seen = $false
 try {
+    Assert-OwnedWorkspace
+    $stream = [IO.File]::Open($clip,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream))
+        if ($localMode -and $digest -ine $ExpectedSha256) { throw 'Source hash mismatch' }
+        $stream.Position = 0
+        $dest = [IO.File]::Open($workingClip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try { $stream.CopyTo($dest) } finally { $dest.Dispose() }
+    } finally { $stream.Dispose() }
+    if ((Get-FileHash -LiteralPath $workingClip).Hash -ine $digest) { throw 'Copy hash mismatch' }
     $proc = [Diagnostics.Process]::Start($child)
     if ($Hosted) { $stderr = $proc.StandardError.ReadToEndAsync() }
     Write-Host "G1 QA PID $($proc.Id). Temporary workspace $scratch"
@@ -102,6 +135,7 @@ try {
         }
     }
     Assert-OwnedWorkspace
+    [IO.File]::Delete($workingClip)
     $entries = @(Get-ChildItem -LiteralPath $session.FullName -Force -Recurse)
     foreach ($entry in $entries) {
         Write-Host "G1 QA isolated residue $([IO.Path]::GetRelativePath($session.FullName, $entry.FullName))"
@@ -112,7 +146,11 @@ try {
     if ($proc.ExitCode -or !$seen -or $profileResidue) { throw 'G1 QA isolated profile or exit check failed' }
     $marker = Get-Item -LiteralPath "$scratch/cadence.json"
     if ($marker.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $marker.Length -gt 4194304) { throw 'Unexpected measurement file' }
-    [IO.File]::Move($marker.FullName,$outFile)
+    if ($localMode -and ((Get-Content -LiteralPath $marker.FullName -Raw | ConvertFrom-Json).input -ne 'local-pinned')) {
+        throw 'Missing local proof'
+    }
+    [IO.File]::Copy($marker.FullName,$outFile,$false)
+    [IO.File]::Delete($marker.FullName)
     if (@($entries | Where-Object { $_.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) }).Count) {
         throw 'Unexpected redirection within workspace'
     }
@@ -130,6 +168,10 @@ try {
             $proc.WaitForExit(5000) | Out-Null
         }
         $proc.Dispose()
+    }
+    if (Test-Path -LiteralPath $tempRoot) {
+        Assert-OwnedWorkspace
+        [IO.File]::Delete($workingClip)
     }
 }
 

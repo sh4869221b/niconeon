@@ -1,7 +1,7 @@
-name: Niconeon isolated Windows G1 1080p60 cadence
+name: Niconeon isolated Windows G1 local cadence
 on:
   push:
-    branches: [codex/windows-g1-1080p60-qa]
+    branches: [codex/windows-g1-local-1080p60-qa]
 permissions:
   contents: read
   actions: read
@@ -129,6 +129,8 @@ jobs:
           } | Set-Content -LiteralPath "$kit/SHA256SUMS" -Encoding ascii
           $guard = Start-Process -FilePath (Resolve-Path g1-kit/app/niconeon-g1-qa.exe) -ArgumentList 'invalid' -Wait -PassThru
           if ($guard.ExitCode -ne 64) { throw 'Missing argument guard' }
+          pwsh -NoProfile -File g1-kit/run-g1.ps1 -Hosted -LocalInput deliberately-invalid -OutputPath rejected.json
+          if (!$LASTEXITCODE -or (Test-Path rejected.json)) { throw 'Missing input guard' }
           pwsh -NoProfile -File g1-kit/run-g1.ps1 -Hosted -OutputPath hosted.json
           if ($LASTEXITCODE) { throw 'Hosted G1 1080p60 cadence failed' }
       - uses: actions/upload-artifact@v7.0.2
@@ -139,7 +141,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: windows-niconeon-g1-cadence
+          name: windows-niconeon-g1-local-cadence
           path: g1-kit/
           if-no-files-found: error
           retention-days: 14
