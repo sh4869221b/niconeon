@@ -1,270 +1,352 @@
 #include "app/ApplicationController.hpp"
+#include "danmaku/DanmakuRenderNodeItem.hpp"
 #include "danmaku/DanmakuUpdateWorker.hpp"
+#include "playback/MpvItem.hpp"
+#include "ui/LicenseProvider.hpp"
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
-#include <QPointer>
-#include <QScopeGuard>
+#include <QMetaMethod>
+#include <QNetworkReply>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickWindow>
 #include <QSemaphore>
-#include <QSettings>
-#include <QSignalSpy>
+#include <QSqlQuery>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
-#include <QTest>
-#include <QWindow>
 #include <atomic>
-#include <memory>
+#include <cstdio>
+#include <cstdlib>
 
 using namespace niconeon;
+#define CHECK(x)                                                                                                       \
+    do {                                                                                                               \
+        if (!(x)) {                                                                                                    \
+            std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x);                                                  \
+            std::fflush(stderr);                                                                                       \
+            std::abort();                                                                                              \
+        }                                                                                                              \
+    } while (false)
 
 class ProbeApp final : public QGuiApplication {
   public:
     using QGuiApplication::QGuiApplication;
     std::atomic<QObject *> dispatcher{nullptr};
-    bool notify(QObject *receiver, QEvent *event) override {
-        if (!dispatcher.load() && event->type() == QEvent::MetaCall &&
-            QByteArrayView(receiver->metaObject()->className()).endsWith("CommentWorker"))
-            dispatcher.store(receiver);
-        return QGuiApplication::notify(receiver, event);
-    }
-};
-
-struct Barrier {
-    QSemaphore entered, resume;
-    std::atomic<bool> expired{false};
-    std::atomic<QThread *> owner{nullptr};
-    std::atomic<int> visits{0};
-    void hold() {
-        if (++visits != 1)
-            return;
-        owner = QThread::currentThread();
-        entered.release();
-        expired = !resume.tryAcquire(1, 8000);
+    std::atomic<bool> markSql{false}, sqlFinished{false};
+    QSemaphore sqlEntered;
+    bool notify(QObject *target, QEvent *ev) override {
+        if (ev->type() == QEvent::MetaCall &&
+            QByteArrayView(target->metaObject()->className()).endsWith("CommentWorker")) {
+            dispatcher = target;
+            if (markSql.exchange(false)) {
+                sqlEntered.release();
+                const bool ok = QGuiApplication::notify(target, ev);
+                sqlFinished = true;
+                return ok;
+            }
+        }
+        return QGuiApplication::notify(target, ev);
     }
 };
 
 class Observer final : public QObject {
     Q_OBJECT
   public:
-    std::shared_ptr<Barrier> gate = std::make_shared<Barrier>();
-    std::atomic<int> count{0};
+    QSemaphore entered, resume;
+    std::atomic<int> failed{0};
   public slots:
-    void snapshot() {
-        ++count;
-    }
     void hold() {
-        auto work = gate;
-        work->hold();
+        entered.release();
+        CHECK(resume.tryAcquire(1, 8000));
+    }
+    void failedOperation() {
+        ++failed;
     }
 };
 
-class DanmakuMotionTest final : public QObject {
-    Q_OBJECT
-    QTemporaryDir settings;
-  private slots:
-    void initTestCase() {
-        QCOMPARE(QGuiApplication::platformName(), QStringLiteral("windows"));
-        QVERIFY(qEnvironmentVariableIsEmpty("NICONEON_DANMAKU_WORKER"));
-        QVERIFY(settings.isValid());
-        QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
-        QCoreApplication::setOrganizationName("ShutdownQA");
-        QCoreApplication::setApplicationName("LiveController");
-    }
-    void held_data() {
-        QTest::addColumn<bool>("interrupt");
-        QTest::addColumn<bool>("stopping");
-        QTest::newRow("normal") << false << true;
-        QTest::newRow("exit-live") << true << false;
-        QTest::newRow("exit-closing") << true << true;
-    }
-    void held() {
-        QFETCH(bool, interrupt);
-        QFETCH(bool, stopping);
-        auto &app = *static_cast<ProbeApp *>(qApp);
-        app.dispatcher = nullptr;
+struct Report {
+    int about = 0, ready = 0, retired = 0, code = -1, beats = 0, late = 0, requests = 0;
+    int reentered = 0;
+    qint64 elapsed = -1;
+    std::atomic<int> workers{0}, replyGone{0};
+    QByteArray order;
+    bool windowGone = false, engineGone = false, controllerGone = false, appGone = false;
+};
+
+class DanmakuMotionTest {
+  public:
+    static void run(ProbeApp &app, Report &r, const QByteArray &mode, const QString &root) {
+        const bool windowClose = mode == "window";
+        const bool held = mode == "held-CM" || mode == "held-MC";
+        const bool io = mode == "socket";
+        const bool busy = mode == "writer";
+        const bool recursive = mode == "reenter";
+        CHECK(held || io || busy || windowClose || recursive);
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
         ServiceOptions options;
-        options.memoryStore = true;
-        auto ctl = std::make_unique<ApplicationController>(options);
-        QPointer<ApplicationController> gui = ctl.get();
-        auto *service = ctl->findChild<CommentService *>();
-        auto *d = ctl->danmaku();
-        QVERIFY(service && d && d->m_updateWorker);
-        d->m_frameTimer.stop();
-        d->setViewportSize(640, 480);
-        d->setPlaybackPaused(false);
-        d->setGlyphWarmupEnabled(false);
-        QWindow window;
-        window.resize(480, 320);
-        window.show();
-        QTRY_VERIFY(window.isVisible());
-        QSignalSpy init(service, &CommentService::filtersChanged);
-        QVERIFY(service->listFilters());
-        QTRY_VERIFY(init.size() >= 1 && !service->queueDepth() && app.dispatcher.load());
-        auto *comment = app.dispatcher.load();
-        QPointer<QThread> c = comment->thread(), m = d->m_updateWorker->thread();
-        QVERIFY(c && m && c != m && c != qApp->thread() && m != qApp->thread());
-        QVariantList rows;
-        for (int i = 0; i < 4608; ++i)
-            rows.append(
-                QVariantMap{{"comment_id", QString::number(i)}, {"user_id", "one"}, {"text", "motion"}, {"at_ms", 0}});
-        d->appendComments(rows, 0);
-        QCOMPARE(d->activeItemCount(), 4608);
-
-        QSignalSpy changed(d, &DanmakuController::renderSnapshotChanged);
-        QSignalSpy posted(service, &CommentService::filtersChanged);
-        QSignalSpy ready(ctl.get(), &ApplicationController::readyToQuit);
+        options.storePaths = StorePaths{root + "/data.db", root + "/cache.db"};
+        options.fetch.watchBaseUrl = QUrl(QString("http://127.0.0.1:%1/").arg(server.serverPort()));
+        options.fetch.allowLoopbackHttp = true;
+        options.fetch.timeoutMs = 60000;
+        const auto lock = QStringLiteral("qa-peer");
+        QSqlDatabase peer;
         Observer observer;
-        auto cg = observer.gate, mg = std::make_shared<Barrier>();
-        auto bytes = std::make_shared<std::atomic<qsizetype>>(0);
-        // Installed after production connections. Both owner signal stacks
-        // remain live and the GUI has not consumed the queued replies.
-        const auto *meta = comment->metaObject();
-        QMetaMethod published, mutating;
-        for (int i = meta->methodOffset(); i < meta->methodCount(); ++i) {
-            const auto method = meta->method(i);
-            if (method.methodType() == QMetaMethod::Signal && method.name() == "filtersChanged")
-                published = method;
-            if (method.methodType() == QMetaMethod::Signal && method.name() == "ngAdded")
-                mutating = method;
-        }
-        const auto *sink = observer.metaObject();
-        QVERIFY(published.isValid() && mutating.isValid());
-        QVERIFY(connect(comment, published, &observer, sink->method(sink->indexOfSlot("snapshot()")),
-                        Qt::DirectConnection));
-        auto weak = std::make_shared<QWeakPointer<DanmakuWorkerFrame>>();
-        QVERIFY(connect(comment, mutating, &observer, sink->method(sink->indexOfSlot("hold()")), Qt::DirectConnection));
-        connect(
-            d->m_updateWorker, &DanmakuUpdateWorker::frameProcessed, &observer,
-            [mg, bytes, weak](const DanmakuWorkerFramePtr &f) {
-                *weak = f.toWeakRef();
-                *bytes = f->changedRows.size() * qsizetype(sizeof(DanmakuWorkerRowState)) +
-                         f->removeRows.size() * qsizetype(sizeof(int));
-                mg->hold();
-            },
-            Qt::DirectConnection);
-        const auto release = qScopeGuard([cg, mg] {
-            cg->resume.release();
-            mg->resume.release();
-        });
-        auto workerGone = std::make_shared<QSemaphore>();
-        auto threadDone = std::make_shared<QSemaphore>();
-        for (QObject *worker : {comment, static_cast<QObject *>(d->m_updateWorker)}) {
-            connect(
-                worker, &QObject::destroyed, &observer, [workerGone] { workerGone->release(); }, Qt::DirectConnection);
-            connect(
-                worker->thread(), &QThread::finished, &observer, [threadDone] { threadDone->release(); },
-                Qt::DirectConnection);
-        }
-        int depth = -1;
-        bool armed = false;
-        bool timedOut = false;
-        int queueAtEnd = -1;
-        connect(ctl.get(), &ApplicationController::readyToQuit, &window, [&] {
-            queueAtEnd = service->queueDepth();
-        });
-        bool firstReleased = false, secondReleased = false, retried = false;
-        QTimer advance;
-        advance.setInterval(10);
-        const auto first = stopping ? mg : cg, second = stopping ? cg : mg;
-        const auto firstOwner = stopping ? m : c, secondOwner = stopping ? c : m;
-        connect(&advance, &QTimer::timeout, &window, [&] {
-            // Only fresh event dispatch can drive release after the first exit.
-            QVERIFY(ready.isEmpty() && secondOwner && !second->expired && !first->expired);
-            QVERIFY(!service->listFilters());
-            if (!retried) {
-                retried = true;
-                QCoreApplication::exit(39);
-                return;
-            }
-            if (!firstReleased) {
-                QVERIFY(c && m);
-                firstReleased = true;
-                first->resume.release();
-            } else if (!firstOwner) {
-                secondReleased = true;
-                advance.stop();
-                second->resume.release();
-            }
-        });
-        QTimer::singleShot(18000, &window, [&] {
-            timedOut = true;
-            QCoreApplication::exit(88);
-        });
-        QTimer::singleShot(0, &window, [&] {
-            const auto emergencyExit = qScopeGuard([&] {
-                if (!armed)
-                    QCoreApplication::exit(99);
+        QSemaphore inMotion, resumeMotion;
+        QElapsedTimer close;
+        {
+            ApplicationController controller(options);
+            auto *service = controller.findChild<CommentService *>();
+            auto *d = controller.danmaku();
+            CHECK(service && d && d->m_updateWorker);
+            QObject::connect(&controller, &QObject::destroyed, &app, [&] {
+                CHECK(r.engineGone && r.windowGone && r.retired == 2);
+                r.controllerGone = true;
             });
-            // First 15 filter lists are already queued back to the GUI. Command
-            // 16 holds the mutator just before its list. Sixteen are still queued.
-            for (int i = 0; i < 15; ++i)
-                QVERIFY(service->listFilters());
-            QVERIFY(service->addNgUser("synthetic"));
-            for (int i = 0; i < 16; ++i)
-                QVERIFY(service->listFilters());
-            QVERIFY(!service->listFilters());
-            d->scheduleWorkerFrame(16, 0);
-            QVERIFY(cg->entered.tryAcquire(1, 3000) && mg->entered.tryAcquire(1, 3000));
-            QVERIFY(cg->owner.load() == c.data() && mg->owner.load() == m.data());
-            depth = service->queueDepth();
-            QCOMPARE(depth, 32);
-            QCOMPARE(observer.count.load(), 15);
-            QCOMPARE(posted.size(), 0);
-            QVERIFY(d->m_workerBusy && !weak->isNull());
-            QCOMPARE(d->m_motion.requestPeakBytes, DanmakuMotionMailbox::maxPayloadBytes);
-            QCOMPARE(bytes->load(), DanmakuMotionMailbox::maxPayloadBytes);
-            auto seq = d->m_workerSeq;
-            for (int i = 0; i < 513; ++i) {
-                d->syncWorkerRows({i});
-                d->scheduleWorkerFrame(16, 0);
+            {
+                QQmlApplicationEngine engine;
+                QObject::connect(&engine, &QObject::destroyed, &app, [&] {
+                    CHECK(r.retired == 2);
+                    r.engineGone = true;
+                });
+                engine.rootContext()->setContextProperty("application", &controller);
+                engine.load(QUrl("qrc:/qt/qml/Niconeon/Main.qml"));
+                CHECK(engine.rootObjects().size() == 1);
+                auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+                CHECK(window && window->objectName() == "mainWindow");
+                QObject::connect(window, &QObject::destroyed, &app, [&] {
+                    CHECK(r.retired == 2);
+                    r.windowGone = true;
+                });
+                bool armed = false, closing = false, released = false, pending = false;
+                int initialLists = 0;
+                QPointer<QThread> c, m;
+                QObject *worker = nullptr;
+                QTimer pulse;
+                pulse.setInterval(10);
+                QObject::connect(service, &CommentService::filtersChanged, &pulse, [&] {
+                    if (closing)
+                        ++r.late;
+                    else
+                        ++initialLists;
+                });
+                QObject::connect(service, &CommentService::operationFailed, &pulse, [&] {
+                    if (closing)
+                        ++r.late;
+                });
+                QObject::connect(service, &CommentService::opened, &pulse, [&] {
+                    if (closing)
+                        ++r.late;
+                });
+                QObject::connect(d, &DanmakuController::renderSnapshotChanged, &pulse, [&] {
+                    if (closing)
+                        ++r.late;
+                });
+                QObject::connect(&controller, &ApplicationController::readyToQuit, &pulse, [&] {
+                    CHECK(!c && !m && r.workers == 2 && r.retired >= 1 && service->queueDepth() == 0);
+                    CHECK(++r.ready == 1);
+                    controller.shutdown();
+                });
+                QObject::connect(&app, &QCoreApplication::aboutToQuit, &pulse, [&] {
+                    CHECK(closing && ++r.about <= 6);
+                    if (recursive && r.about == 1) {
+                        ++r.reentered;
+                        QCoreApplication::exit(43);
+                    }
+                    controller.shutdown();
+                    controller.shutdown();
+                    CHECK(!service->listFilters());
+                    if (held && r.about == 1) {
+                        CHECK(!r.ready && c && m);
+                        QTimer::singleShot(0, &pulse, [&] {
+                            ++r.reentered;
+                            QCoreApplication::exit(39);
+                        });
+                    }
+                });
+                auto stop = [&] {
+                    CHECK(!closing && window->isVisible());
+                    closing = true;
+                    close.start();
+                    if (windowClose) {
+                        CHECK(!window->close());
+                        CHECK(window->isVisible() && !service->listFilters());
+                        CHECK(!window->close());
+                    } else {
+                        QCoreApplication::exit(37);
+                    }
+                };
+                QObject::connect(&server, &QTcpServer::newConnection, &pulse, [&] {
+                    auto *client = server.nextPendingConnection();
+                    CHECK(io && client);
+                    QObject::connect(client, &QTcpSocket::readyRead, &pulse, [&, client] {
+                        if (!client->canReadLine() || r.requests)
+                            return;
+                        CHECK(client->readLine().startsWith("GET /sm1234?"));
+                        ++r.requests;
+                        // The server deliberately never sends a byte or closes the socket.
+                        CHECK(QMetaObject::invokeMethod(
+                            worker,
+                            [&] {
+                                auto *reply = worker->findChild<QNetworkReply *>();
+                                CHECK(reply && reply->isRunning());
+                                QObject::connect(
+                                    reply, &QObject::destroyed, &pulse, [&] { ++r.replyGone; }, Qt::DirectConnection);
+                                CHECK(QMetaObject::invokeMethod(&pulse, stop, Qt::QueuedConnection));
+                            },
+                            Qt::QueuedConnection));
+                    });
+                });
+                QObject::connect(&pulse, &QTimer::timeout, &pulse, [&] {
+                    if (closing) {
+                        ++r.beats;
+                        if (held && r.reentered) {
+                            const bool cm = mode == "held-CM";
+                            if (!released) {
+                                CHECK(c && m && !r.ready);
+                                released = true;
+                                (cm ? observer.resume : resumeMotion).release();
+                            } else if (!pending && (cm ? !c : !m)) {
+                                CHECK((cm ? bool(m) : bool(c)) && !r.ready);
+                                pending = true;
+                                (cm ? resumeMotion : observer.resume).release();
+                            }
+                        }
+                        return;
+                    }
+                    if (armed || !initialLists || service->queueDepth() != 0 || !app.dispatcher.load() ||
+                        !window->isVisible() || d->m_workerBusy)
+                        return;
+                    armed = true;
+                    worker = app.dispatcher.load();
+                    c = worker->thread();
+                    m = d->m_updateWorker->thread();
+                    CHECK(c && m && c != m && c != app.thread() && m != app.thread());
+                    d->m_frameTimer.stop();
+                    for (QObject *w : {worker, static_cast<QObject *>(d->m_updateWorker)}) {
+                        char id = (w == worker) ? 'C' : 'M';
+                        QObject::connect(w, &QObject::destroyed, &pulse, [&] { ++r.workers; }, Qt::DirectConnection);
+                        QObject::connect(w->thread(), &QObject::destroyed, &pulse, [&, id] {
+                            CHECK((!r.ready || r.retired == 1) && !r.engineGone && !r.appGone &&
+                                  QThread::currentThread() == app.thread());
+                            r.order += id;
+                            ++r.retired;
+                        });
+                    }
+                    auto tap = [&](const char *signal, const char *slot) {
+                        const auto *meta = worker->metaObject();
+                        for (int i = meta->methodOffset(); i < meta->methodCount(); ++i) {
+                            const auto method = meta->method(i);
+                            if (method.methodType() == QMetaMethod::Signal && method.name() == signal) {
+                                const auto *target = observer.metaObject();
+                                CHECK(QObject::connect(worker, method, &observer,
+                                                       target->method(target->indexOfSlot(slot)),
+                                                       Qt::DirectConnection));
+                                return;
+                            }
+                        }
+                        CHECK(false);
+                    };
+                    tap("operationFailed", "failedOperation()");
+                    if (io) {
+                        service->openVideo({}, "sm1234");
+                        return;
+                    }
+                    if (busy) {
+                        peer = QSqlDatabase::addDatabase("QSQLITE", lock);
+                        peer.setDatabaseName(options.storePaths->dataPath);
+                        CHECK(peer.open() && QSqlQuery(peer).exec("BEGIN IMMEDIATE"));
+                        app.markSql = true;
+                        CHECK(service->addNgUser("locked-ng"));
+                        CHECK(app.sqlEntered.tryAcquire(1, 2000));
+                        QTimer::singleShot(100, &pulse, [&] {
+                            CHECK(!app.sqlFinished && service->queueDepth() == 1);
+                            stop();
+                        });
+                        return;
+                    }
+                    if (held) {
+                        tap("ngAdded", "hold()");
+                        QObject::connect(
+                            d->m_updateWorker, &DanmakuUpdateWorker::frameProcessed, &pulse,
+                            [&] {
+                                inMotion.release();
+                                CHECK(resumeMotion.tryAcquire(1, 8000));
+                            },
+                            Qt::DirectConnection);
+                        d->setPlaybackPaused(false);
+                        d->appendComments(
+                            {QVariantMap{{"comment_id", "1"}, {"user_id", "u"}, {"text", "fixture"}, {"at_ms", 0}}}, 0);
+                        for (int i = 0; i < 15; ++i)
+                            CHECK(service->listFilters());
+                        CHECK(service->addNgUser("synthetic"));
+                        for (int i = 0; i < 16; ++i)
+                            CHECK(service->listFilters());
+                        d->scheduleWorkerFrame(16, 0);
+                        CHECK(observer.entered.tryAcquire(1, 3000) && inMotion.tryAcquire(1, 3000));
+                        CHECK(d->m_workerBusy && service->queueDepth() == 32 && !service->listFilters());
+                    }
+                    stop();
+                });
+                CHECK(service->listFilters());
+                pulse.start();
+                QTimer::singleShot(16000, &pulse, [] { CHECK(false); });
+                r.code = controller.exec();
+                r.elapsed = close.elapsed();
+                pulse.stop();
+                CHECK(armed && closing && r.ready == 1 && r.retired == 2 && r.late == 0 && r.about >= 1);
+                CHECK(r.code == (windowClose ? 0 : 37));
+                CHECK(!r.windowGone && !r.engineGone && !r.appGone);
+                if (io)
+                    CHECK(r.requests == 1 && r.replyGone == 1);
+                if (held)
+                    CHECK(r.reentered == 1 && pending && r.beats >= 2 && r.order == mode.right(2));
+                if (busy) {
+                    CHECK(app.sqlFinished && observer.failed == 1 && r.beats >= 5 && r.order == "MC");
+                    CHECK(QSqlQuery(peer).exec("ROLLBACK"));
+                    peer.close();
+                    peer = QSqlDatabase();
+                    QSqlDatabase::removeDatabase(lock);
+                }
+                CHECK(r.elapsed < 8000);
             }
-            QCOMPARE(d->m_workerSeq, seq);
-            QVERIFY(d->m_motion.replace && d->m_motion.edits.isEmpty());
-            if (stopping) {
-                ctl->shutdown();
-                QVERIFY(!service->listFilters());
-            }
-            armed = true;
-            if (interrupt) {
-                advance.start();
-                QCoreApplication::exit(37);
-            } else {
-                cg->resume.release();
-                mg->resume.release();
-            }
-        });
-        const int code = ctl->exec();
-        QVERIFY(armed && !timedOut);
-        QCOMPARE(code, interrupt ? 37 : 0);
-        QVERIFY(gui && !c && !m);
-        QCOMPARE(firstReleased, interrupt);
-        QCOMPARE(secondReleased, interrupt);
-        QCOMPARE(retried, interrupt);
-        QVERIFY(threadDone->tryAcquire(2, 3000));
-        QVERIFY(workerGone->tryAcquire(2, 3000));
-        const int pendingOwners = int(bool(c)) + int(bool(m));
-
-        QVERIFY(!timedOut && !cg->expired && !mg->expired);
-        QCOMPARE(observer.count.load(), 16);
-        QCOMPARE(cg->visits.load(), 1);
-        QCOMPARE(mg->visits.load(), 1);
-        QCOMPARE(ready.size(), 1);
-        QCOMPARE(queueAtEnd, 0);
-        QCOMPARE(posted.size(), 0);
-        QCOMPARE(changed.size(), 0);
-        QVERIFY(weak->isNull());
-        qInfo().nospace() << "LOOP " << QTest::currentDataTag() << " exit=" << code << " admitted=" << depth
-                          << " pending_lists=15 running=1 queued=16 motion_flight=1 request=258048 reply="
-                          << bytes->load() << " workers_destroyed=2 stranded=" << pendingOwners
-                          << " ready=" << ready.size() << " late=0 frame_released=1 cleaned=2"
-                          << " external_retry=" << int(retried) << " independent=" << int(secondReleased);
-        QVERIFY2(pendingOwners == 0, "worker owners still pending at application teardown");
+            CHECK(r.engineGone && r.windowGone && !r.controllerGone);
+        }
+        CHECK(r.controllerGone && !r.appGone);
     }
 };
+
 int main(int argc, char **argv) {
-    ProbeApp app(argc, argv);
-    app.setQuitOnLastWindowClosed(false);
-    DanmakuMotionTest test;
-    return QTest::qExec(&test, argc, argv);
+    CHECK(argc == 2);
+    QByteArray mode(argv[1]);
+    Report r;
+    {
+        ProbeApp app(argc, argv);
+        CHECK(QGuiApplication::platformName() == "windows" && qEnvironmentVariableIsEmpty("NICONEON_DANMAKU_WORKER"));
+        QObject::connect(&app, &QObject::destroyed, [&] {
+            CHECK(r.controllerGone && r.retired == 2);
+            r.appGone = true;
+        });
+        QTemporaryDir root;
+        CHECK(root.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
+        QCoreApplication::setOrganizationName("LifetimeQA");
+        QCoreApplication::setApplicationName("Isolated");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<MpvItem>("Niconeon", 1, 0, "MpvItem");
+        qmlRegisterType<DanmakuController>("Niconeon", 1, 0, "DanmakuController");
+        qmlRegisterType<DanmakuRenderNodeItem>("Niconeon", 1, 0, "DanmakuRenderNodeItem");
+        qmlRegisterType<LicenseProvider>("Niconeon", 1, 0, "LicenseProvider");
+        DanmakuMotionTest::run(app, r, mode, root.path());
+    }
+    CHECK(r.appGone);
+    std::printf("LIFETIME %s code=%d about=%d reentered=%d ready=%d order=%s beats=%d close_ms=%lld requests=%d "
+                "reply_gone=%d workers=%d owners=%d late=%d window=1 engine=1 controller=1 app=1\n",
+                mode.constData(), r.code, r.about, r.reentered, r.ready, r.order.constData(), r.beats,
+                static_cast<long long>(r.elapsed), r.requests, r.replyGone.load(), r.workers.load(), r.retired, r.late);
+    return 0;
 }
 #include "live.moc"

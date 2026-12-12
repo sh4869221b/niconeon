@@ -1,7 +1,7 @@
-name: Windows stop the primary event loop with both owners live
+name: Windows native application shutdown and I-O cancellation
 on:
   push:
-    branches: [qa/motion-postloop-78]
+    branches: [qa/motion-lifetime-78]
 
 permissions:
   actions: read
@@ -39,7 +39,6 @@ jobs:
           git merge-base --is-ancestor "$ORIGINAL" "$PRODUCT"
           git diff --check "$ORIGINAL" "$PRODUCT"
           test "$(git rev-parse "$PRODUCT^")" = 033a17a863083f01fbc6c9271a52936dd0bd6114
-          git diff --exit-code 3696a0f8f8b38149c85a5992a9d29c2bd6d550f8 HEAD -- tests/qa/live-owners
           git diff --exit-code "$PRODUCT^" "$PRODUCT" -- . ':!docs/application-contracts.md' ':!src/filters/FilterEngine.cpp' ':!src/filters/FilterEngine.hpp' ':!src/filters/FilterManager.cpp' ':!tests/unit/filter_manager_test.cpp'
           git diff --exit-code e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47 "$PRODUCT^" -- . ':!docs/architecture.md' ':!src/app/ApplicationController.cpp' ':!src/app/ApplicationController.hpp' ':!src/app/main.cpp' ':!tests/unit/application_controller_test.cpp'
           mkdir -p D:/product evidence
@@ -98,25 +97,28 @@ jobs:
             -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF \
             -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
             -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
-          cmake --build build/native --parallel 4 --target live_owners 2>&1 | tee evidence/build.txt
-          sha256sum build/native/live_owners.exe "$runtime/libmpv-2.dll" tests/qa/live-owners/* >> evidence/SHA256SUMS
-          export PATH="$PATH:$runtime"
-          export QT_QPA_PLATFORM=windows
+          cmake --build build/native --parallel 4 --target niconeon 2>&1 | tee evidence/build.txt
+          sha256sum build/native/niconeon.exe "$runtime/libmpv-2.dll" tests/qa/live-owners/* >> evidence/SHA256SUMS
+          export PATH="$PATH:$runtime" QT_QPA_PLATFORM=windows QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusion
+          test -z "${NICONEON_DANMAKU_WORKER-}${NICONEON_SYNTHETIC_COMMENTS-}${NICONEON_NICONICO_COOKIE-}${NICONICO_COOKIE-}"
+          failed=0
           for run in 1 2 3; do
-            name="evidence/live-$run"
-            rc=0
-            timeout 70 build/native/live_owners.exe -o "$name.xml,junitxml" -o "$name.txt,txt" || rc=$?
-            cat "$name.txt"
-            test "$(grep -c 'LOOP .*admitted=32 pending_lists=15 running=1 queued=16 motion_flight=1 request=258048 reply=258048 workers_destroyed=2 .*late=0 frame_released=1 cleaned=2' "$name.txt")" = 3
-            grep -q 'LOOP normal exit=0 .*stranded=0 ready=1' "$name.txt"
-            test "$rc" = 0
-            grep -q '5 passed, 0 failed, 0 skipped' "$name.txt"
-            test "$(grep -c 'LOOP exit-.* exit=37 .*stranded=0 ready=1 .*external_retry=1 independent=1' "$name.txt")" = 2
+            for mode in window held-CM held-MC socket writer reenter; do
+              name="evidence/$mode-$run.txt"
+              rc=0
+              timeout 25 build/native/niconeon.exe "$mode" > "$name" 2>&1 || rc=$?
+              if [[ "$rc" != 0 ]] || ! grep -q "LIFETIME $mode .*ready=1 .*workers=2 owners=2 late=0 window=1 engine=1 controller=1 app=1" "$name"; then
+                failed=1
+                echo "FAILED $mode $rc"
+              fi
+              tail -12 "$name"
+            done
           done
+          test "$failed" = 0
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: motion-postloop-${{ matrix.arm }}-${{ github.sha }}
+          name: motion-lifetime-${{ matrix.arm }}-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14
