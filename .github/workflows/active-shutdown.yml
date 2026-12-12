@@ -17,6 +17,7 @@ jobs:
     env:
       BASE_QA: 5bcbc7733fe3871bdc2a7c3eb62308065e3c3e57
       PRODUCT: d691e229cdb524298630bea318c3ccc11c99f721
+      FIXED: f7593b206882c32d9efb6017b2dc0361c788554c
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -31,10 +32,17 @@ jobs:
           set -euo pipefail
           git diff --exit-code "$BASE_QA" HEAD -- . ':!tests/qa/active-shutdown' ':!tests/qa/join-gates/README.md' ':!.github/workflows/worker-join-gates.yml' ':!.github/workflows/active-shutdown.yml'
           test "$(git rev-parse "$PRODUCT^{tree}")" = 53a544acad6ac9fe450be8f7787ddb8267c47b1f
-          mkdir -p evidence D:/src/product
-          echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID runtime=$RUNTIME_SHA product=$PRODUCT" | tee evidence/source.txt
-          git archive "$PRODUCT" | tee D:/product.tar | tar -xf - -C D:/src/product
-          sha256sum D:/product.tar >> evidence/source.txt
+          git merge-base --is-ancestor "$PRODUCT" "$FIXED"
+          test "$(git rev-parse "$FIXED^{tree}")" = 30d4c097b1ab6fb39cdd5f21863bbe6be05d2da7
+          git diff --exit-code "$PRODUCT" "$FIXED" -- . ':!src/app/CommentService.cpp' ':!tests/unit/comment_service_test.cpp' ':!docs/architecture.md'
+          mkdir -p evidence
+          echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID runtime=$RUNTIME_SHA" | tee evidence/source.txt
+          for arm in PRODUCT FIXED; do
+            mkdir -p "D:/src/$arm"
+            echo "$arm=${!arm}" | tee -a evidence/source.txt
+            git archive "${!arm}" | tee "D:/$arm.tar" | tar -xf - -C "D:/src/$arm"
+            sha256sum "D:/$arm.tar" >> evidence/source.txt
+          done
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -79,18 +87,29 @@ jobs:
           tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
           qa=tests/qa/active-shutdown
           sha256sum "$qa"/* /ucrt64/bin/Qt6{Core,Gui,Test}.dll "$runtime/libmpv-2.dll" > evidence/SHA256SUMS
-          for mode in OFF ON; do
-            if [[ "$mode" == ON ]]; then
-              python "$qa/stage.py" /d/src/product | tee evidence/taps.txt
-            fi
-            cmake -S /d/src/product -B /d/out -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_PROJECT_niconeon_INCLUDE="$(cygpath -am "$qa/probe.cmake")" -DACTIVE_TAPS="$mode" \
-              -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF \
-              -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
-              -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
-            cmake --build /d/out --parallel 4 --target active_close 2>&1 | tee "evidence/$mode-build.txt"
-            cp /d/out/active_close.exe "/d/out/active-$mode.exe"
-            sha256sum "/d/out/active-$mode.exe" >> evidence/SHA256SUMS
+          export PATH="$PATH:$runtime"
+          for arm in PRODUCT FIXED; do
+            for mode in OFF ON; do
+              if [[ "$mode" == ON ]]; then
+                python "$qa/stage.py" /d/src/$arm | tee "evidence/$arm-taps.txt"
+              fi
+              cmake -S /d/src/$arm -B /d/out/$arm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_PROJECT_niconeon_INCLUDE="$(cygpath -am "$qa/probe.cmake")" -DACTIVE_TAPS="$mode" \
+                -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF \
+                -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
+                -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+              cmake --build /d/out/$arm --parallel 4 --target active_close 2>&1 | tee "evidence/$arm-$mode-build.txt"
+              if [[ "$arm" == FIXED && "$mode" == OFF ]]; then
+                cmake --build /d/out/$arm --parallel 4 --target comment_service_test service_regression_test application_controller_test \
+                  niconico_fetcher_test filter_manager_test store_test comment_timeline_test danmaku_ng_drop_test
+                ctest --test-dir /d/out/$arm --output-on-failure --no-tests=error --repeat until-fail:3 \
+                  -R '^(comment_service|service_regression|application_controller|niconico_fetcher|filter_manager|store|comment_timeline|danmaku_ng_drop)_test$' \
+                  --output-junit "$(cygpath -am evidence/ctest.xml)" | tee evidence/ctest.txt
+                grep -q '100% tests passed out of 8' evidence/ctest.txt
+              fi
+              cp /d/out/$arm/active_close.exe "/d/out/$arm/active-$mode.exe"
+              sha256sum "/d/out/$arm/active-$mode.exe" >> evidence/SHA256SUMS
+            done
           done
       - name: Check posted replies and finite holds through both warnings
         shell: msys2 {0}
@@ -101,22 +120,31 @@ jobs:
           export PATH="$PATH:$(cygpath -u "$RUNNER_TEMP")/motion-runtime/bin/niconeon-windows-x86_64"
           failed=0
           for run in 1 2 3; do
-            for mode in OFF ON; do
-              name="evidence/$mode-$run"
-              rc=0
-              "/d/out/active-$mode.exe" -o "$name.txt,txt" -o "$name.xml,junitxml" || rc=$?
-              cat "$name.txt"
-              grep 'ACTIVE ' "$name.txt" | sed "s/^/$mode $run /" >> evidence/observations.txt || failed=1
-              tag=inside-write
-              if [[ "$mode" == OFF ]]; then tag=posted-write-and-frame; fi
-              test "$rc" = 1 || failed=1
-              grep -Fq "FAIL!  : DanmakuRasterHandoffTest::closing($tag)" "$name.txt" || failed=1
-              grep -q 'late worker result changed the closing GUI' "$name.txt" || failed=1
-              grep -q '4 passed, 1 failed, 0 skipped' "$name.txt" || failed=1
-              grep -q "ACTIVE $tag .*ng=1 filters=1 changed=1 fade=1" "$name.txt" || failed=1
+            for arm in PRODUCT FIXED; do
+              for mode in OFF ON; do
+                name="evidence/$arm-$mode-$run"
+                rc=0
+                "/d/out/$arm/active-$mode.exe" -o "$name.txt,txt" -o "$name.xml,junitxml" || rc=$?
+                cat "$name.txt"
+                grep 'ACTIVE ' "$name.txt" | sed "s/^/$arm $mode $run /" >> evidence/observations.txt || failed=1
+                tag=inside-write
+                if [[ "$mode" == OFF ]]; then tag=posted-write-and-frame; fi
+                if [[ "$arm" == PRODUCT ]]; then
+                  test "$rc" = 1 || failed=1
+                  grep -Fq "FAIL!  : DanmakuRasterHandoffTest::closing($tag)" "$name.txt" || failed=1
+                  grep -q 'late worker result changed the closing GUI' "$name.txt" || failed=1
+                  grep -q '4 passed, 1 failed, 0 skipped' "$name.txt" || failed=1
+                  grep -q "ACTIVE $tag .*raw_ng=1 .*ng=1 filters=1 changed=1 fade=1" "$name.txt" || failed=1
+                else
+                  test "$rc" = 0 || failed=1
+                  grep -q '5 passed, 0 failed, 0 skipped' "$name.txt" || failed=1
+                  grep -q "ACTIVE $tag .*raw_ng=1 .*ng=0 filters=0 changed=0 fade=0 snapshots=0" "$name.txt" || failed=1
+                fi
+              done
             done
           done
-          test "$(grep -c 'ACTIVE inside-.*warning_expected=1 .*drained=1 joined=1 ready=1' evidence/observations.txt)" = 9
+          test "$(grep -c 'ACTIVE inside-.*warning_expected=1 .*drained=1 joined=1 ready=1' evidence/observations.txt)" = 18
+          test "$(grep -c 'ACTIVE live mutation=1 filters=1 fade=1 motion=1 tick=1' evidence/observations.txt)" = 6
           exit "$failed"
       - uses: actions/upload-artifact@v7.0.2
         if: always()

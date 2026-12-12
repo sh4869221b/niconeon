@@ -2,6 +2,7 @@
 #include "app/ApplicationController.hpp"
 #include "danmaku/DanmakuUpdateWorker.hpp"
 
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QPointer>
 #include <QScopeGuard>
@@ -48,6 +49,16 @@ bool afterWork(QObject *worker) {
     return QMetaObject::invokeMethod(
                worker, [posted] { posted->release(); }, Qt::QueuedConnection) &&
            posted->tryAcquire(1, 3000);
+}
+
+QMetaMethod workerSignal(const QObject *worker, const QByteArray &name) {
+    const auto *meta = worker->metaObject();
+    for (int i = meta->methodOffset(); i < meta->methodCount(); ++i) {
+        const auto method = meta->method(i);
+        if (method.methodType() == QMetaMethod::Signal && method.name() == name)
+            return method;
+    }
+    qFatal("missing comment worker signal");
 }
 
 QVariantList rows() {
@@ -130,6 +141,9 @@ class DanmakuRasterHandoffTest final : public QObject {
         QTRY_COMPARE(service->queueDepth(), 0);
         QObject *worker = app.comment.load();
         QVERIFY(worker);
+        QSignalSpy rawAdded(worker, workerSignal(worker, "ngAdded"));
+        QSignalSpy rawTick(worker, workerSignal(worker, "tickCompleted"));
+        QVERIFY(rawAdded.isValid() && rawTick.isValid());
         QPointer<QThread> commentOwner = worker->thread();
         QPointer<QThread> motionOwner = d->m_updateWorker->thread();
         QVERIFY(commentOwner && motionOwner && commentOwner != motionOwner);
@@ -231,6 +245,7 @@ class DanmakuRasterHandoffTest final : public QObject {
         ctl.shutdown();
         const auto elapsedStop = elapsed.elapsed();
         const auto depth = service->queueDepth();
+        const auto high = service->highWaterMark();
         QVERIFY(!service->addNgUser("late"));
         QVERIFY(!service->listFilters());
         QVERIFY(!service->setRuntimeProfile({}));
@@ -260,6 +275,12 @@ class DanmakuRasterHandoffTest final : public QObject {
         QTRY_COMPARE(service->queueDepth(), 0);
         QTest::qWait(50);
         QVERIFY(joined && !window.isVisible() && !gate->expired);
+        QCOMPARE(rawAdded.size(), int(op == Operation::Insert));
+        QCOMPARE(rawTick.size(), int(op == Operation::Comment));
+        QVERIFY(!service->addNgUser("after-drain"));
+        QVERIFY(!service->listFilters());
+        QCOMPARE(service->queueDepth(), 0);
+        QCOMPARE(service->highWaterMark(), high);
         QCOMPARE(ready.size(), 1);
         QCOMPARE(motionStopped.size(), 1);
         QCOMPARE(commentStopped.size(), 1);
@@ -276,6 +297,7 @@ class DanmakuRasterHandoffTest final : public QObject {
                           << " healthy_ms=" << healthyMs << " end_ms=" << elapsed.elapsed() << " beats=" << beats
                           << " warning_expected=" << int(hold) << " depth=" << depth
                           << " drained=1 joined=1 ready=1 stale=" << service->staleResults() - stale
+                          << " raw_ng=" << rawAdded.size() << " raw_tick=" << rawTick.size()
                           << " frame_replies=" << replies->load() << " ng=" << mutation.size()
                           << " filters=" << filters.size() << " changed=" << changed.size()
                           << " fade=" << int(d->m_items.first().fading) << " snapshots=" << snapshot.size();
