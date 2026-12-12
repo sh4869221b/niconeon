@@ -1,0 +1,5 @@
+function(add_live_owners)
+  add_executable(live_owners "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/live.cpp")
+  target_link_libraries(live_owners PRIVATE niconeon_services Qt6::Test)
+endfunction()
+cmake_language(DEFER CALL add_live_owners)

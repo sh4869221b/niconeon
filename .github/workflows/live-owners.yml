@@ -1,0 +1,108 @@
+name: Windows direct destructor with two saturated live owners
+on:
+  push:
+    branches: [qa/motion-direct-78]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: windows-latest
+    timeout-minutes: 26
+    env:
+      BASE: 03c080b5b08caac9446f4648b16967850efe7db4
+      PRODUCT: 95bdd573426da261370a54acf33d0e61d7e3de76
+      PRODUCT_TREE: 7933380ec6ab5002ef52120874ec0ea25b36a2a6
+      ORIGINAL: 95bdd573426da261370a54acf33d0e61d7e3de76
+      RUNTIME_ID: '16598159981'
+      RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage the exact product tree and verify the scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          git diff --exit-code "$ORIGINAL" HEAD -- . ':!tests/qa/live-owners' ':!.github/workflows/live-owners.yml'
+          git merge-base --is-ancestor "$ORIGINAL" "$PRODUCT"
+          git diff --check "$ORIGINAL" "$PRODUCT"
+          mkdir -p D:/product evidence
+          echo "workflow=$GITHUB_SHA product=$PRODUCT tree=$PRODUCT_TREE runtime=$RUNTIME_SHA" | tee evidence/source.txt
+          git archive "$PRODUCT" | tee D:/product.tar | tar -xf - -C D:/product
+          sha256sum D:/product.tar | tee -a evidence/source.txt
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Use the pinned Qt SDK
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
+          sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
+      - name: Verify pinned Windows runtime
+        id: media
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $media = Join-Path $env:RUNNER_TEMP 'motion-runtime'
+          New-Item -ItemType Directory -Path $media | Out-Null
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ID/zip" -Headers $headers -OutFile "$media/runtime.zip"
+          if ((Get-FileHash -LiteralPath "$media/runtime.zip").Hash -ine $env:RUNTIME_SHA) { throw 'Runtime SHA-256 mismatch' }
+          Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
+          Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/bin"
+      - name: Build the real two-worker teardown controls
+        if: "!cancelled() && steps.media.outcome == 'success'"
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          media="$(cygpath -u "$RUNNER_TEMP")/motion-runtime"
+          runtime="$media/bin/niconeon-windows-x86_64"
+          test -f "$runtime/libmpv-2.dll"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$media/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
+          cmake -S /d/product -B build/native -DCMAKE_PROJECT_niconeon_INCLUDE="$(cygpath -am tests/qa/live-owners/probe.cmake)" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF \
+            -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
+            -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          cmake --build build/native --parallel 4 --target live_owners 2>&1 | tee evidence/build.txt
+          sha256sum build/native/live_owners.exe "$runtime/libmpv-2.dll" tests/qa/live-owners/* >> evidence/SHA256SUMS
+          export PATH="$PATH:$runtime"
+          export QT_QPA_PLATFORM=windows
+          for run in 1 2 3; do
+            name="evidence/live-$run"
+            timeout 60 build/native/live_owners.exe -o "$name.xml,junitxml" -o "$name.txt,txt" || { cat "$name.txt"; exit 1; }
+            cat "$name.txt"
+            grep -q '6 passed, 0 failed, 0 skipped' "$name.txt"
+            test "$(grep -c 'LIVE .*gui_release=1 retired=2 .*comment_depth=32 request=258048 reply=258048 late=0' "$name.txt")" = 4
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: motion-direct-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14

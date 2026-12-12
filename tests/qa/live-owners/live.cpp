@@ -1,0 +1,197 @@
+#include "app/ApplicationController.hpp"
+#include "danmaku/DanmakuUpdateWorker.hpp"
+
+#include <QGuiApplication>
+#include <QPointer>
+#include <QScopeGuard>
+#include <QSemaphore>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QWindow>
+#include <atomic>
+#include <memory>
+
+using namespace niconeon;
+
+class ProbeApp final : public QGuiApplication {
+  public:
+    using QGuiApplication::QGuiApplication;
+    std::atomic<QObject *> dispatcher{nullptr};
+    bool notify(QObject *receiver, QEvent *event) override {
+        if (!dispatcher.load() && event->type() == QEvent::MetaCall &&
+            QByteArrayView(receiver->metaObject()->className()).endsWith("CommentWorker"))
+            dispatcher.store(receiver);
+        return QGuiApplication::notify(receiver, event);
+    }
+};
+
+struct Barrier {
+    QSemaphore entered, resume;
+    std::atomic<bool> expired{false};
+    std::atomic<QThread *> owner{nullptr};
+    std::atomic<int> visits{0};
+    void hold() {
+        if (++visits != 1)
+            return;
+        owner = QThread::currentThread();
+        entered.release();
+        expired = !resume.tryAcquire(1, 8000);
+    }
+};
+
+class Observer final : public QObject {
+    Q_OBJECT
+  public:
+    std::shared_ptr<Barrier> gate = std::make_shared<Barrier>();
+  public slots:
+    void hold() {
+        auto work = gate;
+        work->hold();
+    }
+};
+
+class DanmakuMotionTest final : public QObject {
+    Q_OBJECT
+    QTemporaryDir settings;
+  private slots:
+    void initTestCase() {
+        QCOMPARE(QGuiApplication::platformName(), QStringLiteral("windows"));
+        QVERIFY(qEnvironmentVariableIsEmpty("NICONEON_DANMAKU_WORKER"));
+        QVERIFY(settings.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+        QCoreApplication::setOrganizationName("ShutdownQA");
+        QCoreApplication::setApplicationName("LiveController");
+    }
+    void held_data() {
+        QTest::addColumn<bool>("direct");
+        QTest::addColumn<bool>("commentFirst");
+        QTest::newRow("close-CM") << false << true;
+        QTest::newRow("close-MC") << false << false;
+        QTest::newRow("destroy-CM") << true << true;
+        QTest::newRow("destroy-MC") << true << false;
+    }
+    void held() {
+        QFETCH(bool, direct);
+        QFETCH(bool, commentFirst);
+        auto &app = *static_cast<ProbeApp *>(qApp);
+        app.dispatcher = nullptr;
+        ServiceOptions options;
+        options.memoryStore = true;
+        auto ctl = std::make_unique<ApplicationController>(options);
+        QPointer<ApplicationController> gui = ctl.get();
+        auto *service = ctl->findChild<CommentService *>();
+        auto *d = ctl->danmaku();
+        QVERIFY(service && d && d->m_updateWorker);
+        d->m_frameTimer.stop();
+        d->setViewportSize(640, 480);
+        d->setPlaybackPaused(false);
+        d->setGlyphWarmupEnabled(false);
+        QWindow window;
+        window.resize(480, 320);
+        window.show();
+        QTRY_VERIFY(window.isVisible());
+        QSignalSpy init(service, &CommentService::filtersChanged);
+        QVERIFY(service->listFilters());
+        QTRY_VERIFY(init.size() >= 1 && !service->queueDepth() && app.dispatcher.load());
+        auto *comment = app.dispatcher.load();
+        QPointer<QThread> c = comment->thread(), m = d->m_updateWorker->thread();
+        QVERIFY(c && m && c != m && c != qApp->thread() && m != qApp->thread());
+        QVariantList rows;
+        for (int i = 0; i < 4608; ++i)
+            rows.append(
+                QVariantMap{{"comment_id", QString::number(i)}, {"user_id", "one"}, {"text", "motion"}, {"at_ms", 0}});
+        d->appendComments(rows, 0);
+        QCOMPARE(d->activeItemCount(), 4608);
+        const auto initial = d->renderSnapshot();
+        QSignalSpy changed(d, &DanmakuController::renderSnapshotChanged);
+        QSignalSpy posted(service, &CommentService::filtersChanged);
+        QSignalSpy ready(ctl.get(), &ApplicationController::readyToQuit);
+        Observer observer;
+        auto cg = observer.gate, mg = std::make_shared<Barrier>();
+        auto bytes = std::make_shared<std::atomic<qsizetype>>(0);
+        // Installed after production connections. Both owner signal stacks
+        // remain live and the GUI has not consumed the queued replies.
+        QVERIFY(connect(comment, SIGNAL(filtersChanged(niconeon::FilterSnapshot)), &observer, SLOT(hold()),
+                        Qt::DirectConnection));
+        connect(
+            d->m_updateWorker, &DanmakuUpdateWorker::frameProcessed, &observer,
+            [mg, bytes](const DanmakuWorkerFramePtr &f) {
+                *bytes = f->changedRows.size() * qsizetype(sizeof(DanmakuWorkerRowState)) +
+                         f->removeRows.size() * qsizetype(sizeof(int));
+                mg->hold();
+            },
+            Qt::DirectConnection);
+        const auto release = qScopeGuard([cg, mg] {
+            cg->resume.release();
+            mg->resume.release();
+        });
+        for (int i = 0; i < 32; ++i)
+            QVERIFY(service->listFilters());
+        QVERIFY(!service->listFilters());
+        d->scheduleWorkerFrame(16, 0);
+        QVERIFY(cg->entered.tryAcquire(1, 3000) && mg->entered.tryAcquire(1, 3000));
+        QVERIFY(cg->owner.load() == c.data() && mg->owner.load() == m.data());
+        QCOMPARE(service->queueDepth(), 32);
+        QVERIFY(d->m_workerBusy);
+        const auto request = d->m_motion.requestPeakBytes;
+        QCOMPARE(request, DanmakuMotionMailbox::maxPayloadBytes);
+        QCOMPARE(bytes->load(), request);
+        const auto seq = d->m_workerSeq;
+        for (int i = 0; i < 513; ++i) {
+            d->syncWorkerRows({i});
+            d->scheduleWorkerFrame(16, 0);
+        }
+        QCOMPARE(d->m_workerSeq, seq);
+        QVERIFY(d->m_motion.replace && d->m_motion.edits.isEmpty());
+
+        auto first = commentFirst ? cg : mg, second = commentFirst ? mg : cg;
+        auto firstOwner = commentFirst ? c : m, secondOwner = commentFirst ? m : c;
+        bool dispatched = false;
+        QTimer::singleShot(0, &window, [&] {
+            dispatched = true;
+            first->resume.release();
+        });
+        QElapsedTimer time;
+        time.start();
+        if (direct)
+            ctl.reset();
+        else {
+            ctl->shutdown();
+            ctl->shutdown();
+        }
+        const auto returnMs = time.elapsed();
+        QVERIFY(!dispatched && !cg->expired && !mg->expired && c && m);
+        QCOMPARE(gui.isNull(), direct);
+        QCOMPARE(ready.size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(dispatched && firstOwner.isNull(), 3000);
+        QVERIFY(secondOwner && !second->expired && !first->expired);
+        QCOMPARE(ready.size(), 0);
+        QCOMPARE(posted.size(), 0);
+        QCOMPARE(changed.size(), 0);
+        second->resume.release();
+        QTRY_VERIFY_WITH_TIMEOUT(secondOwner.isNull(), 3000);
+        QVERIFY(!c && !m && !cg->expired && !mg->expired);
+        QCOMPARE(cg->visits.load(), 1);
+        QCOMPARE(mg->visits.load(), 1);
+        if (!direct) {
+            QCOMPARE(service->queueDepth(), 0);
+            QCOMPARE(d->renderSnapshot(), initial);
+        }
+        QCOMPARE(ready.size(), int(!direct));
+        QCOMPARE(posted.size(), 0);
+        QCOMPARE(changed.size(), 0);
+        qInfo().nospace() << "LIVE " << QTest::currentDataTag() << " return_ms=" << returnMs
+                          << " gui_release=1 retired=2 ready=" << ready.size()
+                          << " comment_depth=32 request=" << request << " reply=" << bytes->load() << " late=0";
+    }
+};
+int main(int argc, char **argv) {
+    ProbeApp app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    DanmakuMotionTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+#include "live.moc"
