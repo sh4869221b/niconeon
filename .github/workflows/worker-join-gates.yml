@@ -2,6 +2,10 @@ name: Windows worker cleanup order controls
 on:
   push:
     branches: [qa/motion-join-gates-78]
+    paths:
+      - tests/qa/join-gates/gap.cpp
+      - tests/qa/join-gates/gates.cpp
+      - tests/qa/join-gates/probe.cmake
 
 permissions:
   actions: read

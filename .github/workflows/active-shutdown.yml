@@ -1,0 +1,127 @@
+name: Windows stop during comment and motion work
+on:
+  push:
+    branches: [qa/motion-join-gates-78]
+    paths:
+      - tests/qa/active-shutdown/**
+      - .github/workflows/active-shutdown.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  join-gates:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      BASE_QA: 5bcbc7733fe3871bdc2a7c3eb62308065e3c3e57
+      PRODUCT: d691e229cdb524298630bea318c3ccc11c99f721
+      RUNTIME_ID: '16598159981'
+      RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage exact production trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$BASE_QA" HEAD -- . ':!tests/qa/active-shutdown' ':!tests/qa/join-gates/README.md' ':!.github/workflows/worker-join-gates.yml' ':!.github/workflows/active-shutdown.yml'
+          test "$(git rev-parse "$PRODUCT^{tree}")" = 53a544acad6ac9fe450be8f7787ddb8267c47b1f
+          mkdir -p evidence D:/src/product
+          echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID runtime=$RUNTIME_SHA product=$PRODUCT" | tee evidence/source.txt
+          git archive "$PRODUCT" | tee D:/product.tar | tar -xf - -C D:/src/product
+          sha256sum D:/product.tar >> evidence/source.txt
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify pinned Windows runtime
+        id: media
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $media = Join-Path $env:RUNNER_TEMP 'motion-runtime'
+          New-Item -ItemType Directory -Path $media | Out-Null
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ID/zip" -Headers $headers -OutFile "$media/runtime.zip"
+          if ((Get-FileHash -LiteralPath "$media/runtime.zip").Hash -ine $env:RUNTIME_SHA) { throw 'Runtime SHA-256 mismatch' }
+          Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
+          Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/bin"
+      - name: Build pristine queued-delivery checks then inject three operation barriers
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
+          media="$(cygpath -u "$RUNNER_TEMP")/motion-runtime"
+          runtime="$media/bin/niconeon-windows-x86_64"
+          test -f "$runtime/libmpv-2.dll"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$media/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
+          qa=tests/qa/active-shutdown
+          sha256sum "$qa"/* /ucrt64/bin/Qt6{Core,Gui,Test}.dll "$runtime/libmpv-2.dll" > evidence/SHA256SUMS
+          for mode in OFF ON; do
+            if [[ "$mode" == ON ]]; then
+              python "$qa/stage.py" /d/src/product | tee evidence/taps.txt
+            fi
+            cmake -S /d/src/product -B /d/out -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PROJECT_niconeon_INCLUDE="$(cygpath -am "$qa/probe.cmake")" -DACTIVE_TAPS="$mode" \
+              -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF \
+              -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
+              -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+            cmake --build /d/out --parallel 4 --target active_close 2>&1 | tee "evidence/$mode-build.txt"
+            cp /d/out/active_close.exe "/d/out/active-$mode.exe"
+            sha256sum "/d/out/active-$mode.exe" >> evidence/SHA256SUMS
+          done
+      - name: Check posted replies and finite holds through both warnings
+        shell: msys2 {0}
+        env:
+          QT_QPA_PLATFORM: windows
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:$(cygpath -u "$RUNNER_TEMP")/motion-runtime/bin/niconeon-windows-x86_64"
+          failed=0
+          for run in 1 2 3; do
+            for mode in OFF ON; do
+              name="evidence/$mode-$run"
+              rc=0
+              "/d/out/active-$mode.exe" -o "$name.txt,txt" -o "$name.xml,junitxml" || rc=$?
+              cat "$name.txt"
+              grep 'ACTIVE ' "$name.txt" | sed "s/^/$mode $run /" >> evidence/observations.txt || failed=1
+              tag=inside-write
+              if [[ "$mode" == OFF ]]; then tag=posted-write-and-frame; fi
+              test "$rc" = 1 || failed=1
+              grep -Fq "FAIL!  : DanmakuRasterHandoffTest::closing($tag)" "$name.txt" || failed=1
+              grep -q 'late worker result changed the closing GUI' "$name.txt" || failed=1
+              grep -q '4 passed, 1 failed, 0 skipped' "$name.txt" || failed=1
+              grep -q "ACTIVE $tag .*ng=1 filters=1 changed=1 fade=1" "$name.txt" || failed=1
+            done
+          done
+          test "$(grep -c 'ACTIVE inside-.*warning_expected=1 .*drained=1 joined=1 ready=1' evidence/observations.txt)" = 9
+          exit "$failed"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: active-shutdown-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
