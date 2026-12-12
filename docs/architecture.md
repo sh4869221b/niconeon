@@ -80,7 +80,9 @@ rejects both old positions and old removals. Seek, reindexing, playback state, v
 height and sprite metric resets invalidate the epoch, clear elapsed debt and require a
 full replacement. Stale work checks the epoch before sync, between 128-row simulation
 chunks and before publication. Cancellation acknowledges the old sequence with no
-changes. A late GUI receipt independently checks the epoch.
+changes. A late GUI receipt independently checks the epoch. While empty, the GUI
+clears elapsed debt and keeps pending removals or the full replacement marker for
+the next live frame. An existing flight retains its slot until acknowledged.
 
 The GUI folds up to 512 distinct edits by row. Remove survives reuse and precedes
 the latest upsert. Edit 513 switches to a snapshot marker. The mailbox trial measured

@@ -74,6 +74,42 @@ class DanmakuMotionTest final : public QObject {
         QVERIFY(box.snapshot(0, 0, read).fullReset);
     }
 
+    void emptyTickLeavesSlotForFirstLiveFrame_data() {
+        QTest::addColumn<bool>("seek");
+        QTest::newRow("full-reset") << true;
+        QTest::newRow("remove-then-reuse") << false;
+    }
+
+    void emptyTickLeavesSlotForFirstLiveFrame() {
+        QFETCH(bool, seek);
+        DanmakuController controller;
+        configure(controller);
+        controller.appendComments({row(1), row(2)}, 0);
+        controller.scheduleWorkerFrame(16, 0);
+        QTRY_VERIFY(!controller.m_workerBusy);
+        if (seek)
+            controller.resetForSeek();
+        else
+            controller.releaseRowsDescending({1, 0});
+
+        const auto sequence = controller.m_workerSeq;
+        // No event loop turn between the empty update and the next admission.
+        controller.scheduleWorkerFrame(200, 0);
+        controller.appendComments({row(3)}, 0);
+        const auto initial = controller.renderSnapshot()->instances.first().x;
+        controller.scheduleWorkerFrame(120, 0);
+        QCOMPARE(controller.m_workerSeq, sequence + 1);
+        QTRY_VERIFY(!controller.m_workerBusy);
+        const auto result = controller.renderSnapshot();
+        QCOMPARE(result->instances.size(), 1);
+        QCOMPARE(result->instances.first().commentId, QStringLiteral("3"));
+        const auto speed = 120 + qHash(QStringLiteral("3")) % 70;
+        QCOMPARE(result->instances.first().x, initial - 0.12 * speed);
+        QVERIFY(result->instances.first().x < 640);
+        controller.stopMotionWorker();
+        QTRY_VERIFY(controller.isMotionWorkerStopped());
+    }
+
     void duplicateAckDoesNotReleaseSlotOrOverwriteReusedRow() {
         DanmakuController controller;
         configure(controller);

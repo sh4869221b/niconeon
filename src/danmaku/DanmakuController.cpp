@@ -1498,7 +1498,9 @@ void DanmakuController::scheduleWorkerFrame(int elapsedMs, qint64 nowMs) {
 
     constexpr int cap = int(kWorkerElapsedCapMs);
     m_motion.elapsedMs = active ? std::min(cap, m_motion.elapsedMs + std::clamp(elapsedMs, 0, cap)) : 0;
-    if (m_workerBusy || (!active && !m_motion.replace && m_motion.edits.isEmpty()))
+    // Carry pending resets and removals into the next live frame. An empty
+    // request would reserve the only slot until its GUI acknowledgement.
+    if (!active || m_workerBusy)
         return;
 
     auto batch = m_motion.snapshot(m_items.size(), active, [this](int row) { return buildWorkerRowState(row); });
