@@ -108,7 +108,8 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
         qWarning().noquote() << message;
         toast(message);
     });
-    connect(&m_service, &CommentService::stopped, this, &ApplicationController::readyToQuit);
+    connect(&m_service, &CommentService::stopped, this, &ApplicationController::notifyWhenStopped);
+    connect(&m_danmaku, &DanmakuController::motionWorkerStopped, this, &ApplicationController::notifyWhenStopped);
     m_seekTimer.setParent(this);
     m_seekTimer.setObjectName(QStringLiteral("seekReconciliationTimer"));
     m_seekTimer.setSingleShot(true);
@@ -513,8 +514,15 @@ void ApplicationController::shutdown() {
     m_renderTimer.stop();
     m_perfTimer.stop();
     m_renderQueue.clear();
+    m_danmaku.stopMotionWorker();
     m_service.shutdown();
-    if (m_service.isStopped())
-        emit readyToQuit();
+    notifyWhenStopped();
+}
+
+void ApplicationController::notifyWhenStopped() {
+    if (!m_closing || m_quitNotified || !m_service.isStopped() || !m_danmaku.isMotionWorkerStopped())
+        return;
+    m_quitNotified = true;
+    emit readyToQuit();
 }
 } // namespace niconeon

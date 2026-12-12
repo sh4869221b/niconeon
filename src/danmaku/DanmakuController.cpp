@@ -3,6 +3,7 @@
 #include "danmaku/DanmakuRenderStyle.hpp"
 #include "danmaku/DanmakuSimdUpdater.hpp"
 #include "danmaku/DanmakuUpdateWorker.hpp"
+#include "runtime/WorkerThread.hpp"
 
 #include <QDateTime>
 #include <QMetaType>
@@ -84,13 +85,15 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
     m_frameTimer.start();
 
     if (m_workerEnabled) {
+        m_updateThread = new niconeon::WorkerThread(QStringLiteral("danmaku-motion"));
         m_updateWorker = new DanmakuUpdateWorker();
         m_updateWorker->setSimdMode(resolvedSimdMode);
-        m_updateWorker->moveToThread(&m_updateThread);
-        connect(&m_updateThread, &QThread::finished, m_updateWorker, &QObject::deleteLater);
+        m_updateWorker->moveToThread(m_updateThread);
+        connect(m_updateThread, &QThread::finished, m_updateWorker, &QObject::deleteLater);
+        connect(m_updateThread, &QObject::destroyed, this, &DanmakuController::motionWorkerStopped);
         connect(m_updateWorker, &DanmakuUpdateWorker::frameProcessed, this, &DanmakuController::handleWorkerFrame,
                 Qt::QueuedConnection);
-        m_updateThread.start();
+        m_updateThread->start();
     }
 
     ensureLaneStateSize();
@@ -104,11 +107,25 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
 }
 
 DanmakuController::~DanmakuController() {
+    stopMotionWorker();
+}
+
+void DanmakuController::stopMotionWorker() {
+    if (std::exchange(m_motionStopping, true))
+        return;
+    m_frameTimer.stop();
     m_workerBusy = false;
-    if (m_updateThread.isRunning()) {
-        m_updateThread.quit();
-        m_updateThread.wait();
+    m_motion.invalidate();
+    m_updateWorker = nullptr;
+    if (m_updateThread) {
+        niconeon::WorkerThread::watchShutdown(m_updateThread);
+        m_updateThread->requestInterruption();
+        m_updateThread->quit();
     }
+}
+
+bool DanmakuController::isMotionWorkerStopped() const {
+    return m_updateThread.isNull();
 }
 
 void DanmakuController::setViewportSize(qreal width, qreal height) {
@@ -630,6 +647,8 @@ int DanmakuController::widthMeasurementCountForTesting() const {
 }
 
 void DanmakuController::onFrame() {
+    if (m_motionStopping)
+        return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const int elapsedMs = static_cast<int>(now - m_lastTickMs);
     m_lastTickMs = now;
@@ -644,6 +663,8 @@ void DanmakuController::onFrame() {
     updateOverlayMetrics(now);
     dispatchGlyphWarmupIfDue(now);
     rasterizePendingSpritesWithinBudget();
+    if (m_motionStopping)
+        return;
 
     const int active = activeItemCount();
     if (m_workerEnabled && m_updateWorker) {

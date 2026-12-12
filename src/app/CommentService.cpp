@@ -2,6 +2,7 @@
 #include "comments/CommentTimeline.hpp"
 #include "comments/SyntheticComments.hpp"
 #include "filters/FilterManager.hpp"
+#include "runtime/WorkerThread.hpp"
 #include <QDebug>
 #include <QElapsedTimer>
 
@@ -223,7 +224,7 @@ class CommentWorker : public QObject {
 };
 
 CommentService::CommentService(ServiceOptions options, QObject *parent)
-    : QObject(parent), m_control(std::make_shared<SessionControl>()), m_thread(new QThread) {
+    : QObject(parent), m_control(std::make_shared<SessionControl>()), m_thread(new WorkerThread(QStringLiteral("comment-network-storage"))) {
     qRegisterMetaType<CommentList>();
     qRegisterMetaType<PlaybackBatchResult>();
     qRegisterMetaType<FilterSnapshot>();
@@ -235,7 +236,7 @@ CommentService::CommentService(ServiceOptions options, QObject *parent)
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::started, m_worker, &CommentWorker::initialize);
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
-    connect(m_thread, &QThread::finished, this, &CommentService::stopped);
+    connect(m_thread, &QObject::destroyed, this, &CommentService::stopped);
     connect(m_worker, &CommentWorker::ready, this, [this] {
         pumpProfile();
         pumpOpen();
@@ -276,22 +277,11 @@ CommentService::CommentService(ServiceOptions options, QObject *parent)
                     ++m_staleResults;
                 pumpTick();
             });
-    m_thread->setObjectName(QStringLiteral("comment-network-storage"));
     m_thread->start();
 }
 
 CommentService::~CommentService() {
     shutdown();
-    if (m_thread) {
-        // Normal window close waits asynchronously for stopped(). This bounded fallback
-        // is only for emergency/application teardown; never destroy a running QThread.
-        if (m_thread->wait(2000))
-            delete m_thread.data();
-        else {
-            qWarning() << "comment worker shutdown exceeded 2000ms; retaining owner until thread finishes";
-            connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
-        }
-    }
 }
 
 bool CommentService::post(std::function<void(CommentWorker &)> action) {
@@ -399,13 +389,14 @@ void CommentService::shutdown() {
     m_pendingTick.reset();
     m_pendingOpen.reset();
     m_pendingProfile.reset();
-    if (m_thread && m_thread->isRunning()) {
+    if (m_thread) {
+        WorkerThread::watchShutdown(m_thread);
         auto *worker = m_worker;
         QMetaObject::invokeMethod(worker, [worker] { worker->shutdown(); }, Qt::QueuedConnection);
     }
 }
 bool CommentService::isStopped() const {
-    return !m_thread || m_thread->isFinished();
+    return m_thread.isNull();
 }
 } // namespace niconeon
 #include "CommentService.moc"

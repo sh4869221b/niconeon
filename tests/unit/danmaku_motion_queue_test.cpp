@@ -2,10 +2,29 @@
 #include "danmaku/DanmakuUpdateWorker.hpp"
 
 #include <QDateTime>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
 
 namespace {
+using namespace std::chrono_literals;
+struct Gate {
+    std::promise<void> entered;
+    std::promise<void> resume;
+    std::atomic<bool> expired{false};
+
+    void hold() {
+        entered.set_value();
+        expired = resume.get_future().wait_for(8s) != std::future_status::ready;
+    }
+};
+
 QVariantMap row(int id) {
     return {{"comment_id", QString::number(id)}, {"user_id", "one"}, {"text", "motion"}, {"at_ms", 0}};
 }
@@ -79,6 +98,8 @@ class DanmakuMotionTest final : public QObject {
         QTRY_VERIFY(!controller.m_workerBusy);
         QCOMPARE(controller.m_items[0].commentId, QString("2"));
         QVERIFY(controller.m_items[0].x < x);
+        controller.stopMotionWorker();
+        QTRY_VERIFY(controller.isMotionWorkerStopped());
     }
 
     void cancelAfterFirstChunkAndReseed() {
@@ -106,6 +127,108 @@ class DanmakuMotionTest final : public QObject {
         QCOMPARE(live->changedRows.size(), 384);
         for (int i = 0; i < 384; ++i)
             QCOMPARE(live->changedRows[i].x, qreal(288 + i));
+    }
+
+    void closeWithUnfinishedWork_data() {
+        QTest::addColumn<bool>("destroy");
+        QTest::newRow("held-beyond-warning") << false;
+        QTest::newRow("owner-destroyed") << true;
+    }
+
+    void closeWithUnfinishedWork() {
+        QFETCH(bool, destroy);
+        auto controller = std::make_unique<DanmakuController>();
+        configure(*controller);
+        QPointer<QThread> owner = controller->m_updateThread;
+        QPointer<DanmakuController> gui = controller.get();
+        QPointer<DanmakuUpdateWorker> worker = controller->m_updateWorker;
+        QSignalSpy stopped(gui.data(), &DanmakuController::motionWorkerStopped);
+        auto gate = std::make_shared<Gate>();
+        auto replies = std::make_shared<std::atomic<int>>(0);
+        connect(worker.data(), &DanmakuUpdateWorker::frameProcessed, this, [replies] { ++*replies; },
+                Qt::DirectConnection);
+        auto release = qScopeGuard([gate] { gate->resume.set_value(); });
+        QVERIFY(QMetaObject::invokeMethod(worker.data(), [gate] { gate->hold(); }, Qt::QueuedConnection));
+        QVERIFY(gate->entered.get_future().wait_for(3s) == std::future_status::ready);
+        controller->appendComments({row(1)}, 0);
+        controller->scheduleWorkerFrame(16, 0);
+        QVERIFY(controller->m_workerBusy);
+        if (destroy) {
+            controller.reset();
+            QVERIFY(gui.isNull());
+        } else {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Still awaiting worker cleanup.*danmaku-motion"));
+            controller->stopMotionWorker();
+            controller->stopMotionWorker();
+            const auto last = controller->m_workerSeq;
+            controller->scheduleWorkerFrame(16, 0);
+            QCOMPARE(controller->m_workerSeq, last);
+            QVERIFY(!controller->m_frameTimer.isActive());
+            QTest::qWait(2300);
+            QVERIFY(!controller->isMotionWorkerStopped());
+        }
+        QObject receiver;
+        bool awake = false;
+        QVERIFY(QMetaObject::invokeMethod(&receiver, [&] { awake = true; }, Qt::QueuedConnection));
+        QTRY_VERIFY_WITH_TIMEOUT(awake, 500);
+        QVERIFY(owner);
+        QCOMPARE(stopped.size(), 0);
+        QVERIFY(!gate->expired);
+        gate->resume.set_value();
+        release.dismiss();
+        QTRY_VERIFY_WITH_TIMEOUT(owner.isNull(), 3000);
+        QVERIFY(worker.isNull());
+        QCOMPARE(replies->load(), 0);
+        QCOMPARE(stopped.size(), destroy ? 0 : 1);
+    }
+
+    void joinWaitsForWorkerCleanupOffGui() {
+        struct HeldChild final : QObject {
+            HeldChild(QObject *parent, std::shared_ptr<Gate> gate) : QObject(parent), gate(std::move(gate)) {}
+            ~HeldChild() override {
+                gate->hold();
+            }
+            const std::shared_ptr<Gate> gate;
+        };
+        DanmakuController controller;
+        configure(controller);
+        auto *worker = controller.m_updateWorker;
+        QPointer<QThread> owner = controller.m_updateThread;
+        auto gate = std::make_shared<Gate>();
+        auto release = qScopeGuard([gate] { gate->resume.set_value(); });
+        auto installed = std::make_shared<std::promise<void>>();
+        QVERIFY(QMetaObject::invokeMethod(worker, [worker, gate, installed] {
+            new HeldChild(worker, gate);
+            installed->set_value();
+        }, Qt::QueuedConnection));
+        QVERIFY(installed->get_future().wait_for(3s) == std::future_status::ready);
+        controller.stopMotionWorker();
+        QVERIFY(gate->entered.get_future().wait_for(3s) == std::future_status::ready);
+        // QThread::finished has fired, but a worker-owned child is still being destroyed.
+        QCoreApplication::sendPostedEvents(owner.data(), QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(owner.data(), QEvent::DeferredDelete);
+        QVERIFY(owner);
+        QVERIFY(!controller.isMotionWorkerStopped());
+        QVERIFY(!gate->expired);
+        gate->resume.set_value();
+        release.dismiss();
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isMotionWorkerStopped(), 3000);
+    }
+
+    void lateCompletionCannotPublishDuringClose() {
+        DanmakuController controller;
+        configure(controller);
+        controller.appendComments({row(1)}, 1000);
+        const auto initial = controller.renderSnapshot()->instances.first().x;
+        controller.scheduleWorkerFrame(100, 0);
+        auto sent = std::make_shared<std::promise<void>>();
+        QVERIFY(QMetaObject::invokeMethod(controller.m_updateWorker, [sent] { sent->set_value(); }, Qt::QueuedConnection));
+        QVERIFY(sent->get_future().wait_for(3s) == std::future_status::ready);
+        QVERIFY(controller.m_workerBusy);
+        controller.stopMotionWorker();
+        QCoreApplication::sendPostedEvents(&controller, QEvent::MetaCall);
+        QCOMPARE(controller.renderSnapshot()->instances.first().x, initial);
+        QTRY_VERIFY(controller.isMotionWorkerStopped());
     }
 
     void overflowDoesNotTruncateOrReplayOldMotion() {
@@ -138,6 +261,8 @@ class DanmakuMotionTest final : public QObject {
         QVERIFY(controller.m_items.first().x < x);
         for (int i = 0; i < 4608; ++i)
             QCOMPARE(controller.m_items[i].commentId, QString::number(i));
+        controller.stopMotionWorker();
+        QTRY_VERIFY(controller.isMotionWorkerStopped());
     }
 };
 
