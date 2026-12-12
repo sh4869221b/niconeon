@@ -72,3 +72,28 @@ If direct WASAPI retains the unattenuated pilot while the app stays near
 playback path or stream format. If both are near 0.2×, inspect the factors
 shared by the two streams and process-loopback route. Neither outcome alone
 identifies a physical endpoint gain or proves playback continuity.
+
+## Private Job and digital reference kit
+
+Use the dedicated private-digital kit with the same runtime 16543439574. This
+kit requires the level comparison command above. It reuses the two playback
+binaries and two AVI controls from artifact 16582321540 unchanged. The new
+observer verifies membership, PID, process and parent creation time, process
+exit time, and image path and volume/file identity against handles pinned
+before launch. It compares the Job's notifications with its final accounting.
+An extra member qualifies only for the app arm, only once, and only for the
+direct app's System32 conhost.exe. Unknown, unverified, abnormal, missing or
+duplicate records fail closed. No system process list or image paths are saved.
+A matching system file ID is an identity check, not binary attestation.
+
+The digital control reads the synthetic stereo samples in memory through the
+same coded AVI reader and the identical numbered-signal decoder. It neither
+plays nor captures sound. The four live arms are unchanged. Compare levels.json
+against digital/summary.json for per-channel pilot ratios to the decoder input.
+Missing or ambiguous pilots remain unmeasured. Content mismatches or missing
+timing can still give a nonzero runner exit, with per-arm receipts retained.
+
+The original strict continuity gate still requires exactly one app process.
+The separate verified-tree result additionally reports the identified console
+case under the same content and timing requirements. A zero device counter
+cannot pass either gate. Neither result demonstrates physical sound output.

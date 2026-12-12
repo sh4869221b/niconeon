@@ -84,6 +84,9 @@ function Invoke-Fixture([string] $Kind, [string] $Arm) {
             arm = $Arm; capture_exit = $capture.ExitCode; watchdog = (-not $finished); private_ini_count = $iniCount
             private_db_count = $dbCount; fixture_sha256 = $fixtureHash; stimulus = $Kind; app_fixture_name = $appFixture
         } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $result 'launch.json')
+        $classification = & $Python (Join-Path $PSScriptRoot 'verify_job.py') $Arm $result
+        $verifiedTree = $LASTEXITCODE -eq 0
+        Write-Host "$Arm $Kind private Job = $classification"
         $calibration = & $Python (Join-Path $PSScriptRoot 'inspect_calibration.py') $result
         if ($LASTEXITCODE -eq 0) {
             $calibration | Set-Content -LiteralPath (Join-Path $result 'calibration-summary.json')
@@ -93,7 +96,7 @@ function Invoke-Fixture([string] $Kind, [string] $Arm) {
         if ($Arm -eq 'reference') {
             $referenceReport = Get-Content -Raw -LiteralPath (Join-Path $result 'capture.json') | ConvertFrom-Json
             $renderLog = Get-Content -Raw -LiteralPath (Join-Path $result 'reference-render.log')
-            if (-not $finished -or $capture.ExitCode -ne 0 -or -not $referenceReport.capture_completed -or
+            if (-not $finished -or -not $verifiedTree -or $capture.ExitCode -ne 0 -or -not $referenceReport.capture_completed -or
                 $renderLog -notmatch 'WASAPI_RENDER_DRAINED frames=576000' -or $iniCount -ne 0 -or $dbCount -ne 0) {
                 throw "$Kind reference did not complete isolated output"
             }
@@ -106,7 +109,8 @@ function Invoke-Fixture([string] $Kind, [string] $Arm) {
         $report | Select-Object stimulus,numbered_content_matches_fixture,numbered_content_matches_clean,
             packet_qpc_checked,device_position,job_identity_observation_complete,single_niconeon_process,
             strict_audio_continuity_gate | ConvertTo-Json -Compress
-        if (-not $finished -or $iniCount -lt 1 -or $dbCount -ne 0 -or -not $report.diagnostic_observation_complete -or
+        if (-not $finished -or -not $verifiedTree -or $capture.ExitCode -ne 0 -or -not $report.verified_private_process_tree -or
+            $iniCount -lt 1 -or $dbCount -ne 0 -or -not $report.diagnostic_observation_complete -or
             ($LevelComparison -and -not (Test-Path -LiteralPath (Join-Path $result 'mpv-levels.tsv')))) {
             throw "$Kind numbered-content observation incomplete (capture exit $($capture.ExitCode))"
         }
@@ -144,6 +148,18 @@ try {
         Copy-Item -LiteralPath $app -Destination $bundle
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'capture-process-tree.exe') -Destination $bundle
+    if ($LevelComparison) {
+        $offline = Join-Path $OutputDirectory 'digital'
+        $null = New-Item -ItemType Directory -Path $offline
+        $decoder = Start-Process -FilePath (Join-Path $PSScriptRoot 'digital-control.exe') -WorkingDirectory $offline -PassThru -NoNewWindow
+        try {
+            if (-not $decoder.WaitForExit(12000)) { $decoder.Kill(); throw 'Digital control deadline expired' }
+            if ($decoder.ExitCode -ne 0) { throw 'Digital control failed' }
+        } finally { $decoder.Dispose() }
+        $summary = & $Python (Join-Path $PSScriptRoot 'verify_digital.py') $offline
+        if ($LASTEXITCODE) { throw 'Digital stimulus or decoder mismatch' }
+        $summary | Set-Content -LiteralPath (Join-Path $offline 'summary.json')
+    }
     $failures = @()
     $arms = if ($LevelComparison) { @('app', 'reference') } else { @('app') }
     foreach ($arm in $arms) {
@@ -153,7 +169,7 @@ try {
         }
     }
     if ($LevelComparison) {
-        $comparison = & $Python (Join-Path $PSScriptRoot 'compare_levels.py') $OutputDirectory
+        $comparison = & $Python (Join-Path $PSScriptRoot 'compare_private.py') $OutputDirectory
         if ($LASTEXITCODE -eq 0) { $comparison | Set-Content -LiteralPath (Join-Path $OutputDirectory 'levels.json') }
         else { $failures += 'Level comparison incomplete' }
     }

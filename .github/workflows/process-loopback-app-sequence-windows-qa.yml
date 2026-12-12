@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   app-sequence-windows:
-    if: "!contains(github.event.head_commit.message, '[audio-levels-qa]') && !contains(github.event.head_commit.message, '[audio-levels-receipt-qa]')"
+    if: "!contains(github.event.head_commit.message, '[audio-levels-qa]') && !contains(github.event.head_commit.message, '[audio-levels-receipt-qa]') && !contains(github.event.head_commit.message, '[audio-private-qa]')"
     runs-on: windows-latest
     timeout-minutes: 14
     steps:
@@ -47,7 +47,7 @@ jobs:
           $code = $LASTEXITCODE
           Get-Content -LiteralPath "$output/toolchain.txt"
           if ($code) { throw 'Windows SDK observer build error' }
-          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/inspect_calibration.py","$source/coded_fixture.py","$source/README.md","$capture/fixture.py","$reference/sequence.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
+          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/verify_job.py",$source/inspect_calibration.py","$source/coded_fixture.py","$source/README.md","$capture/fixture.py","$reference/sequence.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
           $tree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE) { throw 'Cannot resolve the checked-out QA source tree' }
           @("workflow=$env:GITHUB_SHA", "tree=$tree", 'stimulus_base=e4990f26bf24338423a3d605c6d60bac93a9eb78',

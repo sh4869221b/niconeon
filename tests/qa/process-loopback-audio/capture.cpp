@@ -282,7 +282,7 @@ void capture() {
     require(SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)),
             "SetInformationJobObject");
 #if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)
-    JobTrace jobTrace(job.get());
+    JobTrace jobTrace(job.get(), app);
 #endif
 
     STARTUPINFOW startup{};
@@ -363,7 +363,13 @@ void capture() {
     writeReport(root, summary, child.dwProcessId, exit, accounting.TotalProcesses, accounting.ActiveProcesses,
                 !failure, resume.QuadPart, frequency.QuadPart);
 #if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)
-    jobTrace.write(root, child.dwProcessId, accounting.TotalProcesses, accounting.ActiveProcesses);
+    const bool verified = jobTrace.write(root, process.get(), accounting.TotalProcesses, accounting.ActiveProcesses,
+#ifdef NICONEON_AUDIO_NUMBERED
+                                         arm.empty()
+#else
+                                         false
+#endif
+    );
 #endif
 #ifdef NICONEON_AUDIO_NUMBERED
     sessionEvidence.write(root);
@@ -371,7 +377,11 @@ void capture() {
 #endif
     if (failure)
         std::rethrow_exception(failure);
+#if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)
+    require(exit == 0 && verified && accounting.ActiveProcesses == 0,
+#else
     require(exit == 0 && accounting.TotalProcesses == 1 && accounting.ActiveProcesses == 0,
+#endif
             "test app exit or unexpected child process");
 }
 

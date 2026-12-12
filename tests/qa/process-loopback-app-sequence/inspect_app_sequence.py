@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from sequence import DATA, SLOT, TAIL
+from verify_job import APP, verify
 
 
 def receipt(path):
@@ -125,7 +126,9 @@ def inspect(kind, root):
     application_complete = (capture.get("mode") == "PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE" and
                             capture.get("capture_completed") and capture.get("exit_code") == 0 and
                             capture.get("active_processes") == 0)
-    single = bool(application_complete and capture.get("total_processes") == 1 and job_complete)
+    classification = verify(root, APP)
+    tree = classification != "unknown" and job_complete
+    single = bool(tree and application_complete and capture.get("total_processes") == 1 and job_complete)
     no_sequence_fault = bool(observed) and all(channel == list(DATA) for channel in observed)
     observed_experiment = bool(signal_ok and qpc_ok and wasapi and application_complete)
     return {
@@ -147,7 +150,11 @@ def inspect(kind, root):
         "job_pids_with_exit_receipts": sorted(finished),
         "job": job,
         "capture": capture,
+        "verified_job_classification": classification,
+        "verified_private_process_tree": tree,
         "single_niconeon_process": single,
+        "verified_tree_content_and_timing": bool(observed_experiment and no_sequence_fault and tree and
+                                                  device_state == "contiguous"),
         "diagnostic_observation_complete": observed_experiment,
         "strict_audio_continuity_gate": bool(observed_experiment and no_sequence_fault and single and
                                              device_state == "contiguous"),

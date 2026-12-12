@@ -49,13 +49,15 @@ jobs:
           cl /nologo /Bv /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE /DNICONEON_AUDIO_NUMBERED "$capture\capture.cpp" /Fe:"$output\capture-process-tree.exe" /link mmdevapi.lib ole32.lib >"$output\toolchain.txt" 2>&1
           if errorlevel 1 exit /b 1
           cl /nologo /Bv /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE /DNICONEON_AUDIO_CODED_REFERENCE "$reference\render.cpp" /Fe:"$output\render-coded-reference.exe" /link /subsystem:windows mmdevapi.lib ole32.lib >>"$output/toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE "$source\digital.cpp" /Fe:"$output\digital-control.exe" >>"$output\toolchain.txt" 2>&1
           exit /b %errorlevel%
           "@ | Set-Content -LiteralPath $script -Encoding ascii
           & cmd.exe /d /c $script
           $code = $LASTEXITCODE
           Get-Content -LiteralPath "$output/toolchain.txt"
           if ($code) { throw 'Windows SDK observer build error' }
-          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/inspect_calibration.py","$source/compare_levels.py","$source/coded_fixture.py","$source/README.md","$capture/fixture.py","$reference/sequence.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
+          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/inspect_calibration.py","$source/compare_levels.py","$source/compare_private.py","$source/verify_digital.py","$source/verify_job.py","$source/coded_fixture.py","$source/README.md","$capture/fixture.py","$reference/sequence.py",LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination $output
           $tree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE) { throw 'Cannot resolve the checked-out QA source tree' }
           @("workflow=$env:GITHUB_SHA", "tree=$tree", 'stimulus_base=e4990f26bf24338423a3d605c6d60bac93a9eb78',
@@ -177,6 +179,102 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: niconeon-audio-levels-windows-qa
+          path: qa-package/
+          if-no-files-found: error
+          retention-days: 14
+  verify-private-audio:
+    if: contains(github.event.head_commit.message, '[audio-private-qa]')
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pin both previous playback executables and numbered stimuli
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $zip = Join-Path $env:RUNNER_TEMP 'pinned-levels.zip'
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16582321540/zip" -Headers $headers -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ine 'c05b612e33aee97788ab05d189cbd7bebf3c420b5cc1f88ee5f4b0ed90038322') {
+            throw 'Prior audio package hash mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath qa-package
+          foreach ($line in (Get-Content -LiteralPath qa-package/SHA256SUMS)) {
+            $digest, $name = $line -split ' +', 2
+            if ((Get-FileHash -LiteralPath (Join-Path qa-package $name.TrimStart([char]'*'))).Hash -ine $digest) {
+              throw 'Prior audio member hash mismatch'
+            }
+          }
+          if ((Get-FileHash qa-package/niconeon-audio-qa.exe).Hash -ine '2343ca56b1ab502a93a3148625726f4faeda534bdd5c97d75ef42b52e8e7d0d1' -or
+              (Get-FileHash qa-package/render-coded-reference.exe).Hash -ine '09a01e0dc179f65daf5d2f4bd412e2efbd8aeb6ed4d9e2d0e0f43c5df7a17680' -or
+              (Get-FileHash qa-package/coded-clean.avi).Hash -ine '238aa3c0fb7ad58a6fb27279a9834e0692b9f65de9a7bcee257d36125b39c6b8' -or
+              (Get-FileHash qa-package/coded-fault.avi).Hash -ine '2b5f52c2689bd158a60be740bb9af3f18d3df43469d37d054903357f34cfaf8a') {
+            throw 'Pinned playback or stimulus identity mismatch'
+          }
+      - name: Build SDK-only helpers and check the private Job without audio hardware
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Windows SDK compiler not found' }
+          $output = (Resolve-Path qa-package).Path
+          $source = (Resolve-Path 'tests/qa/process-loopback-app-sequence').Path
+          $capture = (Resolve-Path 'tests/qa/process-loopback-audio').Path
+          $script = Join-Path $env:RUNNER_TEMP 'compile-private.cmd'
+          $flags = '/nologo /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE'
+          @"
+          @echo off
+          call "$vs\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul
+          if errorlevel 1 exit /b 1
+          cd /d "$env:RUNNER_TEMP"
+          cl $flags /Bv /DNICONEON_AUDIO_NUMBERED "$capture\capture.cpp" /Fe:"$output\capture-process-tree.exe" /link mmdevapi.lib ole32.lib >"$output\observer-toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl $flags "$source\digital.cpp" /Fe:"$output\digital-control.exe" >>"$output\observer-toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl $flags "$source\test_job_trace.cpp" /Fe:test_job_trace.exe >>"$output\observer-toolchain.txt" 2>&1
+          exit /b %errorlevel%
+          "@ | Set-Content -LiteralPath $script -Encoding ascii
+          & cmd.exe /d /c $script
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath "$output/observer-toolchain.txt"
+          if ($code) { throw 'SDK observer build failed' }
+          Copy-Item "$source/run-numbered.ps1","$source/inspect_app_sequence.py","$source/verify_job.py","$source/verify_digital.py","$source/compare_private.py","$source/README.md" -Destination $output
+          $null = [scriptblock]::Create((Get-Content -Raw "$output/run-numbered.ps1"))
+          $env:PYTHONDONTWRITEBYTECODE = '1'
+          $env:PYTHONPATH = "$output"
+          python "$source/test_verify_job.py" -v
+          if ($LASTEXITCODE) { throw 'Job receipt mutation tests failed' }
+          $proof = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/offline"
+          Push-Location $proof
+          try {
+            & "$env:RUNNER_TEMP/test_job_trace.exe"
+            if ($LASTEXITCODE) {
+              Get-ChildItem -Recurse -Include 'job-events*.json','job-events.csv' | Get-Content
+              throw 'Private Job handle qualification failed'
+            }
+            & "$output/digital-control.exe"
+            if ($LASTEXITCODE) { throw 'Digital decoder failed' }
+            $digital = python "$output/verify_digital.py" $proof.FullName
+            if ($LASTEXITCODE) { throw 'Digital fixture controls failed' }
+            Write-Host $digital
+            $digital | Set-Content -LiteralPath "$output/digital-ci.json"
+          } finally { Pop-Location }
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE) { throw 'Missing workflow identity' }
+          @("observer_workflow=$env:GITHUB_SHA", "observer_tree=$tree", 'pinned_audio_artifact=16582321540') |
+            Add-Content -LiteralPath qa-package/source.txt
+          Get-ChildItem $output -File | Where-Object { $_.Name -ne 'SHA256SUMS' } | Sort-Object Name | ForEach-Object {
+            '{0} *{1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content -LiteralPath qa-package/SHA256SUMS
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: niconeon-audio-private-digital-windows-qa
           path: qa-package/
           if-no-files-found: error
           retention-days: 14
