@@ -41,16 +41,22 @@ int wmain(int argc, wchar_t **argv) {
             if (ResumeThread(child.hThread) == DWORD(-1) || WaitForSingleObject(child.hProcess, 3000) != WAIT_OBJECT_0)
                 return 8;
             JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
-            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting),
-                                           nullptr))
+            if (!JobTrace::finalAccounting(job, accounting))
                 return 9;
             const bool verified =
-                trace.write(dir, child.hProcess, accounting.TotalProcesses, accounting.ActiveProcesses, false);
+                trace.write(dir, child.hProcess, accounting.TotalProcesses, accounting.ActiveProcesses, true);
+            if (matching && accounting.TotalProcesses == 2) {
+                const auto denied = root / "direct-only";
+                if (!std::filesystem::create_directory(denied) ||
+                    trace.write(denied, child.hProcess, accounting.TotalProcesses, accounting.ActiveProcesses, false))
+                    return 11;
+                std::cout << "verified console rejected by direct-only mode\n";
+            }
             CloseHandle(child.hThread);
             CloseHandle(child.hProcess);
             if (verified != matching)
                 return 10;
-            std::cout << "direct image match = " << matching << ", qualified = " << verified << '\n';
+            std::cout << "direct image match = " << matching << ", members = " << accounting.TotalProcesses << ", qualified = " << verified << '\n';
         }
         CloseHandle(job);
     }

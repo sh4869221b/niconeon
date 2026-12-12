@@ -357,9 +357,13 @@ void capture() {
     DWORD exit = 0;
     require(GetExitCodeProcess(process.get(), &exit), "GetExitCodeProcess");
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+#if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)
+    require(JobTrace::finalAccounting(job.get(), accounting), "query final child process containment");
+#else
     require(QueryInformationJobObject(job.get(), JobObjectBasicAccountingInformation, &accounting,
                                       sizeof(accounting), nullptr),
             "query child process containment");
+#endif
     writeReport(root, summary, child.dwProcessId, exit, accounting.TotalProcesses, accounting.ActiveProcesses,
                 !failure, resume.QuadPart, frequency.QuadPart);
 #if defined(NICONEON_AUDIO_REFERENCE) || defined(NICONEON_AUDIO_NUMBERED)

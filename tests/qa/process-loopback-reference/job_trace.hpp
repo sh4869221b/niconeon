@@ -40,6 +40,19 @@ class JobTrace {
         CloseHandle(m_port);
     }
 
+    // The console may exit just after the direct process. Recheck only after
+    // capture has stopped. A live member at the bound still blocks qualification.
+    static bool finalAccounting(HANDLE job, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION &info) {
+        const auto deadline = GetTickCount64() + 250;
+        for (;;) {
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr))
+                return false;
+            if (!info.ActiveProcesses || GetTickCount64() >= deadline)
+                return true;
+            Sleep(5);
+        }
+    }
+
     // The CreateProcess handle and the two file handles remain open across the entire trial.
     // Job messages can be missing or stale. Never qualify by name or exit counts alone.
     bool write(const std::filesystem::path &root, HANDLE direct, DWORD totalProcesses, DWORD activeProcesses,
