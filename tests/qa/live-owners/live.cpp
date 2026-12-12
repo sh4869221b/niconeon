@@ -78,10 +78,12 @@ struct Report {
 class DanmakuMotionTest {
   public:
     static void run(ProbeApp &app, Report &r, const QByteArray &mode, const QString &root) {
-        const bool windowClose = mode == "window";
+        const bool windowClose = mode == "window" || mode.contains("-window-");
         const bool held = mode == "held-CM" || mode == "held-MC";
-        const bool io = mode == "socket";
-        const bool busy = mode == "writer";
+        const bool io = mode.startsWith("socket");
+        const bool busy = mode.startsWith("writer");
+        const bool cmIo = (io || busy) && mode.endsWith("CM");
+        const bool mcIo = (io || busy) && mode.endsWith("MC");
         const bool recursive = mode == "reenter";
         CHECK(held || io || busy || windowClose || recursive);
         QTcpServer server;
@@ -151,6 +153,8 @@ class DanmakuMotionTest {
                 });
                 QObject::connect(&app, &QCoreApplication::aboutToQuit, &pulse, [&] {
                     CHECK(closing && ++r.about <= 6);
+                    if (cmIo || mcIo)
+                        return; // Pure observation on both I/O exit paths.
                     if (recursive && r.about == 1) {
                         ++r.reentered;
                         QCoreApplication::exit(43);
@@ -168,6 +172,26 @@ class DanmakuMotionTest {
                 });
                 auto stop = [&] {
                     CHECK(!closing && window->isVisible());
+                    if (cmIo) {
+                        // Hold a real motion publication until the comment owner is gone.
+                        QObject::connect(
+                            d->m_updateWorker, &DanmakuUpdateWorker::frameProcessed, &pulse,
+                            [&] {
+                                inMotion.release();
+                                CHECK(resumeMotion.tryAcquire(1, 8000));
+                            },
+                            Qt::DirectConnection);
+                        d->setPlaybackPaused(false);
+                        d->appendComments(
+                            {QVariantMap{{"comment_id", "1"}, {"user_id", "u"}, {"text", "fixture"}, {"at_ms", 0}}}, 0);
+                        d->scheduleWorkerFrame(16, 0);
+                        CHECK(inMotion.tryAcquire(1, 3000) && d->m_workerBusy);
+                    }
+                    if (mcIo) {
+                        // The I/O is handled normally. Hold only C's native tail.
+                        QObject::connect(c.data(), &QThread::finished, &observer, &Observer::hold,
+                                         Qt::DirectConnection);
+                    }
                     closing = true;
                     close.start();
                     if (windowClose) {
@@ -202,6 +226,16 @@ class DanmakuMotionTest {
                 QObject::connect(&pulse, &QTimer::timeout, &pulse, [&] {
                     if (closing) {
                         ++r.beats;
+                        if (!released && cmIo && !c) {
+                            CHECK(m && !r.ready);
+                            released = true;
+                            resumeMotion.release();
+                        }
+                        if (!released && mcIo && !m && observer.entered.tryAcquire()) {
+                            CHECK(c && !r.ready);
+                            released = true;
+                            observer.resume.release();
+                        }
                         if (held && r.reentered) {
                             const bool cm = mode == "held-CM";
                             if (!released) {
@@ -299,12 +333,14 @@ class DanmakuMotionTest {
                 CHECK(armed && closing && r.ready == 1 && r.retired == 2 && r.late == 0 && r.about >= 1);
                 CHECK(r.code == (windowClose ? 0 : 37));
                 CHECK(!r.windowGone && !r.engineGone && !r.appGone);
+                if (cmIo || mcIo)
+                    CHECK(released && r.order == mode.right(2) && r.beats > 0);
                 if (io)
                     CHECK(r.requests == 1 && r.replyGone == 1);
                 if (held)
                     CHECK(r.reentered == 1 && pending && r.beats >= 2 && r.order == mode.right(2));
                 if (busy) {
-                    CHECK(app.sqlFinished && observer.failed == 1 && r.beats >= 5 && r.order == "MC");
+                    CHECK(app.sqlFinished && observer.failed == 1 && r.beats >= 5);
                     CHECK(QSqlQuery(peer).exec("ROLLBACK"));
                     peer.close();
                     peer = QSqlDatabase();

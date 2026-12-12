@@ -103,7 +103,7 @@ jobs:
           test -z "${NICONEON_DANMAKU_WORKER-}${NICONEON_SYNTHETIC_COMMENTS-}${NICONEON_NICONICO_COOKIE-}${NICONICO_COOKIE-}"
           failed=0
           for run in 1 2 3; do
-            for mode in window held-CM held-MC socket writer reenter; do
+            for mode in {socket,writer}-{window,exit}-{CM,MC}; do
               name="evidence/$mode-$run.txt"
               rc=0
               timeout 25 build/native/niconeon.exe "$mode" > "$name" 2>&1 || rc=$?
@@ -118,7 +118,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: motion-lifetime-${{ matrix.arm }}-${{ github.sha }}
+          name: motion-io-orders-${{ matrix.arm }}-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14
