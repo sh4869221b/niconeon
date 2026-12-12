@@ -14,10 +14,10 @@ def trace(stage):
         events.append([t,k,a,b,c,d])
         return len(events)
     def draw(t,x,seq,pub,paint=True,qt=True):
-        rows.append([t-1,t+4,1,0,t+5,seq,2,2,IDS[0],x,t+6,t+7])
+        rows.append([t-1,t+4,1,0,t+5,seq,36,2,IDS[0],x,t+6,t+7])
         n=len(events) if qt else 0
         cuts.append([t if qt else -1,t+3 if qt else -1,n,n,int(qt),t+1 if paint else -1,
-                     int(paint),1,pub,[[key,x,10,f32(x),10,True] for key in IDS[:2]]])
+                     int(paint),1,pub,[[key,x,10,f32(x),10,key in IDS[:2]] for key in IDS]])
     note(10,"bind")
     note(11,"tick",17,17)
     note(12,"submit",1)
@@ -77,6 +77,31 @@ class Motion(unittest.TestCase):
         data["cuts"][1][-1][0][1:5]=[10,10,10,10]
         report=analyze(data,0)
         self.assertEqual(report["gui_and_draw_counts"]["motion_hidden_by_anchor"],1)
+
+    def test_false_cohort(self):
+        data=trace("success")
+        for f,c in zip(data["frames"],data["cuts"]):
+            f[6]-=1
+            c[9].pop()
+        with self.assertRaisesRegex(ValueError,"Missing actual GL"):
+            analyze(data,0)
+
+    def test_retained_intersection_vs_unseen_and_commit_mask(self):
+        data=trace("published_waiting_update")
+        stage="published_waiting_update"
+        for mask,level in ((3,"all_these_ids_committed"),(5,"some_of_these_ids_committed"),(12,"none_of_these_ids_committed")):
+            data["gui"][-3][5]=mask
+            result=analyze(data,0)
+            self.assertEqual(result["retained_common_unchanged"],{stage:1})
+            self.assertEqual(result["retained_common_new_video"],{stage:1})
+            self.assertEqual(result["later_motion_commits"][stage],{level:1})
+        for f,c in zip(data["frames"],data["cuts"]):
+            for row in c[9]:
+                row[5]=False
+            f[7:10]=[0,"",0]
+        result=analyze(data,0)
+        self.assertEqual(result["retained_stage"],{stage:1})
+        self.assertEqual(result["retained_common_unchanged"],{})
 
     def test_precision(self):
         def coord(x):

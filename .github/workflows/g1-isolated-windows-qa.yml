@@ -1,12 +1,70 @@
 name: Niconeon isolated Windows G1 motion trace
 on:
+  workflow_dispatch:
   push:
     branches: [codex/windows-g1-motion-trace-qa]
 permissions:
   contents: read
   actions: read
 jobs:
+  verify-motion-windows:
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm pinned capture and update only its offline evaluator
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $built = '74f2acd31e237cdb9c37ada84e0e4a219262ecfc'
+          git diff --exit-code $built HEAD -- . ':!tests/qa/g1-isolated/motion.py' ':!tests/qa/g1-isolated/test_motion.py' ':!tests/qa/g1-isolated/README.md' ':!.github/workflows/g1-isolated-windows-qa.yml'
+          if ($LASTEXITCODE) { throw 'Capture or launcher changed' }
+          function Get-Verified($Id,$Sha,$Dir) {
+            $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+            Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$Id/zip" -Headers $headers -OutFile "$Dir.zip"
+            if ((Get-FileHash "$Dir.zip").Hash -ine $Sha) { throw 'Unverified artifact' }
+            Expand-Archive "$Dir.zip" $Dir
+          }
+          Get-Verified '16599438443' 'aa78683f5ded4b82238537b2cd77c68a703f23d48cfdccfd5c9e2fc16f53c604' 'g1-kit'
+          Get-Verified '16599493119' '9d2d1e63077f4310dd9077d6f6880afd5996dca9f29cc7e7e299387524904334' 'previous'
+          $kit = (Resolve-Path g1-kit).Path
+          foreach ($line in (Get-Content "$kit/SHA256SUMS")) {
+            $hash,$path = $line -split '  ',2
+            if ((Get-FileHash -LiteralPath "$kit/$path").Hash -ine $hash) { throw "File mismatch" }
+          }
+          if ((Get-Content "$kit/source.json" -Raw | ConvertFrom-Json).head -ne $built) { throw "Wrong capture" }
+          foreach ($file in 'test_motion.py','motion.py','README.md') {
+            Copy-Item -LiteralPath "tests/qa/g1-isolated/$file" -Destination "$kit/$file"
+          }
+          $tree = git rev-parse 'HEAD^{tree}'
+          @{capture=$built; capture_archive='16599438443'; analysis=$env:GITHUB_SHA; tree=$tree; run=$env:GITHUB_RUN_ID} |
+            ConvertTo-Json | Set-Content "$kit/analysis.json" -Encoding ascii
+          Get-ChildItem -LiteralPath $kit -Recurse -File | Where-Object { $_.FullName -ne "$kit\SHA256SUMS" } | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($kit, $_.FullName).Replace('\','/')
+            "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $relative"
+          } | Set-Content "$kit/SHA256SUMS" -Encoding ascii
+      - name: Test the negative controls and reclassify the exact captured rows
+        shell: pwsh
+        run: |
+          python -B g1-kit/test_motion.py
+          if ($LASTEXITCODE) { throw 'Control failed' }
+          python -B g1-kit/report.py previous/hosted.json
+          if ($LASTEXITCODE) { throw 'Incomplete evidence' }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-g1-motion-verified
+          path: g1-kit/
+          if-no-files-found: error
+          retention-days: 14
   g1-windows:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 25
     env:

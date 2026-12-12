@@ -174,13 +174,20 @@ def analyze(data, start):
     repeats,all_motion,new_motion,coincidence = Counter(),Counter(),Counter(),Counter()
     tick_hist, pub_hist, repeat_ticks = Counter(),Counter(),Counter()
     move_times, sync_times, change_times = [],[],[]
-    first_drawn = set()
+    first_drawn, actual_ids = set(), set()
+    bits = {key: 1<<i for i,key in enumerate(data["admitted"])}
+    visible_repeats = Counter()
+    visible_with_new_video = Counter()
+    fresh_coverage = defaultdict(Counter)
+    worker_publications = [p for p,source in published.items() if source]
     examples = defaultdict(list)
     for index,(r,z) in enumerate(zip(rows,cuts)):
         sync,after,cut,post,nsync,paint,npaint,consumer,pub,_ = z
         swap = r[11]
         measure = inside(swap)
         current = positions(r,z)
+        require(all(k in bits for k in current), "Unexpected actual draw ID")
+        actual_ids.update(current)
         key = (consumer,r[5])
         if nsync:
             require(nsync==1 and r[0]<=sync<=after<=swap and prev_cut<=cut==post<len(gui), "Invalid sync boundary")
@@ -228,8 +235,31 @@ def analyze(data, start):
             if same:
                 stage=classify(sync,cut,prev_cut,pub)
                 repeats[stage]+=1
-                if r[1]>=0 and r[2]>=0 and r[3]==0 and r[2]&7==1:
+                new_video = r[1]>=0 and r[2]>=0 and r[3]==0 and r[2]&7==1
+                if new_video:
                     coincidence[stage]+=1
+                # Re-submitting a node without any in-bounds instances cannot
+                # explain repeated visible positions. Keep that denominator separate.
+                if outcome=="unchanged":
+                    visible_repeats[stage]+=1
+                    if new_video:
+                        visible_with_new_video[stage]+=1
+                    visible_mask = sum(bits[k] for k,v in current.items() if v[4])
+                    lo,hi = bisect_right(worker_publications,pub),bisect_right(worker_publications,cut)
+                    adopted_mask = 0
+                    for p in worker_publications[lo:hi]:
+                        adopted_mask |= committed[published[p]]
+                    if not nsync:
+                        state = "no_cut"
+                    elif hi<=lo:
+                        state = "no_later_motion_publication"
+                    elif not adopted_mask & visible_mask:
+                        state = "none_of_these_ids_committed"
+                    elif visible_mask & adopted_mask == visible_mask:
+                        state = "all_these_ids_committed"
+                    else:
+                        state = "some_of_these_ids_committed"
+                    fresh_coverage[stage][state]+=1
                 if nsync:
                     tick_count=bisect_right(by["tick"],cut)-bisect_right(by["tick"],prev_cut)
                     repeat_ticks[tick_count]+=1
@@ -241,6 +271,8 @@ def analyze(data, start):
             prev_cut=cut
         prev_pub,prev_key,previous,prev_anchor=pub,key,current,(r[8],r[9])
 
+    require(actual_ids==set(data["submitted"]), "Missing actual GL position rows")
+    require(sum(repeats.values())+sum(new_motion.values())==counts["atlas_draw"], "Draw partition")
     for pub,source in published.items():
         if source and inside(gui[pub][0]) and pub not in first_drawn:
             counts["worker_publication_not_drawn_directly"]+=1
@@ -250,5 +282,7 @@ def analyze(data, start):
                 | {"qt_sync":gaps(sync_times),"new_node_swap":gaps(change_times),"common_motion_swap":gaps(move_times)},
                 pipeline={k:stats(v) for k,v in worker_times.items()},
                 ticks_between_syncs=tick_hist,publications_between_syncs=pub_hist,retained_ticks=repeat_ticks,
+                all_draw_ids=len(actual_ids),retained_common_unchanged=visible_repeats,
+                retained_common_new_video=visible_with_new_video, later_motion_commits=fresh_coverage,
                 retained_stage=repeats,retained_with_new_video=coincidence,common_bounds=all_motion,
                 common_on_new_sequence=new_motion,examples=examples)

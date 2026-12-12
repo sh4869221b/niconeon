@@ -91,3 +91,11 @@ boundary counts can differ. Statistics do not provide a pass/fail threshold.
   swap us, sync us, GUI cut and IDs of drawn publication, latest publication,
   request, ack and slot dispatch. Unpaired frames, overflow or inconsistent
   joins invalidate attribution. Run python -B test_motion.py for controls.
+
+The analysis requires the union of per-swap GL position IDs to equal both
+the submitted and admitted sets. retained_stage includes draws lacking any
+common in-bounds ID. For stationary geometry, use retained_common_unchanged
+and its subset retained_common_new_video instead. later_motion_commits
+counts how many of those pairs had newer motion publications before the
+sync cut, grouped by coverage of those specific in-bounds IDs in the GUI
+commit masks. Neither an updated mask nor the state at a sync proves cause.
