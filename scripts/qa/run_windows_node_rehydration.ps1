@@ -15,7 +15,7 @@ function Confirm-Manifest([string] $Directory, [string] $Manifest) {
     }
 }
 
-function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] $Backend) {
+function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] $Backend, [string] $Scale = '1') {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path $Bundle "$Name.exe"
     $start.WorkingDirectory = $Temp
@@ -31,7 +31,7 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
     $start.Environment['QML_DISK_CACHE'] = 'aot'
     $start.Environment['QT_DISABLE_SHADER_DISK_CACHE'] = '1'
     $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
-    $start.Environment['QT_SCALE_FACTOR'] = '1'
+    $start.Environment['QT_SCALE_FACTOR'] = $Scale
     $start.Environment['QT_HASH_SEED'] = '0'
     if ($Backend -eq 'CPU') {
         $start.Environment['QT_QPA_PLATFORM'] = 'offscreen'
@@ -41,8 +41,14 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
         $start.Environment['QSG_INFO'] = '1'
         if ($SoftwareOpenGL) { $start.Environment['QT_OPENGL'] = 'software' }
     }
-    $junit = Join-Path $PSScriptRoot "$Name.xml"
-    $log = Join-Path $PSScriptRoot "$Name.log"
+    $label = $Name
+    $pixelCases = @('recreatedNodeRestoresActivePixels', 'rebindingControllerClearsRetainedPixels')
+    if ($Scale -ne '1') {
+        $label = "$Name-$Scale"
+        foreach ($case in $pixelCases) { $start.ArgumentList.Add($case) }
+    }
+    $junit = Join-Path $PSScriptRoot "$label.xml"
+    $log = Join-Path $PSScriptRoot "$label.log"
     foreach ($arg in @('-o', "$log,txt", '-o', "$junit,junitxml")) { $start.ArgumentList.Add($arg) }
     foreach ($file in @($log, $junit)) {
         if (Test-Path -LiteralPath $file) { throw "Use a fresh extraction for this mode: $file" }
@@ -90,6 +96,13 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
                 'rasterSizingAndByteCheckRejectOverflow'
             }
         }
+        if ($Scale -ne '1') {
+            $required = $pixelCases
+            $observations = @(Get-Content -LiteralPath $log | Where-Object {
+                $_ -match 'NODE_(RECREATION|REBIND)_PIXELS' -and $_ -match ('dpr=\s*' + [regex]::Escape($Scale) + '\s')
+            })
+            if ($observations.Count -ne 2) { throw "Unverified effective DPR $Scale. Keep the display settings unchanged and check the two pixel log entries." }
+        }
         foreach ($fixture in $required) {
             if ($fixture -notin $cases) { throw "Missing recovery fixture: $fixture" }
         }
@@ -114,6 +127,9 @@ try {
         Invoke-Test $bundle $work 'danmaku_raster_handoff_test' 'CPU'
     } else {
         Invoke-Test $bundle $work 'rendernode_alignment_e2e' 'GL'
+        foreach ($scale in @('1.5', '2')) {
+            Invoke-Test $bundle $work 'rendernode_alignment_e2e' 'GL' $scale
+        }
     }
 } finally {
     Remove-Item -LiteralPath $work -Force -Recurse

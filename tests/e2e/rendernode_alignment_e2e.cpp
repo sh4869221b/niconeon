@@ -387,7 +387,8 @@ Rectangle { width: 640; height: 192; color: "#33AA77" })",
     }
     qInfo().noquote() << "NODE_RECREATION_PIXELS" << "ids=visible-a,visible-b" << "before_count=" << beforePixels
                       << "recreated_count=" << foreground(after) << "before_sha256=" << beforeHash
-                      << "recreated_sha256=" << digest(after) << "nodes=" << oldCreations << overlay.creations.load()
+                      << "recreated_sha256=" << digest(after) << "dpr=" << window.effectiveDevicePixelRatio()
+                      << "nodes=" << oldCreations << overlay.creations.load()
                       << "scene_invalidations=" << invalidations.load() - oldInvalidations;
     QVERIFY2(after == before, "the recreated node did not draw the same paused, accepted comments");
 
@@ -466,11 +467,13 @@ Rectangle { width: 640; height: 192; color: "#33AA77" })",
     QCOMPARE(unchangedB->instances.size(), 1);
 
     append(controllerA, QStringLiteral("1 2 3 4 5 6 7"));
+    // Binding applies the window DPR and may replace the controller-local
+    // sprite ID. Compare both snapshots after that same transition.
+    overlay.setController(&controllerA);
     const auto originalA = controllerA.renderSnapshot();
     QCOMPARE(originalA->instances.size(), 1);
     QCOMPARE(originalA->instances.front().spriteId, unchangedB->instances.front().spriteId);
     QCOMPARE(originalA->instances.front().widthEstimate, unchangedB->instances.front().widthEstimate);
-    overlay.setController(&controllerA);
     QImage expectedA;
     QTRY_VERIFY_WITH_TIMEOUT(hasPixels(expectedA = sample()) && expectedA != expectedB, 2000);
     const int creations = overlay.creations.load();
@@ -484,8 +487,8 @@ Rectangle { width: 640; height: 192; color: "#33AA77" })",
     const QImage first = sample();
     QVERIFY(!first.isNull());
     qInfo() << "NODE_REBIND_PIXELS" << "same_local_id=" << unchangedB->instances.front().spriteId
-            << "first_is_foreign=" << (first == expectedA) << "first_has_text=" << hasPixels(first)
-            << "node_creations=" << creations << overlay.creations.load();
+            << "dpr=" << window.effectiveDevicePixelRatio() << "first_is_foreign=" << (first == expectedA)
+            << "first_has_text=" << hasPixels(first) << "node_creations=" << creations << overlay.creations.load();
     QVERIFY2(!hasPixels(first) || first == expectedB, "a new controller binding drew foreign pixels");
     QTRY_VERIFY_WITH_TIMEOUT(sample() == expectedB, 2000);
     QCOMPARE(controllerB.renderSnapshot().get(), unchangedB.get());
