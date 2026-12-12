@@ -64,6 +64,30 @@ jobs:
           cmake -S tests/qa/motion-entry -B build/pair -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASELINE_ROOT="$(cygpath -am baseline)" -DCANDIDATE_ROOT="$(cygpath -am candidate)" -DFIXED_ROOT="$(cygpath -am fixed)"
           cmake --build build/pair --parallel 4
           sha256sum build/pair/*.exe tests/qa/motion-entry/* > evidence/SHA256SUMS
+      - name: Require both new position checks to fail on the old product and pass on the fix
+        shell: msys2 {0}
+        env:
+          QT_QPA_PLATFORM: windows
+          QT_HASH_SEED: '0'
+        run: |
+          set -euo pipefail
+          sha256sum fixed/tests/unit/danmaku_motion_queue_test.cpp >> evidence/SHA256SUMS
+          for run in 1 2 3; do
+            before="evidence/before-$run.txt"
+            if build/pair/candidate_check.exe emptyTickLeavesSlotForFirstLiveFrame -o "$before,txt"; then
+              echo "Prior product missed negative control"
+              exit 1
+            fi
+            cat "$before"
+            grep -q 'FAIL!.*emptyTickLeavesSlotForFirstLiveFrame(full-reset)' "$before"
+            grep -q 'FAIL!.*emptyTickLeavesSlotForFirstLiveFrame(remove-then-reuse)' "$before"
+            grep -q '2 failed, 0 skipped' "$before"
+            test "$(grep -c 'Actual.*result->instances.first().x' "$before")" = 2
+            after="evidence/after-$run.txt"
+            build/pair/fixed_check.exe emptyTickLeavesSlotForFirstLiveFrame -o "$after,txt" || { cat "$after"; exit 1; }
+            cat "$after"
+            grep -q '4 passed, 0 failed, 0 skipped' "$after"
+          done
       - name: Compare first tick and crossings including the old pending empty reply
         shell: msys2 {0}
         env:
