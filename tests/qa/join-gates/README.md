@@ -1,6 +1,6 @@
 # Windows worker shutdown and delayed motion checks
 
-This is a QA overlay for #78. Keep the product checkout unmodified. The workflow compiles each immutable source archive with a deferred CMake test target. Each test uses a disposable profile or a controller with synthetic input. Service tests use an in-memory store or a disposable synthetic database. No desktop input or user files are needed.
+This is a QA overlay for #78. See the [Windows application lifetime and memory evidence](lifetime.md) and [pinned three-owner workflow](#enable-the-three-owner-matrix). Keep the product checkout unmodified. The workflow compiles each immutable source archive with a deferred CMake test target. Each test uses a disposable profile or a controller with synthetic input. Service tests use an in-memory store or a disposable synthetic database. No desktop input or user files are needed.
 
 ## Standalone review and integration inputs
 
@@ -21,7 +21,7 @@ The original standalone [product tree](https://github.com/sh4869221b/niconeon/tr
 | `51935e711e7e94a3c43b8f1f389600fcedecae65` | Reuse validated regexes when a full NG refresh finds the same ordered definitions |
 
 <details>
-<summary>QA exclusions by branch, oldest first (55 unique commits before this documentation update)</summary>
+<summary>QA exclusions by branch, oldest first (62 unique commits before this documentation update)</summary>
 
 Shared ancestors appear once, under the earliest listed branch that contains them. These revisions contain instrumentation, test workflows, fixtures or notes. Some branch points contain older product code. A successful workflow head does not identify the product under test. The present handoff note also stays on the QA branch. The historical `6f085687` prototype and `fa1e0c68` raster witness are references only.
 
@@ -72,6 +72,7 @@ qa/motion-join-gates-78
   c905473bdeadef04df6557b31be53dd6e737657f
   9995fc4cb4ad5425247c8322d6b1b79aee6c5a46
   76a3d6c2003d3e9d86ad442ed037c724c0fbfc8b
+  9fe6e7306b25c76561d6987bcf4b211fa04122e5
 
 qa/motion-native-78
   7d619c7ce779661e04c438f1433a25c2998e57cd
@@ -102,6 +103,18 @@ qa/motion-stress-78
   d809921ce4de59f4296ec7eca43a42f297ec9a0d
   5c1f52eaa0f0ca308141fae8853800843330e47a
   4d7313b3c4c2f2dbeb5fad1928c78bce2c8ffa48
+
+qa/motion-lifetime-78
+  d0180083eabdf6b0ba7221fbb77c92fafb0527ff
+  9a7e567fc3d814e9f31a92b56269375cb2408491
+
+qa/motion-ng-memory-78
+  44fbcb5937049bf8d2183989b55f5c95a1301597
+  d88d2f6915476b393cc9e0d19d0b92c5313d8f51
+  1f2f03f0fffe5232c9daee121a60f1db1dd8dd64
+
+qa/motion-three-78
+  8a2e5a5aa8e5d8e441f37e1625286f6a3e0ae24e
 ```
 
 </details>
@@ -202,7 +215,7 @@ The following SHA-256 values cover the downloaded evidence archives. Each row li
 | HISTORICAL_RASTER | `fa1e0c6805feaeb1a3f97dd35f13fd67c5498173` | Historical three-thread witness before the #78 shutdown changes. Its result covers that old test slice only. See the historical arm in [run 48954873846](https://github.com/sh4869221b/niconeon/actions/runs/48954873846) |
 | INTEGRATED_HEAD | Pending #65 decision | Only run against a pinned source that owns all three workers |
 
-The diagnostic workflow intentionally checks for specific failures on the reference revisions. A green workflow means the controls behaved as specified. Inspect `observations.txt`, test logs and JUnit files to identify actual failures. Require three repetitions and zero skips. Do not count a hard timeout as a detected failure witness.
+The [historical motion workflow](https://github.com/sh4869221b/niconeon/blob/9fe6e7306b25c76561d6987bcf4b211fa04122e5/.github/workflows/worker-join-gates.yml) intentionally checks for specific failures on the reference revisions. A green workflow means the controls behaved as specified. Inspect `observations.txt`, test logs and JUnit files to identify actual failures. Require three repetitions and zero skips. Do not count a hard timeout as a detected failure witness.
 
 ## Active operation shutdown on Windows
 
@@ -250,13 +263,13 @@ The table follows the [issue criteria](https://github.com/sh4869221b/niconeon/is
 
 ## Enable the three-owner matrix
 
-Start only once #65 supplies a reviewed, substantive production raster revision with a decision on the physical first-visible gap. Record its exact SHA and tree, the then-current main and the chosen active raster path. Review overlapping controller edits and close admission for all three producers. Verify the final close condition observes the actual raster owner alongside C and M. Pin the resulting reviewed combined SHA and tree separately. A packaging workflow, synthetic witness or elapsed time alone cannot trigger this step.
+On `qa/motion-three-78`, [workflow 8a2e5a5a](https://github.com/sh4869221b/niconeon/blob/8a2e5a5aa8e5d8e441f37e1625286f6a3e0ae24e/.github/workflows/worker-join-gates.yml) builds one pinned product archive at a time. [Run 48972835041](https://github.com/sh4869221b/niconeon/actions/runs/48972835041/artifacts/16616079154) validated the unmodified 51935e71 source with two real owners, using the normal motion setting. It includes both orders, direct destruction and a deliberately premature ready signal, each repeated three times. The fixture detected the injected signal synchronously with the final native cleanup held. Only the genuine notification after retirement could approve the window close. The [receipt validator](validate.py) also rejected five malformed records per repetition. It rejects an order omission, duplicate, early notification, undetected injected fault and a mismatched owner count. These tests leave the three-owner gate open.
 
-1. On a QA branch, add the exact reviewed integrated SHA as `INTEGRATED_HEAD` in the workflow environment, append that name to `ARMS`, and check its Git tree alongside the other arms. Verify the expected #65 raster and #78 motion deltas first. Never stage an ad hoc product merge in the harness.
-2. Use the same Qt, mpv, test source, CMake entry point and Windows plugin for all arms. The archive digest, workflow SHA and binary digests go in the evidence folder. Replace the pinned runtime only as a separate reviewed input if its artifact has expired.
-3. The CMake argument is `-DJOIN_PROBE=INTEGRATED_HEAD`. It selects both `join_gates` and `join_gap`. Bind `rasterOwner()` to the actual owner in the integrated source and verify the test enables the selected production raster path. Update only that QA adapter if ownership changes. Missing, shared, idle or disabled worker paths must fail the probe. Never substitute a third test thread for the raster owner.
-4. For each of three runs require exactly one result for each release order below and one direct-destruction row. Add explicit workflow count assertions for 18 normal and three destruction receipts. Retain the original negative controls. For the integrated source all eight motion rows and both Qt fixture hooks must pass.
-5. Repeat the full Windows CTest suite and the existing seek, DPR, stale generation, late reply, interrupted chunk, warning threshold and held-paint controls. Attach exact source, runtime, test and workflow identities. If only one worker exists or failure occurs before the fault is armed, record the missing coverage.
+1. Wait for a reviewed production raster revision and resolution of #65's first-visible decision. Review its integration with the chosen #78 history against then-current main separately. Ensure the real controller closes admission for all three workers and includes the actual raster owner in the ready predicate. Review repeated aboutToQuit behavior against [the native lifecycle trials](lifetime.md).
+2. Pin `RASTER_REFERENCE` to that reviewed raster SHA, `INTEGRATED_HEAD` to the reviewed combined product commit and `INTEGRATED_TREE` to its Git tree in the workflow environment. A partial set fails. All three empty selects only STANDALONE_HEAD. The recipe verifies the pinned Git objects, the integrated tree and a changed danmaku source path. It does not prove source equivalence for a squash or apply any patch. Verify component diffs explicitly when selecting the integrated head.
+3. On the same QA branch confirm `rasterOwner()` in [gates.cpp](gates.cpp) resolves the production owner and that the stimulus reaches the reviewed raster path. The provisional adapter expects a controller member named `m_rasterWorker`. If its representation or lazy startup differs, adapt the probe to that reviewed API and prove it services real painting. No override is used to force an opt-in worker mode. Missing or non-distinct owners and workers that never start fail. Thread identity alone cannot prove actual paint work.
+4. A push of the workflow or probe paths to `qa/motion-three-78` runs the workflow. It builds `join_gates` with `JOIN_PROBE=INTEGRATED_HEAD` when pinned, and runs the six orders below plus direct destruction and an injected early signal three times. Require three `VALID arm=INTEGRATED_HEAD` receipts with six normal results each, one destruction result, one injected detection and five negative receipt checks. Each JUnit report must have ten passing cases including both fixture hooks. Verify the source archive, test source, Qt, mpv and binary identities. If the pinned runtime artifact expires, repin it as a separate reviewed input.
+5. This workflow focuses on cleanup ordering. The earlier motion continuity evidence and the [historical early-close and held-paint reference](https://github.com/sh4869221b/niconeon/actions/runs/48954873846) remain separate. On the reviewed integrated SHA also run the full Windows regression, motion gap controls, active cancellation, held paint, real result/wake, session and DPR invalidation, consumer rebind and the physical checks below. Include both window close and independent exit with I/O outstanding. Do not infer leak or race freedom from the order check.
 
 ### Worker cleanup sequence
 
