@@ -13,8 +13,8 @@ jobs:
     timeout-minutes: 26
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
-      CANDIDATE: 033a17a863083f01fbc6c9271a52936dd0bd6114
-      PRIOR: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
+      CANDIDATE: 51935e711e7e94a3c43b8f1f389600fcedecae65
+      PRIOR: 033a17a863083f01fbc6c9271a52936dd0bd6114
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -29,12 +29,12 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$BASE" "$CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$PRIOR"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = e28db3987e988f73fcb017bba373801bfcd65803
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = 4a9425e67817707f74ff663879aea9eed790150f
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           git diff --exit-code HEAD
           git diff --check "$BASE" HEAD
-          git diff --exit-code "$PRIOR" HEAD -- . ':!docs/architecture.md' ':!src/app/ApplicationController.cpp' ':!src/app/ApplicationController.hpp' ':!src/app/main.cpp' ':!tests/unit/application_controller_test.cpp'
-          test "$(git rev-parse "$PRIOR^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
+          git diff --exit-code "$PRIOR" HEAD -- . ':!docs/application-contracts.md' ':!src/filters/FilterEngine.cpp' ':!src/filters/FilterEngine.hpp' ':!src/filters/FilterManager.cpp' ':!tests/unit/filter_manager_test.cpp'
+          test "$(git rev-parse "$PRIOR^{tree}")" = e28db3987e988f73fcb017bba373801bfcd65803
           git diff --exit-code "$BASE" "$CANDIDATE" -- src/danmaku/DanmakuTextSpriteCache.* src/danmaku/DanmakuRenderNodeItem.* src/ui src/playback .github scripts/deps
           mkdir -p evidence
           # Git for Windows and MSYS Git use different checkout normalization.
@@ -117,6 +117,9 @@ jobs:
           build/candidate/application_controller_test.exe earlyExitDrainsOwners quitAfterBothOwners -o evidence/drain.txt,txt -o evidence/drain.xml,junitxml
           cat evidence/drain.txt
           grep -q '7 passed, 0 failed, 0 skipped' evidence/drain.txt
+          build/candidate/filter_manager_test.exe stagedRegexReuseRequiresAnIdenticalSnapshot fullEngineReconcilesNgBeforePublishing regexAdditionReconcilesAFullStaleEngine -o evidence/reuse.txt,txt -o evidence/reuse.xml,junitxml
+          cat evidence/reuse.txt
+          grep -q '7 passed, 0 failed, 0 skipped' evidence/reuse.txt
       - name: Verify source after CTest with the original Git for Windows
         shell: bash
         run: |
