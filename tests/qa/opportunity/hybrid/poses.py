@@ -53,7 +53,7 @@ def stage(base):
     (base/'pose-run.ps1').write_bytes(run.encode())
 
 
-def compare(raw,results,device):
+def compare(raw,results,device,*,previous=False):
     evidence={}
     for scene,trace in SCENES.items():
         source=json.loads((raw/'play-0'/(trace+'.json')).read_bytes())
@@ -80,8 +80,20 @@ def compare(raw,results,device):
                 check(row['hashes']==[source['oracle'][i-1][-1] for i in IDS],'exact source pixels')
                 check(own['received']==list(range(11,25)) and own['largest_batch']==8,'missing/extra receipt')
                 if arm=='reuse':
-                    check([e[2] for e in lab['reserveSlot']]==[8] and own['reused']==list(range(13,21)),
-                          'prepared entry not exercised')
+                    check([e[2] for e in lab['reserveSlot']]==[8],case+' reservation')
+                    if previous and (scene,j)!=('zero',1):
+                        check(not own['reused'] and own['stale']==1 and own['forfeited']==1,
+                              'original unexercised control changed')
+                    else:
+                        check(own['reused']==list(range(13,21)),case+' prepared entry not exercised')
+                    own['lead_ms']=ms(-lab['reserveSlot'][0][0])
+                    own['published_ms']=ms(lab['publish'][0][0])
+                if not previous:
+                    reserve=next(e[0] for e in captured['reserveSlot'] if e[2]==8)
+                    history=[e[4] for e in captured['sync'] if e[2]==12 and e[0]<reserve]
+                    replay=[e[4] for e in lab['sync'] if e[2]==12 and e[0]<0]
+                    check(len(replay)==len(history)+(3 if scene=='zero' else 2) and
+                          all(abs(a-b)<1e-9 for a,b in zip(history,replay)),case+' historical opportunities')
                 frames=row['frames']
                 check(len(frames)==2 and frames[1]['sync']>frames[0]['sync'] and frames[1]['draw']>frames[0]['draw'],
                       'missing second frame')
@@ -113,10 +125,14 @@ if __name__=='__main__':
     parser.add_argument('--stage',type=Path)
     parser.add_argument('--raw',type=Path)
     parser.add_argument('--results',type=Path)
+    parser.add_argument('--previous',action='store_true')
     args=parser.parse_args()
     if args.stage:
         stage(args.stage)
     else:
         d=json.loads((args.raw/'hybrid-report.json').read_bytes())
-        data=compare(args.raw,args.results,d['device'])
+        data=compare(args.raw,args.results,d['device'],previous=args.previous)
+        if args.previous:
+            print('Historical result still failed: preparation not exercised on 5/6 attempts.')
+            data={'unexercised':5,'status':'not-qualified','controls':data}
         (args.results/'pose-report.json').write_bytes(json.dumps(data,indent=2).encode())

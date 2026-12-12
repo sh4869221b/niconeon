@@ -68,10 +68,10 @@ jobs:
           git diff --exit-code e8ea54fe29b6178a581e723b7a15eb1f2225db64 HEAD -- tests/qa/opportunity/hybrid/stage.py
           if ($LASTEXITCODE) { throw 'Staging source changed' }
           $headers=@{Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json'}
-          function Get-Original([string]$Id,[string]$Sha,[string]$Name) {
+          function Get-Original([string]$Id,[string]$Sha,[string]$Name,[long]$Run=48974016057,[string]$Head='e8ea54fe29b6178a581e723b7a15eb1f2225db64') {
               $api="https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$Id"
               $data=Invoke-RestMethod -Uri $api -Headers $headers
-              if ($data.workflow_run.id -ne 48974016057 -or $data.workflow_run.head_sha -ne 'e8ea54fe29b6178a581e723b7a15eb1f2225db64') { throw 'Not the original experiment' }
+              if ($data.workflow_run.id -ne $Run -or $data.workflow_run.head_sha -ne $Head) { throw 'Not the original experiment' }
               $file=Join-Path $env:RUNNER_TEMP "$Name.zip"
               Invoke-WebRequest -Uri "$api/zip" -Headers $headers -OutFile $file
               if ((Get-FileHash -LiteralPath $file).Hash -ine $Sha) { throw 'Wrong artifact bytes' }
@@ -79,6 +79,7 @@ jobs:
           }
           Get-Original 16616678459 ddfc469bb4316b1649261bbdf08a4972922eeb09fa57ca40d47e66ae711d0c8b kit
           Get-Original 16617231097 a5b8273f9053b3c3aebf40828b9641202a956debaf5b37bc6209e3ff5aa8409c archive
+          Get-Original 16617303964 fac9449914851c7c5adf90fa61766006099a293a367d1f4852b9022c1f0ea70c compressed 48975977111 ea19fd594bd6ac31c632b48cd2b30de16bf60233
           if ((Get-Content kit/revision.txt)[0] -ne 'e8ea54fe29b6178a581e723b7a15eb1f2225db64') { throw 'Wrong binary source' }
           $results=Get-ChildItem archive -Directory -Filter 'results-*'
           if (@($results).Count -ne 1) { throw 'Wrong trace set' }
@@ -110,6 +111,11 @@ jobs:
           python -B audit/report.py "$env:RAW_RESULTS"
           if ($LASTEXITCODE) { throw 'No descriptive summary' }
           Copy-Item "$env:RAW_RESULTS/paired.json" audit/
+          $prior=Get-ChildItem compressed -Directory -Filter 'results-*'
+          if (@($prior).Count -ne 1) { throw 'Wrong compressed trace set' }
+          python -B audit/poses.py --raw "$env:RAW_RESULTS" --results "$($prior.FullName)" --previous
+          if ($LASTEXITCODE) { throw 'Original fallback control drift' }
+          Copy-Item "$($prior.FullName)/pose-report.json" audit/compressed.json
           "Qualification exit $strict" | Set-Content -Encoding utf8NoBOM audit/disposition.txt
           "STRICT=$strict" >> $env:GITHUB_ENV
           exit 0

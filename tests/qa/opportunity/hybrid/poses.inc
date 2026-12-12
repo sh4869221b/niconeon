@@ -29,8 +29,7 @@
         QCOMPARE(frame().size(),viewport);
         c.rasterizePendingSpritesWithinBudget();
         qint64 clock=QDateTime::currentMSecsSinceEpoch();
-        c.runFrameSingleThread(pre,clock+=pre);
-        QCOMPARE(frame().size(),viewport);
+
         QStringList planned;
         for (int i=13;i<21;++i)
             planned.append(fixture[i].text);
@@ -38,6 +37,23 @@
         c.prepareUpcoming(planned);
         QVERIFY(c.m_previewBusy);
 #endif
+        // Ready-input control only. The eight fixture keys were in the
+        // dataset at restore. Explicitly offer them here, then reproduce
+        // recorded pre-burst sync opportunities. No wall-time pacing or
+        // result-dependent frame count. This is NOT the product lookahead.
+        const QVector<int> history=fresh ?
+            QVector<int>{56,106,29,102,32,101,102,53,78,108,53,114,38,52,110,54,116,52} :
+            late ? QVector<int>{59,26,56,41,0,74,0,79,37,50,78,28,82,54,112,53,51,52,27,0,75,7,51,77,109,28,51}
+                 : QVector<int>{30,62,109,84,0,82,0,51,82,56,104,85,55,16,78,27,26,55,65,0,51,83,54};
+        int used=0;
+        for (int delta:history) {
+            if (delta) c.runFrameSingleThread(delta,clock+=delta);
+            used+=delta;
+            overlay->update();
+            QCOMPARE(frame().size(),viewport);
+        }
+        QVERIFY(used<pre);
+        c.runFrameSingleThread(pre-used,clock+=pre-used);
         for (int delta:steps) {
             if (delta) c.runFrameSingleThread(delta,clock+=delta);
             else QCOMPARE(frame().size(),viewport);
@@ -84,6 +100,7 @@
         QJsonArray markers,hashes;
         for (unsigned j=0;j<Natural::length.load();++j) {
             const auto &e=Natural::events[j];
+            if (e.time<admission.wall && QByteArrayView(e.name)=="snapshot") continue;
             markers.append(QJsonArray{double(e.time-admission.wall),QString::fromLatin1(e.name),e.id,e.arg,
                                       e.x,e.y,e.w,e.h});
         }
