@@ -14,7 +14,7 @@ jobs:
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
       CANDIDATE: e46fc58e00ccb88ac2c8f4dfe822de224bab4735
-      FIXED: 878b802f06f8bdb6d48045e5fd65e2ca8c5b7b2e
+      FIXED: ca6f3d4a935b7f8bcca53fa1d42c8f6f0ca8fe16
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -31,8 +31,9 @@ jobs:
           test "$(git rev-parse "$CANDIDATE^{tree}")" = 2a841db1bcdded981568158a7c0e1e053b0875aa
           git merge-base --is-ancestor "$BASE" "$CANDIDATE"
           git merge-base --is-ancestor "$CANDIDATE" "$FIXED"
-          test "$(git rev-parse "$FIXED^{tree}")" = fd2f44b221a33ec7919e4eb187a6c79c2ec5d049
-          git diff --exit-code "$CANDIDATE" "$FIXED" -- src/danmaku src/ui src/app
+          test "$(git rev-parse "$FIXED^{tree}")" = 4df87408a66921714bfd18e9cd8fff468d624b65
+          git diff --exit-code "$CANDIDATE" "$FIXED" -- src/danmaku src/ui src/app ':!src/danmaku/DanmakuController.cpp'
+          git diff --exit-code 878b802f06f8bdb6d48045e5fd65e2ca8c5b7b2e "$FIXED" -- src ':!src/danmaku/DanmakuController.cpp'
           mkdir -p evidence
           printf 'workflow=%s\nrun=%s\nmain=%s\ncandidate=%s\nfixed=%s\nruntime=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$BASE" "$CANDIDATE" "$FIXED" "$RUNTIME_SHA" | tee evidence/source.txt
           for arm in BASE CANDIDATE FIXED; do
