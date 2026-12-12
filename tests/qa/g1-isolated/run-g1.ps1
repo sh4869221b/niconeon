@@ -16,7 +16,9 @@ $child.FileName = $exe
 $child.WorkingDirectory = $session.FullName
 $child.UseShellExecute = $false
 $child.Environment.Clear()
-foreach ($key in 'SystemRoot','WINDIR','SystemDrive','COMSPEC','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PATHEXT') {
+foreach ($key in 'SystemRoot','WINDIR','SystemDrive','ProgramData','ProgramFiles','ProgramFiles(x86)','ComSpec',
+                  'OS','ProgramW6432','CommonProgramFiles','CommonProgramFiles(x86)',
+                  'NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PATHEXT','PROCESSOR_LEVEL') {
     $value = [Environment]::GetEnvironmentVariable($key)
     if ($value) { $child.Environment[$key] = $value }
 }
@@ -31,6 +33,8 @@ $child.Environment['NICONEON_QA_WORK'] = $session.FullName
 $child.Environment['NICONEON_AUTO_VIDEO_PATH'] = $clip
 $child.Environment['QT_QPA_PLATFORM'] = 'windows'
 if ($Hosted) {
+    $child.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
+    $child.RedirectStandardError = $true
     $child.Environment['NICONEON_G1_HOSTED'] = '1'
     $child.Environment['NICONEON_G1_PROOF'] = "$scratch/hosted-passed.txt"
 }
@@ -38,6 +42,7 @@ $proc = $null
 $seen = $false
 try {
     $proc = [Diagnostics.Process]::Start($child)
+    if ($Hosted) { $stderr = $proc.StandardError.ReadToEndAsync() }
     Write-Host "G1 QA PID $($proc.Id). Temporary workspace $scratch"
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $limit = if ($Hosted) { 45 } else { 900 }
@@ -51,6 +56,11 @@ try {
                         (Test-Path -LiteralPath "$p/data.db" -PathType Leaf) -and
                         (Test-Path -LiteralPath "$p/comment-cache.db" -PathType Leaf)
             }
+        }
+    }
+    if ($Hosted) {
+        foreach ($line in $stderr.GetAwaiter().GetResult() -split "\r?\n") {
+            if ($line -match '(G1_QA|^QA |[Ff]ailed|[Ee]rror)') { Write-Host $line }
         }
     }
     $remaining = @(Get-ChildItem -LiteralPath $session.FullName -Force -Recurse).Count

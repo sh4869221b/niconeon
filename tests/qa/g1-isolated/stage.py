@@ -25,7 +25,7 @@ def edit(name, replacements):
 
 
 edit("src/app/ApplicationController.hpp", [
-    ("QObject *parent = nullptr);", "QObject *parent, const QString &settingsFile);"),
+    ("ServiceOptions options = {}, QObject *parent = nullptr);", "ServiceOptions options, QObject *parent, const QString &settingsFile);"),
 ])
 edit("src/app/ApplicationController.cpp", [
     ("ServiceOptions options, QObject *parent)", "ServiceOptions options, QObject *parent, const QString &settingsFile)"),
@@ -78,6 +78,8 @@ int main(int argc, char *argv[]) {
     qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
     qputenv("QSG_RHI_DISABLE_SHADER_DISK_CACHE", "1");
     qputenv("QML_DISK_CACHE", "aot");
+    qputenv("QML_DISK_CACHE_PATH", QFile::encodeName(scratch));
+    qputenv("MESA_SHADER_CACHE_DISABLE", "true");
     qunsetenv("QML_FORCE_DISK_CACHE");
     qunsetenv("QSG_RHI_PIPELINE_CACHE_LOAD");
     qunsetenv("QSG_RHI_PIPELINE_CACHE_SAVE");
