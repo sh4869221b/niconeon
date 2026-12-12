@@ -1,4 +1,4 @@
-name: Niconeon Windows 727 raster thread fixed replay
+name: Niconeon Windows 727 raster thread shared 200 replay
 on:
   push:
     branches: [codex/windows-raster-worker-727-qa]
@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
           test "$(git rev-parse "${PREVIOUS}^{tree}")" = "$PREVIOUS_TREE"
-          git diff --exit-code "$PREVIOUS" HEAD -- . ':(exclude)tests/qa/exit-replay/**' ':(exclude).github/workflows/pages8-exit-windows-qa.yml' ':(exclude).github/workflows/worker727-app.yml' ':(exclude)tests/qa/worker727-app/**'
+          git diff --exit-code "$PREVIOUS" HEAD -- . ':(exclude)tests/qa/exit-replay/**' ':(exclude).github/workflows/pages8-exit-windows-qa.yml' ':(exclude).github/workflows/worker727-app.yml' ':(exclude)tests/qa/worker727-app/**' ':(exclude)tests/qa/worker727-gl/**' ':(exclude).github/workflows/worker727-gl.yml' ':(exclude)tests/qa/worker727-deadline/**' ':(exclude).github/workflows/worker727-deadline.yml'
           scripts/deps/install_windows_qt_prebuilt.sh
           test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
       - name: Get the exact candidate runtime
@@ -118,14 +118,14 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: worker727-evidence
+          name: worker727-shared200-evidence
           path: |
             dist/replay/
             build/worker/tests.xml
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: windows-worker727-fixed
+          name: windows-worker727-shared200
           path: dist/exit-kit/
           if-no-files-found: error
           retention-days: 14

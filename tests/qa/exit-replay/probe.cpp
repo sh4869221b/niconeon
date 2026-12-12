@@ -121,6 +121,13 @@ class DanmakuRasterHandoffTest {
         const int step = 17;
         QVector<Stamp> stamps(comments.size() + 1);
         QSet<DanmakuSpriteId> held;
+        // 1-based source IDs: the first tick contains just ID 1. Pair
+        // 2+3, 4+5, ... within their common admission tick. ID 6000 is single.
+        QHash<QString, int> source;
+        for (int n = 1; n <= comments.size(); ++n)
+            source.insert(comments[n - 1].commentId, n);
+        auto key = [](int n) { return DanmakuSpriteId((n + 2) / 2); };
+        auto leader = [](DanmakuSpriteId s) { return s == 1 ? 1 : int(2 * s - 2); };
         int sent = 0;
         int takes = 0;
         int peakPending = 0;
@@ -146,10 +153,10 @@ class DanmakuRasterHandoffTest {
             qint64 bytes = 0;
             for (const auto &u : std::as_const(c.m_pendingSpriteUploads)) {
                 const auto id = u.spriteId;
-                require(id && id <= DanmakuSpriteId(sent) && !next.contains(id) && !u.image.isNull(), "ready identity");
+                require(id && id <= key(sent) && !next.contains(id) && !u.image.isNull(), "ready identity");
                 next.insert(id);
                 bytes += u.image.sizeInBytes();
-                auto &r = stamps[id];
+                auto &r = stamps[leader(id)];
                 require(r.taken < 0 && r.admission >= 0, "invalid ready state");
                 if (!held.contains(id)) {
                     auto digest =
@@ -167,7 +174,7 @@ class DanmakuRasterHandoffTest {
             require(next.size() <= 8 && (next.size() == 1 || bytes <= 512 * 1024), "batch bound");
             for (auto id : std::as_const(held))
                 if (!next.contains(id))
-                    ++stamps[id].withdrawals;
+                    ++stamps[leader(id)].withdrawals;
             held.swap(next);
             peakBytes = std::max(peakBytes, bytes);
             peakHeld = std::max(peakHeld, int(held.size()));
@@ -186,19 +193,18 @@ class DanmakuRasterHandoffTest {
                     const auto &row = comments[sent++];
                     rows.append(QVariantMap{{"comment_id", row.commentId},
                                             {"user_id", row.userId},
-                                            {"text", row.text},
+                                            {"text", comments[leader(key(sent)) - 1].text},
                                             {"at_ms", row.atMs}});
                 }
                 c.appendComments(rows, t);
-                // The synthetic column has one unique style key per source
-                // row. Check the identity mapping rather than assuming it.
                 int newlySeen = 0;
                 for (const auto &i : c.renderSnapshot()->instances) {
-                    require(i.spriteId > 0 && i.spriteId <= DanmakuSpriteId(sent), "unexpected sprite");
-                    if (int(i.spriteId) <= before)
+                    const int n = source.value(i.commentId);
+                    require(n > 0 && n <= sent && key(n) == i.spriteId, "unexpected sprite or ID");
+                    if (n <= before)
                         continue;
-                    auto &r = stamps[i.spriteId];
-                    require(r.admission < 0 && comments[i.spriteId - 1].commentId == i.commentId, "admission ID");
+                    auto &r = stamps[n];
+                    require(r.admission < 0, "duplicate admission");
                     r.admission = t;
                     ++newlySeen;
                 }
@@ -208,36 +214,54 @@ class DanmakuRasterHandoffTest {
             if (t % (step * period))
                 continue;
             for (const auto &i : c.renderSnapshot()->instances) {
-                require(i.spriteId && i.spriteId <= DanmakuSpriteId(sent) &&
-                            comments[i.spriteId - 1].commentId == i.commentId,
-                        "snapshot ID");
-                auto &r = stamps[i.spriteId];
+                const int n = source.value(i.commentId);
+                require(n > 0 && n <= sent && key(n) == i.spriteId, "snapshot identity");
+                auto &r = stamps[n];
                 require(r.lastSnapshot != t, "duplicate active ID");
                 r.sample(i, t, step * period);
-                const double args[]{double(t), double(i.spriteId), i.x, i.y, double(i.widthEstimate), i.alpha};
+                const double args[]{double(t), double(n), double(i.spriteId), i.x, i.y, double(i.widthEstimate),
+                                    i.alpha};
                 snapshots.addData(QByteArrayView(reinterpret_cast<const char *>(args), sizeof(args)));
                 r.lastSnapshot = t;
             }
             const auto batch = c.takePendingSpriteUploads(1);
             for (const auto &u : batch) {
                 require(held.remove(u.spriteId), "unknown take");
-                auto &r = stamps[u.spriteId];
-                require(r.lastReady >= r.admission && r.taken < 0, "invalid take");
-                r.taken = t;
-                r.activeAtTake = r.lastSnapshot == t;
-                r.ordinal = ++takes;
-                r.readRaster(u.image);
-                require(r.digest ==
-                            QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char *>(u.image.constBits()),
-                                                                    u.image.sizeInBytes()),
-                                                     QCryptographicHash::Sha256)
-                                .toHex(),
-                        "changed pixels during transfer");
+                const int first = leader(u.spriteId);
+                for (int n = first; n <= sent && key(n) == u.spriteId; ++n) {
+                    auto &r = stamps[n];
+                    if (n != first) {
+                        const auto &src = stamps[first];
+                        require(src.admission == r.admission, "cross-tick sharing");
+                        r.digest = src.digest;
+                        r.firstReady = src.firstReady;
+                        r.lastReady = src.lastReady;
+                        r.withdrawals = src.withdrawals;
+                    }
+                    require(r.lastReady >= r.admission && r.taken < 0, "invalid take");
+                    r.taken = t;
+                    r.activeAtTake = r.lastSnapshot == t;
+                    r.ordinal = ++takes;
+                    r.readRaster(u.image);
+                    require(r.digest == QCryptographicHash::hash(
+                                            QByteArrayView(reinterpret_cast<const char *>(u.image.constBits()),
+                                                           u.image.sizeInBytes()),
+                                            QCryptographicHash::Sha256)
+                                            .toHex(),
+                            "changed pixels during transfer");
+                }
             }
             require(held.isEmpty(), "partial take");
             atlas.sync(c.renderSnapshot(), batch, t);
-            for (const auto key : std::as_const(atlas.placed)) {
-                auto &r = stamps[key];
+            // AtlasProof checks every ordered quad against its active
+            // instance. A placed sprite covers each currently active reference.
+            const QSet<DanmakuSpriteId> placed(atlas.placed.cbegin(), atlas.placed.cend());
+            int covered = 0;
+            for (const auto &i : c.renderSnapshot()->instances) {
+                if (!placed.contains(i.spriteId))
+                    continue;
+                ++covered;
+                auto &r = stamps[source.value(i.commentId)];
                 require(r.taken >= 0 && r.lastSnapshot == t, "placed stale reference");
                 if (r.firstPlaced < 0)
                     r.firstPlaced = t;
@@ -245,6 +269,7 @@ class DanmakuRasterHandoffTest {
                 if (r.placedInk < 0 && x + r.leftInk < 1264 && x + r.rightInk > 0)
                     r.placedInk = t;
             }
+            require(covered == atlas.placed.size(), "shared instance coverage");
             if (sent == comments.size() && !c.activeItemCount() && !c.m_textSpriteCache.hasPendingRasters())
                 break;
         }
@@ -288,8 +313,7 @@ int main(int argc, char **argv) {
     qputenv("NICONEON_DANMAKU_WORKER", "off");
     QGuiApplication app(argc, argv);
     const auto args = app.arguments();
-    require(args.size() == 5 && args[2] == "17" && QStringList({"40", "100", "200", "400"}).contains(args[1]),
-            "rate 17 current output.csv");
+    require(args.size() == 5 && args[2] == "17" && args[1] == "200", "rate 17 current output.csv");
     qputenv("NICONEON_SYNTHETIC_DURATION_SEC", "30");
     qputenv("NICONEON_SYNTHETIC_BASE_PER_SEC", args[1].toLatin1());
     qputenv("NICONEON_SYNTHETIC_RAMP_PER_SEC", "0");

@@ -74,24 +74,6 @@ def load(path, rate, period):
     return rows, metrics
 
 
-def schedule_bound(rows):
-    # Prefix bound for distinct-image handoffs. Every callback can take at most
-    # eight of the images offered up to t. Ignore bytes, CPU, atlas and withdrawals.
-    step = rows[0]['period_ms']
-    release = [r['admit_ms'] for r in rows]
-    deadlines = sorted(r['last_ink_ms'] for r in rows)
-    possible = 0
-    worst = dict(missing=0)
-    for t in range(0, deadlines[-1]+1, step):
-        possible = min(possible+8, bisect_right(release,t))
-        due = bisect_right(deadlines,t)
-        if due-possible > worst['missing']:
-            worst = dict(missing=due-possible, by_ms=t, due=due, possible=possible)
-    maximum = len(rows)-worst['missing']
-    check(sum(r["first_ink_receipt_ms"] >= 0 for r in rows) <= maximum, "impossible handoff count")
-    return dict(upper_bound=maximum, limiting_prefix=worst)
-
-
 def summarize(rows):
     groups = Counter()
     for r in rows:
@@ -104,7 +86,7 @@ def summarize(rows):
         else:
             groups["placed_during_ink_window"] += 1
     check(sum(groups.values()) == len(rows), "disposition")
-    return dict(n=len(rows), optimistic_handoff=schedule_bound(rows),
+    return dict(n=len(rows), distinct_rasters=3001,
                 first_before_ink_entry=sum(r["first_ready_ms"] < r["first_ink_ms"] for r in rows),
                 first_by_rect_end=sum(r["first_ready_ms"] <= r["last_rect_ms"] for r in rows),
                 take_by_rect_end=sum(r["take_ms"] <= r["last_rect_ms"] for r in rows),
@@ -127,7 +109,7 @@ def summarize(rows):
 def replay(bundle,out,env):
     results={}
     ok=True
-    for rate in (40,100,200,400):
+    for rate in (200,):
         pair={}
         for arm in ("gui","worker"):
             path=out/f"{rate}-{arm}.csv"
@@ -137,11 +119,15 @@ def replay(bundle,out,env):
             raw=json.loads(Path(str(path)+".timing.json").read_text())
             timings={k:quantiles(ns/1e6 for ns in v) for k,v in raw.items()}
             check(all(0<=ns for v in raw.values() for ns in v),"negative elapsed")
-            check(len(raw[arm+"Paint"])==len(rows)+sum(r['withdrawals'] for r in rows)
+            check(len(raw[arm+"Paint"])==3001 and not any(r["withdrawals"] for r in rows)
                   and not raw["guiPaint" if arm=="worker" else "workerPaint"],"bake thread or count")
             counts={len(raw[k]) for k in ("queue","publishToClaim","guiClaim","testBarrier")}
             check(len(counts)==1 and (counts!={0})==(arm=="worker"),"batch count")
+            for i in range(1,len(rows)-1,2):
+                check(all(rows[i][k]==rows[i+1][k] for k in ("admit_ms","image_sha256","take_ms","first_ready_ms")),
+                      "sharing was not same-tick and exact")
             summary=summarize(rows)
+            check(summary["disposition"]=={"placed_during_ink_window":6000},"not a capacity-safe control")
             pair[arm]=dict(csv=sha(path),meta=meta,summary=summary,elapsed_ms=timings)
             print(rate,arm,summary["disposition"],timings,flush=True)
         pair["same"]=pair["gui"]["csv"]==pair["worker"]["csv"] and pair["gui"]["meta"]==pair["worker"]["meta"]
