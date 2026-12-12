@@ -2,6 +2,7 @@
 
 #include "danmaku/DanmakuRenderFrame.hpp"
 
+#include <QFont>
 #include <QHash>
 #include <QString>
 
@@ -36,7 +37,15 @@ class DanmakuTextSpriteCache {
         bool queuedRaster = false;
     };
 
-    enum class RasterState { Registered, Pending, Baked, Delivered };
+    enum class RasterState { Registered, Pending, Painting, Baked, Delivered };
+    struct PaintRecipe {
+        DanmakuSpriteId id = 0;
+        QString text;
+        QFont font;
+        QSize logicalSize;
+        QSize pixelSize;
+        qreal dpr = 1;
+    };
     struct RasterPriority {
         enum Class { NearExit, Visible, Active };
         Class rank = Active;
@@ -64,6 +73,10 @@ class DanmakuTextSpriteCache {
     bool setSpriteConsumer(quint64 consumerId);
     QVector<DanmakuSpriteUpload> rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes,
                                                          const RasterPriorities &priorities = {});
+    QVector<PaintRecipe> takePaintRecipes(int maxSprites, qint64 maxUploadBytes, const RasterPriorities &priorities);
+    static DanmakuSpriteUpload paint(const PaintRecipe &recipe);
+    bool finishPaint(const DanmakuSpriteUpload &upload);
+    void cancelPaint(DanmakuSpriteId id);
     int widthMeasurementCountForTesting() const;
     int pendingRasterCountForTesting() const;
 
@@ -78,13 +91,11 @@ class DanmakuTextSpriteCache {
         quint64 deliveredTo = 0;
     };
 
-    DanmakuSpriteUpload bakeSprite(DanmakuSpriteId id, const Raster &raster, const QSize &pixelSize, qreal dpr) const;
+    static PaintRecipe paintRecipe(DanmakuSpriteId id, const Raster &raster, const QSize &pixelSize, qreal dpr);
 
     int ensureWidthEstimate(const QString &text, int fontPixelSize);
     static QSize rasterPixelSize(int widthEstimate, qreal dpr);
     static bool fitsUploadBudget(const QSize &pixelSize, qint64 remainingBytes);
-    QImage rasterizeSprite(const QString &text, int fontPixelSize, int widthEstimate, const QSize &pixelSize,
-                           qreal dpr) const;
 
     QHash<WidthKey, int> m_widthCache;
     QHash<SpriteKey, DanmakuSpriteId> m_spriteIds;

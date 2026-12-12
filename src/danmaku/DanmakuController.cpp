@@ -12,6 +12,7 @@
 #include <QVariantMap>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numeric>
 #include <utility>
 
@@ -62,7 +63,14 @@ bool isTrackableGlyphCodepoint(char32_t codepoint) {
 }
 } // namespace
 
-DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
+DanmakuController::DanmakuController(QObject *parent) : DanmakuController(parent, {}) {}
+
+DanmakuController::DanmakuController(QObject *parent, DanmakuRasterWorker::BeforePaint beforePaint)
+    : QObject(parent), m_rasterWorker(beforePaint),
+      m_asyncRaster(bool(beforePaint) || qEnvironmentVariable("NICONEON_QA_RASTER") == "worker") {
+    connect(&m_rasterWorker, &DanmakuRasterWorker::resultReady, this, &DanmakuController::finishSpriteRaster,
+            Qt::QueuedConnection);
+    connect(&m_rasterWorker, &QThread::finished, this, &DanmakuController::rasterWorkerFinished, Qt::QueuedConnection);
     qRegisterMetaType<DanmakuWorkerFramePtr>("DanmakuWorkerFramePtr");
     qRegisterMetaType<DanmakuWorkerSyncBatchPtr>("DanmakuWorkerSyncBatchPtr");
 
@@ -105,6 +113,7 @@ DanmakuController::DanmakuController(QObject *parent) : QObject(parent) {
 }
 
 DanmakuController::~DanmakuController() {
+    stopRasterWorker();
     m_workerBusy = false;
     if (m_updateThread.isRunning()) {
         m_updateThread.quit();
@@ -516,6 +525,7 @@ void DanmakuController::resetForSeek() {
         }
     }
     releaseRowsDescending(activeRows);
+    cancelSpriteRaster();
     m_textSpriteCache.suspendPendingRasters();
     maybeCompactRows();
     resetLaneStates();
@@ -992,6 +1002,7 @@ void DanmakuController::releaseRow(int row) {
 }
 
 void DanmakuController::clearSpriteRasterState() {
+    cancelSpriteRaster();
     m_textSpriteCache.clear();
     m_activeSpriteReferences.clear();
     QVector<DanmakuSpriteUpload> retired;
@@ -1269,6 +1280,89 @@ DanmakuTextSpriteCache::RasterPriorities DanmakuController::pendingRasterPriorit
     return priorities;
 }
 
+void DanmakuController::stopRasterWorker() {
+    if (m_stoppingRaster)
+        return;
+    m_stoppingRaster = true;
+    cancelSpriteRaster();
+    m_rasterWorker.stop();
+}
+
+bool DanmakuController::rasterWorkerStopped() const {
+    return !m_rasterWorker.isRunning();
+}
+
+void DanmakuController::cancelSpriteRaster() {
+    m_rasterWorker.cancelBefore(++m_rasterGeneration);
+    for (const auto id : std::as_const(m_paintingSpriteIds))
+        m_textSpriteCache.cancelPaint(id);
+    // Keep the occupied slot until the original batch acknowledges cancellation.
+}
+
+bool DanmakuController::submitSpriteRaster(QVector<DanmakuTextSpriteCache::PaintRecipe> recipes) {
+    if (recipes.isEmpty())
+        return false;
+
+    Q_ASSERT(m_paintingSpriteIds.isEmpty());
+    for (const auto &recipe : std::as_const(recipes))
+        m_paintingSpriteIds.append(recipe.id);
+
+    if (!m_rasterWorker.isRunning())
+        m_rasterWorker.start();
+    m_rasterWorker.submit(m_rasterGeneration, std::move(recipes));
+    return true;
+}
+
+void DanmakuController::finishSpriteRaster() {
+    collectSpriteRaster(true);
+}
+
+bool DanmakuController::collectReadySpriteRaster() {
+    return collectSpriteRaster(false);
+}
+
+bool DanmakuController::collectSpriteRaster(bool acknowledgeWake) {
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (m_stoppingRaster || (!acknowledgeWake && !m_rasterWorker.hasReadyResult()))
+        return false;
+
+    std::unique_lock uploadsLock(m_pendingSpriteUploadsMutex, std::defer_lock);
+    if (acknowledgeWake) {
+        uploadsLock.lock();
+    } else if (!uploadsLock.try_lock()) {
+        return false;
+    }
+
+    auto result = m_rasterWorker.takeResult(acknowledgeWake);
+    if (!result)
+        return false;
+    m_paintingSpriteIds.clear();
+    if (result->generation != m_rasterGeneration) {
+        uploadsLock.unlock();
+        result.reset();
+        // The pre-sync path never starts more work. The normal frame timer
+        // can dispatch the new generation if this call discarded a stale result.
+        if (acknowledgeWake)
+            rasterizePendingSpritesWithinBudget();
+        return false;
+    }
+
+    result->uploads.removeIf([this](const auto &upload) { return !m_textSpriteCache.finishPaint(upload); });
+    if (result->uploads.isEmpty())
+        return false;
+
+    QVector<DanmakuSpriteId> received;
+    received.swap(m_receivedSpriteUploads);
+    const auto consumer = m_receiptConsumerId;
+    for (auto &upload : result->uploads)
+        m_pendingSpriteUploads.append(std::move(upload));
+    uploadsLock.unlock();
+    for (const auto id : std::as_const(received))
+        m_textSpriteCache.markDelivered(id, consumer);
+    emit renderSnapshotChanged();
+    return true;
+}
+
 bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::RasterPriorities &priorities) {
     using Priority = DanmakuTextSpriteCache::RasterPriority;
     // Qt Quick sync cannot overlap this GUI callback. Own the batch once,
@@ -1295,6 +1389,7 @@ bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::
         }
     }
 
+    QVector<DanmakuTextSpriteCache::PaintRecipe> recipes;
     bool changed = false;
     // Only consider work that fits alongside all protected images. Each
     // successful promotion consumes one slot and is itself protected.
@@ -1303,7 +1398,8 @@ bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::
         if (!urgent)
             break;
 
-        while (held.size() == kSpriteRasterBudgetPerFrame || !m_textSpriteCache.pendingRasterFits(urgent, remaining)) {
+        while (held.size() + recipes.size() == kSpriteRasterBudgetPerFrame ||
+               !m_textSpriteCache.pendingRasterFits(urgent, remaining)) {
             // Prefer stale work, then offscreen work. Within a class take
             // the newest image that suffices, or the largest if none does.
             qsizetype victim = -1;
@@ -1332,6 +1428,18 @@ bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::
                 m_textSpriteCache.discardBakedRaster(demoted);
         }
 
+        if (m_asyncRaster) {
+            auto next = m_textSpriteCache.takePaintRecipes(1, remaining, {{urgent, priorities.value(urgent)}});
+            if (next.isEmpty())
+                break;
+            const auto size = next.front().pixelSize;
+            const auto bytes = qint64(size.width()) * 4 * size.height();
+            Q_ASSERT(bytes <= remaining);
+            remaining -= bytes;
+            available -= bytes;
+            recipes.append(std::move(next.front()));
+            continue;
+        }
         auto promoted = m_textSpriteCache.rasterizePendingSprites(1, remaining, {{urgent, priorities.value(urgent)}});
         if (promoted.isEmpty()) {
             m_textSpriteCache.requestRaster(urgent);
@@ -1346,12 +1454,21 @@ bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::
         QMutexLocker locker(&m_pendingSpriteUploadsMutex);
         m_pendingSpriteUploads.swap(held);
     }
+    if (m_asyncRaster)
+        return submitSpriteRaster(std::move(recipes));
     if (changed)
         emit renderSnapshotChanged();
     return changed;
 }
 
 bool DanmakuController::rasterizePendingSpritesWithinBudget() {
+    if (m_stoppingRaster)
+        return false;
+    if (m_asyncRaster && !m_paintingSpriteIds.isEmpty()) {
+        collectReadySpriteRaster();
+        if (!m_paintingSpriteIds.isEmpty())
+            return false;
+    }
     QVector<DanmakuSpriteId> received;
     quint64 receiptConsumer;
     quint64 observedConsumer;
@@ -1411,6 +1528,9 @@ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
         }
     }
 
+    if (m_asyncRaster)
+        return submitSpriteRaster(m_textSpriteCache.takePaintRecipes(kSpriteRasterBudgetPerFrame,
+                                                                     kSpriteUploadBudgetBytesPerFrame, priorities));
     auto uploads = m_textSpriteCache.rasterizePendingSprites(kSpriteRasterBudgetPerFrame,
                                                              kSpriteUploadBudgetBytesPerFrame, priorities);
     if (uploads.isEmpty()) {

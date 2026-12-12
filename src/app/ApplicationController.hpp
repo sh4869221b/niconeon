@@ -104,6 +104,7 @@ class ApplicationController : public QObject {
         qint64 positionMs = 0;
     };
     void toast(const QString &text, const QString &action = {});
+    void maybeReadyToQuit();
     void applyProfile(RuntimeProfileConfig profile, bool persist);
     void resetComments();
     void reconcileSeek(qint64 positionMs);
@@ -135,6 +136,7 @@ class ApplicationController : public QObject {
     bool m_commentsVisible = true;
     bool m_perfLog = false;
     bool m_closing = false;
+    bool m_readyToQuit = false;
     bool m_waitingSeek = false;
     quint64 m_seekRequest = 0;
     qint64 m_seekFallbackPosition = 0;

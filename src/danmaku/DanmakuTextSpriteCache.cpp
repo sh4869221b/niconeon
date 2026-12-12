@@ -88,7 +88,9 @@ bool DanmakuTextSpriteCache::isPending(DanmakuSpriteId id) const {
 
 bool DanmakuTextSpriteCache::awaitsDelivery(DanmakuSpriteId id) const {
     const auto raster = m_rasters.constFind(id);
-    return raster != m_rasters.cend() && (raster->state == RasterState::Pending || raster->state == RasterState::Baked);
+    return raster != m_rasters.cend() &&
+           (raster->state == RasterState::Pending || raster->state == RasterState::Painting ||
+            raster->state == RasterState::Baked);
 }
 
 DanmakuSpriteId DanmakuTextSpriteCache::earliestPendingExit(const RasterPriorities &priorities,
@@ -148,14 +150,27 @@ void DanmakuTextSpriteCache::markDelivered(DanmakuSpriteId id, quint64 consumerI
     }
 }
 
-DanmakuSpriteUpload DanmakuTextSpriteCache::bakeSprite(DanmakuSpriteId id, const Raster &raster, const QSize &pixelSize,
-                                                       qreal dpr) const {
-    if (pixelSize.isEmpty()) {
-        return {};
-    }
-    const auto &key = raster.key;
-    return {id, QSize(raster.widthEstimate, DanmakuRenderStyle::kItemHeightPx),
-            rasterizeSprite(key.text, key.fontPixelSize, raster.widthEstimate, pixelSize, dpr)};
+DanmakuTextSpriteCache::PaintRecipe DanmakuTextSpriteCache::paintRecipe(DanmakuSpriteId id, const Raster &raster,
+                                                                        const QSize &pixelSize, qreal dpr) {
+    QFont font;
+    font.setPixelSize(raster.key.fontPixelSize);
+    return {
+        id, raster.key.text, std::move(font), QSize(raster.widthEstimate, DanmakuRenderStyle::kItemHeightPx), pixelSize,
+        dpr};
+}
+
+bool DanmakuTextSpriteCache::finishPaint(const DanmakuSpriteUpload &upload) {
+    auto raster = m_rasters.find(upload.spriteId);
+    if (raster == m_rasters.end() || raster->state != RasterState::Painting)
+        return false;
+    raster->state = upload.image.isNull() ? RasterState::Registered : RasterState::Baked;
+    return !upload.image.isNull();
+}
+
+void DanmakuTextSpriteCache::cancelPaint(DanmakuSpriteId id) {
+    auto raster = m_rasters.find(id);
+    if (raster != m_rasters.end() && raster->state == RasterState::Painting)
+        raster->state = RasterState::Registered;
 }
 
 DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &text, int fontPixelSize,
@@ -170,7 +185,7 @@ DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &tex
     }
     auto raster = m_rasters.find(id);
     const qreal dpr = std::max(devicePixelRatio, qreal{1.0});
-    auto upload = bakeSprite(id, *raster, rasterPixelSize(raster->widthEstimate, dpr), dpr);
+    auto upload = paint(paintRecipe(id, *raster, rasterPixelSize(raster->widthEstimate, dpr), dpr));
     m_pendingRasters.erase(raster->requestOrder);
     raster->state = upload.image.isNull() ? RasterState::Registered : RasterState::Delivered;
     raster->deliveredTo = m_spriteConsumerId;
@@ -180,8 +195,19 @@ DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &tex
 QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes,
                                                                              const RasterPriorities &priorities) {
     QVector<DanmakuSpriteUpload> uploads;
+    for (const auto &recipe : takePaintRecipes(maxSprites, maxUploadBytes, priorities)) {
+        auto upload = paint(recipe);
+        if (finishPaint(upload))
+            uploads.push_back(std::move(upload));
+    }
+    return uploads;
+}
+
+QVector<DanmakuTextSpriteCache::PaintRecipe>
+DanmakuTextSpriteCache::takePaintRecipes(int maxSprites, qint64 maxUploadBytes, const RasterPriorities &priorities) {
+    QVector<PaintRecipe> recipes;
     if (maxSprites <= 0 || m_pendingRasters.empty()) {
-        return uploads;
+        return recipes;
     }
 
     QVector<DanmakuSpriteId> preferred;
@@ -207,7 +233,7 @@ QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int
         // A new node may need several near-exit sprites in a single sync. After
         // skipping a non-fitting exit the prefix can contain already baked IDs.
         // Select only pending exits from then on, preserving the first-image allowance.
-        if (!fillingExitGaps && !uploads.isEmpty() && maxUploadBytes > 0 &&
+        if (!fillingExitGaps && !recipes.isEmpty() && maxUploadBytes > 0 &&
             priorities.value(id).rank == RasterPriority::NearExit && !pendingRasterFits(id, remainingBytes))
             fillingExitGaps = true;
         if (fillingExitGaps) {
@@ -219,26 +245,26 @@ QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int
         const qreal dpr = raster->key.devicePixelRatioMilli / 1000.0;
         const auto pixelSize = rasterPixelSize(raster->widthEstimate, dpr);
         // Keep the first-sprite allowance so a large raster can make progress.
-        if (!pixelSize.isEmpty() && maxUploadBytes > 0 && !uploads.isEmpty() &&
+        if (!pixelSize.isEmpty() && maxUploadBytes > 0 && !recipes.isEmpty() &&
             !fitsUploadBudget(pixelSize, remainingBytes)) {
             break;
         }
-        auto upload = bakeSprite(id, *raster, pixelSize, dpr);
         m_pendingRasters.erase(raster->requestOrder);
-        if (upload.image.isNull()) {
+        if (pixelSize.isEmpty()) {
             raster->state = RasterState::Registered;
             continue;
         }
-        raster->state = RasterState::Baked;
-        if (maxUploadBytes > 0) {
-            remainingBytes -= upload.image.sizeInBytes();
-        }
-        uploads.push_back(std::move(upload));
+        raster->state = RasterState::Painting;
+        if (maxUploadBytes > 0)
+            remainingBytes = fitsUploadBudget(pixelSize, remainingBytes)
+                                 ? remainingBytes - pixelSize.width() * kRgbaBytesPerPixel * pixelSize.height()
+                                 : 0;
+        recipes.push_back(paintRecipe(id, *raster, pixelSize, dpr));
         if (maxUploadBytes > 0 && remainingBytes <= 0) {
             break;
         }
     }
-    return uploads;
+    return recipes;
 }
 
 int DanmakuTextSpriteCache::widthMeasurementCountForTesting() const {
@@ -295,25 +321,25 @@ bool DanmakuTextSpriteCache::fitsUploadBudget(const QSize &pixelSize, qint64 rem
     return pixelSize.height() <= remainingBytes / rowBytes;
 }
 
-QImage DanmakuTextSpriteCache::rasterizeSprite(const QString &text, int fontPixelSize, int widthEstimate,
-                                               const QSize &pixelSize, qreal dpr) const {
-    QImage image(pixelSize, QImage::Format_RGBA8888_Premultiplied);
+DanmakuSpriteUpload DanmakuTextSpriteCache::paint(const PaintRecipe &recipe) {
+    if (recipe.pixelSize.isEmpty())
+        return {recipe.id, recipe.logicalSize, {}};
+
+    QImage image(recipe.pixelSize, QImage::Format_RGBA8888_Premultiplied);
     if (image.isNull())
-        return {};
+        return {recipe.id, recipe.logicalSize, {}};
 
-    image.setDevicePixelRatio(dpr);
+    image.setDevicePixelRatio(recipe.dpr);
     image.fill(Qt::transparent);
-
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::TextAntialiasing, true);
-    QFont font;
-    font.setPixelSize(fontPixelSize);
-    painter.setFont(font);
-    painter.setPen(QColor(Qt::white));
-    painter.drawText(
-        QRectF(0.0, 0.0, static_cast<qreal>(widthEstimate), static_cast<qreal>(DanmakuRenderStyle::kItemHeightPx)),
-        Qt::AlignVCenter | Qt::AlignHCenter, text);
-    return image;
+    {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        painter.setFont(recipe.font);
+        painter.setPen(QColor(Qt::white));
+        painter.drawText(QRectF(QPointF(0.0, 0.0), QSizeF(recipe.logicalSize)), Qt::AlignVCenter | Qt::AlignHCenter,
+                         recipe.text);
+    }
+    return {recipe.id, recipe.logicalSize, std::move(image)};
 }
 
 size_t qHash(const DanmakuTextSpriteCache::WidthKey &key, size_t seed) noexcept {

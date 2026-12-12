@@ -32,7 +32,7 @@ class DanmakuRenderNodeItem : public QQuickItem {
     void invalidateControllerBinding();
 
     QPointer<DanmakuController> m_controller;
-    QMetaObject::Connection m_frameSwappedConnection;
+    QMetaObject::Connection m_frameSwappedConnection, m_beforeGuiSyncConnection;
     QMetaObject::Connection m_controllerDestroyedConnection;
     quint64 m_controllerBinding = 1;
     std::atomic<quint64> m_pendingPresentedBinding = 0;
