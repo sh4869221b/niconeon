@@ -14,6 +14,10 @@
 #include <string_view>
 #ifdef NICONEON_AUDIO_CODED_REFERENCE
 #include "coded_pcm.hpp"
+#ifdef NICONEON_AUDIO_CLOCK
+#include "../process-loopback-clock/stream_clock.hpp"
+#include <cstring>
+#endif
 #endif
 
 using Microsoft::WRL::ComPtr;
@@ -81,6 +85,11 @@ void render(std::ostream &log) {
     ComPtr<IAudioRenderClient> output;
     check(audio->GetService(IID_PPV_ARGS(output.GetAddressOf())), "get render client", log);
 
+#ifdef NICONEON_AUDIO_CLOCK
+    StreamClock clock(*audio.Get());
+    clock.levels(*audio.Get(), 0);
+    bool pcmEqual = true;
+#endif
     UINT32 sent = 0;
     const auto submit = [&](UINT32 count) {
         BYTE *memory = nullptr;
@@ -96,6 +105,9 @@ void render(std::ostream &log) {
             samples[2 * index + 1] = value;
 #endif
         }
+#ifdef NICONEON_AUDIO_CLOCK
+        pcmEqual = pcmEqual && std::memcmp(samples, input.data() + 2 * sent, 4 * count) == 0;
+#endif
         check(output->ReleaseBuffer(count, 0), "release output buffer", log);
         sent += count;
     };
@@ -112,6 +124,9 @@ void render(std::ostream &log) {
             throw std::runtime_error("wait for output buffer failed");
         UINT32 padding = 0;
         check(audio->GetCurrentPadding(&padding), "get output padding", log);
+#ifdef NICONEON_AUDIO_CLOCK
+        clock.observe(sent, padding);
+#endif
         if (sent == frames && padding == 0)
             break;
         if (padding > bufferSize)
@@ -122,6 +137,13 @@ void render(std::ostream &log) {
     }
     // Bound the tail to let the loopback client consume its final packet.
     Sleep(200);
+#ifdef NICONEON_AUDIO_CLOCK
+    clock.levels(*audio.Get(), 1);
+    clock.write(std::filesystem::current_path(), true, bufferSize);
+    if (!pcmEqual)
+        throw std::runtime_error("unexpected contents in output buffer");
+    log << "WASAPI_RENDER_PCM_MATCH frames=" << sent << '\n';
+#endif
     log << "WASAPI_RENDER_DRAINED frames=" << sent << '\n' << std::flush;
 }
 } // namespace

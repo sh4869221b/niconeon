@@ -1,0 +1,98 @@
+name: Niconeon private stream clocks QA
+on:
+  push:
+    branches: [codex/windows-process-loopback-app-sequence-qa]
+permissions:
+  contents: read
+jobs:
+  synthetic-clock-windows:
+    if: contains(github.event.head_commit.message, '[audio-clock-qa]')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build SDK-only private observer and fixed direct renderer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Windows SDK compiler not found' }
+          $output = (New-Item -ItemType Directory -Path 'clock-kit').FullName
+          $source = (Resolve-Path 'tests/qa/process-loopback-clock').Path
+          $capture = (Resolve-Path 'tests/qa/process-loopback-audio').Path
+          $app = (Resolve-Path 'tests/qa/process-loopback-app-sequence').Path
+          $reference = (Resolve-Path 'tests/qa/process-loopback-reference').Path
+          $script = Join-Path $env:RUNNER_TEMP 'compile-clock.cmd'
+          $flags = '/nologo /std:c++20 /W4 /EHsc /O2 /MT /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DUNICODE /D_UNICODE'
+          @"
+          @echo off
+          call "$vs\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul
+          if errorlevel 1 exit /b 1
+          cd /d "$env:RUNNER_TEMP"
+          cl $flags /Bv /DNICONEON_AUDIO_CLOCK /DNICONEON_AUDIO_NUMBERED "$capture\capture.cpp" /Fe:"$output\capture-process-tree.exe" /link mmdevapi.lib ole32.lib >"$output\toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl $flags /DNICONEON_AUDIO_CLOCK /DNICONEON_AUDIO_CODED_REFERENCE "$reference\render.cpp" /Fe:"$output\render-coded-reference.exe" /link /subsystem:windows mmdevapi.lib ole32.lib >>"$output\toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl $flags /DNICONEON_AUDIO_CLOCK "$source\offline.cpp" /Fe:"$output\offline.exe" >>"$output\toolchain.txt" 2>&1
+          if errorlevel 1 exit /b 1
+          cl $flags "$app\test_job_trace.cpp" /Fe:test_job_trace.exe >>"$output\toolchain.txt" 2>&1
+          exit /b %errorlevel%
+          "@ | Set-Content -LiteralPath $script -Encoding ascii
+          & cmd.exe /d /c $script
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath "$output/toolchain.txt"
+          if ($code) { throw 'Windows SDK build failed' }
+          Copy-Item "$source/run-clock.ps1","$source/README.md","$source/analyze_clock.py","$app/inspect_app_sequence.py","$app/verify_job.py","$reference/sequence.py","LICENSE" -Destination $output
+          $env:PYTHONPATH = "$app;$capture;$reference"
+          $env:PYTHONDONTWRITEBYTECODE = '1'
+          python "$source/stimulus.py" $output
+          if ($LASTEXITCODE) { throw 'Synthetic generator failed' }
+          if ((Get-FileHash "$output/coded-clean.avi").Hash -ine '3297a5e5df19fdc5708cec73532ff1dd64b29623cdcac3f249c5475156ce30d1' -or
+              (Get-FileHash "$output/coded-fault.avi").Hash -ine '72250de5dea9324533f569750aba1fe6059a64e36b4173f9b9be4e3ae766631d') {
+            throw 'Stimulus identity mismatch'
+          }
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong source pin' }
+          @{ head = $env:GITHUB_SHA; tree = $tree; run = $env:GITHUB_RUN_ID; scope = 'synthetic direct clock QA' } |
+            ConvertTo-Json | Set-Content "$output/source.json" -Encoding utf8
+      - name: Test Job identity, clock mutations, nine offline controls and packaged runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = (Resolve-Path 'tests/qa/process-loopback-clock').Path
+          $app = (Resolve-Path 'tests/qa/process-loopback-app-sequence').Path
+          $output = (Resolve-Path 'clock-kit').Path
+          $env:PYTHONDONTWRITEBYTECODE = '1'
+          $env:PYTHONPATH = $output
+          python "$source/test_clock.py" -v
+          if ($LASTEXITCODE) { throw 'Clock mutations failed' }
+          python "$app/test_verify_job.py" -v
+          if ($LASTEXITCODE) { throw 'Identity mutations failed' }
+          Push-Location (New-Item -ItemType Directory "$env:RUNNER_TEMP/job-test").FullName
+          try {
+            & "$env:RUNNER_TEMP/test_job_trace.exe"
+            if ($LASTEXITCODE) { throw 'Private Job verification failed' }
+          } finally { Pop-Location }
+          function Write-Manifest {
+            $lines = Get-ChildItem -LiteralPath $output -File | Where-Object Name -ne 'SHA256SUMS' | Sort-Object Name | ForEach-Object {
+              "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
+            }
+            $lines | Set-Content "$output/SHA256SUMS" -Encoding ascii
+          }
+          Write-Manifest
+          $checks = "$env:RUNNER_TEMP/offline-receipts"
+          pwsh -NoProfile -File "$output/run-clock.ps1" -OfflineOnly -OutputDirectory $checks
+          if ($LASTEXITCODE) { throw 'Packaged offline controls failed' }
+          Copy-Item "$checks/offline-results.json" "$output/offline-ci.json"
+          Write-Manifest
+          Get-Content "$output/source.json","$output/SHA256SUMS"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qa-private-wasapi-clocks-${{ github.sha }}
+          path: clock-kit/
+          retention-days: 14
+          if-no-files-found: error

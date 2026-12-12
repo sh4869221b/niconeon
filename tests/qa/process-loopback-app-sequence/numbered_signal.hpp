@@ -1,5 +1,8 @@
 // Decode the fixed synthetic stimulus after capture. Raw PCM stays in bounded RAM.
 #pragma once
+#ifdef NICONEON_AUDIO_CLOCK
+#include "../process-loopback-clock/anchors.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -49,6 +52,9 @@ class NumberedSignal {
         if (!out)
             throw std::runtime_error("could not save numbered-signal observations");
         writeCalibration(root, pilots, fault);
+#ifdef NICONEON_AUDIO_CLOCK
+        anchors::write(root, m_frames);
+#endif
     }
 
   private:

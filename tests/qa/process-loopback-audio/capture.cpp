@@ -24,7 +24,11 @@
 #endif
 #ifdef NICONEON_AUDIO_NUMBERED
 #include "../process-loopback-app-sequence/numbered_signal.hpp"
+#ifdef NICONEON_AUDIO_CLOCK
+#include "../process-loopback-clock/stream_clock.hpp"
+#else
 #include "../process-loopback-app-sequence/session_evidence.hpp"
+#endif
 #endif
 
 using Microsoft::WRL::ComPtr;
@@ -153,6 +157,9 @@ class AudioSummary {
         return true;
     }
 
+#ifdef NICONEON_AUDIO_CLOCK
+    std::uint64_t drained() const { return m_total; }
+#endif
     std::vector<Packet> packets;
     std::vector<Bin> bins;
 #ifdef NICONEON_AUDIO_NUMBERED
@@ -252,7 +259,13 @@ void capture() {
             "isolated synthetic fixture guard failed");
 #ifdef NICONEON_AUDIO_NUMBERED
     const auto arm = env(L"NICONEON_AUDIO_QA_REFERENCE");
+#ifdef NICONEON_AUDIO_CLOCK
+    require(arm == L"coded-wasapi", "clock experiment accepts only the generated renderer");
+    for (auto name : {"render-clock.json", "capture-clock.json", "anchors.json"})
+        require(!fs::exists(root / name), "clock evidence paths must be fresh");
+#else
     require(arm.empty() || arm == L"coded-wasapi", "unknown playback arm");
+#endif
     const auto executable = arm.empty() ? L"niconeon-audio-qa.exe" : L"render-coded-reference.exe";
     require(!fs::exists(root / "reference-render.log") && !fs::exists(root / "mpv-levels.tsv"),
             "level probe evidence paths must be fresh");
@@ -325,6 +338,9 @@ void capture() {
     check(audio->SetEventHandle(samples.get()), "SetEventHandle");
     ComPtr<IAudioCaptureClient> reader;
     check(audio->GetService(IID_PPV_ARGS(reader.GetAddressOf())), "GetService(IAudioCaptureClient)");
+#ifdef NICONEON_AUDIO_CLOCK
+    StreamClock clock(*audio.Get());
+#endif
     AudioSummary summary;
     LARGE_INTEGER frequency{}, resume{};
     require(QueryPerformanceFrequency(&frequency), "QueryPerformanceFrequency");
@@ -332,7 +348,7 @@ void capture() {
     RunningCapture running{audio.Get()};
     require(QueryPerformanceCounter(&resume) && ResumeThread(thread.get()) != DWORD(-1), "resume test child");
     std::cout << "CAPTURE_STARTED pid=" << child.dwProcessId << '\n' << std::flush;
-#ifdef NICONEON_AUDIO_NUMBERED
+#if defined(NICONEON_AUDIO_NUMBERED) && !defined(NICONEON_AUDIO_CLOCK)
     SessionEvidence sessionEvidence(process.get(), child.dwProcessId);
 #endif
 
@@ -346,6 +362,9 @@ void capture() {
             require(signal == WAIT_OBJECT_0 || signal == WAIT_OBJECT_0 + 1 || signal == WAIT_TIMEOUT,
                     "wait for capture packet");
             drain(*reader.Get(), summary);
+#ifdef NICONEON_AUDIO_CLOCK
+            clock.observe(summary.drained());
+#endif
             if (signal == WAIT_OBJECT_0)
                 break;
         }
@@ -376,7 +395,11 @@ void capture() {
     );
 #endif
 #ifdef NICONEON_AUDIO_NUMBERED
+#ifdef NICONEON_AUDIO_CLOCK
+    clock.write(root, false);
+#else
     sessionEvidence.write(root);
+#endif
     summary.numbered.write(root, clip.filename() == L"fixture-gap.avi");
 #endif
     if (failure)
