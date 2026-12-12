@@ -363,25 +363,31 @@
                                          const RuntimeProfileConfig &profile,
 --- a/src/danmaku/DanmakuController.cpp
 +++ b/src/danmaku/DanmakuController.cpp
-@@ -232,4 +232,8 @@
+@@ -232,4 +232,14 @@
      appendedRows.reserve(comments.size());
      bool appendedAny = false;
-+    bool rankEntry = niconeon::rankSameTimeEntry && m_asyncRaster && !m_playbackPaused &&
-+                 m_entryHint.rows>8 && comments.size()==m_entryHint.rows &&
-+                 playbackPositionMs>=m_entryHint.atMs && !m_textSpriteCache.hasPendingRasters() &&
++    // A media clock step can cross the entire preview interval. In that
++    // case rank only real requests from this admission. Never extend the
++    // forecast or attribute a late real job to a speculative reservation.
++    const bool rankedSize=niconeon::rankSameTimeEntry && comments.size()>8 && comments.size()<=16;
++    const auto groupTime=rankedSize ? comments.first().toMap().value("at_ms").toLongLong() : qint64(-1);
++    bool rankEntry = rankedSize && m_asyncRaster && !m_playbackPaused &&
++                 (m_entryHint.rows ? (comments.size()==m_entryHint.rows && groupTime==m_entryHint.atMs)
++                                   : (!m_previewBusy && m_previewImages.isEmpty() && m_previewTexts.isEmpty())) &&
++                 groupTime>=0 && playbackPositionMs>=groupTime && !m_textSpriteCache.hasPendingRasters() &&
 +                 m_paintingSpriteIds.isEmpty() && m_admittedPreview.isEmpty() && !m_validateRestore;
      for (const QVariant &entry : comments) {
          const QVariantMap map = entry.toMap();
-@@ -248,5 +252,7 @@
+@@ -248,5 +258,7 @@
          item.spriteId = spriteResult.spriteId;
          item.widthEstimate = spriteResult.widthEstimate;
 -        item.speedPxPerSec = 120 + (qHash(item.commentId) % 70);
 +        item.speedPxPerSec = niconeon::movementSpeed(item.commentId);
-+        if (rankEntry && (atMs!=m_entryHint.atMs || item.text.size()>128 || item.text.isEmpty()))
++        if (rankEntry && (atMs!=groupTime || item.text.size()>128 || item.text.isEmpty()))
 +            rankEntry=false;
          item.active = true;
  
-@@ -278,9 +284,11 @@
+@@ -278,9 +290,11 @@
      }
  
 +    if (!appendedAny && m_validateRestore)
@@ -394,7 +400,7 @@
 +        rasterizePendingSpritesWithinBudget(rankEntry && appendedRows.size()==comments.size() ? &appendedRows : nullptr);
          syncWorkerRows(appendedRows);
      }
-@@ -521,4 +529,8 @@
+@@ -521,4 +535,8 @@
  
  void DanmakuController::resetForSeek() {
 +    resetOverlay(false);
@@ -403,7 +409,7 @@
 +void DanmakuController::resetOverlay(bool keepReservation) {
      invalidateWorkerGeneration();
      QVector<int> activeRows;
-@@ -530,5 +542,6 @@
+@@ -530,5 +548,6 @@
      }
      releaseRowsDescending(activeRows);
 -    cancelSpriteRaster();
@@ -411,7 +417,7 @@
 +        cancelSpriteRaster();
      m_textSpriteCache.suspendPendingRasters();
      maybeCompactRows();
-@@ -628,5 +641,7 @@
+@@ -628,5 +647,7 @@
  }
  
 -QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads(quint64 consumerId) {
@@ -420,7 +426,7 @@
 +        *ticket=0;
      QMutexLocker locker(&m_pendingSpriteUploadsMutex);
      if (consumerId < m_observedSpriteConsumerId)
-@@ -635,4 +650,12 @@
+@@ -635,4 +656,12 @@
      if (!m_pendingSpriteUploads.isEmpty()) {
          m_receiptConsumerId = consumerId;
 +        qint64 bytes=0;
@@ -433,7 +439,7 @@
 +            *ticket=m_transferSerial;
          // The consumer takes at most one batch before the GUI observes its receipt.
          Q_ASSERT(m_receivedSpriteUploads.isEmpty());
-@@ -1298,4 +1321,7 @@
+@@ -1298,4 +1327,7 @@
  
  void DanmakuController::expirePreview() {
 +    m_entryHint={};
@@ -441,7 +447,7 @@
 +    m_restorePreview=false;
      m_previewImages.clear();
      if (m_admittedPreview.isEmpty())
-@@ -1326,9 +1352,71 @@
+@@ -1326,9 +1358,71 @@
  }
  
 -void DanmakuController::prepareUpcoming(const QStringList &texts) {
@@ -515,7 +521,7 @@
 +        !m_previewTexts.isEmpty() && !m_playbackPaused && !m_stoppingRaster &&
          (m_previewBusy || !m_previewImages.isEmpty()) && !m_textSpriteCache.hasPendingRasters() &&
          texts.size() >= m_previewTexts.size() &&
-@@ -1361,4 +1449,8 @@
+@@ -1361,4 +1455,8 @@
      if (recipes.isEmpty())
          return;
 +    if (hint.rows && recipes.size()==kSpriteRasterBudgetPerFrame && texts==m_previewTexts) {
@@ -524,31 +530,31 @@
 +    }
      EarlyClock::request.mark(); Natural::note("preview",int(recipes.size()));
      m_previewBusy = true;
-@@ -1369,4 +1461,5 @@
+@@ -1369,4 +1467,5 @@
  
  void DanmakuController::cancelSpriteRaster() {
 +    m_splitLeader.store(0);
      m_admittedPreview.clear();
      expirePreview();
-@@ -1423,4 +1516,5 @@
+@@ -1423,4 +1522,5 @@
  
  void DanmakuController::finishSpriteRaster() {
 +    Natural::note("wake");
      collectSpriteRaster(true);
      if (std::exchange(m_retryPreviewWake, false))
-@@ -1447,4 +1541,5 @@
+@@ -1447,4 +1547,5 @@
      if (!result)
          return false;
 +    Natural::note("claim",int(result->uploads.size()),acknowledgeWake);
      if (m_previewBusy || (!result->uploads.isEmpty() && !result->uploads.front().spriteId)) EarlyClock::claim.mark();
      const bool preview = std::exchange(m_previewBusy, false);
-@@ -1491,4 +1586,5 @@
+@@ -1491,4 +1592,5 @@
              for (const auto &recipe : std::as_const(m_admittedPreview))
                  m_textSpriteCache.retryPaint(recipe.id);
 +            m_splitLeader.store(0);
              m_admittedPreview.clear();
              m_previewTexts.clear();
-@@ -1525,7 +1621,11 @@
+@@ -1525,7 +1627,11 @@
      // A GUI scheduling opportunity while the only slot was occupied may
      // have introduced new exit deadlines. Recheck before the next timer.
 +    Natural::note("handoff",int(result->uploads.size()),acknowledgeWake);
@@ -561,10 +567,19 @@
 +        emit renderSnapshotChanged();
      return true;
  }
-@@ -1629,5 +1729,77 @@
+@@ -1629,5 +1735,89 @@
  }
  
 -bool DanmakuController::rasterizePendingSpritesWithinBudget() {
++bool DanmakuController::hasReadyEntryTransfer() {
++    Q_ASSERT(thread()==QThread::currentThread());
++    const auto first=m_splitLeader.load();
++    if (!first || m_stoppingRaster || m_splitGeneration!=m_rasterGeneration)
++        return false;
++    std::unique_lock lock(m_pendingSpriteUploadsMutex,std::try_to_lock);
++    return lock && !m_pendingSpriteUploads.isEmpty() && m_pendingSpriteUploads.front().spriteId==first;
++}
++
 +void DanmakuController::resumeAfterTransfer(quint64 consumer,quint64 ticket) {
 +    Q_ASSERT(thread()==QThread::currentThread());
 +    if (!ticket || m_stoppingRaster || m_splitGeneration!=m_rasterGeneration)
@@ -583,13 +598,15 @@
 +bool DanmakuController::admitEntryPreview(const QVector<int> &rows) {
 +    // The ordinary receipt path has already run. Do not rank across groups,
 +    // replay work, held images, urgent exits, stale keys or a partial offer.
-+    if (!m_entryHint.rows || rows.size()!=m_entryHint.rows || m_previewTexts.size()!=kSpriteRasterBudgetPerFrame ||
-+        (!m_previewBusy && m_previewImages.size()!=kSpriteRasterBudgetPerFrame) ||
-+        m_textSpriteCache.pendingRasterCountForTesting()!=m_entryHint.unique || m_playbackPaused)
++    const bool forecast=m_entryHint.rows!=0;
++    if (forecast && (rows.size()!=m_entryHint.rows || m_previewTexts.size()!=kSpriteRasterBudgetPerFrame ||
++        (!m_previewBusy && m_previewImages.size()!=kSpriteRasterBudgetPerFrame)))
 +        return false;
 +    niconeon::EntryKeys actual;
 +    auto priorities=pendingRasterPriorities();
-+    if (priorities.size()!=m_entryHint.unique)
++    if (m_playbackPaused || priorities.size()<=kSpriteRasterBudgetPerFrame ||
++        priorities.size()!=m_textSpriteCache.pendingRasterCountForTesting() ||
++        (forecast && priorities.size()!=m_entryHint.unique))
 +        return false;
 +    for (const auto row : rows) {
 +        const auto &item=m_items.at(row);
@@ -601,14 +618,15 @@
 +        auto &p=priorities[item.spriteId];
 +        p.remainingMs=std::min(p.remainingMs,-item.speedPxPerSec);
 +    }
-+    if (actual.values.size()!=m_entryHint.unique || actual.leading()!=m_previewTexts)
++    const auto leading=actual.leading();
++    if (actual.values.size()!=priorities.size() || (forecast && leading!=m_previewTexts))
 +        return false;
 +    auto recipes=m_textSpriteCache.takePaintRecipes(kSpriteRasterBudgetPerFrame,kSpriteUploadBudgetBytesPerFrame,priorities);
 +    bool matched=recipes.size()==kSpriteRasterBudgetPerFrame;
 +    for (qsizetype i=0;matched && i<recipes.size();++i) {
 +        const auto &recipe=recipes[i];
-+        matched=recipe.text==m_previewTexts[i] && recipe.font==m_previewFont;
-+        if (!m_previewBusy) {
++        matched=recipe.text==leading[i] && (!forecast || recipe.font==m_previewFont);
++        if (forecast && !m_previewBusy) {
 +            const auto &u=m_previewImages[i];
 +            matched=matched && u.logicalSize==recipe.logicalSize && !u.image.isNull() &&
 +                     u.image.size()==recipe.pixelSize && u.image.devicePixelRatio()==recipe.dpr;
@@ -619,7 +637,7 @@
 +            m_textSpriteCache.retryPaint(recipe.id);
 +        return false;
 +    }
-+    Natural::note("orderedTake",int(rows.size()),int(recipes.size()),m_previewBusy);
++    Natural::note(forecast?"orderedTake":"orderedReal",int(rows.size()),int(recipes.size()),m_previewBusy);
 +    for (int i=0;i<recipes.size();++i)
 +        Natural::note("orderedKey",int(recipes[i].id),i);
 +    m_splitGeneration=m_rasterGeneration;
@@ -640,12 +658,12 @@
 +bool DanmakuController::rasterizePendingSpritesWithinBudget(const QVector<int> *cohort) {
      m_retryPreviewWake = false;
      if (m_stoppingRaster)
-@@ -1673,5 +1845,30 @@
+@@ -1673,5 +1863,30 @@
                          [this](const auto &upload) { return m_activeSpriteReferences.contains(upload.spriteId); });
      }
 -    applyReceipt();
 +    const bool rebound=applyReceipt();
-+    if (m_entryHint.rows && m_textSpriteCache.hasPendingRasters()) {
++    if ((m_entryHint.rows || cohort) && m_textSpriteCache.hasPendingRasters()) {
 +        if (cohort && !hasUndelivered && !rebound && admitEntryPreview(*cohort))
 +            return true;
 +        Natural::note("orderDeclined");
@@ -679,15 +697,16 @@
 +#include "domain/Domain.hpp"
  
  #include "danmaku/DanmakuRasterWorker.hpp"
-@@ -58,5 +59,6 @@
+@@ -58,5 +59,7 @@
      Q_INVOKABLE void rollbackPendingNgUserFade(const QString &userId);
      DanmakuRenderFrameConstPtr renderSnapshot() const;
 -    QVector<DanmakuSpriteUpload> takePendingSpriteUploads(quint64 consumerId);
 +    QVector<DanmakuSpriteUpload> takePendingSpriteUploads(quint64 consumerId, quint64 *ticket=nullptr);
 +    void resumeAfterTransfer(quint64 consumer, quint64 ticket);
++    bool hasReadyEntryTransfer();
  
      bool ngDropZoneVisible() const;
-@@ -73,6 +75,12 @@
+@@ -73,6 +76,12 @@
      bool collectReadySpriteRaster();
      void stopRasterWorker();
 -    void prepareUpcoming(const QStringList &texts);
@@ -701,13 +720,13 @@
 +    void resetForRestoration(const niconeon::CommentList &events, bool sameReplacement=false);
      void expirePreview();
      bool rasterWorkerStopped() const;
-@@ -102,4 +110,5 @@
+@@ -102,4 +111,5 @@
      void ngDropRequested(const QString &userId);
      void renderSnapshotChanged();
 +    void completedRasterBatch();
  
    private:
-@@ -201,5 +210,10 @@
+@@ -201,5 +211,10 @@
      DanmakuTextSpriteCache::RasterPriorities pendingRasterPriorities() const;
      bool promotePendingExitRasters(const DanmakuTextSpriteCache::RasterPriorities &priorities);
 -    bool rasterizePendingSpritesWithinBudget();
@@ -719,7 +738,7 @@
 +    quint64 m_transferSerial=0; // Protected by m_pendingSpriteUploadsMutex
  
      bool submitSpriteRaster(QVector<DanmakuTextSpriteCache::PaintRecipe> recipes);
-@@ -280,4 +294,7 @@
+@@ -280,4 +295,7 @@
      bool m_revisitRaster = false;
      bool m_previewBusy = false;
 +    bool m_restorePreview = false;
@@ -729,13 +748,33 @@
      bool m_retryPreviewWake = false;
 --- a/src/danmaku/DanmakuRasterWorker.cpp
 +++ b/src/danmaku/DanmakuRasterWorker.cpp
-@@ -1,3 +1,5 @@
+@@ -1,7 +1,25 @@
  #include "natural/Trace.hpp"
 +#include "danmaku/DanmakuRenderStyle.hpp"
 +#include <QFontMetrics>
  #include "danmaku/timing.hpp"
  #include "danmaku/DanmakuRasterWorker.hpp"
-@@ -18,4 +20,9 @@
+ 
+ #include <utility>
++#ifdef Q_OS_WIN
++#include <qt_windows.h>
++#endif
++
++namespace {
++qint64 consumedCpuNs() {
++#ifdef Q_OS_WIN
++    FILETIME create{},exit{},kernel{},user{};
++    if (GetThreadTimes(GetCurrentThread(),&create,&exit,&kernel,&user)) {
++        const auto ticks=[](FILETIME t){ return (quint64(t.dwHighDateTime)<<32)|t.dwLowDateTime; };
++        return qint64((ticks(user)+ticks(kernel))*100);
++    }
++#endif
++    return -1;
++}
++}
+ 
+ DanmakuRasterWorker::DanmakuRasterWorker(BeforePaint beforePaint) : m_beforePaint(std::move(beforePaint)) {}
+@@ -18,4 +36,9 @@
      QMutexLocker lock(&m_mutex);
      Q_ASSERT(!m_busy && !m_stopping.load() && !recipes.isEmpty());
 +    qint64 reserved=previewBytes;
@@ -745,7 +784,7 @@
 +    Natural::note("reserveSlot",int(recipes.size()),int(previewBytes>0),double(reserved),double(generation));
      m_busy = true;
      m_yieldPreview.store(false);
-@@ -63,4 +70,19 @@
+@@ -63,4 +86,19 @@
  
  void DanmakuRasterWorker::run() { Natural::painting=1;
 +    bool condition=false;
@@ -765,7 +804,13 @@
 +    }
      for (;;) {
          Work work;
-@@ -96,5 +118,12 @@
+@@ -75,4 +113,5 @@
+         }
+ 
++        const auto cpu=consumedCpuNs();
+         Result result{work.generation, {}};
+         const bool preview = work.previewBytes > 0; Natural::note("work",int(work.recipes.size()),preview); if (preview) EarlyClock::start.mark();
+@@ -96,5 +135,14 @@
                  work.previewBytes -= result.uploads.back().image.sizeInBytes();
          }
 -        if (preview && interrupted()) EarlyClock::cancelled.mark();
@@ -776,7 +821,9 @@
 +        qint64 bytes=0;
 +        for (const auto &u : std::as_const(result.uploads))
 +            bytes+=u.image.sizeInBytes();
-+        Natural::note("built",int(result.uploads.size()),int(interrupted()),double(bytes),double(work.generation));
++        const auto endCpu=consumedCpuNs();
++        Natural::note("built",int(result.uploads.size()),int(interrupted()),double(bytes),double(work.generation),
++                      cpu>=0 && endCpu>=cpu ? double(endCpu-cpu) : -1.);
          work.recipes.clear();
  
 --- a/src/danmaku/DanmakuRasterWorker.hpp
@@ -855,12 +902,23 @@
 +    Natural::note("queuedUpdate");
      update();
  }
-@@ -1433,4 +1452,5 @@
+@@ -1433,5 +1452,15 @@
          window, &QQuickWindow::afterAnimating, this,
          [this] {
+-            if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())
 +            Natural::note("preSync");
-             if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())
++            if (!isVisible() || !m_controller)
++                return;
++            const bool claimed=m_controller->collectReadySpriteRaster();
++            // A preview hit can be held before this GUI opportunity with
++            // only a queued snapshot notification. Use this sync, without
++            // waiting for a job or asking for another clock.
++            const bool ready=m_controller->hasReadyEntryTransfer();
++            if (ready)
++                Natural::note("readySync",int(claimed));
++            if (claimed || ready)
                  update();
+         },
 --- a/src/danmaku/DanmakuRenderNodeItem.hpp
 +++ b/src/danmaku/DanmakuRenderNodeItem.hpp
 @@ -32,4 +32,7 @@

@@ -92,3 +92,26 @@ leader set fits those windows. It cannot stand in for the new live draws.
 Neither ordering can promise 12 new images on an initial already-visible
 frame with only eight transfers. The original instantaneous, unannounced
 cold failures remain failures.
+
+## First receipt opportunity
+
+At c8e2ddc2 the preview was ready at +0.75 ms in late-lead-timing,
+but an ordinary pre-sync at +0.79 ms did not mark the overlay dirty.
+By the first node sync at +35.41 ms ten IDs already had projected ink.
+Eight fresh uploads in that sync alone cannot serve all ten. Retain
+that negative control in the CPU test. At an existing GUI pre-sync,
+mark the overlay dirty if the first matching batch is already awaiting
+transfer, even if acquisition happened in an earlier GUI callback.
+No timer or extra render-thread work queue is used. A clock jump across
+the entire preview window has no speculative work. In that case apply
+the same entry order to the actual, already registered group. Require
+two real jobs, no preview hit and actual transfer before the second job.
+The report distinguishes this case from eight preview hits and one
+real job. If neither path ran, qualification still fails.
+
+The worker CPU value uses GetThreadTimes kernel and user time inside
+each job, in ns after conversion. Many sub-tick jobs can read zero.
+Scheduling, thread startup and the separate conditioning pass are outside
+these samples. Negative means unavailable. Wall timestamps retain the
+process-wide steady clock. Count interruptions at build, later cancellation
+at publication, actual claim and consumer transfer separately.

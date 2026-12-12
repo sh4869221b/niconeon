@@ -68,8 +68,17 @@ def account(data,r,order):
             batches[e[3]].append(cohort[e[2]])
     check(sorted(i for batch in batches.values() for i in batch)==DENSE,'incomplete dense receipts')
     leaders=next(iter(batches.values()))
-    check(len(log['orderedTake'])<=int(order=='entry'),'unexpected intervention')
-    active=bool(log['orderedTake'])
+    check(len(log['orderedTake'])+len(log['orderedReal'])<=int(order=='entry'),'unexpected intervention')
+    active=bool(log['orderedTake'] or log['orderedReal'])
+    forecast=bool(log['orderedTake'])
+    # The renderer can skip offscreen quads. It must retain snapshot order
+    # for all actually submitted instances in this single-page scene.
+    pose,drawn=defaultdict(list),defaultdict(list)
+    for row in log['pose']:
+        pose[row[3]].append(row[2])
+    for row in log['gl']:
+        drawn[row[3]].append(row[2])
+    check(all([i for i in pose[k] if i in ids]==ids for k,ids in drawn.items()),'draw order')
     start=log['admit'][13][0]
     receipt=log['tailReceipt']
     if active:
@@ -79,16 +88,31 @@ def account(data,r,order):
               leaders==[cohort[e[2]] for e in log['orderedKey']], 'wrong first receipt')
         check([len(b) for b in batches.values()]==[8,4],'tail split')
         reserve=[e for e in log['reserveSlot'] if e[0]>=start]
-        check(len(reserve)==1 and reserve[0][2]==4 and reserve[0][0]>=receipt[0][0], 'overlap or reissue')
-        check(len(log['orderedOffer'])==1 and log['orderedOffer'][0][0]<=start and
-              [e[2] for e in log['hits'] if e[0]>=start]==[8], 'no complete dense hit')
+        check(len(reserve)==(1 if forecast else 2) and reserve[-1][2]==4 and reserve[-1][0]>=receipt[0][0],
+              'overlap or reissue')
+        check(log['readySync'] and start<=log['readySync'][0][0]<=receipt[0][0],'missing ready sync')
+        hits=[e[2] for e in log['hits'] if e[0]>=start]
+        if forecast:
+            check(len(log['orderedOffer'])==1 and log['orderedOffer'][0][0]<=start and
+                  hits==[8], 'no complete dense hit')
+        else:
+            check(not hits and not log['orderedOffer'] and reserve[0][2:4]==[8,0] and
+                  start<=reserve[0][0]<receipt[0][0],'real request misattributed as forecast')
+    check([len(b) for b in batches.values()]==[8,4], 'unexpected batches')
+    check(sum(e[2] for e in log['work']+log['hits'] if e[0]>=start)==12,'dense job count')
+    check(len(log['receive'])==sum(e[2] for e in log['claim']),'claimed vs transferred')
     def relative(name):
         return [ms(e[0]-start) for e in log[name] if e[0]>=start-300000000]
-    return dict(active=active,batches=batches,jobs=n,cancelled=sum(e[3] for e in log['built']),
+    return dict(active=active,forecast=forecast,batches=batches,jobs=n,
+                resumed=bool(log['resumeTail']),ready_pulses=len(log['readySync']),
+                interrupted_at_build=sum(e[3] for e in log['built']),
+                discarded_at_publish=sum(e[2] for e in log['built'])-sum(e[2] for e in log['publish']),
+                # CPU accounting can be coarser than any individual task.
+                worker_cpu_ns=[e[6] for e in log['built']],
                 peak_reservation=max(e[4] for e in log['reserveSlot']),
                 peak_images=max(e[2] for e in log['built']),peak_bytes=max(e[4] for e in log['built']),
                 peak_transfer=max(e[4] for e in log['transfer']),
-                near_admission_ms={k:relative(k) for k in ['orderedOffer','orderedTake','orderDeclined','reserveSlot',
+                near_admission_ms={k:relative(k) for k in ['orderedOffer','orderedTake','orderedReal','readySync','orderDeclined','reserveSlot',
                                                           'work','publish','claim','transfer','tailReceipt','resumeTail']})
 
 

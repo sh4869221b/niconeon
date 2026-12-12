@@ -253,8 +253,9 @@
     void denseEntry_data() {
         QTest::addColumn<int>("pose");
         const char *labels[]={"fifo-original-negative","entry-ready","entry-held","seek-after-take",
-                              "cancel-held","DPR-after-take","changed-identity","paused-before-transfer"};
-        for(int i=0;i<8;++i) QTest::newRow(labels[i])<<i;
+                              "cancel-held","DPR-after-take","changed-identity","paused-before-transfer",
+                              "clock-crosses-entire-preview","preview-ready-before-queued-update"};
+        for(int i=0;i<10;++i) QTest::newRow(labels[i])<<i;
     }
     void denseEntry() {
         QFETCH(int,pose);
@@ -284,10 +285,13 @@
         c.setViewportSize(1012,610);
         QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
         c.rasterizePendingSpritesWithinBudget();
-        c.prepareUpcoming(keys,hint);
-        if (pose==2 || pose==4) QTRY_VERIFY(gate.entered.load());
-        else QTRY_COMPARE(c.preparedCountForTesting(),8);
-        c.prepareUpcoming(keys,hint);
+        if (pose!=8) {
+            c.prepareUpcoming(keys,hint);
+            if (pose==2 || pose==4) QTRY_VERIFY(gate.entered.load());
+            else QTRY_COMPARE(c.preparedCountForTesting(),8);
+            c.prepareUpcoming(keys,hint);
+        }
+        QVERIFY(!c.hasReadyEntryTransfer());
         QVariantList admitted;
         if (pose==6)
             batch->emitComments[6].text="changed";
@@ -319,13 +323,21 @@
             }
             QVERIFY(c.collectReadySpriteRaster());
         }
+        if (pose==8) QTRY_COMPARE(c.m_pendingSpriteUploads.size(),8);
+        if (pose==9) {
+            // Admission and pre-sync in the same GUI turn. The worker
+            // result is already claimed, so a fresh claim cannot signal it.
+            QVERIFY(!c.collectReadySpriteRaster());
+            QVERIFY(c.hasReadyEntryTransfer());
+        }
         QCOMPARE(c.m_pendingSpriteUploads.size(),8);
         QCOMPARE(gate.attempts.load(),8);
-        QCOMPARE(c.previewHitsForTesting(),8);
+        QCOMPARE(c.previewHitsForTesting(),pose==8 ? 0 : 8);
         if (pose==7) c.setPlaybackPaused(true);
         quint64 ticket=0;
         const auto first=c.takePendingSpriteUploads(1,&ticket);
         QCOMPARE(first.size(),8);
+        QVERIFY(!c.hasReadyEntryTransfer());
         QVERIFY(batchBytes(first)<=kBatchBytes);
         QCOMPARE(bool(ticket),pose!=0);
         if (pose==3 || pose==5) {
@@ -376,6 +388,9 @@
         const QSet<int> a{18,19,20,23,25}, b{18,19,20,22,23,25};
         QCOMPARE((a-leading).size(),pose?0:2);
         QCOMPARE((b-leading).size(),pose?0:3);
+        // c8e2ddc2: ten eligible at once if a real pre-sync is missed.
+        const QSet<int> ten{15,16,18,19,20,21,22,23,24,25};
+        if (pose) QCOMPARE((ten-leading).size(),2);
         if (pose) QCOMPARE(leading,QSet<int>({20,25,23,18,19,22,16,21}));
     }
     void entryScope() {
