@@ -18,8 +18,9 @@
 #include <chrono>
 #include <future>
 #include <memory>
-#include <psapi.h>
 #include <windows.h>
+
+#include <psapi.h>
 
 using namespace niconeon;
 namespace {
@@ -55,7 +56,7 @@ class ProbeApp final : public QGuiApplication {
     }
 };
 
-class CloseWindow final : public QWindow {
+class CloseProbeWindow final : public QWindow {
   public:
     ApplicationController *controller = nullptr;
     bool approved = false;
@@ -201,7 +202,7 @@ class DanmakuRasterHandoffTest final : public QObject {
         QPointer<QThread> owner = motion->m_updateWorker->thread();
         QPointer<DanmakuUpdateWorker> worker = motion->m_updateWorker;
         motion->m_frameTimer.stop();
-        CloseWindow window;
+        CloseProbeWindow window;
         window.controller = &control;
         window.resize(480, 320);
         window.show();
