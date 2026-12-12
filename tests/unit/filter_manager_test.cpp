@@ -338,6 +338,36 @@ class FilterManagerTest : public QObject {
         QCOMPARE(manager.snapshot().regexFilters.size(), 1);
     }
 
+    void stagedRegexReuseRequiresAnIdenticalSnapshot() {
+        const auto time = QDateTime::currentDateTimeUtc();
+        const QVector<RegexFilter> baseline{{1, "^first$", time}, {2, "^second$", time}};
+        FilterEngine live, staged;
+        QVERIFY(live.replace({"old"}, baseline));
+        QVERIFY(staged.replace({"new"}, baseline, &live));
+        QVERIFY(staged.containsNgUser("new") && !staged.containsNgUser("old"));
+        QCOMPARE(staged.listRegexFilters(), baseline);
+        QVERIFY(staged.removeRegexFilter(1));
+        QCOMPARE(live.listRegexFilters(), baseline);
+
+        auto changed = baseline;
+        changed.last().pattern = "(";
+        QVERIFY(!staged.replace({"bad"}, changed, &live));
+        QVERIFY(staged.containsNgUser("new") && !staged.containsNgUser("bad"));
+        changed.last().pattern = "^fresh$";
+        QVERIFY(staged.replace({}, changed, &live));
+        QVERIFY(staged.shouldHide({"id", 0, "u", "fresh"}).value_or(false));
+        QVERIFY(!staged.shouldHide({"id", 0, "u", "second"}).value_or(true));
+        changed = baseline;
+        changed.last().createdAt = time.addSecs(1);
+        QVERIFY(staged.replace({}, changed, &live));
+        QCOMPARE(staged.listRegexFilters(), changed);
+        changed = baseline;
+        changed.swapItemsAt(0, 1);
+        QVERIFY(staged.replace({}, changed, &live));
+        QCOMPARE(staged.listRegexFilters(), changed);
+        QCOMPARE(live.listRegexFilters(), baseline);
+    }
+
     void fullEngineReconcilesNgBeforePublishing_data() {
         QTest::addColumn<bool>("duplicate");
         QTest::newRow("read-only duplicate") << true;

@@ -41,6 +41,9 @@ latest NG Undo token. A failed refresh rolls back the insertion and keeps the ac
 An NG user missing from a full local engine also requires a fresh snapshot. A duplicate
 uses the same read transaction as the lookup. A new registration or a duplicate found
 on recheck uses the write transaction. Validation precedes commit and publication.
+On that NG refresh, all rows are read and validated. The compiled regex vector can
+be shared with the staged engine only when every ID, pattern and creation time matches
+in the same order. Any difference requires normal compilation before commit.
 This bounds each filter result at 10,000 entries and the snapshots from 32 outstanding
 commands at 320,000 logical entries. Startup publication and the visible GUI model are
 separate. These counts do not measure allocated bytes.

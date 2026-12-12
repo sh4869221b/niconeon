@@ -21,8 +21,8 @@ Result<AddNgUserResult> FilterManager::addNgUser(const QString &userId) {
     // to a full local engine would grow every subsequent GUI snapshot.
     const bool needsRefresh = m_engine.atCapacity() && !m_engine.containsNgUser(userId);
     FilterEngine replacement;
-    const auto prepare = [&replacement](const FilterSnapshot &snapshot) {
-        return replacement.replace(snapshot.ngUsers, snapshot.regexFilters);
+    const auto prepare = [this, &replacement](const FilterSnapshot &snapshot) {
+        return replacement.replace(snapshot.ngUsers, snapshot.regexFilters, &m_engine);
     };
     auto persisted = needsRefresh ? m_store.addNgUser(userId, prepare) : m_store.addNgUser(userId);
     if (!persisted)
