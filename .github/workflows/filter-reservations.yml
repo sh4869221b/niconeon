@@ -1,0 +1,91 @@
+name: Windows filter snapshot reservation witness
+on:
+  push:
+    branches: [qa/motion-aggregate-78]
+permissions:
+  contents: read
+
+jobs:
+  callbacks:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    env:
+      PRIOR: 95bdd573426da261370a54acf33d0e61d7e3de76
+      ARMS: PRIOR
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify unmodified product archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code "$PRIOR" HEAD -- . ':!tests/qa/filter-reservations' ':!.github/workflows/filter-reservations.yml'
+          test "$(git rev-parse "$PRIOR^{tree}")" = 7933380ec6ab5002ef52120874ec0ea25b36a2a6
+          mkdir -p evidence
+          echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID" | tee evidence/source.txt
+          for arm in $ARMS; do
+            mkdir -p "input/$arm"
+            echo "$arm=${!arm}" | tee -a evidence/source.txt
+            git archive "${!arm}" src | tee "input/$arm.tar" | tar -xf - -C "input/$arm"
+            sha256sum "input/$arm.tar" | tee -a evidence/source.txt
+          done
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Use the pinned Qt SDK
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
+          sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
+      - name: Hold all 32 actual worker snapshots before GUI delivery
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          unset NICONEON_SYNTHETIC_COMMENTS NICONEON_NICONICO_COOKIE NICONICO_COOKIE
+          cmake -S tests/qa/filter-reservations -B build/qa -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DARMS="${ARMS// /;}" -DSOURCE_DIR="$(cygpath -am input)"
+          cmake --build build/qa --parallel 4 2>&1 | tee evidence/build.txt
+          sha256sum build/qa/*.exe tests/qa/filter-reservations/* >> evidence/SHA256SUMS
+          for run in 1 2 3; do
+            for arm in $ARMS; do
+              echo "arm=$arm repetition=$run"
+              file="evidence/$arm-$run"
+              rc=0
+              timeout 75 "build/qa/$arm.exe" -o "$file.xml,junitxml" -o "$file.txt,txt" || rc=$?
+              cat "$file.txt"
+              test "$(grep -c 'RESERVATION .* pending=32 db=10000 .* undo=1 retired=1' "$file.txt")" = 2
+              if [[ "$arm" == PRIOR ]]; then
+                test "$rc" = 2
+                grep -q '2 passed, 2 failed, 0 skipped' "$file.txt"
+                test "$(grep -c 'filter snapshots exceed the aggregate reservation' "$file.txt")" = 2
+                test "$(grep -c 'peak=10032 final=10032 total=320528' "$file.txt")" = 2
+              else
+                test "$rc" = 0
+                grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
+              fi
+            done
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: filter-reservations-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
