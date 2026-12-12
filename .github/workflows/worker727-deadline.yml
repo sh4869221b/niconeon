@@ -1,0 +1,75 @@
+name: Windows 727 ink deadline witness
+
+on:
+  push:
+    branches: [codex/windows-raster-worker-727-qa]
+    paths: ['tests/qa/worker727-deadline/**','.github/workflows/worker727-deadline.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-ink:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      NICONEON_CANDIDATE: fa1e0c6805feaeb1a3f97dd35f13fd67c5498173
+      BASELINE: 727bf9e1e750d6e5174a1c7d17c698e4f3e89f49
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - name: Restore pinned Windows Qt downloads
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify prebuilt Qt and build the exact test source
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "$NICONEON_CANDIDATE^{tree}")" = d18f69d23ef2d82e64bb0ba4b44bb28accb756c7
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+          export QT_HASH_SEED=0 QT_DISABLE_SHADER_DISK_CACHE=1 QML_DISK_CACHE=aot
+          mkdir -p dist
+          for arm in gui worker; do
+            ref="$BASELINE"
+            if [[ $arm == worker ]];then ref="$NICONEON_CANDIDATE";fi
+            src="$(cygpath -u "$RUNNER_TEMP")/ink-$arm"
+            git worktree add --detach "$src" "$ref"
+            cp tests/qa/worker727-deadline/deadline.cpp "$src/tests/unit/deadline.cpp"
+            echo 'niconeon_test(ink_deadline tests/unit/deadline.cpp niconeon_render)' >> "$src/cmake/Tests.cmake"
+            if [[ $arm == worker ]];then
+              echo 'target_compile_definitions(ink_deadline PRIVATE RASTER_CANDIDATE)' >> "$src/cmake/Tests.cmake"
+            fi
+            cmake -S "$src" -B "build/$arm" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNICONEON_BUILD_APP=OFF -DNICONEON_BUILD_UI_E2E=OFF
+            cmake --build "build/$arm" --parallel 4 --target ink_deadline
+            ctest --test-dir "build/$arm" -V -R '^ink_deadline$' --no-tests=error --output-junit ink.xml | tee "dist/$arm.log"
+            cp "build/$arm/ink.xml" "dist/$arm.xml"
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: worker727-ink-window-evidence
+          path: dist/
+          retention-days: 14
