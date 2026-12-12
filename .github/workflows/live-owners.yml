@@ -15,12 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: original
-            product: 95bdd573426da261370a54acf33d0e61d7e3de76
-            tree: 7933380ec6ab5002ef52120874ec0ea25b36a2a6
-          - arm: bounded
-            product: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
-            tree: 746f4686e0163e65da68ff0b4884fcb2ecc5e594
+          - arm: drained
+            product: 033a17a863083f01fbc6c9271a52936dd0bd6114
+            tree: e28db3987e988f73fcb017bba373801bfcd65803
     env:
       PRODUCT: ${{ matrix.product }}
       PRODUCT_TREE: ${{ matrix.tree }}
@@ -41,7 +38,8 @@ jobs:
           git diff --exit-code "$ORIGINAL" HEAD -- . ':!tests/qa/live-owners' ':!.github/workflows/live-owners.yml'
           git merge-base --is-ancestor "$ORIGINAL" "$PRODUCT"
           git diff --check "$ORIGINAL" "$PRODUCT"
-          git diff --exit-code "$ORIGINAL" "$PRODUCT" -- . ':!docs/application-contracts.md' ':!src/filters/FilterManager.cpp' ':!src/storage/Store.cpp' ':!src/storage/Store.hpp' ':!tests/unit/filter_manager_test.cpp'
+          test "$(git rev-parse "$PRODUCT^")" = e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
+          git diff --exit-code e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47 "$PRODUCT" -- . ':!docs/architecture.md' ':!src/app/ApplicationController.cpp' ':!src/app/ApplicationController.hpp' ':!src/app/main.cpp' ':!tests/unit/application_controller_test.cpp'
           mkdir -p D:/product evidence
           echo "workflow=$GITHUB_SHA product=$PRODUCT tree=$PRODUCT_TREE runtime=$RUNTIME_SHA" | tee evidence/source.txt
           git archive "$PRODUCT" | tee D:/product.tar | tar -xf - -C D:/product
@@ -109,10 +107,9 @@ jobs:
             cat "$name.txt"
             test "$(grep -c 'LOOP .*admitted=32 pending_lists=15 running=1 queued=16 motion_flight=1 request=258048 reply=258048 workers_destroyed=2 .*late=0 frame_released=1 cleaned=2' "$name.txt")" = 3
             grep -q 'LOOP normal exit=0 .*stranded=0 ready=1' "$name.txt"
-            test "$rc" = 2
-            grep -q '3 passed, 2 failed, 0 skipped' "$name.txt"
-            test "$(grep -c 'worker owners still pending at application teardown' "$name.txt")" = 2
-            test "$(grep -c 'LOOP exit-.* exit=37 .*stranded=2 ready=0' "$name.txt")" = 2
+            test "$rc" = 0
+            grep -q '5 passed, 0 failed, 0 skipped' "$name.txt"
+            test "$(grep -c 'LOOP exit-.* exit=37 .*stranded=0 ready=1 .*external_retry=1 independent=1' "$name.txt")" = 2
           done
       - uses: actions/upload-artifact@v7.0.2
         if: always()

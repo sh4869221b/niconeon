@@ -161,7 +161,30 @@ class DanmakuMotionTest final : public QObject {
         int queueAtEnd = -1;
         connect(ctl.get(), &ApplicationController::readyToQuit, &window, [&] {
             queueAtEnd = service->queueDepth();
-            QCoreApplication::exit(0);
+        });
+        bool firstReleased = false, secondReleased = false, retried = false;
+        QTimer advance;
+        advance.setInterval(10);
+        const auto first = stopping ? mg : cg, second = stopping ? cg : mg;
+        const auto firstOwner = stopping ? m : c, secondOwner = stopping ? c : m;
+        connect(&advance, &QTimer::timeout, &window, [&] {
+            // Only fresh event dispatch can drive release after the first exit.
+            QVERIFY(ready.isEmpty() && secondOwner && !second->expired && !first->expired);
+            QVERIFY(!service->listFilters());
+            if (!retried) {
+                retried = true;
+                QCoreApplication::exit(39);
+                return;
+            }
+            if (!firstReleased) {
+                QVERIFY(c && m);
+                firstReleased = true;
+                first->resume.release();
+            } else if (!firstOwner) {
+                secondReleased = true;
+                advance.stop();
+                second->resume.release();
+            }
         });
         QTimer::singleShot(18000, &window, [&] {
             timedOut = true;
@@ -203,43 +226,38 @@ class DanmakuMotionTest final : public QObject {
             }
             armed = true;
             if (interrupt) {
+                advance.start();
                 QCoreApplication::exit(37);
             } else {
                 cg->resume.release();
                 mg->resume.release();
             }
         });
-        const int code = app.exec();
+        const int code = ctl->exec();
         QVERIFY(armed && !timedOut);
         QCOMPARE(code, interrupt ? 37 : 0);
-        if (interrupt) {
-            QVERIFY(c && m && !cg->expired && !mg->expired);
-            QCOMPARE(ready.size(), 0);
-            // Match main() leaving the controller scope after an independent
-            // exit. Do not dispatch Qt events before sampling the owner count.
-            ctl.reset();
-            QVERIFY(!gui && c && m);
-            cg->resume.release();
-            mg->resume.release();
-        }
+        QVERIFY(gui && !c && !m);
+        QCOMPARE(firstReleased, interrupt);
+        QCOMPARE(secondReleased, interrupt);
+        QCOMPARE(retried, interrupt);
         QVERIFY(threadDone->tryAcquire(2, 3000));
         QVERIFY(workerGone->tryAcquire(2, 3000));
         const int pendingOwners = int(bool(c)) + int(bool(m));
-        // Restore dispatch only after the sample so a red control cleans up.
-        QTRY_VERIFY_WITH_TIMEOUT(!c && !m, 3000);
+
         QVERIFY(!timedOut && !cg->expired && !mg->expired);
         QCOMPARE(observer.count.load(), 16);
         QCOMPARE(cg->visits.load(), 1);
         QCOMPARE(mg->visits.load(), 1);
-        QCOMPARE(ready.size(), int(!interrupt));
-        QCOMPARE(queueAtEnd, interrupt ? -1 : 0);
+        QCOMPARE(ready.size(), 1);
+        QCOMPARE(queueAtEnd, 0);
         QCOMPARE(posted.size(), 0);
         QCOMPARE(changed.size(), 0);
         QVERIFY(weak->isNull());
         qInfo().nospace() << "LOOP " << QTest::currentDataTag() << " exit=" << code << " admitted=" << depth
                           << " pending_lists=15 running=1 queued=16 motion_flight=1 request=258048 reply="
                           << bytes->load() << " workers_destroyed=2 stranded=" << pendingOwners
-                          << " ready=" << ready.size() << " late=0 frame_released=1 cleaned=2";
+                          << " ready=" << ready.size() << " late=0 frame_released=1 cleaned=2"
+                          << " external_retry=" << int(retried) << " independent=" << int(secondReleased);
         QVERIFY2(pendingOwners == 0, "worker owners still pending at application teardown");
     }
 };
