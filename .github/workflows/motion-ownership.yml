@@ -76,7 +76,7 @@ jobs:
               cat "$name.txt"
               grep -q '0 failed, 0 skipped' "$name.txt" || failed=1
               if [[ $arm != reference_suite ]]; then
-                test "$(grep -c 'MOTION ' "$name.txt")" = 6 || failed=1
+                test "$(grep -c 'MOTION ' "$name.txt")" = 7 || failed=1
                 grep 'MOTION ' "$name.txt" | sed "s/^/$arm $run /" >> evidence/observations.txt || failed=1
               fi
             done

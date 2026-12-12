@@ -23,9 +23,15 @@ renderer benchmarking, profile, user data, or new frame pacing is involved.
   allocations, setup, seek and result storage. The reference folds edits on the GUI
   side while a frame is outstanding. Zero extra queued calls still permits local state.
 - Reset for seek, bind row zero to a different ID, then release. Require one old
-  reply, no stale GUI mutation and exactly one fresh reply moving the new row.
+  reply, no stale GUI mutation and two fresh replies. Check both commits. Current
+  ignores the first fresh position and catches up on the second.
   Log the new frame's elapsed time to detect pre-seek time carried across epochs.
   Drain time includes all pending calls and test markers after release.
+- Let the old reply reach the GUI queue before rebinding. Place a replacement
+  just inside the cull threshold using an age within the 15 s seek window.
+  When its first fresh reply removes the row, check for a retained GUI entry
+  across three more empty worker responses. This measures ownership of an
+  offscreen row and makes no inference about rendered pixels.
 - Hold an actual completed cull for height 1. Restore height 480 before GUI
   delivery. Record whether the row survives. This isolates completion validity
   from the time the simulation finished.

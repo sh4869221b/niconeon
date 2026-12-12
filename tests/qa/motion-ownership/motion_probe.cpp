@@ -5,7 +5,6 @@
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QPointer>
-#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
@@ -202,14 +201,79 @@ class MotionProbe final : public QObject {
         held.deliver();
         QCOMPARE(controller.renderSnapshot()->instances.size(), 1);
         QCOMPARE(controller.renderSnapshot()->instances.front().commentId, QString("replacement"));
-        QCOMPARE(controller.renderSnapshot()->instances.front().x, current.changedRows.front().x);
+        const auto firstX = controller.renderSnapshot()->instances.front().x;
+        const auto expectedX = bounded ? current.changedRows.front().x : replacement->instances.front().x;
+        QCOMPARE(firstX, expectedX);
+        if (!bounded)
+            QCOMPARE(current.elapsedMs, 200);
+        QVERIFY(probe().ticks(1));
+        QVERIFY(held.drain());
+        QCOMPARE(held.replies->size(), 3);
+        const auto next = held.replies->back();
+        QCOMPARE(next.changedRows.size(), 1);
+        QVERIFY(next.changedRows.front().x < current.changedRows.front().x);
+        held.deliver();
+        QCOMPARE(controller.renderSnapshot()->instances.size(), 1);
+        QCOMPARE(controller.renderSnapshot()->instances.front().commentId, QString("replacement"));
+        QCOMPARE(controller.renderSnapshot()->instances.front().x, next.changedRows.front().x);
         qInfo().nospace() << "MOTION moves=" << moves << " initial_calls=" << initial << " extra_calls=" << updates
                           << " queued_row_bytes=" << updates * sizeof(DanmakuWorkerRowState)
                           << " drain_us=" << drainUs << " stale_rows=" << stale.changedRows.size()
+                          << " first_fresh_applied=" << int(firstX == current.changedRows.front().x)
                           << " post_seek_elapsed_ms=" << current.elapsedMs << " replies=" << held.replies->size();
 #if BOUNDED_REFERENCE
         QVERIFY(current.generation > stale.generation);
         QCOMPARE(initial, 1);
+        controller.stopMotionWorker();
+        QTRY_VERIFY(controller.isMotionWorkerStopped());
+#endif
+    }
+
+    void seekRebindFirstResultIsRemoval() {
+        HeldFrame held;
+        QVERIFY(held.start(480, 1));
+        auto &controller = *held.controller;
+        held.release();
+        QVERIFY(held.drain());
+        QCOMPARE(held.replies->size(), 1);
+        QCOMPARE(held.replies->front().changedRows.size(), 1);
+        // The old completion is already queued on the GUI. Use the same text width
+        // and the production speed formula to land just inside the -20 px cull line.
+        const auto width = held.replies->front().changedRows.front().widthEstimate;
+        const auto id = QStringLiteral("edge");
+        const int speed = 120 + int(qHash(id) % 70);
+        const int age = (640 + 12 + width + 19) * 1000 / speed;
+        QVERIFY(age > 0 && age < 15000);
+        controller.resetForSeek();
+        controller.appendComments({row(id)}, age);
+        held.deliver();
+        QCOMPARE(controller.renderSnapshot()->instances.size(), 1);
+        const auto edge = controller.renderSnapshot()->instances.front();
+        QCOMPARE(edge.commentId, id);
+        QVERIFY(edge.x + edge.widthEstimate >= -20 && edge.x + edge.widthEstimate < -18);
+        QVERIFY(probe().ticks(1));
+        QVERIFY(held.drain());
+        QCOMPARE(held.replies->size(), 2);
+        QCOMPARE(held.replies->back().removeRows, QVector<int>{0});
+        held.deliver();
+        const auto remaining = controller.renderSnapshot()->instances.size();
+        QCOMPARE(remaining, bounded ? 0 : 1);
+        if (!bounded) {
+            // The worker already erased the row. Further frames cannot repeat that removal.
+            for (int i = 0; i < 3; ++i) {
+                QVERIFY(probe().ticks(1));
+                QVERIFY(held.drain());
+                QCOMPARE(held.replies->size(), 3 + i);
+                QVERIFY(held.replies->back().changedRows.isEmpty());
+                QVERIFY(held.replies->back().removeRows.isEmpty());
+                held.deliver();
+                QCOMPARE(controller.renderSnapshot()->instances.size(), 1);
+                QCOMPARE(controller.renderSnapshot()->instances.front().commentId, id);
+            }
+        }
+        qInfo().nospace() << "MOTION first_fresh_remove=1 retained_gui_rows=" << remaining
+                          << " empty_followups=" << held.replies->size() - 2;
+#if BOUNDED_REFERENCE
         controller.stopMotionWorker();
         QTRY_VERIFY(controller.isMotionWorkerStopped());
 #endif
