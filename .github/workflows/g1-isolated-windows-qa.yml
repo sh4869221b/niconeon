@@ -1,0 +1,116 @@
+name: Niconeon isolated Windows G1 smoke
+on:
+  push:
+    branches: [codex/windows-g1-isolated-smoke]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  g1-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      BASELINE: 727bf9e1e750d6e5174a1c7d17c698e4f3e89f49
+      BASELINE_TREE: 947947708c17c6b8cbd5d6a2172c9afe53e26462
+      RUNTIME_ID: '16543439574'
+      RUNTIME_SHA: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
+      CLIP_ARCHIVE_ID: '16532041491'
+      CLIP_ARCHIVE_SHA: eaffcec4f7b02244125e0d75ceb0ac4015c4a4b4a62395c473220691b7091e8c
+      CLIP_SHA: 6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify signed prebuilt Qt and exact source
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
+          git diff --exit-code "$BASELINE" HEAD -- . ':!tests/qa/g1-isolated/*' ':!.github/workflows/g1-isolated-windows-qa.yml'
+          scripts/deps/install_windows_qt_prebuilt.sh
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+      - name: Verify existing runtime and synthetic video+AAC archives
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts"
+          $media = Join-Path $env:RUNNER_TEMP 'startup-media'
+          New-Item -ItemType Directory -Path $media | Out-Null
+          function Get-PinnedArchive($Id, $Sha, $Destination) {
+            Invoke-WebRequest -Uri "$url/$Id/zip" -Headers $headers -OutFile $Destination
+            if ((Get-FileHash -LiteralPath $Destination).Hash -ine $Sha) { throw "Artifact hash mismatch: $Id" }
+          }
+          Get-PinnedArchive $env:RUNTIME_ID $env:RUNTIME_SHA "$media/runtime.zip"
+          Get-PinnedArchive $env:CLIP_ARCHIVE_ID $env:CLIP_ARCHIVE_SHA "$media/clip.zip"
+          Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
+          Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/runtime"
+          Expand-Archive -LiteralPath "$media/clip.zip" -DestinationPath "$media/clip"
+          if ((Get-FileHash -LiteralPath "$media/clip/sm90001.mp4").Hash -ine $env:CLIP_SHA) { throw 'Clip hash mismatch' }
+      - name: Build the G1 diagnostic application
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          top="$(pwd)"
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          root="$temp/startup-media"
+          runtime="$root/runtime/niconeon-windows-x86_64"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$root/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$root/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$root/mpv-0.42.0.tar.gz" -C "$root"
+          source="$temp/g1-app"
+          git worktree add --detach "$source" "$BASELINE"
+          python -B tests/qa/g1-isolated/stage.py "$source"
+          test "$(git -C "$source" diff --name-only | tr '\n' ' ')" = 'src/app/ApplicationController.cpp src/app/ApplicationController.hpp src/app/main.cpp src/playback/MpvItem.cpp '
+          cmake -S "$source" -B build/g1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DNICONEON_BUILD_APP=ON \
+            -DMPV_INCLUDE_DIR="$(cygpath -am "$root/mpv-0.42.0/include")" \
+            -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          cmake --build build/g1 --target niconeon --parallel 4
+          (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > "$root/compiler-qt.sha256"
+          (cd "$runtime" && sha256sum -c "$root/compiler-qt.sha256")
+          mkdir -p g1-kit/{app,media}
+          cp -a "$runtime/." g1-kit/app/
+          rm g1-kit/app/niconeon.exe
+          cp build/g1/niconeon.exe g1-kit/app/niconeon-g1-qa.exe
+          cp "$root/clip/sm90001.mp4" g1-kit/media/
+          cp tests/qa/g1-isolated/{run-g1.ps1,README.md} g1-kit/
+          (cd "$source" && sha256sum src/app/{ApplicationController.cpp,ApplicationController.hpp,main.cpp} src/playback/MpvItem.cpp) > g1-kit/diagnostic-source.sha256
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > g1-kit/toolchain.txt
+          printf '{"head":"%s","tree":"%s","base":"%s","base_tree":"%s","runtime":"%s","media":"%s","run":"%s"}\n' \
+            "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$BASELINE" "$BASELINE_TREE" "$RUNTIME_ID" "$CLIP_ARCHIVE_ID" "$GITHUB_RUN_ID" > g1-kit/source.json
+          (cd g1-kit && find . -type f ! -name SHA256SUMS -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Guard, autoload, playback controls, About resources and clean exit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $guard = Start-Process -FilePath (Resolve-Path g1-kit/app/niconeon-g1-qa.exe) -ArgumentList 'invalid' -Wait -PassThru
+          if ($guard.ExitCode -ne 64) { throw 'Missing argument guard' }
+          pwsh -NoProfile -File g1-kit/run-g1.ps1 -Hosted
+          if ($LASTEXITCODE) { throw 'Hosted G1 smoke failed' }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-niconeon-g1-isolated
+          path: g1-kit/
+          if-no-files-found: error
+          retention-days: 14

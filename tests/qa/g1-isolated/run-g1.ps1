@@ -1,0 +1,76 @@
+[CmdletBinding()]
+param([switch]$Hosted)
+$ErrorActionPreference = 'Stop'
+$kit = $PSScriptRoot
+foreach ($line in Get-Content -LiteralPath "$kit/SHA256SUMS") {
+    if ($line -cnotmatch '^([a-f0-9]{64})  ((?:[A-Za-z0-9_-]+/)*[A-Za-z0-9._ +()-]+)$') { throw 'Invalid manifest' }
+    if ($Matches[2] -in '.', '..') { throw 'Invalid manifest path' }
+    if ((Get-FileHash -LiteralPath (Join-Path $kit $Matches[2])).Hash -ine $Matches[1]) { throw 'Kit changed' }
+}
+$exe = Join-Path $kit 'app/niconeon-g1-qa.exe'
+$clip = Join-Path $kit 'media/sm90001.mp4'
+$scratch = [IO.Directory]::CreateTempSubdirectory('niconeon-g1-').FullName
+$session = New-Item -ItemType Directory -Path "$scratch/session"
+$child = New-Object Diagnostics.ProcessStartInfo
+$child.FileName = $exe
+$child.WorkingDirectory = $session.FullName
+$child.UseShellExecute = $false
+$child.Environment.Clear()
+foreach ($key in 'SystemRoot','WINDIR','SystemDrive','COMSPEC','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PATHEXT') {
+    $value = [Environment]::GetEnvironmentVariable($key)
+    if ($value) { $child.Environment[$key] = $value }
+}
+$child.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+foreach ($key in 'TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','XDG_CACHE_HOME','XDG_CONFIG_HOME','XDG_DATA_HOME') {
+    $child.Environment[$key] = $session.FullName
+}
+# Keep both the Qt cache paths and libmpv's optional user paths within the child sandbox.
+$child.Environment['MPV_HOME'] = $session.FullName
+$child.Environment['NICONEON_QA_PROFILE'] = 'temporary'
+$child.Environment['NICONEON_QA_WORK'] = $session.FullName
+$child.Environment['NICONEON_AUTO_VIDEO_PATH'] = $clip
+$child.Environment['QT_QPA_PLATFORM'] = 'windows'
+if ($Hosted) {
+    $child.Environment['NICONEON_G1_HOSTED'] = '1'
+    $child.Environment['NICONEON_G1_PROOF'] = "$scratch/hosted-passed.txt"
+}
+$proc = $null
+$seen = $false
+try {
+    $proc = [Diagnostics.Process]::Start($child)
+    Write-Host "G1 QA PID $($proc.Id). Temporary workspace $scratch"
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $limit = if ($Hosted) { 45 } else { 900 }
+    while (!$proc.WaitForExit(150)) {
+        if ($clock.Elapsed.TotalSeconds -gt $limit) { throw 'G1 QA did not exit within its time limit' }
+        if (!$seen) {
+            $profiles = @(Get-ChildItem -LiteralPath $session.FullName -Directory -Filter 'profile-*')
+            if ($profiles.Count -eq 1) {
+                $p = $profiles[0].FullName
+                $seen = (Test-Path -LiteralPath "$p/settings.ini" -PathType Leaf) -and
+                        (Test-Path -LiteralPath "$p/data.db" -PathType Leaf) -and
+                        (Test-Path -LiteralPath "$p/comment-cache.db" -PathType Leaf)
+            }
+        }
+    }
+    $remaining = @(Get-ChildItem -LiteralPath $session.FullName -Force -Recurse).Count
+    Write-Host "G1 QA app exit=$($proc.ExitCode) all_three_isolated_files_seen=$seen remaining_entries=$remaining"
+    if ($proc.ExitCode -or !$seen -or $remaining) { throw 'G1 QA isolated profile or exit check failed' }
+    if ($Hosted) {
+        $marker = "$scratch/hosted-passed.txt"
+        if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or (Get-Content -Raw -LiteralPath $marker) -cne 'passed') {
+            throw 'Missing hosted playback and About proof'
+        }
+        Remove-Item -LiteralPath $marker
+    }
+    Remove-Item -LiteralPath $session.FullName
+    Remove-Item -LiteralPath $scratch
+} finally {
+    if ($proc) {
+        if (!$proc.HasExited) {
+            $proc.Kill($true)
+            $proc.WaitForExit(5000) | Out-Null
+        }
+        $proc.Dispose()
+    }
+}
