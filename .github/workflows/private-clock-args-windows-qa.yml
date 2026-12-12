@@ -1,0 +1,88 @@
+name: Niconeon private clock argument QA
+on:
+  push:
+    branches: [codex/windows-clock-arguments-qa]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  clock-arguments:
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify archived synthetic-only kit and source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse 'HEAD^') -ne '7ddebf7848672eb2198af836d688eafc86bd922a') { throw 'Unexpected parent' }
+          git diff --exit-code 'HEAD^' HEAD -- src cmake CMakeLists.txt
+          if ($LASTEXITCODE) { throw 'Production files changed' }
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $archive = Join-Path $env:RUNNER_TEMP 'original-clock.zip'
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16587302424/zip" -Headers $headers -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ine '2464ddb38c2063aa134cdc773da349cf2bf1f135465972e9b53a90f81e3c2909') {
+              throw 'Clock archive digest mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath clock-kit
+          foreach ($line in Get-Content -LiteralPath clock-kit/SHA256SUMS) {
+              if ($line -notmatch '^([a-f0-9]{64})  ([a-zA-Z0-9_.-]+)$') { throw 'Manifest row' }
+              if ((Get-FileHash -LiteralPath (Join-Path 'clock-kit' $Matches[2])).Hash -ine $Matches[1]) {
+                  throw "Clock kit verification failed"
+              }
+          }
+          Copy-Item clock-kit/SHA256SUMS "$env:RUNNER_TEMP/original.sha256"
+      - name: Reproduce argument splitting and verify live dispatch with a harmless argv recorder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = 'tests/qa/process-loopback-clock'
+          pwsh -NoProfile -File "$src/test_clock_args.ps1" -Runner clock-kit/run-clock.ps1 -ExpectSplit
+          if ($LASTEXITCODE) { throw 'Missing negative control' }
+          Copy-Item -Force "$src/run-clock.ps1" clock-kit/run-clock.ps1
+          pwsh -NoProfile -File "$src/test_clock_args.ps1" -Runner clock-kit/run-clock.ps1
+          if ($LASTEXITCODE) { throw 'Invalid analyzer invocation' }
+      - name: Exercise the packaged offline path, digital controls and unavailable clocks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kit = (Resolve-Path clock-kit).Path
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong source' }
+          @{ runner_head=$env:GITHUB_SHA; runner_tree=$tree; original_binary_artifact=16587302424;
+             scope='Runner argument repair, direct renderer only, no live audio test' } |
+              ConvertTo-Json | Set-Content "$kit/runner.json" -Encoding utf8
+          foreach ($line in Get-Content -LiteralPath "$env:RUNNER_TEMP/original.sha256") {
+              $hash, $name = $line -split '  ',2
+              if ($name -ne 'run-clock.ps1' -and (Get-FileHash "$kit/$name").Hash -ine $hash) {
+                  throw 'Unexpected archive change'
+              }
+          }
+          $lines = Get-ChildItem -LiteralPath $kit -File | Where-Object Name -ne 'SHA256SUMS' | Sort-Object Name | ForEach-Object {
+              "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
+          }
+          $lines | Set-Content "$kit/SHA256SUMS" -Encoding ascii
+          $out = Join-Path $env:RUNNER_TEMP 'offline receipts'
+          pwsh -NoProfile -File "$kit/run-clock.ps1" -OfflineOnly -OutputDirectory $out
+          if ($LASTEXITCODE) { throw 'Offline runner failed' }
+          if ((Get-FileHash "$out/offline-results.json").Hash -ne (Get-FileHash "$kit/offline-ci.json").Hash) {
+              throw 'Pinned digital output changed'
+          }
+          $env:PYTHONPATH = $kit
+          python -B tests/qa/process-loopback-clock/test_clock.py -v
+          if ($LASTEXITCODE) { throw 'Clock mutations' }
+          python -B tests/qa/process-loopback-clock/test_content_clock.py "$out/digital"
+          if ($LASTEXITCODE) { throw 'Content and clock separation' }
+          Get-Content "$kit/runner.json","$kit/SHA256SUMS"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qa-direct-clock-arguments
+          path: clock-kit/
+          retention-days: 14
+          if-no-files-found: error

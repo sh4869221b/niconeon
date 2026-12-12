@@ -58,7 +58,9 @@ function Invoke-Child([string] $Dir, [string] $Exe, [string] $Clip) {
 }
 
 function Invoke-Check([switch] $Live) {
-    $opts = if ($Live) { @('--live') } else { @() }
+    # A single string emitted by an if pipeline splats into individual characters.
+    [string[]] $opts = @()
+    if ($Live) { $opts = @('--live') }
     # Import only stdlib and the manifest-verified scripts in the new scratch directory.
     & $Python -I -B -c 'import sys,runpy; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module("analyze_clock",run_name="__main__")' $work $OutputDirectory @opts
     if ($LASTEXITCODE) { throw 'Unverified receipts. Preserve output for diagnosis.' }
