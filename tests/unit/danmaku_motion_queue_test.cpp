@@ -145,8 +145,8 @@ class DanmakuMotionTest final : public QObject {
         QSignalSpy stopped(gui.data(), &DanmakuController::motionWorkerStopped);
         auto gate = std::make_shared<Gate>();
         auto replies = std::make_shared<std::atomic<int>>(0);
-        connect(worker.data(), &DanmakuUpdateWorker::frameProcessed, this, [replies] { ++*replies; },
-                Qt::DirectConnection);
+        connect(
+            worker.data(), &DanmakuUpdateWorker::frameProcessed, this, [replies] { ++*replies; }, Qt::DirectConnection);
         auto release = qScopeGuard([gate] { gate->resume.set_value(); });
         QVERIFY(QMetaObject::invokeMethod(worker.data(), [gate] { gate->hold(); }, Qt::QueuedConnection));
         QVERIFY(gate->entered.get_future().wait_for(3s) == std::future_status::ready);
@@ -182,6 +182,44 @@ class DanmakuMotionTest final : public QObject {
         QCOMPARE(stopped.size(), destroy ? 0 : 1);
     }
 
+    void interruptInsideWorkerUpdate() {
+        DanmakuController controller;
+        configure(controller);
+        auto *worker = controller.m_updateWorker;
+        auto gate = std::make_shared<Gate>();
+        auto release = qScopeGuard([gate] { gate->resume.set_value(); });
+        auto replies = std::make_shared<std::atomic<int>>(0);
+        auto checks = std::make_shared<std::atomic<int>>(0);
+        connect(worker, &DanmakuUpdateWorker::frameProcessed, this, [replies] { ++*replies; }, Qt::DirectConnection);
+        QVERIFY(QMetaObject::invokeMethod(
+            worker,
+            [worker, gate, checks] {
+                DanmakuWorkerSyncBatch batch;
+                batch.fullReset = true;
+                for (int i = 0; i < 384; ++i)
+                    batch.upsertRows.append({.row = i, .x = qreal(300 + i), .speed = 120});
+                auto frame = DanmakuWorkerFramePtr::create();
+                frame->elapsedMs = 100;
+                frame->viewportHeight = 480;
+                worker->processFrame(batch, frame, [checks, gate] {
+                    // Before sync, before the first chunk, then between chunks.
+                    if (++*checks == 3)
+                        gate->hold();
+                    return false;
+                });
+            },
+            Qt::QueuedConnection));
+        QVERIFY(gate->entered.get_future().wait_for(3s) == std::future_status::ready);
+        controller.stopMotionWorker();
+        QVERIFY(!controller.isMotionWorkerStopped());
+        gate->resume.set_value();
+        release.dismiss();
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isMotionWorkerStopped(), 3000);
+        QVERIFY(!gate->expired);
+        QCOMPARE(checks->load(), 3);
+        QCOMPARE(replies->load(), 0);
+    }
+
     void joinWaitsForWorkerCleanupOffGui() {
         struct HeldChild final : QObject {
             HeldChild(QObject *parent, std::shared_ptr<Gate> gate) : QObject(parent), gate(std::move(gate)) {}
@@ -197,10 +235,13 @@ class DanmakuMotionTest final : public QObject {
         auto gate = std::make_shared<Gate>();
         auto release = qScopeGuard([gate] { gate->resume.set_value(); });
         auto installed = std::make_shared<std::promise<void>>();
-        QVERIFY(QMetaObject::invokeMethod(worker, [worker, gate, installed] {
-            new HeldChild(worker, gate);
-            installed->set_value();
-        }, Qt::QueuedConnection));
+        QVERIFY(QMetaObject::invokeMethod(
+            worker,
+            [worker, gate, installed] {
+                new HeldChild(worker, gate);
+                installed->set_value();
+            },
+            Qt::QueuedConnection));
         QVERIFY(installed->get_future().wait_for(3s) == std::future_status::ready);
         controller.stopMotionWorker();
         QVERIFY(gate->entered.get_future().wait_for(3s) == std::future_status::ready);
@@ -222,7 +263,8 @@ class DanmakuMotionTest final : public QObject {
         const auto initial = controller.renderSnapshot()->instances.first().x;
         controller.scheduleWorkerFrame(100, 0);
         auto sent = std::make_shared<std::promise<void>>();
-        QVERIFY(QMetaObject::invokeMethod(controller.m_updateWorker, [sent] { sent->set_value(); }, Qt::QueuedConnection));
+        QVERIFY(
+            QMetaObject::invokeMethod(controller.m_updateWorker, [sent] { sent->set_value(); }, Qt::QueuedConnection));
         QVERIFY(sent->get_future().wait_for(3s) == std::future_status::ready);
         QVERIFY(controller.m_workerBusy);
         controller.stopMotionWorker();

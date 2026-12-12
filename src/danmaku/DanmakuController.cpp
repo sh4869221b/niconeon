@@ -1543,8 +1543,8 @@ void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
     };
     const QVector<DanmakuWorkerRowState> &changedRows = frame->changedRows;
     const QVector<int> &removeRows = frame->removeRows;
-    const auto replyBytes = changedRows.size() * qsizetype(sizeof(DanmakuWorkerRowState)) +
-                            removeRows.size() * qsizetype(sizeof(int));
+    const auto replyBytes =
+        changedRows.size() * qsizetype(sizeof(DanmakuWorkerRowState)) + removeRows.size() * qsizetype(sizeof(int));
     Q_ASSERT(replyBytes <= DanmakuMotionMailbox::maxPayloadBytes);
     m_motion.replyPeakBytes = std::max(m_motion.replyPeakBytes, replyBytes);
 
@@ -2011,9 +2011,10 @@ void DanmakuController::maybeWritePerfLog(qint64 nowMs) {
                .arg(m_perfSnapshotFullRebuildCount)
                .arg(m_perfSnapshotRowUpdateCount);
     qInfo().nospace() << "[perf-motion] busy=" << int(m_workerBusy) << " edits=" << m_motion.edits.size()
-                      << " request_peak_bytes=" << m_motion.requestPeakBytes << " reply_peak_bytes=" << m_motion.replyPeakBytes
-                      << " coalesced=" << m_motion.coalesced << " overflows=" << m_motion.overflows
-                      << " stale=" << m_motion.stale << " fallback_frames=" << m_motion.fallbackFrames;
+                      << " request_peak_bytes=" << m_motion.requestPeakBytes
+                      << " reply_peak_bytes=" << m_motion.replyPeakBytes << " coalesced=" << m_motion.coalesced
+                      << " overflows=" << m_motion.overflows << " stale=" << m_motion.stale
+                      << " fallback_frames=" << m_motion.fallbackFrames;
     qInfo().noquote()
         << QString("[perf-glyph] window_ms=%1 new_cp_total=%2 new_cp_non_ascii=%3 warmup_sent_cp=%4 warmup_batches=%5 "
                    "warmup_pending_cp=%6 warmup_dropped_cp=%7 warmup_enabled=%8 p95_ms=%9 p99_ms=%10")
