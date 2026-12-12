@@ -38,6 +38,13 @@ When the local filter engine is at or over capacity, regex insertion rebuilds it
 the DB snapshot that includes the new row. Validation runs inside the same write
 transaction as the insertion. The active engine changes after commit and retains the
 latest NG Undo token. A failed refresh rolls back the insertion and keeps the active filters.
+An NG user missing from a full local engine also requires a fresh snapshot. A duplicate
+uses the same read transaction as the lookup. A new registration or a duplicate found
+on recheck uses the write transaction. Validation precedes commit and publication.
+On that NG refresh, all rows are read and validated. The compiled regex vector can
+be shared with the staged engine only when every ID, pattern and creation time matches
+in the same order. Any difference requires normal compilation before commit.
+The refreshed snapshot stays within the shared 10,000-entry limit.
 Only the latest NG registration actually inserted into SQLite by this instance gets a
 single-use Undo token. A duplicate uses a read-only lookup of the committed row,
 synchronizes the local NG filter and preserves any existing token. If the row is absent,

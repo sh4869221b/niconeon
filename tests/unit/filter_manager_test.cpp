@@ -338,6 +338,96 @@ class FilterManagerTest : public QObject {
         QCOMPARE(manager.snapshot().regexFilters.size(), 1);
     }
 
+    void stagedRegexReuseRequiresAnIdenticalSnapshot() {
+        const auto time = QDateTime::currentDateTimeUtc();
+        const QVector<RegexFilter> baseline{{1, "^first$", time}, {2, "^second$", time}};
+        FilterEngine live, staged;
+        QVERIFY(live.replace({"old"}, baseline));
+        QVERIFY(staged.replace({"new"}, baseline, &live));
+        QVERIFY(staged.containsNgUser("new") && !staged.containsNgUser("old"));
+        QCOMPARE(staged.listRegexFilters(), baseline);
+        QVERIFY(staged.removeRegexFilter(1));
+        QCOMPARE(live.listRegexFilters(), baseline);
+
+        auto changed = baseline;
+        changed.last().pattern = "(";
+        QVERIFY(!staged.replace({"bad"}, changed, &live));
+        QVERIFY(staged.containsNgUser("new") && !staged.containsNgUser("bad"));
+        changed.last().pattern = "^fresh$";
+        QVERIFY(staged.replace({}, changed, &live));
+        QVERIFY(staged.shouldHide({"id", 0, "u", "fresh"}).value_or(false));
+        QVERIFY(!staged.shouldHide({"id", 0, "u", "second"}).value_or(true));
+        changed = baseline;
+        changed.last().createdAt = time.addSecs(1);
+        QVERIFY(staged.replace({}, changed, &live));
+        QCOMPARE(staged.listRegexFilters(), changed);
+        changed = baseline;
+        changed.swapItemsAt(0, 1);
+        QVERIFY(staged.replace({}, changed, &live));
+        QCOMPARE(staged.listRegexFilters(), changed);
+        QCOMPARE(live.listRegexFilters(), baseline);
+    }
+
+    void fullEngineReconcilesNgBeforePublishing_data() {
+        QTest::addColumn<bool>("duplicate");
+        QTest::newRow("read-only duplicate") << true;
+        QTest::newRow("new registration") << false;
+    }
+
+    void fullEngineReconcilesNgBeforePublishing() {
+        QFETCH(bool, duplicate);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("data.db"));
+        auto first = Store::openWithPath(path);
+        auto peer = Store::openWithPath(path);
+        QVERIFY(first && peer);
+        QVERIFY(executeExternal(
+            path, QStringLiteral("WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<9997) "
+                                 "INSERT INTO ng_users(user_id,created_at) "
+                                 "SELECT 'seed-'||x,'2024-01-01T00:00:00Z' FROM n")));
+        QVERIFY((*peer)->insertRegexFilter(QStringLiteral("^old$")));
+        FilterManager manager(**first);
+        QVERIFY(manager.initialize());
+        const auto own = manager.addNgUser(QStringLiteral("own"));
+        QVERIFY(own && own->applied && !own->undoToken.isEmpty());
+        QVERIFY(manager.engine().atCapacity());
+        const auto before = manager.snapshot();
+        QVERIFY((*peer)->removeNgUser(QStringLiteral("seed-0")).value_or(false));
+        if (duplicate)
+            QVERIFY((*peer)->addNgUser(QStringLiteral("new")).value_or(std::nullopt));
+
+        // Reject a broken replacement before publishing or committing the insertion.
+        QVERIFY(executeExternal(path, QStringLiteral("UPDATE regex_filters SET pattern='('")));
+        const auto rejected = manager.addNgUser(QStringLiteral("new"));
+        QVERIFY(!rejected && rejected.error().message.contains(QStringLiteral("invalid regex:")));
+        QCOMPARE(manager.snapshot().ngUsers, before.ngUsers);
+        QCOMPARE(manager.snapshot().regexFilters, before.regexFilters);
+        const auto persisted = (*peer)->listNgUsers();
+        QVERIFY(persisted);
+        QCOMPARE(persisted->contains(QStringLiteral("new")), duplicate);
+        QVERIFY(executeExternal(path, QStringLiteral("UPDATE regex_filters SET pattern='^remote$'")));
+
+        ExternalDatabase writer(path);
+        if (duplicate)
+            QVERIFY(writer.exec(QStringLiteral("BEGIN IMMEDIATE")));
+        const auto result = manager.addNgUser(QStringLiteral("new"));
+        if (duplicate)
+            QVERIFY(writer.exec(QStringLiteral("ROLLBACK")));
+        QVERIFY2(result, result ? "" : qPrintable(result.error().message));
+        QCOMPARE(result->applied, !duplicate);
+        QCOMPARE(result->undoToken.isEmpty(), duplicate);
+        const auto after = manager.snapshot();
+        QCOMPARE(after.ngUsers.size() + after.regexFilters.size(), MaxFilterEntries);
+        QVERIFY(!after.ngUsers.contains(QStringLiteral("seed-0")));
+        QVERIFY(after.ngUsers.contains(QStringLiteral("new")));
+        QCOMPARE(after.regexFilters.first().pattern, QStringLiteral("^remote$"));
+        const auto undo = manager.undoLastNg(duplicate ? own->undoToken : result->undoToken);
+        QVERIFY(undo && undo->restored);
+        QCOMPARE(manager.engine().containsNgUser(QStringLiteral("own")), !duplicate);
+        QCOMPARE(manager.engine().containsNgUser(QStringLiteral("new")), duplicate);
+    }
+
     void regexAdditionReconcilesAFullStaleEngine_data() {
         QTest::addColumn<bool>("corruptSnapshot");
         QTest::newRow("valid snapshot") << false;
@@ -364,7 +454,9 @@ class FilterManagerTest : public QObject {
         const auto ownNg = first.addNgUser(QStringLiteral("own"));
         QVERIFY(ownNg && ownNg->applied && !ownNg->undoToken.isEmpty());
 
-        for (int index = 0; index < 2; ++index) {
+        // The second duplicate refreshes the full engine. A third peer swap
+        // leaves it full and stale again for the regex transaction below.
+        for (int index = 0; index < 3; ++index) {
             const auto removed = second.removeNgUser(QStringLiteral("seed-%1").arg(index));
             QVERIFY(removed && removed->removed);
             const auto user = QStringLiteral("remote-%1").arg(index);
@@ -372,13 +464,17 @@ class FilterManagerTest : public QObject {
             QVERIFY(added && added->applied);
             const auto duplicate = first.addNgUser(user);
             QVERIFY(duplicate && !duplicate->applied && duplicate->undoToken.isEmpty());
+            const auto pending = first.snapshot();
+            QCOMPARE(pending.ngUsers.size() + pending.regexFilters.size(),
+                     index == 1 ? MaxFilterEntries - 1 : MaxFilterEntries);
         }
         const auto removedRegex = second.removeRegexFilter(oldRegex->filterId);
         QVERIFY(removedRegex && *removedRegex);
         const auto remoteRegex = second.addRegexFilter(QStringLiteral("^remote$"));
         QVERIFY(remoteRegex);
         const auto stale = first.snapshot();
-        QCOMPARE(stale.ngUsers.size() + stale.regexFilters.size(), MaxFilterEntries + 1);
+        QCOMPARE(stale.ngUsers.size() + stale.regexFilters.size(), MaxFilterEntries);
+        QVERIFY(first.engine().containsNgUser(QStringLiteral("seed-2")));
         const auto before = (*firstStore)->loadFilters();
         QVERIFY(before);
         QCOMPARE(before->ngUsers.size() + before->regexFilters.size(), MaxFilterEntries - 1);
@@ -408,6 +504,8 @@ class FilterManagerTest : public QObject {
         QVERIFY(!first.engine().containsNgUser(QStringLiteral("seed-1")));
         QVERIFY(first.engine().containsNgUser(QStringLiteral("remote-0")));
         QVERIFY(first.engine().containsNgUser(QStringLiteral("remote-1")));
+        QVERIFY(!first.engine().containsNgUser(QStringLiteral("seed-2")));
+        QVERIFY(first.engine().containsNgUser(QStringLiteral("remote-2")));
         QCOMPARE(refreshed.regexFilters.size(), 2);
         QCOMPARE(refreshed.regexFilters.front().filterId, *remoteRegex);
         QCOMPARE(refreshed.regexFilters.back().filterId, *added);

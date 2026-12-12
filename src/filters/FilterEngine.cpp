@@ -19,7 +19,8 @@ Result<QRegularExpression> FilterEngine::compileRegex(const QString &pattern) {
     return expression;
 }
 
-Result<void> FilterEngine::replace(const QStringList &ngUsers, const QVector<RegexFilter> &regexFilters) {
+Result<void> FilterEngine::replace(const QStringList &ngUsers, const QVector<RegexFilter> &regexFilters,
+                                   const FilterEngine *validated) {
     if (ngUsers.size() + regexFilters.size() > MaxFilterEntries)
         return std::unexpected(AppError{QStringLiteral("filter count exceeds the 10000-entry safety limit")});
     FilterEngine replacement;
@@ -28,9 +29,15 @@ Result<void> FilterEngine::replace(const QStringList &ngUsers, const QVector<Reg
             return valid;
         replacement.addNgUser(user);
     }
-    for (const auto &filter : regexFilters) {
-        if (auto result = replacement.addRegexFilter(filter); !result)
-            return result;
+    // Compare all raw fields in order. A peer can edit a pattern without
+    // changing its ID. Only the identical validated vector is safe to share.
+    if (validated && std::ranges::equal(validated->m_regexFilters, regexFilters, {}, &CompiledFilter::raw)) {
+        replacement.m_regexFilters = validated->m_regexFilters;
+    } else {
+        for (const auto &filter : regexFilters) {
+            if (auto result = replacement.addRegexFilter(filter); !result)
+                return result;
+        }
     }
     *this = std::move(replacement);
     return {};
