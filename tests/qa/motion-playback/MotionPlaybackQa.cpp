@@ -35,6 +35,31 @@ struct Samples {
             ++overflow;
     }
 };
+// Each stream has one writer. Serialize after application and worker teardown.
+struct Event {
+    const char *name;
+    qint64 us, value, sequence;
+};
+struct Trace {
+    std::array<Event, 1024> events{};
+    int count = 0;
+    bool overflow = false;
+    void add(const char *name, qint64 value = 0, qint64 sequence = 0, qint64 at = motionqa::now()) {
+        if (count == int(events.size())) {
+            overflow = true;
+            return;
+        }
+        events[count++] = {name, at, value, sequence};
+    }
+    QJsonArray json() const {
+        QJsonArray result;
+        for (int i = 0; i < count; ++i) {
+            const auto &e = events[i];
+            result.append(QJsonArray{QString::fromLatin1(e.name), e.us, e.value, e.sequence});
+        }
+        return result;
+    }
+} guiTrace, workerTrace, renderTrace;
 struct Census {
     std::array<int, motionqa::maxIds> counts{};
     int foreign = 0;
@@ -48,7 +73,9 @@ struct Census {
 };
 struct Gui {
     Census attempts, activations, retired;
-    Samples guiIntervals, audioSync;
+    Samples guiIntervals, audioSync, replies, localFrames;
+    bool firstIntersection = false;
+    bool firstMove = false;
     qint64 lastGui = 0;
     QString audioOutput;
     Samples frames;
@@ -92,6 +119,7 @@ struct Render {
     Samples swaps, sync, videoIntervals;
     qint64 lastVideoSwap = 0;
     qint64 firstDrawMedia = -1;
+    bool firstSwap = false;
     int viewportChanges = 0;
     int timingViewportChanges = 0;
     QSize timingViewport;
@@ -243,6 +271,10 @@ void motionqa::attach(QQuickWindow *window) {
         const QMutexLocker lock(&renderMutex);
         if (!render.capturing)
             return;
+        if (render.firstDrawMedia >= 0 && !render.firstSwap) {
+            renderTrace.add("swap", mediaPosition.load(std::memory_order_relaxed), render.frame, t);
+            render.firstSwap = true;
+        }
         if (render.newVideo) {
             ++render.videoSwaps;
             if (timingWindow()) {
@@ -274,6 +306,8 @@ void motionqa::profile(int fps, qsizetype emitCap, bool coalesce) {
     gui.sourceTextCoalescing = coalesce;
 }
 void motionqa::media(qint64 position) {
+    if (capReplay && position <= 4000)
+        guiTrace.add("poll", position);
     gui.latestPosition = position;
     mediaPosition.store(position, std::memory_order_relaxed);
     if (!positiveMediaObserved && position > 0) {
@@ -295,6 +329,7 @@ void motionqa::audio(const QString &output, bool valid, double avsync) {
 bool motionqa::injectCap(qint64 position) {
     if (!capReplay || !gui.sourceReady || gui.capInjected || position < 1000)
         return false;
+    guiTrace.add("trigger", position);
     gui.capInjected = true;
     gui.offered = rowsAtCap;
     return true;
@@ -313,9 +348,39 @@ void motionqa::source(qsizetype dropped, qsizetype coalesced, qsizetype emitted)
 void motionqa::guiDrop(qsizetype count) { gui.guiDrops += count; }
 void motionqa::appendAttempt(QStringView id) { gui.attempts.add(idOf(id)); }
 void motionqa::activated(QStringView id) { gui.activations.add(idOf(id)); }
+void motionqa::event(const char *name, qint64 value, qint64 sequence) {
+    if (capReplay && gui.latestPosition <= 2000)
+        guiTrace.add(name, value, sequence);
+}
+void motionqa::workerEvent(const char *name, qint64 elapsedMs, qint64 sequence) {
+    if (capReplay && mediaPosition.load(std::memory_order_relaxed) <= 2000)
+        workerTrace.add(name, elapsedMs, sequence);
+}
+void motionqa::published(const QVector<DanmakuRenderInstance> &instances, qreal width) {
+    if (!gui.capInjected || gui.firstIntersection || instances.isEmpty())
+        return;
+    const auto left = std::min_element(instances.cbegin(), instances.cend(),
+        [](const auto &a, const auto &b) { return a.x < b.x; })->x;
+    guiTrace.add("left_millipx", qRound64((left - width) * 1000), instances.size());
+    if (!gui.firstMove && left < width + 12) {
+        guiTrace.add("moved");
+        gui.firstMove = true;
+    }
+    if (left < width) {
+        guiTrace.add("crossed");
+        gui.firstIntersection = true;
+    }
+}
+void motionqa::guiReply(qint64 began) {
+    if (timingWindow())
+        gui.replies.append(now() - began);
+}
 void motionqa::guiFrame(qint64 began) {
     if (timingWindow()) {
-        gui.frames.append(now() - began);
+        const auto duration = now() - began;
+        gui.frames.append(duration);
+        if (gui.thisFallback)
+            gui.localFrames.append(duration);
         if (gui.lastGui)
             gui.guiIntervals.append(began - gui.lastGui);
         gui.lastGui = began;
@@ -351,6 +416,7 @@ void motionqa::acknowledgement(bool accepted) {
     gui.rejectedAcks += !accepted;
 }
 void motionqa::guiFallback() {
+    event("local", gui.active);
     ++gui.fallbackTicks;
     gui.thisFallback = true;
 }
@@ -390,6 +456,7 @@ void motionqa::geometry(const QVector<DanmakuRenderInstance> &instances, int wid
     }
 }
 void motionqa::draw(const QStringList &ids, qsizetype submitted) {
+    const auto drawReturn = now();
     const QMutexLocker lock(&renderMutex);
     if (!render.capturing)
         return;
@@ -402,8 +469,11 @@ void motionqa::draw(const QStringList &ids, qsizetype submitted) {
         if (idText.isEmpty())
             continue;
         const int id = idOf(idText);
-        if (render.firstDrawMedia < 0)
+        if (render.firstDrawMedia < 0) {
             render.firstDrawMedia = mediaPosition.load(std::memory_order_relaxed);
+            renderTrace.add("draw", render.firstDrawMedia, render.frame, drawReturn);
+            renderTrace.add("first_id", id, render.frame);
+        }
         render.gl.add(id);
         if (id >= 0 && id < maxIds) {
             render.duplicateDraws += render.lastDraw[id] == render.frame;
@@ -484,6 +554,9 @@ int motionqa::writeReport(int applicationStatus) {
         {"upsert_intents", gui.requestedUpserts}, {"remove_intents", gui.requestedRemoves}, {"reset_requests", gui.resetRequests},
         {"edits_combined", gui.editsCombined}, {"edits_covered_by_reset", gui.editsCoveredByReset},
         {"reset_intents", gui.resetIntents}, {"acks", gui.acks}, {"rejected_acks", gui.rejectedAcks},
+        {"entry_gui", guiTrace.json()}, {"entry_worker", workerTrace.json()}, {"entry_render", renderTrace.json()},
+        {"entry_overflow", guiTrace.overflow || workerTrace.overflow || renderTrace.overflow},
+        {"gui_reply", samples(gui.replies)}, {"gui_local", samples(gui.localFrames)},
         {"first_draw_media_ms", render.firstDrawMedia}, {"viewport_changes", render.viewportChanges},
         {"timing_viewport_changes", render.timingViewportChanges},
         {"retired", census(gui.retired, false)}, {"gui_update_interval", samples(gui.guiIntervals)},

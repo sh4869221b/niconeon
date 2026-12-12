@@ -107,7 +107,9 @@ def main():
                                             {"user_id", i == motionqa::capRows() - 1 ? "motion-cap-witness" : "motion-cap"},
                                             {"at_ms", motionqa::feedStartMs}, {"text", QStringLiteral("Motion QA %1").arg(i % 16)}});
             }
+            motionqa::event("append_begin", stimulus.size());
             m_danmaku.appendComments(stimulus, motionqa::feedStartMs);
+            motionqa::event("append_end", stimulus.size());
         }
         if (!m_closing && motionqa::fadeCapWitness(pos))
             m_danmaku.applyNgUserFade(QStringLiteral("motion-cap-witness"));
@@ -192,6 +194,33 @@ def main():
     motionqa::acknowledgement(frame && frame->seq == m_workerSeq);'''),
         ]
     change(root, "src/danmaku/DanmakuController.cpp", additions)
+    send = ("    m_workerBusy = QMetaObject::invokeMethod(" if candidate else
+            '    const bool enqueued = QMetaObject::invokeMethod(m_updateWorker, "processFrame", Qt::QueuedConnection,')
+    payload = "frame" if candidate else "frameInput"
+    change(root, "src/danmaku/DanmakuController.cpp", [
+        ('    m_lastTickMs = now;', '''    motionqa::event(m_workerBusy ? "busy_tick" : "tick", elapsedMs, m_workerSeq);
+    m_lastTickMs = now;'''),
+        (send, f'    motionqa::event("send", {payload}->elapsedMs, {payload}->seq);\n' + send),
+        ('void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {',
+         '''void DanmakuController::handleWorkerFrame(DanmakuWorkerFramePtr frame) {
+    const auto qaReply = motionqa::now();
+    motionqa::event("receipt", frame ? frame->elapsedMs : -1, frame ? frame->seq : 0);
+    const auto qaTimedReply = qScopeGuard([qaReply] { motionqa::guiReply(qaReply); });'''),
+        ('    newSnapshot->instances = m_renderCache;',
+         '''    newSnapshot->instances = m_renderCache;
+    motionqa::published(m_renderCache, m_viewportWidth);'''),
+    ], include=False)
+    worker = root / "src/danmaku/DanmakuUpdateWorker.cpp"
+    text = worker.read_text(encoding="utf-8")
+    start = text.index("{", text.index("void DanmakuUpdateWorker::processFrame(")) + 1
+    text = text[:start] + '''
+    if (frame)
+        motionqa::workerEvent("worker", frame->elapsedMs, frame->seq);
+''' + text[start:]
+    assert text.count("emit frameProcessed(frame);") == (3 if candidate else 2)
+    text = text.replace("emit frameProcessed(frame);",
+                        '{ motionqa::workerEvent("reply", frame->elapsedMs, frame->seq); emit frameProcessed(frame); }')
+    worker.write_text('#include "app/MotionPlaybackQa.hpp"\n' + text, encoding="utf-8")
     change(root, "src/danmaku/DanmakuController.cpp", [
         ('#include <QDateTime>', '#include <QDateTime>\n#include <QScopeGuard>'),
     ], include=False)

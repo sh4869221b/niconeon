@@ -6,6 +6,8 @@ import re
 from math import ceil
 from pathlib import Path
 
+from entry import entry
+
 
 def series(row):
     values = sorted(row["us"])
@@ -66,7 +68,7 @@ def verify(row):
         row[k]["duplicate_ids"] for k in ("append", "activated")
     ):
         errors.append("invalid or duplicate identity")
-    if any(row[k]["overflow"] for k in ("gui_frame", "qt_sync", "qt_swap_interval")):
+    if any(row[k]["overflow"] for k in ("gui_frame", "gui_local", "gui_reply", "gui_update_interval", "qt_sync", "qt_swap_interval", "new_video_swap_interval")):
         errors.append("trace overflow")
     if not 0 < row["shutdown_through_teardown_us"] <= 2_000_000:
         errors.append("shutdown exceeded the two-second observation gate")
@@ -103,7 +105,15 @@ def compare(b, c):
         )}
         if row["first_draw_media_ms"] < 0 or (not row["manual"] and row["timing_viewport_changes"]):
             errors.append("missing first drawn ID or viewport changed during steady trial")
+        startup = entry(row) if row["controlled_cap"] else None
+        if startup:
+            expected_path = "local" if row["arm"] == "candidate" and row["cap_rows"] > 4608 else "worker"
+            if startup["first_move_path"] != expected_path:
+                errors.append("unexpected motion path during first movement")
         results.append({
+            "entry": startup, "gui_reply_duration": series(row["gui_reply"]),
+            "gui_local_duration": series(row["gui_local"]),
+            "gui_tick_plus_reply_total_us": sum(row["gui_frame"]["us"]) + sum(row["gui_reply"]["us"]),
             "arm": row["arm"], "errors": errors, "expected": row["offered"], "admitted": len(row["activated"]["ids"]),
             "admitted_sha256": digest(row["activated"]["ids"]), "drawn": len(row["gl"]["ids"]),
             "drawn_sha256": digest(row["gl"]["ids"]), "undrawn": undrawn, "gl_quads": row["gl_quads"],
@@ -116,6 +126,12 @@ def compare(b, c):
             "first_draw_media_ms": row["first_draw_media_ms"], "viewport_changes": row["viewport_changes"], "timing_viewport_changes": row["timing_viewport_changes"],
             "retired_count": len(row["retired"]["ids"]), "sampled_geometry": row["geometry_samples"], "shutdown_us": row["shutdown_through_teardown_us"],
         })
+    difference = {}
+    if b["controlled_cap"] and c["controlled_cap"]:
+        for field in ("cached_media_ms", "trigger_media_ms", "target_to_trigger_est_us", "trigger_to_draw_us",
+                      "target_to_draw_est_us", "trigger_to_swap_us", "append_us", "end_to_tick_us",
+                      "tick_to_first_move_us", "move_to_crossing_us", "crossing_to_draw_us"):
+            difference[field] = results[1]["entry"][field] - results[0]["entry"][field]
     coverage_ok = not any(result["errors"] or result["undrawn"] for result in results)
     comparable = coverage_ok and visual_match and admitted_match and viewport_match and runtime_match
     timing_observed = all(metric["count"] > 0 for result in results for metric in result["phase"].values())
@@ -123,6 +139,7 @@ def compare(b, c):
         "rate": b["rate"], "feed_seconds": b["feed_seconds"], "feed_start_ms": b.get("feed_start_ms"),
         "viewport": b["viewport"], "renderer": b["renderer"], "vendor": b["vendor"], "fixture_sha256": b["fixture_sha256"],
         "cap_rows": b["cap_rows"], "order": b["launch"]["order"], "hosted": b["hosted"], "controlled_cap": b["controlled_cap"],
+        "candidate_minus_baseline": difference,
         "matched_input_and_ids": comparable, "gl_id_union_equal": visual_match, "admitted_id_equal": admitted_match,
         "viewport_equal": viewport_match, "runtime_equal": runtime_match, "timing_observed": timing_observed, "arms": results,
     }
