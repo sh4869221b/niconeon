@@ -1,10 +1,10 @@
 # Windows worker shutdown and delayed motion checks
 
-This is a QA overlay for #78. Keep the product checkout unmodified. The workflow compiles each immutable source archive with a deferred CMake test target. Each test uses a disposable profile or a controller with synthetic input. Service tests use an in-memory store. No desktop input or user files are needed.
+This is a QA overlay for #78. Keep the product checkout unmodified. The workflow compiles each immutable source archive with a deferred CMake test target. Each test uses a disposable profile or a controller with synthetic input. Service tests use an in-memory store or a disposable synthetic database. No desktop input or user files are needed.
 
 ## Standalone review and integration inputs
 
-The standalone [product tree](https://github.com/sh4869221b/niconeon/tree/95bdd573426da261370a54acf33d0e61d7e3de76) on `fix/stop-publication-78` is `7933380ec6ab5002ef52120874ec0ea25b36a2a6`. The base is `03c080b5b08caac9446f4648b16967850efe7db4` (tree `2ae1d420804f79167bc4b0e494cf17ed77120672`). Use the [eight-commit range](https://github.com/sh4869221b/niconeon/compare/03c080b5b08caac9446f4648b16967850efe7db4...95bdd573426da261370a54acf33d0e61d7e3de76) once. It includes all of `fix/motion-ownership-78` through d691e229. The final two commits change only the service, its unit tests and the architecture contract. The cumulative range leaves sprite cache, render node, QML and the playback backend unchanged.
+The original standalone [product tree](https://github.com/sh4869221b/niconeon/tree/95bdd573426da261370a54acf33d0e61d7e3de76) on `fix/stop-publication-78` is `7933380ec6ab5002ef52120874ec0ea25b36a2a6`. The base is `03c080b5b08caac9446f4648b16967850efe7db4` (tree `2ae1d420804f79167bc4b0e494cf17ed77120672`). For the corrected candidate use the [nine-commit range](https://github.com/sh4869221b/niconeon/compare/03c080b5b08caac9446f4648b16967850efe7db4...e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47) once. It includes all of `fix/motion-ownership-78` through d691e229. Commits seven and eight change only the service, its unit tests and the architecture contract. The ninth is the [filter snapshot correction](#checks-after-the-eight-commit-handoff). The cumulative range leaves sprite cache, render node, QML and the playback backend unchanged.
 
 | Product history in application order | Purpose |
 | --- | --- |
@@ -16,13 +16,18 @@ The standalone [product tree](https://github.com/sh4869221b/niconeon/tree/95bdd5
 | `d691e229cdb524298630bea318c3ccc11c99f721` | Preserve the 200 ms step cap in automatic fallback only |
 | `f7593b206882c32d9efb6017b2dc0361c788554c` | Gate comment publications on GUI delivery while still draining acknowledgements |
 | `95bdd573426da261370a54acf33d0e61d7e3de76` | Check the video generation again when a queued warning reaches the GUI |
+| `e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47` | Limit filter snapshots after another connection replaces rows in a full engine |
 
 <details>
-<summary>QA exclusions by branch, oldest first (39 unique commits before this documentation update)</summary>
+<summary>QA exclusions by branch, oldest first (45 unique commits before this documentation update)</summary>
 
 These revisions contain instrumentation, test workflows, fixtures or notes. Some branch points contain older product code. A successful workflow head does not identify the product under test. The present handoff note also stays on the QA branch. The historical `6f085687` prototype and `fa1e0c68` raster witness are references only.
 
 ```text
+qa/motion-aggregate-78
+  e89cac3a2103722edfece39c1ef0099b2b2e2686
+  188fd1d15f054020f75313c6cdd5e4dc65c40c59
+
 qa/motion-callbacks-78
   884206df726fe3c38928ee4956f7637e0a14eab5
   7ca6571147481fcf4b998bb73ef2ed32db38c849
@@ -39,6 +44,11 @@ qa/motion-candidate-03c
   81a2d0e4c97c46b9bce80235279c21d7024c6869
   4a5eb352e9bd7a078b6f8192b8a17b7477221cea
   4d3f5a0181cb3a01de03369723af992d0049eccb
+  da4bd7d4f4570d676abeb12b81c8776a554be7be
+
+qa/motion-direct-78
+  15fa3fb92e874808939cce5b954d6a5fce48a294
+  5d82736f49c845d6efbf4bb3c027d43c36fbd71b
 
 qa/motion-entry-78
   0acabc6f3c1261d6dfd518c69c49c4a5d98f9ebf
@@ -56,6 +66,7 @@ qa/motion-join-gates-78
   e61f4d93bced99fc187d3835674e284969d47b17
   bef4717ef18a8bb6f388bd1fcfd0148aa752bf55
   c905473bdeadef04df6557b31be53dd6e737657f
+  9995fc4cb4ad5425247c8322d6b1b79aee6c5a46
 
 qa/motion-native-78
   7d619c7ce779661e04c438f1433a25c2998e57cd
@@ -120,6 +131,51 @@ The Windows build uses the pinned Qt 6.12.1 UCRT64 SDK and mpv 0.42.0 headers, w
 
 Three QA failures are excluded from the passing receipts. [48958940260](https://github.com/sh4869221b/niconeon/actions/runs/48958940260) compared a Git for Windows checkout with MSYS Git and stopped on line endings before CTest. [48960079530](https://github.com/sh4869221b/niconeon/actions/runs/48960079530) expected a different CTest summary string. [48960155857](https://github.com/sh4869221b/niconeon/actions/runs/48960155857) passed both CTest phases but the later direct Qt invocation left a zero-byte redirected text file. The final recipe uses CTest exit status, JUnit files, the individual run records and Qt's explicit file reporter.
 
+## Checks after the eight-commit handoff
+
+Keep [95bdd573](https://github.com/sh4869221b/niconeon/tree/95bdd573426da261370a54acf33d0e61d7e3de76) as the immutable pre-fix witness. The separate product branch `fix/comment-snapshot-bound-78` adds [e7eb5bdd](https://github.com/sh4869221b/niconeon/commit/e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47), tree `746f4686e0163e65da68ff0b4884fcb2ecc5e594`. Only FilterManager, Store, their test and the in-process contract change. The earlier eight commits are already ancestors. The worker shutdown code and all renderer files are identical on both revisions.
+
+### Counted comment result entries
+
+The service admits up to 32 outstanding commands. Each command producing a filter snapshot also needs a finite result size. One connection can repeatedly replace an NG row while another retains the removed user and adds a newly observed one. SQLite stays at or below 10,000 rows while the second engine grows across replacements. Publishing the full local list multiplies this growth by up to 32 pending callbacks.
+
+The [Windows witness](https://github.com/sh4869221b/niconeon/blob/e89cac3a2103722edfece39c1ef0099b2b2e2686/tests/qa/filter-reservations/reservations.cpp) seeds a temporary database with 9,998 NG users and one regex. An insertion through the real service fills the last slot. A second connection removes 32 rows and either replaces them or leaves them free. The service admits 32 registrations and refuses the next command. A test-only marker on the worker proves all 32 are posted before the GUI processes any response. Both cases check Undo and owner reclamation before asserting the bound. [48968519815 / 16613963704](https://github.com/sh4869221b/niconeon/actions/runs/48968519815/artifacts/16613963704) required both original failures in each of three repetitions.
+
+| Branch under test | Duplicate from peer, peak / sum | Fresh inserts, peak / sum |
+| --- | --- | --- |
+| 95bdd573 | 10,032 / 320,528 | 10,032 / 320,528 |
+| e7eb5bdd | 10,000 / 320,000 | 10,000 / 319,504 |
+
+The [paired check](https://github.com/sh4869221b/niconeon/actions/runs/48968963083/artifacts/16614975507) at QA revision `188fd1d15f054020f75313c6cdd5e4dc65c40c59` required both old failures and both corrected passes on each of three iterations. The source archive digests for `src` match both product revisions. A green comparison workflow includes expected red cases for the old code.
+
+On the corrected revision, a user unknown to a full local engine causes a validated reload in the duplicate read transaction or the writer transaction. The prior engine and Undo survive a failed refresh. A read-only duplicate keeps the prior Undo. A successful new registration receives a fresh token. Fresh insert snapshots run from 9,969 through 10,000. The 320,000 bound counts logical filter entries in the 32 admitted results. Allow separately for the startup snapshot (up to 10,000), the GUI model, shared backing storage and the worker's active and staged engines. These counts cannot establish an aggregate process memory cap. The cost of revalidating a full stale engine, including any regexes, was not benchmarked.
+
+### Live owner destruction and remaining raster work
+
+The [two-owner probe](https://github.com/sh4869221b/niconeon/blob/5d82736f49c845d6efbf4bb3c027d43c36fbd71b/tests/qa/live-owners/live.cpp) holds both real workers inside signal dispatch after they have posted their results. It fills the 32 comment slots, submits 4,608 motion rows, then records 513 edits while the reply is still outstanding. There must be one motion sequence and a pending full replacement. The [request captured by the queued call](https://github.com/sh4869221b/niconeon/blob/e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47/src/danmaku/DanmakuController.cpp#L1531) stays alive while the worker signals its reply. A 258,048-byte request and a 258,048-byte reply can coexist. This is 516,096 logical row bytes across both directions at that observation, excluding allocator slack, indexes, snapshots and GUI state. The two directions have separate payload limits.
+
+The native Windows test invokes shutdown twice or directly destroys a still-live controller without a prior stop. An independent GUI event queued before destruction releases the first held worker. Watchdog expiry fails the test. The other owner stays pending until explicitly released. Both orders require zero post-stop publications and exactly one ready notification for normal shutdown or zero after direct destruction. The Qt event loop stays alive for final reclamation. No production timeout releases ownership.
+
+[Windows run 48969247490](https://github.com/sh4869221b/niconeon/actions/runs/48969247490) used QA revision `5d82736f49c845d6efbf4bb3c027d43c36fbd71b`. Both product archives matched Git. Both revisions passed all four cases three times. All calls returned within the first elapsed millisecond. This measures the synchronous call only. In all 24 cases the independent GUI event ran after return and both thread objects eventually cleared. [48968780420](https://github.com/sh4869221b/niconeon/actions/runs/48968780420) failed during compilation because the QA source lacked a timer header and provides no teardown result.
+
+The [join helper](https://github.com/sh4869221b/niconeon/blob/e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47/src/runtime/WorkerThread.hpp) starts the native join in a private pool after the Qt finished signal. It retries a timed slice without abandoning the owner. A permanently stuck worker must remain pending. These trials require the Qt event loop to keep running and cannot establish cleanup after it exits.
+
+For the reviewed integrated head, repeat with the actual raster worker held inside painting and a separately posted result or wake. Direct destruction must return before the independent GUI release event. The closing controller cannot retain live callbacks. Charge each raster allocation across pending, in-flight, completed, delivered-but-unconsumed and upload stages until the last relevant owner releases it. Count transitions, shared buffers and concurrent replacements explicitly. Verify seek, DPR, rebind, cancellation and close release each reservation exactly once, including stale, failed and oversized work. Measure cache retention separately. Apply the six real owner orders below and retain the physical UI, GL and audio checks. No raster owner exists in these two standalone revisions.
+
+### Windows receipts for the snapshot correction
+
+The following SHA-256 values cover the downloaded evidence archives. Each row links the actual workflow run and artifact. QA commits are excluded from product integration.
+
+| Windows run / artifact | Product under test | SHA-256 |
+| --- | --- | --- |
+| [48968519815 / 16613963704](https://github.com/sh4869221b/niconeon/actions/runs/48968519815/artifacts/16613963704) | 95bdd573, original witness | `bd58a48efc9bc497b3ff3c650948cbcc590014692c3d97bf35158f79e4d4c17f` |
+| [48968963083 / 16614975507](https://github.com/sh4869221b/niconeon/actions/runs/48968963083/artifacts/16614975507) | 95bdd573 and e7eb5bdd, counted filter results | `62fc648170aca0edfe491087fd3417a924c21244fc204510e7f925faaf3dcb3a` |
+| [48969247490 / 16614688252](https://github.com/sh4869221b/niconeon/actions/runs/48969247490/artifacts/16614688252) | 95bdd573, held comment and motion operations | `7612bbd2cd173f8067ab6f01bccc93a6a56b89d31378f7262e8aaa96e3f11b7f` |
+| [48969247490 / 16614882220](https://github.com/sh4869221b/niconeon/actions/runs/48969247490/artifacts/16614882220) | e7eb5bdd, held comment and motion operations | `a35f51a0809d47b82d0ec892b4f0c503e201e456fb1f2a8f3506be9e84b562c0` |
+| [48969002051 / 16614408150](https://github.com/sh4869221b/niconeon/actions/runs/48969002051/artifacts/16614408150) | e7eb5bdd, Release application and regression tests | `1d7a0bf9498f5ec2b89f6eb481ceb841805c13b7fd8a83621460be8565ae661f` |
+
+[Job 150615264452](https://github.com/sh4869221b/niconeon/actions/runs/48969002051/job/150615264452) at QA revision `da4bd7d4f4570d676abeb12b81c8776a554be7be` built the uninstrumented product. The nine commit/tree pairs and 158 tracked files match Git after accounting for Windows line endings on 124 files. The recorded Release executable SHA-256 is `1b56eecc588fcdf02bf3306860380dd08f7f14415ef8d3014109fafe46f59027`. All 19 CTest targets passed. Motion, filter manager, store, comment service, service regression and application controller each passed three additional times. The focused Qt report covers both NG paths and the existing valid and invalid regex snapshot cases, with zero failures or skips. No physical playback or audio result is implied.
+
 ## Reference arms
 
 | Mode | Commit | What the test establishes |
@@ -161,11 +217,11 @@ The table follows the [issue criteria](https://github.com/sh4869221b/niconeon/is
 | Criterion | Covered evidence | Remaining work |
 | --- | --- | --- |
 | GUI and render thread isolation | [Comment operations](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/src/app/CommentService.cpp#L13) and [motion](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/src/danmaku/DanmakuUpdateWorker.cpp#L12) run on distinct non-GUI owners in the [active trials][active]. | [Current GUI raster work](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/src/danmaku/DanmakuController.cpp#L665) requires #65 and integrated render-thread verification. |
-| Bounded cross-thread queues | [32-command ingress](https://github.com/sh4869221b/niconeon/blob/95bdd573426da261370a54acf33d0e61d7e3de76/src/app/CommentService.cpp#L312), [motion limits](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/src/danmaku/DanmakuMotionMailbox.hpp#L13), [Windows regression][suite] and [capacity evidence][boundary]. | Verify integrated raster requests, results, upload traffic and retained cache bytes, including high water and cancellation. |
+| Bounded cross-thread queues | [32-command ingress](https://github.com/sh4869221b/niconeon/blob/95bdd573426da261370a54acf33d0e61d7e3de76/src/app/CommentService.cpp#L312), [motion limits](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/src/danmaku/DanmakuMotionMailbox.hpp#L13), [Windows regression][suite], [capacity evidence][boundary] and [pending filter entry counts](#counted-comment-result-entries). | Verify integrated raster requests, results, upload traffic and retained cache bytes, including high water and cancellation. |
 | Overflow and backpressure documented | [Queue contracts and motion policy][contracts], [slot accounting][callbacks], [saturation and latest-value tests](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/tests/unit/service_regression_test.cpp#L51), [Windows regression][suite]. | Add the selected #65 policies for in-flight bytes, coalescing, retry and invalidation. |
 | Reject stale results | [Video warning and empty reply controls][callbacks], [seek revisions](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/tests/unit/service_regression_test.cpp#L129), [motion sequence and epoch tests](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/tests/unit/danmaku_motion_queue_test.cpp#L113), [Windows regression][suite] and [late-publication trials][active]. | Repeat on the integrated SHA with result and wake already queued, including genuine raster cancellation. |
 | Switch, seek and DPR safety | [Delayed network replacement](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/tests/unit/service_regression_test.cpp#L160) and [existing raster handoff suite][suite]. | Run the integrated worker during source changes, seek, DPR/font invalidation and render consumer replacement. Verify visible pixels. |
-| Join ordering and cleanup | [Two-owner join order and direct destruction][boundary], [held cleanup and late reply tests](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/tests/unit/danmaku_motion_queue_test.cpp#L175), [active owner cancellation][active]. | All three real owners, all six orders, held paint, direct destruction, queued wake and dedicated leak/race checks remain open. A permanent stall remains pending. |
+| Join ordering and cleanup | [Two-owner join order and direct destruction][boundary], [held cleanup and late reply tests](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/tests/unit/danmaku_motion_queue_test.cpp#L175), [active owner cancellation][active] and [direct destruction with live replies](#live-owner-destruction-and-remaining-raster-work). | All three real owners, all six orders, held paint, direct destruction, queued wake and dedicated leak/race checks remain open. A permanent stall remains pending. |
 | Render path avoids worker waits | [Current ownership design][contracts]. The [active trials][active] exercise GUI liveness during worker holds. | Inspect and measure the integrated Qt Quick render thread during each stall with real GL. |
 | Depth, high-water and cancellation metrics | [Motion counters](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/src/danmaku/DanmakuController.cpp#L2019), [service counters](https://github.com/sh4869221b/niconeon/blob/d691e229cdb524298630bea318c3ccc11c99f721/src/app/CommentService.hpp#L51) and [active shutdown receipts][active]. | Verify all raster and upload metrics, execution duration, completion latency and end-to-end shutdown timing on the integrated revision. |
 | Thread ownership table | [The current table][contracts] names the GUI, comment, motion and Qt Quick render owners. | Replace the provisional raster entry with the adopted #65 ownership and lifetime. |
