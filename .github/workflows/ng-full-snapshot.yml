@@ -1,0 +1,112 @@
+name: Windows standalone NG snapshot qualification
+on:
+  push:
+    branches: [qa/ng-full-snapshot-windows]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-ng:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PRODUCT: e437b922c9c02003f12895e8733248903b72c346
+      PRODUCT_TREE: a1ab5217c4ebb58d2b5a1e37aecbf772130b9e77
+      BASE: 03c080b5b08caac9446f4648b16967850efe7db4
+      REFERENCE: 51935e711e7e94a3c43b8f1f389600fcedecae65
+      RUNTIME_ID: '16598159981'
+      RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage the exact product tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse "$PRODUCT^^")" = "$BASE"
+          git diff --exit-code "$PRODUCT" HEAD -- . ':!.github/workflows/ng-full-snapshot.yml'
+          git diff --exit-code "$PRODUCT" "$REFERENCE" -- src/filters src/storage tests/unit/filter_manager_test.cpp
+          git diff --check "$BASE" "$PRODUCT"
+          test "$(git diff --name-only "$BASE" "$PRODUCT" | wc -l)" = 7
+          mkdir -p D:/product evidence
+          echo "workflow=$GITHUB_SHA product=$PRODUCT tree=$PRODUCT_TREE base=$BASE runtime=$RUNTIME_SHA" | tee evidence/source.txt
+          git archive "$PRODUCT" | tee D:/product.tar | tar -xf - -C D:/product
+          sha256sum D:/product.tar | tee -a evidence/source.txt
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Use the pinned Qt SDK
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
+          sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
+      - name: Verify pinned Windows runtime
+        id: media
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $media = Join-Path $env:RUNNER_TEMP 'motion-runtime'
+          New-Item -ItemType Directory -Path $media | Out-Null
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ID/zip" -Headers $headers -OutFile "$media/runtime.zip"
+          if ((Get-FileHash -LiteralPath "$media/runtime.zip").Hash -ine $env:RUNTIME_SHA) { throw 'Runtime SHA-256 mismatch' }
+          Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
+          Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/bin"
+      - name: Build product and execute Windows regressions
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          media="$(cygpath -u "$RUNNER_TEMP")/motion-runtime"
+          runtime="$media/bin/niconeon-windows-x86_64"
+          test -f "$runtime/libmpv-2.dll"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o "$media/mpv-0.42.0.tar.gz"
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
+          tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
+          export PATH="$PATH:$runtime"
+          evidence="$(pwd)/evidence"
+          sha256sum "$runtime/libmpv-2.dll" >> "$evidence/SHA256SUMS"
+          cd /d/product
+          cmake --preset windows-release \
+            -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
+            -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")" 2>&1 | tee "$evidence/configure.txt"
+          cmake --build --preset windows-release --parallel 4 2>&1 | tee "$evidence/build.txt"
+          cd build/windows-release
+          ctest --no-tests=error --output-on-failure --output-junit "$(cygpath -am "$evidence/tests.xml")" 2>&1 | tee "$evidence/ctest.txt"
+          find . -name filter_manager_test.exe -exec sha256sum '{}' \; | tee -a "$evidence/SHA256SUMS"
+          filter_test="$(find . -name filter_manager_test.exe -print -quit)"
+          test -n "$filter_test"
+          for run in 1 2 3; do
+            "$filter_test" fullEngineReconcilesNgBeforePublishing stagedRegexReuseRequiresAnIdenticalSnapshot \
+              regexAdditionReconcilesAFullStaleEngine -o "$(cygpath -am "$evidence/focus-$run.xml"),junitxml"
+          done
+          "$filter_test" -functions | tee "$evidence/filter-tests.txt"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: standalone-ng-windows-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
