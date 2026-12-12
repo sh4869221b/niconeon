@@ -14,6 +14,51 @@ class Callbacks final : public QObject {
     }
 
   private slots:
+    void queuedFetchWarningBelongsToItsVideo() {
+        ServiceOptions options;
+        options.memoryStore = true;
+        // The fetcher rejects this URL before any I/O. This uses the same
+        // completed(error) path as a failed comment download.
+        options.fetch.watchBaseUrl = QUrl("http://127.0.0.1/watch/");
+        CommentService service(options);
+        QSignalSpy filters(&service, &CommentService::filtersChanged);
+        QSignalSpy warnings(&service, &CommentService::warning);
+        QSignalSpy opened(&service, &CommentService::opened);
+        QTRY_COMPARE(filters.size(), 1);
+        service.openVideo("sm1.mp4", "sm1");
+        QTRY_COMPARE(opened.size(), 1);
+        QTRY_COMPARE(service.queueDepth(), 0);
+        QCOMPARE(warnings.size(), 1);
+        QVERIFY(warnings.first().first().toString().contains("untrusted watch endpoint"));
+
+        // A second failed fetch posts its warning before the command ACK.
+        // Navigate just before that queued callback is delivered on the GUI.
+        struct SwitchVideo final : QObject {
+            quint64 generation = 0;
+            bool eventFilter(QObject *watched, QEvent *event) override {
+                if (!generation && event->type() == QEvent::MetaCall)
+                    generation = static_cast<CommentService *>(watched)->openVideo("local.mp4", {});
+                return false;
+            }
+        } navigate;
+        service.installEventFilter(&navigate);
+        const auto old = service.openVideo("sm2.mp4", "sm2");
+        QTRY_COMPARE(service.queueDepth(), 0);
+        QVERIFY(navigate.generation > old);
+        QCOMPARE(opened.size(), 2);
+        QCOMPARE(opened.last().first().toULongLong(), navigate.generation);
+        service.shutdown();
+        QTRY_VERIFY(service.isStopped());
+        qInfo().nospace() << "VIDEO_WARNING live=1 old=" << old << " current=" << navigate.generation
+                          << " stale_warnings=" << warnings.size() - 1;
+#ifdef EXPECT_SCOPED_WARNINGS
+        QCOMPARE(warnings.size(), 1);
+#else
+        QCOMPARE(warnings.size(), 2);
+        QCOMPARE(warnings.last().first(), warnings.first().first());
+#endif
+    }
+
     void acknowledgementsAndRefill() {
         CommentService service(synthetic());
         QSignalSpy snapshots(&service, &CommentService::filtersChanged);

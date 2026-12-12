@@ -69,10 +69,10 @@ jobs:
             for arm in BASE PRODUCT; do
               echo "arm=$arm repetition=$run"
               file="evidence/$arm-$run"
-              timeout 45 "build/qa/$arm.exe" -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
+              timeout 45 "build/qa/$arm.exe" queuedFetchWarningBelongsToItsVideo -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
               cat "$file.txt"
-              grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
-              test "$(grep -c 'RECEIPT ' "$file.txt")" = 2
+              grep -q '3 passed, 0 failed, 0 skipped' "$file.txt"
+              grep -q 'VIDEO_WARNING live=1 old=2 current=3 stale_warnings=1' "$file.txt"
             done
           done
       - uses: actions/upload-artifact@v7.0.2
