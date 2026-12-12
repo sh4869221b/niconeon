@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputPath,[switch]$Hosted,[string]$LocalInput,[string]$ExpectedSha256)
+param([ValidateSet('control','phase','direct','ready')][string]$Arm='control',[Parameter(Mandatory)][string]$OutputPath,[switch]$Hosted,[string]$LocalInput,[string]$ExpectedSha256)
 $outFile = [IO.Path]::GetFullPath($OutputPath, $PWD.Path)
 if ([IO.File]::Exists($outFile)) { throw "Select a new output file" }
 $ErrorActionPreference = 'Stop'
@@ -98,6 +98,7 @@ if ($Hosted) {
     $child.RedirectStandardError = $true
     $child.Environment['NICONEON_G1_HOSTED'] = '1'
 }
+$child.Environment['NICONEON_G1_ARM'] = $Arm.ToLowerInvariant()
 $child.Environment['NICONEON_G1_PROOF'] = "$scratch/cadence.json"
 $proc = $null
 $seen = $false

@@ -99,3 +99,46 @@ and its subset retained_common_new_video instead. later_motion_commits
 counts how many of those pairs had newer motion publications before the
 sync cut, grouped by coverage of those specific in-bounds IDs in the GUI
 commit masks. Neither an updated mask nor the state at a sync proves cause.
+
+## G1 frame phase comparison (one QA executable)
+
+The launcher defaults to control. Pass -Arm control, phase, direct or ready.
+Use a new filename each time, alternating order for any comparison. For example,
+with the approved explicit local path and SHA supplied as above:
+
+    foreach ($arm in 'control','phase','direct','ready') {
+        pwsh -NoProfile -File ./run-g1.ps1 -Arm $arm -LocalInput $absolutePath -ExpectedSha256 $approvedHash -OutputPath "$PWD/a-$arm.json"
+        if ($LASTEXITCODE) { throw "Incomplete $arm" }
+    }
+    python -B compare.py a-control.json a-phase.json a-direct.json a-ready.json
+
+- control retains 17 ms producer, queued worker receipt and queued item update.
+- phase samples elapsed time on Qt Quick GUI afterAnimating, submitting one
+  simulation for a subsequent frame. A fractional 60 Hz clock rejects early
+  duplicate pulses. The existing maintenance timer handles raster once and
+  supplies fallback motion after two missed periods. Paused simulation uses
+  the original timer for fades/culling. No independent new timer.
+- direct also uses AutoConnection for item update on the GUI thread, including
+  image notifications. No extra queued copy of that notification.
+- ready also replaces the queued payload with one motion result and at most
+  one queued wake. The GUI can take a completed prior result before issuing
+  the next request. It never waits for completion. The original sequence and
+  edited-row checks apply. No work is moved onto the render thread.
+
+receipt is [take us,receipt,sequence,pulled at sync,stamp just before release,0].
+The release timestamp alone cannot prove a take was possible. pull_empty
+records actual misses. A queued wake with no result is inert. phase_cost is
+time spent in the GUI callback in us. The new tick marks the effective motion
+request opportunity, maintenance still records timer calls. Count fallback
+separately. next_frame_request was issued in this same afterAnimating and
+cannot be counted as a preceding missed response. submitted_elapsed_ms,
+request_to_first_swap, common_motion_swap and new_video_moved expose speed,
+pipeline age and actual shared-ID motion. The unit of submitted_elapsed_ms
+is elapsed integration time before applying playback speed.
+
+Same-ID equality is checked over the complete trace. Compare video/swap counts
+and geometry, new_video_moved, all stalls and tails together. No FPS gate or
+visual quality claim is implied. A full production lifecycle, differing
+refresh, sparse-video fallback, motion thread teardown and presentation beyond
+Qt's swap signal are outside this short test. Existing idle maintenance and
+shutdown behavior are unchanged.

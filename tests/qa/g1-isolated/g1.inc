@@ -15,7 +15,7 @@ void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, 
     if (!player) qFatal("No media item");
     rows.reserve(8192);
     QObject::connect(window, &QQuickWindow::beforeFrameBegin, window, &cadence::begin, Qt::DirectConnection);
-    QObject::connect(window, &QQuickWindow::afterAnimating, window, []{ note("animate"); }, Qt::DirectConnection);
+    QObject::connect(window, &QQuickWindow::afterAnimating, window, [motion=controller.danmaku()]{ note("animate"); motion->qaBeforeSync(); }, Qt::DirectConnection);
     QObject::connect(window, &QQuickWindow::beforeSynchronizing, window, []{
         row.syncBegin = now();
         row.cut = fence.load(std::memory_order_acquire);
@@ -61,7 +61,7 @@ void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, 
             const auto &e = events[i];
             const bool ack = QString::fromLatin1(e.kind)==QStringLiteral("ack");
             gui.append(QJsonArray{e.stamp-start, QString::fromLatin1(e.kind), e.a, e.b,
-                                  ack ? e.c-start : e.c, ack ? e.d-start : e.d});
+                                  (ack || QByteArray(e.kind)=="receipt") ? e.c-start : e.c, ack ? e.d-start : e.d});
         }
 
         {
@@ -79,6 +79,7 @@ void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, 
         }
         QJsonArray admittedIds;
         for (const auto &id : std::as_const(admitted)) admittedIds.append(id);
+        report["arm"] = qEnvironmentVariable("NICONEON_G1_ARM");
         report["admitted"] = admittedIds;
         report["frames"] = frames;
         report["gui"] = gui;

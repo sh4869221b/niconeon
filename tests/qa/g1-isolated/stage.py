@@ -253,3 +253,65 @@ edit("src/danmaku/DanmakuRenderNodeItem.cpp", [
         cadence::row.pub = frame ? frame->qaPublication : 0;
         cadence::row.consumer = qint64(m_spriteConsumerId);'''),
 ])
+
+# All candidate code is staged only in the disposable Windows build tree.
+qa = Path(__file__).parent
+(root / "src/Phase.hpp").write_bytes((qa / "Phase.hpp").read_bytes())
+edit("src/app/main.cpp", [
+    ('#include "Cadence.hpp"', '#include "Phase.hpp"'),
+    ('    if (qEnvironmentVariableIsEmpty("NICONEON_G1_PROOF")) return 64;',
+     '''    if (qEnvironmentVariableIsEmpty("NICONEON_G1_PROOF")) return 64;
+    cadence::selectArm(qgetenv("NICONEON_G1_ARM"));'''),
+])
+edit("src/danmaku/DanmakuController.hpp", [
+    ('#include <QMutex>', '#include <QMutex>\n#include "Phase.hpp"'),
+    ('    ~DanmakuController() override;', '''    ~DanmakuController() override;
+    void qaBeforeSync();'''),
+    ('    friend class DanmakuRasterHandoffTest;', '''    friend class DanmakuRasterHandoffTest;
+    friend class PhaseWorkerTest;
+    cadence::ReadyInbox m_qaInbox;
+    cadence::PhaseClock m_qaClock;
+    void qaMotion(qint64 stamp, bool timer);
+    void qaResetClock();
+    void qaConsume(bool atSync);'''),
+])
+edit("src/danmaku/DanmakuController.cpp", [
+    ('''        connect(m_updateWorker, &DanmakuUpdateWorker::frameProcessed, this, &DanmakuController::handleWorkerFrame,
+                Qt::QueuedConnection);''', '''        if (cadence::collectReady) {
+            m_qaInbox.onWake = [this] { qaConsume(false); };
+            connect(m_updateWorker, &DanmakuUpdateWorker::frameProcessed, m_updateWorker,
+                    [inbox = &m_qaInbox](DanmakuWorkerFramePtr f) { inbox->publish(std::move(f)); },
+                    Qt::DirectConnection);
+        } else {
+            connect(m_updateWorker, &DanmakuUpdateWorker::frameProcessed, this,
+                    &DanmakuController::handleWorkerFrame, Qt::QueuedConnection);
+        }'''),
+    ('    m_playbackPaused = paused;', '    qaResetClock();\n    m_playbackPaused = paused;'),
+    ('    m_playbackRate = normalized;', '    qaResetClock();\n    m_playbackRate = normalized;'),
+    ('    m_targetFps = normalized;', '    qaResetClock();\n    m_targetFps = normalized;'),
+    ('void DanmakuController::resetForSeek() {', 'void DanmakuController::resetForSeek() {\n    qaResetClock();'),
+    ('    if (appendedAny) {', '''    if (appendedAny) {
+        if (activeItemCount() == appendedRows.size()) qaResetClock();'''),
+    ('void DanmakuController::onFrame() {', (qa / 'phase.inc').read_text()+'\nvoid DanmakuController::onFrame() {'),
+    ('    cadence::note("tick", elapsedMs, m_frameTimer.interval(), m_workerBusy, activeItemCount());',
+     '''    const bool phase = cadence::phaseClock && m_workerEnabled && m_updateWorker && !m_playbackPaused;
+    cadence::note(phase ? "maintenance" : "tick", elapsedMs, m_frameTimer.interval(), m_workerBusy, activeItemCount());'''),
+    ('        m_workerAccumulatedElapsedMs += elapsedMs;', '''        if (phase) {
+            qaMotion(cadence::now(), true);
+            maybeWritePerfLog(now);
+            return;
+        }
+        m_workerAccumulatedElapsedMs += elapsedMs;'''),
+])
+edit("src/danmaku/DanmakuRenderNodeItem.cpp", [
+    ('&DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged, Qt::QueuedConnection);',
+     '''&DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged,
+                cadence::immediateItem ? Qt::AutoConnection : Qt::QueuedConnection);'''),
+])
+(root / "tests/phase_worker_test.cpp").write_bytes((qa / "phase_worker_test.cpp").read_bytes())
+with (root / "CMakeLists.txt").open("a", encoding="utf8",newline="\n") as out:
+    out.write("""
+find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+qt_add_executable(phase_worker_test tests/phase_worker_test.cpp)
+target_link_libraries(phase_worker_test PRIVATE niconeon_render Qt6::Test)
+""")

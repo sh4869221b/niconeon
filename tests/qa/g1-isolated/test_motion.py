@@ -103,6 +103,29 @@ class Motion(unittest.TestCase):
         self.assertEqual(result["retained_stage"],{stage:1})
         self.assertEqual(result["retained_common_unchanged"],{})
 
+    def test_next_frame_and_empty_pull_are_not_late_ack(self):
+        for pull in (True, False):
+            data=trace("worker_done_before_gui_ack")
+            data["arm"]="ready"
+            g=data["gui"]
+            g.insert(3,[15,"receipt",1,0,14,0])
+            data["cuts"][0][2]=data["cuts"][0][3]=9
+            for z in data["cuts"]:
+                z[8]+=1
+            g[7][3]=g[8][3]=7
+            middle=[[32,"maintenance",0,0,0,0],[36,"animate",0,0,0,0]]
+            if pull:
+                middle[1][0]=45
+                middle += [[46,"pull_empty",0,0,0,0]]
+            g[9:11]=sorted(g[9:11]+middle+[[47,"phase_cost",1,0,0,0]])
+            g.insert(-2,[55,"receipt",2,0,49,0])
+            data["cuts"][1][2]=data["cuts"][1][3]=len(g)-3
+            self.assertEqual(analyze(data,0)["retained_stage"],
+                             {"not_ready_at_pull" if pull else "next_frame_request":1})
+            g[-3][2]=1
+            with self.assertRaises(ValueError):
+                analyze(data,0)
+
     def test_precision(self):
         def coord(x):
             return {"id":(x,0,f32(x),0,True)}

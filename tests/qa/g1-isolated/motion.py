@@ -70,6 +70,9 @@ def analyze(data, start):
     require(len(set(data["admitted"]))==len(data["admitted"])==36 and
             set(data["admitted"])==set(data["submitted"]), "Admission/GL mismatch")
     submits,acks,notices,published = {},{},{},{}
+    arm = data.get("arm", "control")
+    require(arm in {"control","phase","direct","ready"}, "Unknown arm")
+    receipts={}
     failed=set()
     committed={}
     adopted=Counter()
@@ -95,6 +98,17 @@ def analyze(data, start):
                 intervals[b]+=1
             if kind=="commit":
                 counts["rejected_changed_rows"]+=c-b
+            if kind=="phase_cost":
+                worker_times["gui_before_sync_work"].append(a)
+            if kind=="submit":
+                counts["submitted_elapsed_ms"]+=b
+        if kind=="receipt":
+            require(arm=="ready" and active==a and a not in receipts and b in (0,1)
+                    and gui[submits[a]][0]<=c<=t, "Invalid motion receipt")
+            receipts[a]=i
+            if inside(t):
+                counts["taken_before_sync" if b else "taken_by_wake"]+=1
+                worker_times["before_release_to_take"].append(t-c)
         if kind=="submit":
             require(a not in submits and not active, "Overlapping motion request")
             submits[a]=i
@@ -105,6 +119,8 @@ def analyze(data, start):
             active=False
         elif kind=="ack":
             require(active==a and gui[submits[a]][0]<=c<=d<=t, "Worker chronology")
+            if arm=="ready":
+                require(a in receipts and receipts[a]==i-1 and d<=gui[receipts[a]][4], "Missing unique motion receipt")
             acks[a]=i
             active=False
             if inside(t):
@@ -132,6 +148,8 @@ def analyze(data, start):
             last=a
         elif kind=="update":
             require(a==last+1 and a in notices and b==latest("publish",i), "Non-FIFO or missing notification")
+            if arm in ("direct","ready"):
+                require(notices[a]+1 == i, "Unexpected deferred item notification")
             last=a
             if inside(t):
                 counts["notifications_overtaken_before_update"]+=gui[notices[a]][3]!=b
@@ -154,6 +172,13 @@ def analyze(data, start):
             return "published_no_notification"
         req = latest("submit",cut)
         if req and req > max(latest("ack",cut),latest("failed",cut)):
+            # A job started on this animation pulse is for the next frame:
+            # it was never available to this pulse's GUI handoff.
+            pulse = latest("animate",cut)
+            if arm!="control" and req>pulse>prev_cut:
+                return "next_frame_request"
+            if arm=="ready" and latest("pull_empty",cut)>max(req,prev_cut):
+                return "not_ready_at_pull"
             ack = acks.get(gui[req][2])
             return pending_stage(sync,gui[ack] if ack else None)
         if latest("failed",cut)>prev_cut:
@@ -232,6 +257,10 @@ def analyze(data, start):
                 counts["repaint_same_publication"]+=1
             if pub not in first_drawn:
                 worker_times["publish_to_first_swap"].append(swap-gui[pub][0])
+                if published[pub]:
+                    worker_times["request_to_first_swap"].append(swap-gui[submits[published[pub]]][0])
+            if r[1]>=0 and r[2]>=0 and r[3]==0 and r[2]&7==1:
+                counts["new_video_"+outcome]+=1
             if same:
                 stage=classify(sync,cut,prev_cut,pub)
                 repeats[stage]+=1
@@ -271,6 +300,10 @@ def analyze(data, start):
             prev_cut=cut
         prev_pub,prev_key,previous,prev_anchor=pub,key,current,(r[8],r[9])
 
+    if arm!="control":
+        require(counts["phase_cost"] and counts["maintenance"], "Inactive GUI phase arm")
+    if arm=="ready":
+        require(len(receipts)==len(acks), "Receipt/ack mismatch")
     require(actual_ids==set(data["submitted"]), "Missing actual GL position rows")
     require(sum(repeats.values())+sum(new_motion.values())==counts["atlas_draw"], "Draw partition")
     for pub,source in published.items():
@@ -278,7 +311,7 @@ def analyze(data, start):
             counts["worker_publication_not_drawn_directly"]+=1
     return dict(gui_and_draw_counts=counts,accepted_motion_commits_per_id=adopted, configured_timer_ms=intervals,
                 interval_stats={k:gaps([gui[i][0] for i in by[k] if inside(gui[i][0])]) for k in
-                                ("tick","submit","ack","publish","notify","update","animate","poll","append")}
+                                ("tick","submit","ack","publish","notify","update","animate","poll","append","fallback","maintenance")}
                 | {"qt_sync":gaps(sync_times),"new_node_swap":gaps(change_times),"common_motion_swap":gaps(move_times)},
                 pipeline={k:stats(v) for k,v in worker_times.items()},
                 ticks_between_syncs=tick_hist,publications_between_syncs=pub_hist,retained_ticks=repeat_ticks,
