@@ -1,7 +1,7 @@
-name: Windows paired NG refresh and held filter accounting
+name: Windows changed regex load and process memory
 on:
   push:
-    branches: [qa/motion-refresh-78]
+    branches: [qa/motion-ng-memory-78]
 permissions:
   contents: read
 
@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git diff --exit-code f71f604bc9b4968b8a9419205a5c32ee404f2229 HEAD -- . ':!.github/workflows/filter-reservations.yml'
+          git diff --exit-code 11b08ad81a7ac6a785f363db3da9e424edea9a3c HEAD -- . ':!tests/qa/filter-reservations' ':!.github/workflows/filter-reservations.yml'
           test "$(git rev-parse "$PRIOR^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
           test "$(git rev-parse "$FIXED^")" = 033a17a863083f01fbc6c9271a52936dd0bd6114
           test "$(git rev-parse "$FIXED^^")" = "$PRIOR"
@@ -60,7 +60,7 @@ jobs:
           scripts/deps/install_windows_qt_prebuilt.sh
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
           sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
-      - name: Hold the sixteenth command through delivery or shutdown
+      - name: Profile each changed snapshot in a separate process
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -69,32 +69,21 @@ jobs:
             -DARMS="${ARMS// /;}" -DSOURCE_DIR="$(cygpath -am input)"
           cmake --build build/qa --parallel 4 2>&1 | tee evidence/build.txt
           sha256sum build/qa/*.exe tests/qa/filter-reservations/* >> evidence/SHA256SUMS
-          run=0
-          for arm in FIXED PRIOR PRIOR FIXED; do
-            run=$((run+1))
-            file="evidence/$arm-$run"
-            timeout 120 "build/qa/$arm.exe" full -o "$file.xml,junitxml" -o "$file.txt,txt" || { tail -40 "$file.txt"; exit 1; }
-            tail -3 "$file.txt"
-            grep -q '8 passed, 0 failed, 0 skipped' "$file.txt"
-            test "$(grep -c 'REFRESH .* next_gui_ns=' "$file.txt")" = 72
-            test "$(grep -c 'REFRESH .* count=10000 ' "$file.txt")" = 72
-          done
-          for arm in PRIOR FIXED; do
-            for run in 1 2 3; do
-              file="evidence/backlog-$arm-$run"
-              timeout 45 "build/qa/$arm.exe" backlog -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
-              cat "$file.txt"
-              grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
-              grep -q 'BACKLOG deliver .*distinct=32 ack=32 delivered=32 depth=0 retired=1' "$file.txt"
-              grep -q 'BACKLOG stop .*distinct=16 ack=32 delivered=0 depth=0 retired=1' "$file.txt"
-              grep -q 'BACKLOG deliver .*final_entries=320000 ' "$file.txt"
-              grep -q 'BACKLOG stop .*final_entries=160000 ' "$file.txt"
+          for mode in same last all invalid; do
+            run=0
+            for arm in FIXED PRIOR PRIOR FIXED FIXED PRIOR PRIOR FIXED FIXED PRIOR PRIOR FIXED FIXED PRIOR PRIOR FIXED; do
+              run=$((run+1))
+              file="evidence/$mode-$arm-$run"
+              timeout 40 "build/qa/$arm.exe" "measured:$mode" -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
+              grep "MEM $mode " "$file.txt"
+              grep -q '3 passed, 0 failed, 0 skipped' "$file.txt"
+              grep -q 'depth=0 gone=1' "$file.txt"
             done
           done
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: motion-reuse-${{ github.sha }}
+          name: motion-ng-memory-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14
