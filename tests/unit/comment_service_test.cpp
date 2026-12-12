@@ -92,6 +92,34 @@ class ServiceTest : public QObject {
         QTRY_VERIFY(service.isStopped());
         QVERIFY(!service.addNgUser("late"));
     }
+    void stopBeforeFirstDispatchSuppressesStartupResults() {
+        ServiceOptions config;
+        config.memoryStore = true;
+        CommentService service(config);
+        QSignalSpy ready(&service, &CommentService::ready), filters(&service, &CommentService::filtersChanged),
+            stopped(&service, &CommentService::stopped);
+        service.shutdown();
+        QTRY_COMPARE(stopped.size(), 1);
+        QVERIFY(ready.isEmpty());
+        QVERIFY(filters.isEmpty());
+    }
+
+    void stopOnNgResultSuppressesFollowingSnapshotAndDrainsCommand() {
+        ServiceOptions config;
+        config.memoryStore = true;
+        CommentService service(config);
+        QSignalSpy filters(&service, &CommentService::filtersChanged), ng(&service, &CommentService::ngAdded),
+            stopped(&service, &CommentService::stopped);
+        QTRY_COMPARE(filters.size(), 1);
+        connect(&service, &CommentService::ngAdded, &service, &CommentService::shutdown);
+        QVERIFY(service.addNgUser("synthetic"));
+        QTRY_COMPARE(stopped.size(), 1);
+        QCOMPARE(ng.size(), 1);
+        QCOMPARE(filters.size(), 1);
+        QCOMPARE(service.queueDepth(), 0);
+        QVERIFY(service.isStopped());
+    }
+
     void repeatedStartStop() {
         for (int round = 0; round < 12; ++round) {
             ServiceOptions options;

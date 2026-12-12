@@ -101,7 +101,10 @@ and fallback frames since construction.
 
 Window close forwards to ApplicationController. It stops producers/timers, clears GUI
 render backlog, atomically stops admission and invalidates generation. The worker skips
-queued nonstarted commands, aborts HTTP, destroys timeline/filter/SQL on its own thread,
+queued nonstarted commands. An active write can finish its transaction. The GUI
+checks the stop flag on delivery of startup, filter and operation results, including
+already posted signals. Command acknowledgements still release admission slots.
+The comment worker aborts HTTP, destroys timeline/filter/SQL on its own thread,
 then quits. Motion shutdown closes admission before interrupting the simulation and
 requesting event loop exit. Neither worker captures the controller for cleanup.
 Each QThread owner survives direct controller destruction. After the worker's finished
