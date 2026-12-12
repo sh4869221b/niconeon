@@ -93,6 +93,8 @@ struct Render {
     qint64 lastVideoSwap = 0;
     qint64 firstDrawMedia = -1;
     int viewportChanges = 0;
+    int timingViewportChanges = 0;
+    QSize timingViewport;
     QString vendor;
     QSize viewport;
     qreal dpr = 0;
@@ -360,6 +362,11 @@ void motionqa::geometry(const QVector<DanmakuRenderInstance> &instances, int wid
     if (!render.viewport.isEmpty() && render.viewport != QSize(width, height))
         ++render.viewportChanges;
     render.viewport = {width, height};
+    if (timingWindow() && !render.viewport.isEmpty()) {
+        if (!render.timingViewport.isEmpty() && render.timingViewport != render.viewport)
+            ++render.timingViewportChanges;
+        render.timingViewport = render.viewport;
+    }
     render.dpr = dpr;
     if (++render.syncSequence % 8 != 0 || instances.isEmpty())
         return;
@@ -478,6 +485,7 @@ int motionqa::writeReport(int applicationStatus) {
         {"edits_combined", gui.editsCombined}, {"edits_covered_by_reset", gui.editsCoveredByReset},
         {"reset_intents", gui.resetIntents}, {"acks", gui.acks}, {"rejected_acks", gui.rejectedAcks},
         {"first_draw_media_ms", render.firstDrawMedia}, {"viewport_changes", render.viewportChanges},
+        {"timing_viewport_changes", render.timingViewportChanges},
         {"retired", census(gui.retired, false)}, {"gui_update_interval", samples(gui.guiIntervals)},
         {"new_video_swap_interval", samples(render.videoIntervals)}, {"mpv_abs_avsync", samples(gui.audioSync)},
         {"gui_frame", samples(gui.frames)}, {"qt_sync", samples(render.sync)}, {"qt_swap_interval", samples(render.swaps)},

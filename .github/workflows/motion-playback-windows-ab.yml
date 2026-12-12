@@ -14,6 +14,7 @@ jobs:
       BASELINE_TREE: 2ae1d420804f79167bc4b0e494cf17ed77120672
       CANDIDATE: 878b802f06f8bdb6d48045e5fd65e2ca8c5b7b2e
       CANDIDATE_TREE: fd2f44b221a33ec7919e4eb187a6c79c2ec5d049
+      EXPECTED_CLIP_SHA: 4ffd83d6efacc4c0c89e31057bd5c274a0f54fe1780dd70568319646c919dea6
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -75,7 +76,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Fixture decode failed' }
           $rows = Get-Content "$media/clip/frames.txt"
           if (!($rows -match '^#tb 0: 1/60$') -or !($rows -match '^#dimensions 0: 1920x1080$') -or !($rows -match '^#sample_rate 1: 48000$') -or @($rows -match '^0,').Count -ne 1440 -or @($rows -match '^1,').Count -eq 0) { throw 'Wrong fixture shape' }
-          "CLIP_SHA=$((Get-FileHash "$media/clip/sm90001.mp4").Hash.ToLowerInvariant())" >> $env:GITHUB_ENV
+          $clipSha = (Get-FileHash "$media/clip/sm90001.mp4").Hash.ToLowerInvariant()
+          if ($clipSha -ne $env:EXPECTED_CLIP_SHA) { throw "Regenerated fixture hash mismatch: $clipSha" }
+          "CLIP_SHA=$clipSha" >> $env:GITHUB_ENV
       - name: Build actual QML playback app from both instrumented source trees
         shell: msys2 {0}
         run: |
@@ -148,6 +151,7 @@ jobs:
             -RuntimeArchive "$env:RUNNER_TEMP/motion-playback-media/runtime.zip" `
             -OutputDirectory ./motion-cap-smoke
       - name: Run the matched 4608-ID control
+        if: always() && steps.package.outcome == 'success'
         shell: pwsh
         run: |
           motion-artifact/run_windows_motion_ab.ps1 -Smoke -CapRows 4608 -Order AB `
@@ -159,7 +163,24 @@ jobs:
           set -euo pipefail
           python tests/qa/motion-playback/summarize.py --cap-smoke motion-cap-smoke | tee motion-cap-summary.jsonl
           python tests/qa/motion-playback/summarize.py --cap-smoke motion-under-smoke | tee motion-under-summary.jsonl
-          python tests/qa/motion-playback/test_guard.py
+      - name: Gate hardware path rejection and hosted isolation
+        if: always() && steps.package.outcome == 'success'
+        shell: pwsh
+        run: |
+          python -B tests/qa/motion-playback/test_guard.py
+          if ($LASTEXITCODE) { throw 'Hardware path guard test failed' }
+          $tempKit = Join-Path $env:RUNNER_TEMP 'tamper-motion-kit'
+          Copy-Item motion-artifact -Destination $tempKit -Recurse
+          Add-Content -LiteralPath "$tempKit/sm90001.mp4" -Value "tamper"
+          $output = Join-Path $env:RUNNER_TEMP 'tampered-trial'
+          $rejected = $false
+          try {
+            & "$tempKit/run_windows_motion_ab.ps1" -Smoke -RuntimeArchive "$env:RUNNER_TEMP/motion-playback-media/runtime.zip" -OutputDirectory $output
+          } catch {
+            if ($_.Exception.Message -like 'Unexpected SHA-256:*sm90001.mp4') { $rejected = $true }
+            else { throw }
+          }
+          if (!$rejected -or (Test-Path -LiteralPath $output)) { throw 'Tampered fixture reached launch staging' }
       - uses: actions/upload-artifact@v7.0.2
         if: always() && hashFiles('motion-smoke/*', 'motion-reverse-smoke/*', 'motion-cap-smoke/*') != ''
         with:

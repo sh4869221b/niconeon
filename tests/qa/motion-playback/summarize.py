@@ -101,7 +101,7 @@ def compare(b, c):
             ("qt_sync_duration", "qt_sync"), ("qt_swap_wall_interval", "qt_swap_interval"),
             ("new_video_swap_wall_interval", "new_video_swap_interval"),
         )}
-        if row["first_draw_media_ms"] < 0 or (not row["manual"] and row["viewport_changes"]):
+        if row["first_draw_media_ms"] < 0 or (not row["manual"] and row["timing_viewport_changes"]):
             errors.append("missing first drawn ID or viewport changed during steady trial")
         results.append({
             "arm": row["arm"], "errors": errors, "expected": row["offered"], "admitted": len(row["activated"]["ids"]),
@@ -113,7 +113,7 @@ def compare(b, c):
             "edits_combined": row["edits_combined"], "edits_covered_by_reset": row["edits_covered_by_reset"],
             "reset_intents": row["reset_intents"], "reset_requests": row["reset_requests"],
             "phase": phase, "audio_backend": row["audio"], "mpv_abs_avsync": series(row["mpv_abs_avsync"]),
-            "first_draw_media_ms": row["first_draw_media_ms"], "viewport_changes": row["viewport_changes"],
+            "first_draw_media_ms": row["first_draw_media_ms"], "viewport_changes": row["viewport_changes"], "timing_viewport_changes": row["timing_viewport_changes"],
             "retired_count": len(row["retired"]["ids"]), "sampled_geometry": row["geometry_samples"], "shutdown_us": row["shutdown_through_teardown_us"],
         })
     coverage_ok = not any(result["errors"] or result["undrawn"] for result in results)
@@ -121,7 +121,7 @@ def compare(b, c):
     timing_observed = all(metric["count"] > 0 for result in results for metric in result["phase"].values())
     return {
         "rate": b["rate"], "feed_seconds": b["feed_seconds"], "feed_start_ms": b.get("feed_start_ms"),
-        "viewport": b["viewport"], "renderer": b["renderer"],
+        "viewport": b["viewport"], "renderer": b["renderer"], "vendor": b["vendor"], "fixture_sha256": b["fixture_sha256"],
         "cap_rows": b["cap_rows"], "order": b["launch"]["order"], "hosted": b["hosted"], "controlled_cap": b["controlled_cap"],
         "matched_input_and_ids": comparable, "gl_id_union_equal": visual_match, "admitted_id_equal": admitted_match,
         "viewport_equal": viewport_match, "runtime_equal": runtime_match, "timing_observed": timing_observed, "arms": results,
@@ -155,7 +155,8 @@ def main():
             print(json.dumps(result))
     if args.physical:
         pairs = {(r["cap_rows"], r["order"]) for r in comparisons}
-        if pairs != {(n, order) for n in (4608, 4609) for order in ("AB", "BA")} or len(comparisons) != 4 or any(
+        shared = {(tuple(r["viewport"]), r["vendor"], r["renderer"], r["fixture_sha256"]) for r in comparisons}
+        if len(shared) != 1 or pairs != {(n, order) for n in (4608, 4609) for order in ("AB", "BA")} or len(comparisons) != 4 or any(
                 r["hosted"] or not r["matched_input_and_ids"] or not r["timing_observed"] for r in comparisons):
             raise SystemExit("incomplete or unmatched physical pairs")
     if not comparisons:
