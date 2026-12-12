@@ -1,5 +1,7 @@
 [CmdletBinding()]
-param([switch]$Hosted)
+param([Parameter(Mandatory)][string]$OutputPath,[switch]$Hosted)
+$outFile = [IO.Path]::GetFullPath($OutputPath)
+if ([IO.File]::Exists($outFile)) { throw "Select a new output file" }
 $ErrorActionPreference = 'Stop'
 $kit = $PSScriptRoot
 $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -72,8 +74,8 @@ if ($Hosted) {
     $child.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
     $child.RedirectStandardError = $true
     $child.Environment['NICONEON_G1_HOSTED'] = '1'
-    $child.Environment['NICONEON_G1_PROOF'] = "$scratch/hosted-passed.txt"
 }
+$child.Environment['NICONEON_G1_PROOF'] = "$scratch/cadence.json"
 $proc = $null
 $seen = $false
 try {
@@ -81,7 +83,7 @@ try {
     if ($Hosted) { $stderr = $proc.StandardError.ReadToEndAsync() }
     Write-Host "G1 QA PID $($proc.Id). Temporary workspace $scratch"
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $limit = if ($Hosted) { 45 } else { 900 }
+    $limit = 70
     while (!$proc.WaitForExit(150)) {
         if ($clock.Elapsed.TotalSeconds -gt $limit) { throw 'G1 QA did not exit within its time limit' }
         if (!$seen) {
@@ -108,13 +110,9 @@ try {
         $_.Name -eq 'settings.ini' -or $_.Name -match '^(data|comment-cache)\.db(?:-.*)?$' }).Count
     Write-Host "G1 QA app exit=$($proc.ExitCode) all_three_isolated_files_seen=$seen profile_residue=$profileResidue isolated_entries_before_cleanup=$($entries.Count)"
     if ($proc.ExitCode -or !$seen -or $profileResidue) { throw 'G1 QA isolated profile or exit check failed' }
-    if ($Hosted) {
-        $marker = "$scratch/hosted-passed.txt"
-        if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or (Get-Content -Raw -LiteralPath $marker) -cne 'passed') {
-            throw 'Missing hosted playback and About proof'
-        }
-        Remove-Item -LiteralPath $marker
-    }
+    $marker = Get-Item -LiteralPath "$scratch/cadence.json"
+    if ($marker.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $marker.Length -gt 4194304) { throw 'Unexpected measurement file' }
+    [IO.File]::Move($marker.FullName,$outFile)
     if (@($entries | Where-Object { $_.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) }).Count) {
         throw 'Unexpected redirection within workspace'
     }
@@ -134,3 +132,6 @@ try {
         $proc.Dispose()
     }
 }
+
+python -B "$kit/report.py" "$outFile"
+if ($LASTEXITCODE) { throw 'Incomplete capture (not an FPS threshold)' }

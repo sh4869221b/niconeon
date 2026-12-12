@@ -1,78 +1,59 @@
+#include "Cadence.hpp"
+#include <QScreen>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 namespace {
-bool qaResourceMatches(const QObject *dialog, const char *property, const QString &resource) {
-    QFile file(resource);
-    return file.open(QIODevice::ReadOnly | QIODevice::Text) && file.size() > 100 &&
-           dialog->property(property).toString() == QString::fromUtf8(file.readAll());
-}
-
 void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, const QString &clip) {
+    using namespace cadence;
     auto *player = window->findChild<MpvItem *>(QStringLiteral("player"));
-    auto *about = window->findChild<QObject *>(QStringLiteral("aboutDialog"));
-    auto *settings = window->findChild<QObject *>(QStringLiteral("settingsDialog"));
-    if (!player || !about || !settings)
-        qFatal("QA window objects unavailable");
-
+    if (!player) qFatal("No media item");
+    rows.reserve(8192);
+    QObject::connect(window, &QQuickWindow::beforeFrameBegin, window, &cadence::begin, Qt::DirectConnection);
+    QObject::connect(window, &QQuickWindow::afterRendering, window, []{ row.rendered = now(); }, Qt::DirectConnection);
+    QObject::connect(window, &QQuickWindow::frameSwapped, window, &cadence::swap, Qt::DirectConnection);
     auto *timer = new QTimer(window);
     QObject::connect(timer, &QTimer::timeout, window,
-                     [=, &controller, step = 0, pausedAt = qint64{0}, ticks = 0]() mutable {
-        if (++ticks > 160)
-            qFatal("QA timed out at stage %d", step);
-        switch (step) {
-        case 0:
-            if (player->durationMs() < 51000 || player->positionMs() < 2000 ||
-                controller.totalComments() != 156 || controller.danmaku()->renderSnapshot()->instances.isEmpty())
-                return;
-            if (controller.selectedVideoPath() != clip || player->paused() || !controller.commentsVisible())
-                qFatal("QA autoload or default window state mismatch");
-            controller.togglePause();
-            ++step;
-            break;
-        case 1:
-            if (!player->paused())
-                return;
-            pausedAt = player->positionMs();
-            ++step;
-            break;
-        case 2:
-            if (qAbs(player->positionMs() - pausedAt) > 150)
-                qFatal("QA paused clock advanced");
-            controller.setCommentsVisible(false);
-            if (controller.commentsVisible() || !controller.danmaku()->renderSnapshot()->instances.isEmpty())
-                qFatal("QA overlay did not clear");
-            controller.setCommentsVisible(true);
-            if (!controller.commentsVisible())
-                qFatal("QA overlay was not enabled");
-            controller.togglePause();
-            ++step;
-            break;
-        case 3:
-            if (player->paused() || player->positionMs() < pausedAt + 400 ||
-                controller.danmaku()->renderSnapshot()->instances.isEmpty())
-                return;
-            if (!QMetaObject::invokeMethod(settings, "openAboutRequested"))
-                qFatal("QA About signal unavailable");
-            ++step;
-            break;
-        case 4:
-            if (!about->property("opened").toBool())
-                return;
-            if (!qaResourceMatches(about, "appLicenseText", QStringLiteral(":/licenses/LICENSE")) ||
-                !qaResourceMatches(about, "distributionLicenseText", QStringLiteral(":/licenses/COPYING")) ||
-                !qaResourceMatches(about, "thirdPartyNoticesText", QStringLiteral(":/licenses/THIRD_PARTY_NOTICES.txt")))
-                qFatal("QA About license text mismatch");
-            if (!QMetaObject::invokeMethod(about, "close"))
-                qFatal("QA About close unavailable");
-            timer->stop();
-            QFile receipt(qEnvironmentVariable("NICONEON_G1_PROOF"));
-            if (!receipt.open(QIODevice::WriteOnly | QIODevice::NewOnly) || receipt.write("passed", 6) != 6 ||
-                !receipt.flush())
-                qFatal("QA hosted receipt could not be written");
-            receipt.close();
-            qInfo("G1_QA_SMOKE_PASSED");
-            window->close();
-            break;
+                     [=, &controller, samples = QJsonArray{}, start = now()]() mutable {
+        const auto t = now();
+        if (t - start > 45000000) qFatal("QA timed out");
+        samples.append(QJsonArray{t-start, player->positionMs(), player->paused(), player->videoFps(),
+                                  controller.perfProfile(), controller.targetFps(), controller.danmaku()->targetFps(),
+                                  player->width(), player->height(), window->devicePixelRatio()});
+        if (player->positionMs() < 14500) return;
+        timer->stop();
+        if (controller.totalComments()!=36 || controller.selectedVideoPath()!=clip || !controller.commentsVisible()
+            || player->durationMs()<15900 || player->paused()) qFatal("Unexpected clip state");
+        QJsonArray frames, ids;
+        QJsonObject report;
+        {
+            QMutexLocker guard(&lock);
+            for (auto &r : rows) {
+                auto offset = [start](qint64 stamp){return stamp ? stamp-start : -1;};
+                frames.append(QJsonArray{offset(r.begin),offset(r.video),r.flags,r.status,offset(r.overlay),
+                           qint64(r.sequence),r.quads,r.visibleBounds,r.id,r.anchor,offset(r.rendered),offset(r.swap)});
+            }
+            for (auto &id : submitted) ids.append(id);
+            report["orphan"] = orphan;
+            report["overflow"] = overflow;
+            report["renderer"] = renderer;
         }
+        report["frames"] = frames;
+        report["samples"] = samples;
+        report["submitted"] = ids;
+        report["screens"] = QGuiApplication::screens().size();
+        report["refresh_hz"] = window->screen()->refreshRate();
+        report["screen_width"] = window->screen()->size().width();
+        report["screen_height"] = window->screen()->size().height();
+        report["os"] = QSysInfo::prettyProductName();
+        report["source_frames"] = 960;
+        QFile receipt(qEnvironmentVariable("NICONEON_G1_PROOF"));
+        const auto json = QJsonDocument(report).toJson(QJsonDocument::Compact);
+        if (!receipt.open(QIODevice::WriteOnly|QIODevice::NewOnly) || receipt.write(json)!=json.size() || !receipt.flush())
+            qFatal("QA receipt failed");
+        receipt.close();
+        window->close();
     });
-    timer->start(200);
+    timer->start(100);
 }
-} // namespace
+}

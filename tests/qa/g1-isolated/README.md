@@ -1,18 +1,27 @@
-# Niconeon Windows G1 確認
+# Windows G1 — 1080p60 cadence only
 
-PowerShell 7 で、キットのルートから次を実行します。
+Extract to a fresh folder. On a single normal monitor run PowerShell 7 with Python 3 on PATH.
+Keep the window foreground, unoccluded and stationary. Do not launch the EXE directly.
 
-~~~powershell
-pwsh -NoProfile -File .\run-g1.ps1
-~~~
+    pwsh -NoProfile -File ./run-g1.ps1 -OutputPath "$PWD/trial1.json"
+    python -B report.py trial1.json
 
-起動対象は同梱の合成動画だけです。52秒の 320×180 / 30fps、sm90001 の合成コメントは毎秒3件です。音声出力先には null を指定します。
+The isolated child auto-opens one hash-locked synthetic H.264 1920×1080p60 clip
+(960 distinct decoded frames, no audio) with 3 synthetic comments/s for the first 12 s.
+It closes at media 14.5 s. The default G1 window is preserved. Source resolution,
+actual player size, logical monitor size, DPR and reported refresh are separate.
+For repetition use a fresh output name and identical monitor/window, archive and display settings.
+No profiling toggle, synthetic wait for a worker, increased limits or altered pacing.
 
-1. 動画を開き直さず映像の動きと再生秒を確認し、画面を流れる合成コメントの文字を実際に読みます。
-2. 一時停止で位置とコメントが止まり、再開で進むことを見ます。コメント非表示→表示で消えて戻ることを確認します。動画の末尾まで進んだ場合はスライダーで先頭付近に戻せます。
-3. 「設定」から「About / ライセンス」を開き、MIT License、Distribution (GPLv3+)、Third-Party Notices 各タブの本文を読みます。GPL と第三者通知はスクロールできます。読込失敗の案内だけなら不合格です。
-4. About を閉じ、ウィンドウ右上の × で通常終了します。端末の app exit=0、all_three_isolated_files_seen=True、profile_residue=0、workspace_remaining=False を記録します。子プロセスが一時領域に残したファイルは相対パスを表示します。アプリ自身によるプロファイル削除の確認後、起動スクリプトが試験用の一時フォルダーを削除します。
-
-キットはハッシュ照合済みの固定クリップ・ランタイムを用います。起動スクリプトは子プロセスに限定した環境を構成します。#103 の方式で INI と2つの SQLite を一時ディレクトリへ明示し、Qt のキャッシュを無効化し、mpv の外部設定を読みません。コメント取得は合成のみです。通常のインストール版は起動しません。確認中は別のファイルを開かず、この手順を1回通してください。エラー時は調査用に一時フォルダーのパスを表示したままにします。
-
-Hosted CI の -Hosted は、同じ実行ファイルと通常のアプリ起動から進み、再生時計・スナップショットの件数・停止と再開・表示切替・About がロードしたリソース全文・通常 close 経路を確認します。人が読む画面の確認と Windows 実GPU の評価は実機で行います。
+Each row contains begin, mpv render return, pre-render next-frame flags, return code,
+last atlas GL call, node sequence, quads, positive-alpha intersecting bounds, lowest such
+comment ID, its x, afterRendering and frameSwapped. Times are elapsed microseconds.
+Samples contain elapsed us, media ms, pause, player FPS estimate, profile, target and
+controller target, player width/height and DPR. All stream intervals use the timestamp
+of the corresponding Qt frameSwapped in a ten-wall-second window beginning at the first
+sample with media >= 2 s. New video excludes flags for redraw/repeat. Position change
+is a conservative lower bound using a common anchor ID at consecutive overlay draws.
+Anchor switches are reported separately. Draw submission and intersecting bounds do
+not prove visible pixels. Qt swap signals are not physical scanout. Unsynchronized
+or orphan events, unavailable video flags, window changes, software rendering,
+multi-monitor or incomplete IDs require separate review. Exit 0 only checks collection.

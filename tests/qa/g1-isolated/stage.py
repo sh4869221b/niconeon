@@ -58,7 +58,7 @@ edit("src/app/main.cpp", [
 int main(int argc, char *argv[]) {
     if (argc != 1 || qgetenv("NICONEON_QA_PROFILE") != "temporary")
         return 64;
-    const bool smoke = qgetenv("NICONEON_G1_HOSTED") == "1";
+    if (qEnvironmentVariableIsEmpty("NICONEON_G1_PROOF")) return 64;
     const QString clip = qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH");
     const QString scratch = qEnvironmentVariable("NICONEON_QA_WORK");
     QFile media(clip);
@@ -66,7 +66,7 @@ int main(int argc, char *argv[]) {
     if (scratch.isEmpty() || !QDir(scratch).exists() || QFileInfo(scratch).isSymLink() ||
         QFileInfo(clip).isSymLink() || QFileInfo(clip).fileName() != QStringLiteral("sm90001.mp4") ||
         !media.open(QIODevice::ReadOnly) || !hash.addData(&media) ||
-        hash.result().toHex() != "6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4")
+        hash.result().toHex() != "CLIP_HASH_FROM_BUILD")
         return 65;
     media.close();
     QTemporaryDir profile(QDir(scratch).filePath(QStringLiteral("profile-XXXXXX")));
@@ -84,7 +84,7 @@ int main(int argc, char *argv[]) {
     qunsetenv("QSG_RHI_PIPELINE_CACHE_LOAD");
     qunsetenv("QSG_RHI_PIPELINE_CACHE_SAVE");
     qputenv("NICONEON_SYNTHETIC_COMMENTS", "ramp");
-    qputenv("NICONEON_SYNTHETIC_DURATION_SEC", "52");
+    qputenv("NICONEON_SYNTHETIC_DURATION_SEC", "12");
     qputenv("NICONEON_SYNTHETIC_BASE_PER_SEC", "3");
     qputenv("NICONEON_SYNTHETIC_MAX_PER_SEC", "3");
     qputenv("NICONEON_SYNTHETIC_RAMP_PER_SEC", "0");
@@ -107,7 +107,51 @@ int main(int argc, char *argv[]) {
     if (!window)
         return 1;
     window->setTitle(QStringLiteral("Niconeon — G1 QA"));
-    if (smoke)
-        qaSmoke(window, controller, clip);'''),
+
+    qaSmoke(window, controller, clip);'''),
     ("    return loadFailed ? 1 : exitCode;", "    return exitCode;"),
+])
+import re
+if not re.fullmatch('[a-f0-9]{64}',sys.argv[2]):
+    sys.exit("Invalid fixture hash")
+(root / "src/Cadence.hpp").write_bytes(Path(__file__).with_name("Cadence.hpp").read_bytes())
+edit("src/app/main.cpp", [("CLIP_HASH_FROM_BUILD",sys.argv[2])])
+edit("src/playback/MpvItem.cpp", [
+    ('#include <QDebug>', '#include <QDebug>\n#include "Cadence.hpp"'),
+    ('        mpv_render_context_render(m_state->renderContext, parameters);', '''        mpv_render_frame_info info{};
+        if (mpv_render_context_get_info(m_state->renderContext, {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info}) >= 0)
+            cadence::row.flags = int(info.flags);
+        cadence::row.status = mpv_render_context_render(m_state->renderContext, parameters);
+        cadence::row.video = cadence::now();'''),
+])
+edit("src/danmaku/DanmakuRenderNodeItem.cpp", [
+    ('#include <QColor>', '#include <QColor>\n#include "Cadence.hpp"'),
+    ('    quint64 m_frameSequence = 0;', '''    quint64 m_frameSequence = 0;
+    QVector<QVector<DanmakuRenderInstance>> qaPages;
+    void qaDraw(int page, qsizetype count) {
+        auto &r = cadence::row;
+        r.overlay = cadence::now();
+        r.sequence = m_frameSequence;
+        r.quads += int(count);
+        if (cadence::gpu.isEmpty())
+            cadence::gpu = QString::fromLatin1(reinterpret_cast<const char*>(glGetString(GL_RENDERER))) +
+                           QStringLiteral(" / ") + QString::fromLatin1(reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+        if (qaPages.at(page).size() != count) qFatal("Unmatched page batch");
+        for (const auto &i : qaPages.at(page)) {
+            cadence::cohort.insert(i.commentId);
+            const auto it = m_sprites.constFind(i.spriteId);
+            const auto &s = it.value();
+            if (i.alpha > 0 && i.x < m_itemSize.width() && i.x+s.logicalSize.width()>0 &&
+                i.y < m_itemSize.height() && i.y+s.logicalSize.height()>0) {
+                ++r.visibleBounds;
+                if (r.id.isEmpty() || i.commentId < r.id) { r.id = i.commentId; r.anchor = i.x; }
+            }
+        }
+    }'''),
+    ('    void buildAtlasInstances() {','    void buildAtlasInstances() {\n        qaPages = QVector<QVector<DanmakuRenderInstance>>(m_atlasPages.size());'),
+    ('    void buildAtlasVertices() {','    void buildAtlasVertices() {\n        qaPages = QVector<QVector<DanmakuRenderInstance>>(m_atlasPages.size());'),
+    ('            instances.push_back(InstanceData{','            qaPages[record.pageIndex].append(instance);\n            instances.push_back(InstanceData{'),
+    ('            QVector<Vertex> &vertices = m_pageVertices[record.pageIndex];','            qaPages[record.pageIndex].append(instance);\n            QVector<Vertex> &vertices = m_pageVertices[record.pageIndex];'),
+    ('glDrawArraysInstanced(GL_TRIANGLES, 0, 6, instances.size());','glDrawArraysInstanced(GL_TRIANGLES, 0, 6, instances.size());\n                        qaDraw(pageIndex, instances.size());'),
+    ('glDrawArrays(GL_TRIANGLES, 0, vertices.size());','glDrawArrays(GL_TRIANGLES, 0, vertices.size());\n                        qaDraw(pageIndex, vertices.size()/6);'),
 ])

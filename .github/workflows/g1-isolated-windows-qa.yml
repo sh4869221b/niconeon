@@ -1,7 +1,7 @@
-name: Niconeon isolated Windows G1 smoke
+name: Niconeon isolated Windows G1 1080p60 cadence
 on:
   push:
-    branches: [codex/windows-g1-isolated-smoke]
+    branches: [codex/windows-g1-1080p60-qa]
 permissions:
   contents: read
   actions: read
@@ -14,9 +14,6 @@ jobs:
       BASELINE_TREE: 947947708c17c6b8cbd5d6a2172c9afe53e26462
       RUNTIME_ID: '16543439574'
       RUNTIME_SHA: 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
-      CLIP_ARCHIVE_ID: '16532041491'
-      CLIP_ARCHIVE_SHA: eaffcec4f7b02244125e0d75ceb0ac4015c4a4b4a62395c473220691b7091e8c
-      CLIP_SHA: 6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -46,7 +43,7 @@ jobs:
           git diff --exit-code "$BASELINE" HEAD -- . ':!tests/qa/g1-isolated/*' ':!.github/workflows/g1-isolated-windows-qa.yml'
           scripts/deps/install_windows_qt_prebuilt.sh
           test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
-      - name: Verify existing runtime and synthetic video+AAC archives
+      - name: Verify runtime and generate an independently checked 1080p60 clip
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,11 +58,33 @@ jobs:
             if ((Get-FileHash -LiteralPath $Destination).Hash -ine $Sha) { throw "Artifact hash mismatch: $Id" }
           }
           Get-PinnedArchive $env:RUNTIME_ID $env:RUNTIME_SHA "$media/runtime.zip"
-          Get-PinnedArchive $env:CLIP_ARCHIVE_ID $env:CLIP_ARCHIVE_SHA "$media/clip.zip"
           Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
           Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/runtime"
-          Expand-Archive -LiteralPath "$media/clip.zip" -DestinationPath "$media/clip"
-          if ((Get-FileHash -LiteralPath "$media/clip/sm90001.mp4").Hash -ine $env:CLIP_SHA) { throw 'Clip hash mismatch' }
+      - name: Generate only synthetic video and verify every decoded frame
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $media = Join-Path $env:RUNNER_TEMP 'startup-media'
+          New-Item -ItemType Directory -Path "$media/clip" | Out-Null
+          "imageio-ffmpeg==0.6.0 --hash=sha256:02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a" | Set-Content "$media/ffmpeg-pin.txt" -Encoding ascii
+          python -m pip download --require-hashes --only-binary=:all: --no-deps -r "$media/ffmpeg-pin.txt" -d $media
+          if ($LASTEXITCODE) { throw "Unverified generator" }
+          python -m zipfile -e "$media/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl" "$media/generator"
+          $ff = (Get-ChildItem "$media/generator/imageio_ffmpeg/binaries/ffmpeg*.exe").FullName
+          & $ff -loglevel error -nostdin -f lavfi -i testsrc2=size=1920x1080:rate=60:duration=16 -an -c:v libx264 -preset veryfast -crf 21 -threads 4 -pix_fmt yuv420p -g 60 -movflags +faststart "$media/clip/sm90001.mp4"
+          if ($LASTEXITCODE) { throw "Encoder failed" }
+          & $ff -loglevel error -nostdin -i "$media/clip/sm90001.mp4" -map 0:v:0 -fps_mode passthrough -f framemd5 "$media/clip/frames.txt"
+          if ($LASTEXITCODE) { throw "Decoder failed" }
+          $rows = Get-Content "$media/clip/frames.txt"
+          if (!($rows -match '^#tb 0: 1/60$') -or !($rows -match '^#dimensions 0: 1920x1080$')) { throw "Wrong shape" }
+          $frames = @($rows | Where-Object { $_ -notmatch '^#' })
+          if ($frames.Count -ne 960) { throw "Wrong count" }
+          $digests = [Collections.Generic.HashSet[string]]::new()
+          for ($i = 0; $i -lt 960; $i++) {
+            $fields = $frames[$i].Split(',')
+            if ([int]$fields[2] -ne $i -or [int]$fields[3] -ne 1 -or !$digests.Add($fields[5].Trim())) { throw "Bad timestamp or repeated image" }
+          }
+          "CLIP_SHA=$((Get-FileHash "$media/clip/sm90001.mp4").Hash.ToLowerInvariant())" >> $env:GITHUB_ENV
       - name: Build the G1 diagnostic application
         shell: msys2 {0}
         run: |
@@ -80,8 +99,8 @@ jobs:
           tar -xzf "$root/mpv-0.42.0.tar.gz" -C "$root"
           source="$temp/g1-app"
           git worktree add --detach "$source" "$BASELINE"
-          python -B tests/qa/g1-isolated/stage.py "$source"
-          test "$(git -C "$source" diff --name-only | tr '\n' ' ')" = 'src/app/ApplicationController.cpp src/app/ApplicationController.hpp src/app/main.cpp src/playback/MpvItem.cpp '
+          python -B tests/qa/g1-isolated/stage.py "$source" "$CLIP_SHA"
+          test "$(git -C "$source" diff --name-only | tr '\n' ' ')" = 'src/app/ApplicationController.cpp src/app/ApplicationController.hpp src/app/main.cpp src/danmaku/DanmakuRenderNodeItem.cpp src/playback/MpvItem.cpp '
           cmake -S "$source" -B build/g1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF -DNICONEON_BUILD_APP=ON \
             -DMPV_INCLUDE_DIR="$(cygpath -am "$root/mpv-0.42.0/include")" \
@@ -93,13 +112,13 @@ jobs:
           cp -a "$runtime/." g1-kit/app/
           rm g1-kit/app/niconeon.exe
           cp build/g1/niconeon.exe g1-kit/app/niconeon-g1-qa.exe
-          cp "$root/clip/sm90001.mp4" g1-kit/media/
-          cp tests/qa/g1-isolated/{run-g1.ps1,README.md} g1-kit/
-          (cd "$source" && sha256sum src/app/{ApplicationController.cpp,ApplicationController.hpp,main.cpp} src/playback/MpvItem.cpp) > g1-kit/diagnostic-source.sha256
+          cp "$root/clip/"{sm90001.mp4,frames.txt} g1-kit/media/
+          cp tests/qa/g1-isolated/{run-g1.ps1,README.md,report.py} g1-kit/
+          (cd "$source" && sha256sum src/Cadence.hpp src/danmaku/DanmakuRenderNodeItem.cpp src/app/{ApplicationController.cpp,ApplicationController.hpp,main.cpp} src/playback/MpvItem.cpp) > g1-kit/diagnostic-source.sha256
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > g1-kit/toolchain.txt
           printf '{"head":"%s","tree":"%s","base":"%s","base_tree":"%s","runtime":"%s","media":"%s","run":"%s"}\n' \
-            "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$BASELINE" "$BASELINE_TREE" "$RUNTIME_ID" "$CLIP_ARCHIVE_ID" "$GITHUB_RUN_ID" > g1-kit/source.json
-      - name: Guard, autoload, playback controls, About resources and clean exit
+            "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$BASELINE" "$BASELINE_TREE" "$RUNTIME_ID" "$CLIP_SHA" "$GITHUB_RUN_ID" > g1-kit/source.json
+      - name: Guard, autoload, submission trace and clean exit
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -110,11 +129,17 @@ jobs:
           } | Set-Content -LiteralPath "$kit/SHA256SUMS" -Encoding ascii
           $guard = Start-Process -FilePath (Resolve-Path g1-kit/app/niconeon-g1-qa.exe) -ArgumentList 'invalid' -Wait -PassThru
           if ($guard.ExitCode -ne 64) { throw 'Missing argument guard' }
-          pwsh -NoProfile -File g1-kit/run-g1.ps1 -Hosted
-          if ($LASTEXITCODE) { throw 'Hosted G1 smoke failed' }
+          pwsh -NoProfile -File g1-kit/run-g1.ps1 -Hosted -OutputPath hosted.json
+          if ($LASTEXITCODE) { throw 'Hosted G1 1080p60 cadence failed' }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: hosted-cadence-evidence
+          path: hosted.json
+          retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: windows-niconeon-g1-isolated
+          name: windows-niconeon-g1-cadence
           path: g1-kit/
           if-no-files-found: error
           retention-days: 14
