@@ -13,8 +13,8 @@ jobs:
     timeout-minutes: 26
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
-      CANDIDATE: f7593b206882c32d9efb6017b2dc0361c788554c
-      PRIOR: d691e229cdb524298630bea318c3ccc11c99f721
+      CANDIDATE: 95bdd573426da261370a54acf33d0e61d7e3de76
+      PRIOR: f7593b206882c32d9efb6017b2dc0361c788554c
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -29,12 +29,13 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$BASE" "$CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$PRIOR"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = 30d4c097b1ab6fb39cdd5f21863bbe6be05d2da7
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = 7933380ec6ab5002ef52120874ec0ea25b36a2a6
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           git diff --exit-code HEAD
           git diff --check "$BASE" HEAD
           git diff --exit-code "$PRIOR" HEAD -- . ':!src/app/CommentService.cpp' ':!tests/unit/comment_service_test.cpp' ':!docs/architecture.md'
-          git diff --exit-code "$BASE" "$CANDIDATE" -- src/danmaku/DanmakuTextSpriteCache.* src/danmaku/DanmakuRenderNodeItem.* src/ui
+          test "$(git rev-parse "$PRIOR^{tree}")" = 30d4c097b1ab6fb39cdd5f21863bbe6be05d2da7
+          git diff --exit-code "$BASE" "$CANDIDATE" -- src/danmaku/DanmakuTextSpriteCache.* src/danmaku/DanmakuRenderNodeItem.* src/ui src/playback .github scripts/deps
           mkdir -p evidence
           # Git for Windows and MSYS Git use different checkout normalization.
           # Seal the exact bytes on disk before the SDK and build steps.
@@ -106,6 +107,11 @@ jobs:
           ctest --test-dir build/candidate --output-on-failure --no-tests=error --repeat until-fail:3 \
             -R '^(danmaku_motion_queue|danmaku_raster_handoff|danmaku_ng_drop|application_controller|comment_service|service_regression|comment_timeline)_test$' \
             --output-junit "$(cygpath -am evidence)/repeat.xml" | tee evidence/repeat.txt
+          grep -q '100% tests passed, 0 tests failed out of 19' evidence/all.txt
+          grep -q '100% tests passed, 0 tests failed out of 7' evidence/repeat.txt
+          ! grep -iE 'Skipped|Not Run' evidence/all.txt evidence/repeat.txt || exit 1
+          build/candidate/comment_service_test.exe queuedFetchWarningBelongsToItsVideo | tee evidence/queued-warning.txt
+          grep -q '0 failed, 0 skipped' evidence/queued-warning.txt
       - name: Verify source after CTest with the original Git for Windows
         shell: bash
         run: |
