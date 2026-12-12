@@ -1,9 +1,11 @@
 #include "danmaku/DanmakuController.hpp"
 #include "danmaku/DanmakuRenderStyle.hpp"
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QSemaphore>
 #include <QTest>
+#include <QThread>
 #include <algorithm>
 
 class DanmakuRasterHandoffTest : public QObject {
