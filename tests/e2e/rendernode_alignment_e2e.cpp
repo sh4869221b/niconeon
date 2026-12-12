@@ -21,6 +21,7 @@
 #include <QSGRendererInterface>
 #include <QSGSimpleRectNode>
 #include <QScopeGuard>
+#include <QSet>
 #include <QSurfaceFormat>
 #include <QTest>
 #include <QVariantList>
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace {
 constexpr int kForegroundPixelMin = 120;
@@ -331,6 +333,7 @@ void RenderNodeAlignmentE2E::repackedSpritesMatchFrameImage() {
     overlay->setSize(viewport);
     overlay->setZ(1);
     DanmakuController controller;
+    controller.m_frameTimer.stop();
     overlay->setController(&controller);
     controller.setViewportSize(viewport.width(), viewport.height());
     controller.setPlaybackPaused(true);
@@ -363,14 +366,23 @@ void RenderNodeAlignmentE2E::repackedSpritesMatchFrameImage() {
     constexpr int pages = 8;
     constexpr int seedCount = pages * (pageSize / DanmakuRenderStyle::kItemHeightPx);
     const auto seedText = [&](int index) { return longText(QStringLiteral("seed %1").arg(index)); };
+    // Two wide images fit one handoff. Sync on this thread before issuing
+    // the next pair and count the actual render-node receipts, not just rows.
+    QSet<DanmakuSpriteId> received;
     for (int i = 0; i < seedCount; i += 2) {
         controller.appendComments({atlasComment(QString::number(i), seedText(i), 0),
                                    atlasComment(QString::number(i + 1), seedText(i + 1), 0)},
                                   0);
+        QCOMPARE(capture(), empty);
+        QCOMPARE(controller.m_receivedSpriteUploads.size(), 2);
+        for (const auto id : std::as_const(controller.m_receivedSpriteUploads))
+            received.insert(id);
     }
+    QCOMPARE(received.size(), seedCount);
     const auto primed = controller.renderSnapshot();
     QCOMPARE(primed->instances.size(), seedCount);
     for (const auto &item : primed->instances) {
+        QVERIFY(received.contains(item.spriteId));
         QVERIFY(item.widthEstimate > pageSize / 2 && item.widthEstimate <= 1400);
     }
     QCOMPARE(capture(), empty);
@@ -378,7 +390,18 @@ void RenderNodeAlignmentE2E::repackedSpritesMatchFrameImage() {
     // This candidate would be visible, but may not evict any active tile.
     const QString first = longText(QStringLiteral("III"));
     controller.appendComments({atlasComment(QStringLiteral("pressure"), first, 0)}, 1000);
-    QCOMPARE(controller.renderSnapshot()->instances.size(), seedCount + 1);
+    const auto underPressure = controller.renderSnapshot();
+    QCOMPARE(underPressure->instances.size(), seedCount + 1);
+    const auto &probe = underPressure->instances.last();
+    QVERIFY(probe.widthEstimate > pageSize / 2 && probe.widthEstimate <= 1400);
+    QCOMPARE(capture(), empty);
+    QCOMPARE(controller.m_receivedSpriteUploads, QVector<DanmakuSpriteId>{probe.spriteId});
+    // The same node already has the candidate's image. Only the atlas
+    // should reject this 385th shelf while all 384 are protected.
+    qputenv("NICONEON_DANMAKU_RENDERER", "frame_image");
+    const auto direct = capture();
+    QVERIFY(detectForeground(direct, direct.rect(), background).pixelCount > kForegroundPixelMin);
+    qunsetenv("NICONEON_DANMAKU_RENDERER");
     QCOMPARE(capture(), empty);
 
     controller.resetForSeek();
@@ -402,6 +425,10 @@ void RenderNodeAlignmentE2E::repackedSpritesMatchFrameImage() {
     qputenv("NICONEON_DANMAKU_RENDERER", "frame_image");
     const QImage reference = capture();
     QCOMPARE(reference.size(), atlas.size());
+    for (const auto &item : restored->instances) {
+        const QRect lane(0, int(item.y), viewport.width(), DanmakuRenderStyle::kItemHeightPx);
+        QVERIFY(detectForeground(reference, lane, background).pixelCount > 0);
+    }
     int differentPixels = 0;
     for (int y = 0; y < atlas.height(); ++y)
         for (int x = 0; x < atlas.width(); ++x)
@@ -411,6 +438,29 @@ void RenderNodeAlignmentE2E::repackedSpritesMatchFrameImage() {
     qunsetenv("NICONEON_DANMAKU_RENDERER");
     controller.resetForSeek();
     QCOMPARE(capture(), empty);
+
+    // One held offscreen raster and two short texts within 160 ms of exit.
+    // Both must contribute actual pixels on the first sync, before any timer.
+    controller.setPlaybackPaused(false);
+    controller.appendComments({atlasComment("held", "held", 0)}, 0);
+    QVariantList exits;
+    for (const auto &text : {QStringLiteral("WWWWWWWW"), QStringLiteral("MMMMMMMM")}) {
+        const int width = metrics.horizontalAdvance(text) + 2 * DanmakuRenderStyle::kHorizontalPaddingPx;
+        const int speed = 120 + qHash(text) % 70;
+        const int lag = int((viewport.width() + 12 + width) * 1000.0 / speed - 155);
+        exits.append(atlasComment(text, text, 12000 - lag));
+    }
+    controller.appendComments(exits, 12000);
+    const auto deadline = controller.renderSnapshot();
+    QCOMPARE(deadline->instances.size(), 3);
+    const auto visible = capture();
+    QCOMPARE(controller.m_receivedSpriteUploads.size(), 3);
+    for (const auto &row : deadline->instances) {
+        if (row.commentId == QStringLiteral("held"))
+            continue;
+        const QRect lane(0, int(row.y), viewport.width(), DanmakuRenderStyle::kItemHeightPx);
+        QVERIFY(detectForeground(visible, lane, background).pixelCount > 0);
+    }
 }
 
 int main(int argc, char **argv) {

@@ -28,114 +28,193 @@ int rasterDprMilli(qreal dpr) {
 void DanmakuTextSpriteCache::clear() {
     m_widthCache.clear();
     m_spriteIds.clear();
+    m_rasters.clear();
     m_pendingRasters.clear();
-    m_pendingRasterQueue.clear();
+    m_nextRequestOrder = 0;
     m_widthMeasurementCount = 0;
+}
+
+DanmakuTextSpriteCache::EnsureResult DanmakuTextSpriteCache::registerSprite(const QString &text, int fontPixelSize,
+                                                                            qreal devicePixelRatio) {
+    const int dprMilli = rasterDprMilli(devicePixelRatio);
+    if (!dprMilli) {
+        return {};
+    }
+    const SpriteKey key{text, fontPixelSize, dprMilli};
+    const auto spriteIt = m_spriteIds.constFind(key);
+    if (spriteIt != m_spriteIds.constEnd()) {
+        const auto id = spriteIt.value();
+        return {id, m_rasters.constFind(id)->widthEstimate, false};
+    }
+
+    const auto id = m_nextSpriteId++;
+    const int widthEstimate = ensureWidthEstimate(text, fontPixelSize);
+    m_spriteIds.insert(key, id);
+    m_rasters.insert(id, Raster{key, widthEstimate});
+    return {id, widthEstimate, false};
 }
 
 DanmakuTextSpriteCache::EnsureResult DanmakuTextSpriteCache::ensureSprite(const QString &text, int fontPixelSize,
                                                                           qreal devicePixelRatio) {
-    const int dprMilli = rasterDprMilli(devicePixelRatio);
-    if (!dprMilli)
-        return {};
-
-    EnsureResult result;
-    result.widthEstimate = ensureWidthEstimate(text, fontPixelSize);
-    const SpriteKey key{
-        text,
-        fontPixelSize,
-        dprMilli,
-    };
-    const auto spriteIt = m_spriteIds.constFind(key);
-    if (spriteIt != m_spriteIds.constEnd()) {
-        result.spriteId = spriteIt.value();
-        return result;
-    }
-
-    result.spriteId = m_nextSpriteId++;
-    m_spriteIds.insert(key, result.spriteId);
-    const PendingRaster pending{
-        key,
-        result.spriteId,
-        result.widthEstimate,
-    };
-    m_pendingRasters.insert(key, pending);
-    m_pendingRasterQueue.enqueue(pending);
-    result.queuedRaster = true;
+    auto result = registerSprite(text, fontPixelSize, devicePixelRatio);
+    result.queuedRaster = requestRaster(result.spriteId);
     return result;
+}
+
+bool DanmakuTextSpriteCache::requestRaster(DanmakuSpriteId id) {
+    auto raster = m_rasters.find(id);
+    if (raster == m_rasters.end() || raster->state != RasterState::Registered) {
+        return false;
+    }
+    raster->state = RasterState::Pending;
+    raster->requestOrder = m_nextRequestOrder++;
+    m_pendingRasters.emplace(raster->requestOrder, id);
+    return true;
+}
+
+bool DanmakuTextSpriteCache::isPending(DanmakuSpriteId id) const {
+    const auto raster = m_rasters.constFind(id);
+    return raster != m_rasters.cend() && raster->state == RasterState::Pending;
+}
+
+bool DanmakuTextSpriteCache::awaitsDelivery(DanmakuSpriteId id) const {
+    const auto raster = m_rasters.constFind(id);
+    return raster != m_rasters.cend() && (raster->state == RasterState::Pending || raster->state == RasterState::Baked);
+}
+
+DanmakuSpriteId DanmakuTextSpriteCache::earliestPendingExit(const RasterPriorities &priorities,
+                                                            qint64 availableBytes) const {
+    DanmakuSpriteId earliest = 0;
+    for (auto it = priorities.cbegin(); it != priorities.cend(); ++it) {
+        if (it->rank != RasterPriority::NearExit || !pendingRasterFits(it.key(), availableBytes)) {
+            continue;
+        }
+        const auto best = priorities.value(earliest);
+        if (!earliest || *it < best ||
+            (*it == best &&
+             m_rasters.constFind(it.key())->requestOrder < m_rasters.constFind(earliest)->requestOrder)) {
+            earliest = it.key();
+        }
+    }
+    return earliest;
+}
+
+bool DanmakuTextSpriteCache::pendingRasterFits(DanmakuSpriteId id, qint64 bytes) const {
+    const auto raster = m_rasters.constFind(id);
+    return raster != m_rasters.cend() && raster->state == RasterState::Pending &&
+           fitsUploadBudget(rasterPixelSize(raster->widthEstimate, raster->key.devicePixelRatioMilli / 1000.0), bytes);
+}
+
+void DanmakuTextSpriteCache::deferBakedRaster(DanmakuSpriteId id) {
+    auto raster = m_rasters.find(id);
+    if (raster != m_rasters.end() && raster->state == RasterState::Baked) {
+        raster->state = RasterState::Pending;
+        m_pendingRasters.emplace(raster->requestOrder, id);
+    }
+}
+
+bool DanmakuTextSpriteCache::hasPendingRasters() const {
+    return !m_pendingRasters.empty();
+}
+
+void DanmakuTextSpriteCache::suspendPendingRasters() {
+    for (const auto &[order, id] : m_pendingRasters) {
+        m_rasters.find(id)->state = RasterState::Registered;
+    }
+    m_pendingRasters.clear();
+}
+
+void DanmakuTextSpriteCache::discardBakedRaster(DanmakuSpriteId id) {
+    auto raster = m_rasters.find(id);
+    if (raster != m_rasters.end() && raster->state == RasterState::Baked) {
+        raster->state = RasterState::Registered;
+    }
+}
+
+void DanmakuTextSpriteCache::markDelivered(DanmakuSpriteId id) {
+    auto raster = m_rasters.find(id);
+    if (raster != m_rasters.end() && raster->state == RasterState::Baked) {
+        raster->state = RasterState::Delivered;
+    }
+}
+
+DanmakuSpriteUpload DanmakuTextSpriteCache::bakeSprite(DanmakuSpriteId id, const Raster &raster, const QSize &pixelSize,
+                                                       qreal dpr) const {
+    if (pixelSize.isEmpty()) {
+        return {};
+    }
+    const auto &key = raster.key;
+    return {id, QSize(raster.widthEstimate, DanmakuRenderStyle::kItemHeightPx),
+            rasterizeSprite(key.text, key.fontPixelSize, raster.widthEstimate, pixelSize, dpr)};
 }
 
 DanmakuSpriteUpload DanmakuTextSpriteCache::takePendingUpload(const QString &text, int fontPixelSize,
                                                               qreal devicePixelRatio) {
     const int dprMilli = rasterDprMilli(devicePixelRatio);
-    if (!dprMilli)
-        return {};
-    const SpriteKey key{
-        text,
-        fontPixelSize,
-        dprMilli,
-    };
-    const auto pendingIt = m_pendingRasters.constFind(key);
-    if (pendingIt == m_pendingRasters.constEnd()) {
+    if (!dprMilli) {
         return {};
     }
-
-    const PendingRaster pending = pendingIt.value();
-    DanmakuSpriteUpload upload;
-    upload.spriteId = pending.spriteId;
-    upload.logicalSize = QSize(pending.widthEstimate, DanmakuRenderStyle::kItemHeightPx);
+    const auto id = m_spriteIds.value({text, fontPixelSize, dprMilli});
+    if (!isPending(id)) {
+        return {};
+    }
+    auto raster = m_rasters.find(id);
     const qreal dpr = std::max(devicePixelRatio, qreal{1.0});
-    upload.image =
-        rasterizeSprite(text, fontPixelSize, pending.widthEstimate, rasterPixelSize(pending.widthEstimate, dpr), dpr);
-    m_pendingRasters.remove(key);
-    for (qsizetype i = 0; i < m_pendingRasterQueue.size(); ++i) {
-        const PendingRaster &queued = m_pendingRasterQueue.at(i);
-        if (queued.spriteId == pending.spriteId && queued.key == key) {
-            m_pendingRasterQueue.removeAt(i);
-            break;
-        }
-    }
+    auto upload = bakeSprite(id, *raster, rasterPixelSize(raster->widthEstimate, dpr), dpr);
+    m_pendingRasters.erase(raster->requestOrder);
+    raster->state = upload.image.isNull() ? RasterState::Registered : RasterState::Delivered;
     return upload;
 }
 
-QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes) {
+QVector<DanmakuSpriteUpload> DanmakuTextSpriteCache::rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes,
+                                                                             const RasterPriorities &priorities) {
     QVector<DanmakuSpriteUpload> uploads;
-    if (maxSprites <= 0) {
+    if (maxSprites <= 0 || m_pendingRasters.empty()) {
         return uploads;
     }
 
+    QVector<DanmakuSpriteId> preferred;
+    preferred.reserve(priorities.size());
+    for (auto it = priorities.cbegin(); it != priorities.cend(); ++it) {
+        if (isPending(it.key())) {
+            preferred.append(it.key());
+        }
+    }
+    const auto preferredCount = std::min<qsizetype>(maxSprites, preferred.size());
+    std::partial_sort(preferred.begin(), preferred.begin() + preferredCount, preferred.end(),
+                      [this, &priorities](DanmakuSpriteId a, DanmakuSpriteId b) {
+                          if (priorities.value(a) != priorities.value(b)) {
+                              return priorities.value(a) < priorities.value(b);
+                          }
+                          return m_rasters.constFind(a)->requestOrder < m_rasters.constFind(b)->requestOrder;
+                      });
+
     qint64 remainingBytes = maxUploadBytes;
-    while (uploads.size() < maxSprites && !m_pendingRasterQueue.isEmpty()) {
-        const PendingRaster pending = m_pendingRasterQueue.dequeue();
-        const auto pendingIt = m_pendingRasters.constFind(pending.key);
-        if (pendingIt == m_pendingRasters.constEnd() || pendingIt->spriteId != pending.spriteId) {
-            continue;
-        }
-
-        const qreal dpr = pending.key.devicePixelRatioMilli / 1000.0;
-        const QSize pixelSize = rasterPixelSize(pending.widthEstimate, dpr);
-        if (pixelSize.isEmpty()) {
-            m_pendingRasters.remove(pending.key);
-            continue;
-        }
-
+    for (int attempt = 0; attempt < maxSprites && !m_pendingRasters.empty(); ++attempt) {
+        const auto id = attempt < preferredCount ? preferred[attempt] : m_pendingRasters.begin()->second;
+        auto raster = m_rasters.find(id);
+        const qreal dpr = raster->key.devicePixelRatioMilli / 1000.0;
+        const auto pixelSize = rasterPixelSize(raster->widthEstimate, dpr);
         // Keep the first-sprite allowance so a large raster can make progress.
-        if (maxUploadBytes > 0 && !uploads.isEmpty() && !fitsUploadBudget(pixelSize, remainingBytes)) {
-            m_pendingRasterQueue.prepend(pending);
+        if (!pixelSize.isEmpty() && maxUploadBytes > 0 && !uploads.isEmpty() &&
+            !fitsUploadBudget(pixelSize, remainingBytes)) {
             break;
         }
-
-        DanmakuSpriteUpload upload;
-        upload.spriteId = pending.spriteId;
-        upload.logicalSize = QSize(pending.widthEstimate, DanmakuRenderStyle::kItemHeightPx);
-        upload.image =
-            rasterizeSprite(pending.key.text, pending.key.fontPixelSize, pending.widthEstimate, pixelSize, dpr);
-        if (maxUploadBytes > 0)
+        auto upload = bakeSprite(id, *raster, pixelSize, dpr);
+        m_pendingRasters.erase(raster->requestOrder);
+        if (upload.image.isNull()) {
+            raster->state = RasterState::Registered;
+            continue;
+        }
+        raster->state = RasterState::Baked;
+        if (maxUploadBytes > 0) {
             remainingBytes -= upload.image.sizeInBytes();
+        }
         uploads.push_back(std::move(upload));
-        m_pendingRasters.remove(pending.key);
+        if (maxUploadBytes > 0 && remainingBytes <= 0) {
+            break;
+        }
     }
-
     return uploads;
 }
 
