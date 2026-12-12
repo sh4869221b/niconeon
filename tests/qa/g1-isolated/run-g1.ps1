@@ -17,9 +17,31 @@ foreach ($required in 'app/niconeon-g1-qa.exe','media/sm90001.mp4','run-g1.ps1',
 }
 $exe = Join-Path $kit 'app/niconeon-g1-qa.exe'
 $clip = Join-Path $kit 'media/sm90001.mp4'
-$scratch = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('niconeon-g1-' +
-    [Guid]::NewGuid().ToString('N')))).FullName
-$session = New-Item -ItemType Directory -Path "$scratch/session"
+$tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+$scratchPath = [IO.Path]::Combine($tempRoot, ('niconeon-g1-' + [Guid]::NewGuid().ToString('N')))
+$sessionPath = [IO.Path]::Combine($scratchPath, 'session')
+$scratch = (New-Item -ItemType Directory -Path $scratchPath).FullName
+$session = New-Item -ItemType Directory -Path $sessionPath
+
+function Assert-OwnedWorkspace {
+    $compare = [StringComparison]::OrdinalIgnoreCase
+    $tempInfo = Get-Item -LiteralPath $tempRoot -Force
+    $scratchInfo = Get-Item -LiteralPath $scratchPath -Force
+    $sessionInfo = Get-Item -LiteralPath $sessionPath -Force
+    if (!$tempInfo.PSIsContainer -or $tempInfo.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        !$scratchInfo.PSIsContainer -or !$sessionInfo.PSIsContainer -or
+        $scratchInfo.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        $sessionInfo.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        ![string]::Equals($scratchInfo.FullName, $scratch, $compare) -or
+        ![string]::Equals($sessionInfo.FullName, $session.FullName, $compare) -or
+        ![string]::Equals($scratchInfo.FullName, $scratchPath, $compare) -or
+        ![string]::Equals($sessionInfo.FullName, $sessionPath, $compare) -or
+        ![string]::Equals($scratchInfo.Parent.FullName, $tempRoot, $compare) -or
+        ![string]::Equals($sessionInfo.Parent.FullName, $scratchPath, $compare)) {
+        throw 'Unsafe G1 workspace path'
+    }
+}
+Assert-OwnedWorkspace
 $child = New-Object Diagnostics.ProcessStartInfo
 $child.FileName = $exe
 $child.WorkingDirectory = $session.FullName
@@ -72,6 +94,7 @@ try {
             if ($line -match '(G1_QA|^QA |[Ff]ailed|[Ee]rror)') { Write-Host $line }
         }
     }
+    Assert-OwnedWorkspace
     $entries = @(Get-ChildItem -LiteralPath $session.FullName -Force -Recurse)
     foreach ($entry in $entries) {
         Write-Host "G1 QA isolated residue $([IO.Path]::GetRelativePath($session.FullName, $entry.FullName))"
@@ -90,8 +113,9 @@ try {
     if (@($entries | Where-Object { $_.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) }).Count) {
         throw 'Unexpected redirection within workspace'
     }
-    Remove-Item -LiteralPath $session.FullName -Force -Recurse
-    Remove-Item -LiteralPath $scratch
+    Assert-OwnedWorkspace
+    Remove-Item -LiteralPath $sessionPath -Force -Recurse
+    [IO.Directory]::Delete($scratchPath, $false)
     $remaining = Test-Path -LiteralPath $scratch
     Write-Host "G1 QA workspace_remaining=$remaining"
     if ($remaining) { throw 'G1 QA workspace cleanup failed' }
