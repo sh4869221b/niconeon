@@ -1,4 +1,4 @@
-name: Windows paired full NG refresh and follow-up latency
+name: Windows paired NG refresh and held filter accounting
 on:
   push:
     branches: [qa/motion-refresh-78]
@@ -58,7 +58,7 @@ jobs:
           scripts/deps/install_windows_qt_prebuilt.sh
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
           sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
-      - name: Compare both immutable sources in B A A B order on one runner
+      - name: Hold the sixteenth command through delivery or shutdown
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -71,7 +71,7 @@ jobs:
           for arm in FIXED PRIOR PRIOR FIXED; do
             run=$((run+1))
             file="evidence/$arm-$run"
-            timeout 120 "build/qa/$arm.exe" -o "$file.xml,junitxml" -o "$file.txt,txt" || { tail -40 "$file.txt"; exit 1; }
+            timeout 120 "build/qa/$arm.exe" full -o "$file.xml,junitxml" -o "$file.txt,txt" || { tail -40 "$file.txt"; exit 1; }
             tail -3 "$file.txt"
             grep -q '8 passed, 0 failed, 0 skipped' "$file.txt"
             test "$(grep -c 'REFRESH .* next_gui_ns=' "$file.txt")" = 72
@@ -81,10 +81,27 @@ jobs:
               test "$(grep -c 'REFRESH .* count=10000 ' "$file.txt")" = 72
             fi
           done
+          for arm in PRIOR FIXED; do
+            for run in 1 2 3; do
+              file="evidence/backlog-$arm-$run"
+              timeout 45 "build/qa/$arm.exe" backlog -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
+              cat "$file.txt"
+              grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
+              grep -q 'BACKLOG deliver .*distinct=32 ack=32 delivered=32 depth=0 retired=1' "$file.txt"
+              grep -q 'BACKLOG stop .*distinct=16 ack=32 delivered=0 depth=0 retired=1' "$file.txt"
+              if [[ "$arm" == PRIOR ]]; then
+                grep -q 'BACKLOG deliver .*final_entries=320017 ' "$file.txt"
+                grep -q 'BACKLOG stop .*final_entries=160001 ' "$file.txt"
+              else
+                grep -q 'BACKLOG deliver .*final_entries=320000 ' "$file.txt"
+                grep -q 'BACKLOG stop .*final_entries=160000 ' "$file.txt"
+              fi
+            done
+          done
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: motion-refresh-${{ github.sha }}
+          name: motion-backlog-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14

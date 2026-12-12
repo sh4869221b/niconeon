@@ -1,6 +1,9 @@
 #include "app/CommentService.hpp"
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QScopeGuard>
+#include <QSemaphore>
+#include <QSet>
 #include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -42,9 +45,10 @@ bool seed(const QString &path, int regexCount) {
         db.setDatabaseName(path);
         ok = db.open() &&
              insert(db, 10000 - regexCount,
-                    "INSERT INTO ng_users(user_id,created_at) SELECT 'seed-'||x,'2026-01-01' FROM n") &&
-             insert(db, regexCount,
-                    "INSERT INTO regex_filters(pattern,created_at) SELECT '^rule-'||x||'$','2026-01-01' FROM n");
+                    "INSERT INTO ng_users(user_id,created_at) SELECT 'seed-'||x,'2026-01-01T00:00:00Z' FROM n") &&
+             insert(
+                 db, regexCount,
+                 "INSERT INTO regex_filters(pattern,created_at) SELECT '^rule-'||x||'$','2026-01-01T00:00:00Z' FROM n");
     }
     QSqlDatabase::removeDatabase(name);
     return ok;
@@ -85,9 +89,136 @@ class ProbeApp final : public QCoreApplication {
     }
 };
 
+class HeldSnapshot : public QObject {
+    Q_OBJECT
+  public:
+    QSemaphore in, release;
+    bool timeout = false;
+    int completed = 0;
+    qsizetype entries = 0, reserved = 0;
+    QSet<quintptr> buffers;
+    QList<quintptr> order;
+    bool shared = true;
+  public slots:
+    void pauseMutation() {
+        in.release();
+        timeout = !release.tryAcquire(1, 8000);
+    }
+    void count(const niconeon::FilterSnapshot &s) {
+        entries += s.ngUsers.size() + s.regexFilters.size();
+        reserved += s.ngUsers.capacity();
+        shared &= !s.ngUsers.isDetached();
+        const auto address = reinterpret_cast<quintptr>(s.ngUsers.constData());
+        buffers.insert(address);
+        order.append(address);
+    }
+    void ack() {
+        ++completed;
+    }
+};
+
 class Reservations final : public QObject {
     Q_OBJECT
   private slots:
+    void backlog_data() {
+        QTest::addColumn<bool>("cancel");
+        QTest::newRow("deliver") << false;
+        QTest::newRow("stop") << true;
+    }
+    void backlog() {
+        QFETCH(bool, cancel);
+        auto &app = *static_cast<ProbeApp *>(qApp);
+        app.dispatcher = nullptr;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("data.db");
+        auto peer = Store::openWithPaths(path, temp.filePath("peer.db"));
+        QVERIFY(peer && seed(path, 0));
+        ServiceOptions options;
+        options.storePaths = StorePaths{path, temp.filePath("local.db")};
+        CommentService service(options);
+        QEventLoop loop;
+        auto init = connect(&service, &CommentService::filtersChanged, &loop, &QEventLoop::quit);
+        QVERIFY(dispatch(loop));
+        QVERIFY(service.listFilters() && dispatch(loop));
+        disconnect(init);
+        QTRY_COMPARE(service.queueDepth(), 0);
+        auto *worker = app.dispatcher.load();
+        QVERIFY(worker && worker->thread() != qApp->thread());
+        QPointer<QThread> owner = worker->thread();
+        QVERIFY((*peer)->removeNgUser("seed-0").value_or(false));
+        QVERIFY((*peer)->addNgUser("new").value_or(std::nullopt));
+
+        HeldSnapshot capture;
+        auto tap = [&](const char *signal, const char *slot) {
+            auto *type = worker->metaObject();
+            for (int i = type->methodOffset(); i < type->methodCount(); ++i) {
+                auto method = type->method(i);
+                if (method.methodType() == QMetaMethod::Signal && method.name() == signal) {
+                    auto *receiver = capture.metaObject();
+                    return bool(connect(worker, method, &capture, receiver->method(receiver->indexOfSlot(slot)),
+                                        Qt::DirectConnection));
+                }
+            }
+            return false;
+        };
+        QVERIFY(tap("filtersChanged", "count(niconeon::FilterSnapshot)"));
+        QVERIFY(tap("ngAdded", "pauseMutation()"));
+        QVERIFY(tap("commandFinished", "ack()"));
+        QList<quintptr> delivered;
+        QList<int> depths;
+        connect(&service, &CommentService::filtersChanged, &loop, [&](const FilterSnapshot &snapshot) {
+            delivered.append(reinterpret_cast<quintptr>(snapshot.ngUsers.constData()));
+            depths.append(service.queueDepth());
+        });
+        QSignalSpy stopped(&service, &CommentService::stopped);
+        const auto resume = qScopeGuard([&] { capture.release.release(); });
+        for (int i = 0; i < 15; ++i)
+            QVERIFY(service.listFilters());
+        QVERIFY(service.addNgUser("new"));
+        for (int i = 0; i < 16; ++i)
+            QVERIFY(service.listFilters());
+        QVERIFY(!service.listFilters());
+        QVERIFY(capture.in.tryAcquire(1, 4000));
+        QCOMPARE(service.queueDepth(), 32);
+        QCOMPARE(capture.completed, 15);
+        QCOMPARE(capture.buffers.size(), 15);
+        QCOMPARE(capture.entries, 150000);
+        QVERIFY(capture.shared && delivered.isEmpty());
+        const auto heldSlots = capture.reserved;
+        auto done = std::make_shared<QSemaphore>();
+        QVERIFY(QMetaObject::invokeMethod(worker, [done] { done->release(); }, Qt::QueuedConnection));
+        if (cancel) {
+            service.shutdown();
+            QVERIFY(!service.listFilters());
+        }
+        capture.release.release();
+        QVERIFY(done->tryAcquire(1, 4000));
+        QVERIFY(!capture.timeout && delivered.isEmpty() && capture.shared);
+        QCOMPARE(capture.completed, 32);
+        QCOMPARE(service.queueDepth(), 32);
+        const int expected = cancel ? 16 : 32;
+        QCOMPARE(capture.order.size(), expected);
+        QCOMPARE(capture.buffers.size(), expected);
+        QVERIFY(capture.entries == expected * 10000 || capture.entries == expected * 10000 + (expected - 15));
+        QVERIFY(capture.reserved >= capture.entries);
+        QTRY_COMPARE(service.queueDepth(), 0);
+        if (cancel) {
+            QVERIFY(delivered.isEmpty());
+        } else {
+            QCOMPARE(delivered, capture.order);
+            for (int i = 0; i < 32; ++i)
+                QCOMPARE(depths.at(i), 32 - i);
+            service.shutdown();
+        }
+        QTRY_COMPARE(stopped.size(), 1);
+        QVERIFY(owner.isNull());
+        qInfo().nospace() << "BACKLOG " << QTest::currentDataTag()
+                          << " slots=32 waiting=16 active=1 posted=15 entries=150000 capacity=" << heldSlots
+                          << " final_lists=" << capture.order.size() << " final_entries=" << capture.entries
+                          << " final_capacity=" << capture.reserved << " distinct=" << capture.buffers.size()
+                          << " ack=32 delivered=" << delivered.size() << " depth=0 retired=1";
+    }
     void full_data() {
         QTest::addColumn<int>("regexCount");
         QTest::addColumn<QString>("operation");
@@ -115,6 +246,10 @@ class Reservations final : public QObject {
             CommentService service(options);
             QEventLoop loop;
             QSignalSpy errors(&service, &CommentService::operationFailed), added(&service, &CommentService::ngAdded);
+            connect(&service, &CommentService::warning, &loop, [&](const QString &message) {
+                qWarning() << message;
+                loop.exit(2);
+            });
             auto sample = std::make_shared<Sample>();
             int reports = 0;
             qsizetype count = 0;
