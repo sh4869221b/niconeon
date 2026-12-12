@@ -1,0 +1,31 @@
+# Windows first-use timing diagnostic for #65
+
+Use a new scratch directory for this synthetic experiment. Verify the Actions ZIP SHA-256, extract the test-only ZIP, and run inside it in PowerShell 7. Supply the original **outer** runtime archive from 16598159981. The script checks that archive and the nested manifests. Never run the product executable. Only the test children see the isolated environment. Do not enable the hosted software flag on a native machine.
+
+```powershell
+pwsh -NoProfile -File ./first-use.ps1 -RuntimeArchive X:\QA\runtime.zip
+if ($LASTEXITCODE) { throw 'incomplete collection' }
+$results = @(Get-ChildItem -Directory -Filter 'clock-*')
+if ($results.Count -ne 1) { throw 'use one fresh extraction' }
+python -B ./first-use.py $results[0].FullName
+```
+
+A zero collector exit only confirms collection. The independent analyzer keeps the CPU, service, cold and timeline checks and compares the first frame against the pinned GUI executable. Exit 2 means missing or invalid trace evidence. Exit 3 rejects first-visible or other mandatory equivalence, even if all stable frames match. See first-use-results.json, native.json, audit.json, timeline.json and the individual logs. Offscreen is a separate original audit with its own unresolved on-device font differences. The original unmodified early.ps1/early.py and audit.ps1/audit.py are retained for reference. No equivalence gate was waived.
+
+## Comparison
+
+Each child starts a fresh process. Same native Qt 6.12.1 OpenGL viewport 800×288 at DPR 1, QFont recipe, four synthetic IDs, three unique images, one duplicated mixed-script string, identical forced fully entered pose and a single first sync. The motion worker is disabled for all poses, as in the earlier kit. The draw pose jumps forward 2700 ms to show all four lanes. This deliberately checks first-sync availability. It does not measure the natural time between admission and a scrolling pixel crossing the edge, video startup, audio, physical presentation or user incidence.
+
+* lead and repeatLead offer the known group at 950 and refresh at 1000 before admission at 1050. landed uses the corresponding landing, known uses only 1000, and cold first learns the group at admission. These are media positions. Read actual wall lead from the timestamps. No pose waits on preparation between the first offer and grab.
+* thread starts the same worker without a font request before the schedule. ascii, other and warm first prepare one ASCII, disjoint mixed-script, or identical mixed-script key respectively on the retained worker. process does the identical prime in a separate controller and destroys that worker. warmCold has the same prime but no known-key offer. Only these explicit causal controls wait for their setup. Every priming image is discarded before the schedule, with no registered width, active row or pending upload. Include prime cost when reading the results. A faster conditional width is not an end-to-end win.
+* probe is a separate perturbing control. A third thread tries a read-only public font-database lookup shortly after worker advance begins. A post-run lookup gives context. No installed face list, family, image, account or media is recorded. Slow overlapping access is consistent with contention but cannot establish ownership or isolate an internal lock. The observer joins only after the pixel checks.
+* expose tests overlap only if data and DPR are already known before window exposure. A real filtered 950 preview runs before independent show/expose/blank work, without adding a wait. The normal 950 and 1000 refreshes still run. Do not assume these preconditions at startup or change the application launch order.
+* service and repeatService use the actual ApplicationController 50 ms timer, CommentService worker, timeline, GUI batch, admission and renderer. The clock returns controlled 950,1000,1050 and the memory store receives the same fixed synthetic dataset. The controlled clock is armed after opened. No real player, file, fetching, extra GUI polling, late wait for raster completion or test sleep drives the three requests. Qt's event loop exits on admission delivery. The same pose and first-sync oracle follow.
+
+## Time boundaries
+
+In parent 9d578073 the request, worker and admission offsets were relative to an early steady-clock origin. appendNs and firstGrabNs were cumulative values from a different QElapsedTimer started just before append. The old beforeGrabNs precedes entering grabWindow, not updatePaintNode itself. Neither cumulative value can be subtracted directly from an early offset. Parent paint is the first image, not all three.
+
+All new USE_TRACE and scene times use a single steady-clock epoch per process. USE_TRACE entries contain index, event, ns, lane, integer parameter and optional cumulative thread CPU ns. The index orders slots, not concurrent events. Sort by timestamp. Lane 1 is GUI, 2 worker, 3 observer, 4 service. Render callbacks may run separately or on the GUI thread. Thread CPU comes from GetThreadTimes with coarse accounting. Zero deltas do not rule out CPU work. The worker first removes work under its private mutex. outsideLock is after unlock, before sizing. metricsBegin, advanceBegin, advanceEnd and sized enclose QFontMetrics construction, horizontalAdvance and size preflight. Per-key paintEnd includes the image append. publishLock and publishAcquired surround reacquisition. releaseBefore and releaseAfter bracket the release store. The acquire can occur between them. claimLock is before the GUI upload lock, claimAttempt after, acquired on the success path after the acquire load. handoff precedes appending and receipt marks consumption under the upload lock. Check first syncBegin and syncEnd inside the grab. CPU receipt does not prove a rendered pixel. Exact foreground templates, geometry and frame digests supply the independent image evidence.
+
+For QtBase 6.12.1 see src/gui/text/qfontmetrics.cpp horizontalAdvance, qfont.cpp engineForScript and QFontCache, qfontdatabase.cpp applicationFallbackFontFamilies, and Windows qwindowsfontdatabasebase.cpp per-thread data. Application code holds neither the worker mailbox mutex nor the GUI upload mutex during the worker's sizing or paint. The Qt font database is shared. The timings alone do not distinguish all Qt or OS lock paths.
