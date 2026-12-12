@@ -41,7 +41,7 @@ def load(folder,label,n,hosted):
 
 def scene_pair(gui, worker, known):
     for arm in (gui,worker):
-        check.require(arm['known']==known and arm['appendNs']>=0 and
+        check.require(arm['known']==known and arm['firstSyncs']==1 and arm['appendNs']>=0 and
                       arm['appendNs']<=arm['firstGrabNs']<=arm['stableCheckNs'], 'fixture identity or time')
         g=arm['geometry']
         check.require([v[0] for v in g]==list('ABCD') and len({v[1] for v in g})==3 and g[0][1]==g[2][1],

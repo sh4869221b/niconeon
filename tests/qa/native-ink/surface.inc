@@ -82,7 +82,19 @@ void RenderNodeAlignmentE2E::desktopInk() {
     window.setColor(background);
     auto *backdrop = new BackgroundItem(window.contentItem(), background);
     backdrop->setSize(viewport);
-    auto *overlay = new DanmakuRenderNodeItem(window.contentItem());
+    class CountedOverlay final : public DanmakuRenderNodeItem {
+      public:
+        using DanmakuRenderNodeItem::DanmakuRenderNodeItem;
+        std::atomic<int> completedSyncs{0};
+
+      protected:
+        QSGNode *updatePaintNode(QSGNode *node, UpdatePaintNodeData *data) override {
+            auto *result = DanmakuRenderNodeItem::updatePaintNode(node, data);
+            ++completedSyncs;
+            return result;
+        }
+    };
+    auto *overlay = new CountedOverlay(window.contentItem());
     overlay->setSize(viewport);
     overlay->setZ(1);
     overlay->setController(&c);
@@ -179,8 +191,14 @@ void RenderNodeAlignmentE2E::desktopInk() {
                 bits |= 1 << i;
         return bits;
     };
+    // Snapshot notifications are queued. Demand the same one sync as firstInk
+    // before reading the target, without draining events or awaiting a result.
+    const int before = overlay->completedSyncs.load();
+    overlay->update();
     const auto first = sample();
     const auto firstNs = timer.nsecsElapsed();
+    const auto firstSyncs = overlay->completedSyncs.load() - before;
+    QCOMPARE(firstSyncs, 1);
     QCOMPARE(first.size(), viewport);
     const int firstMask = mask(first);
     QImage steady;
@@ -195,6 +213,7 @@ void RenderNodeAlignmentE2E::desktopInk() {
                              {"hits", hits},
                              {"geometry", geometry},
                              {"firstMask", firstMask},
+                             {"firstSyncs", firstSyncs},
                              {"first", QString::fromLatin1(frameSha(first))},
                              {"stable", QString::fromLatin1(frameSha(steady))},
                              {"empty", QString::fromLatin1(frameSha(blank))},

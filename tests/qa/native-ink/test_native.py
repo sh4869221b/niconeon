@@ -21,12 +21,12 @@ class TestOracle(unittest.TestCase):
                 verify_device(bad,False)
 
     def test_pixels(self):
-        gui=dict(known=True,hits=0,appendNs=0,firstGrabNs=8,stableCheckNs=17,firstMask=15,first='a'*64,
+        gui=dict(known=True,hits=0,appendNs=0,firstGrabNs=8,stableCheckNs=17,firstSyncs=1,firstMask=15,first='a'*64,
                  stable='a'*64,empty='c'*64,geometry=[[i,j,10,20,30] for i,j in zip('ABCD',[1,2,1,3])])
         worker=dict(gui,hits=3)
         self.assertTrue(scene_pair(gui,worker,True))
         self.assertFalse(scene_pair(gui,dict(worker,firstMask=0,first=worker['empty']),True))
-        for bad in [dict(worker,stable='b'*64),dict(worker,hits=0),dict(worker,geometry=worker['geometry'][:3])]:
+        for bad in [dict(worker,stable='b'*64),dict(worker,hits=0),dict(worker,firstSyncs=0),dict(worker,geometry=worker['geometry'][:3])]:
             with self.assertRaises(ValueError):
                 scene_pair(gui,bad,True)
 
