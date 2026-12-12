@@ -30,9 +30,11 @@ constexpr int arm = MOTION_ARM;
 constexpr int rounds = 32;
 
 struct Gate {
+    std::atomic<QThread *> holder{nullptr};
     std::atomic<bool> entered{false}, expired{false}, released{false};
     std::promise<void> resume;
     void hold() {
+        holder = QThread::currentThread();
         entered = true;
         expired = resume.get_future().wait_for(10s) != std::future_status::ready;
     }
@@ -315,6 +317,59 @@ class DanmakuRasterHandoffTest final : public QObject {
         QCOMPARE(blocked, arm == 1 ? 8 : 0);
     }
 
+#if MOTION_ARM
+    void controllerGoneBeforeBothRelays() {
+        ServiceOptions options;
+        options.memoryStore = true;
+        auto control = std::make_unique<ApplicationController>(options);
+        QPointer<ApplicationController> ctl = control.get();
+        QPointer<CommentService> service = ctl->findChild<CommentService *>();
+        QPointer<DanmakuController> motion = ctl->danmaku();
+        QVERIFY(service && motion && motion->m_updateWorker);
+        setup(*motion);
+        QPointer<QThread> motionOwner = motion->m_updateWorker->thread();
+        QPointer<DanmakuUpdateWorker> worker = motion->m_updateWorker;
+        motion->appendComments(rows(1, 1), 0);
+        auto a = std::make_shared<Gate>(), b = std::make_shared<Gate>();
+        auto &app = *static_cast<ProbeApp *>(qApp);
+        const auto cleanup = qScopeGuard([&] {
+            a->release();
+            b->release();
+            app.comment.store(nullptr);
+        });
+        QVERIFY(QMetaObject::invokeMethod(worker.data(), [a] { a->hold(); }, Qt::QueuedConnection));
+        QTRY_VERIFY(a->entered.load());
+        motion->scheduleWorkerFrame(16, 0);
+        QVERIFY(motion->m_workerBusy);
+        QObject receiver;
+        int relayed = 0;
+        connect(motion.data(), &DanmakuController::renderSnapshotChanged, &receiver, [&] { ++relayed; });
+        connect(motion.data(), &DanmakuController::motionWorkerStopped, &receiver, [&] { ++relayed; });
+        connect(service.data(), &CommentService::stopped, &receiver, [&] { ++relayed; });
+        connect(ctl.data(), &ApplicationController::readyToQuit, &receiver, [&] { ++relayed; });
+        app.comment.store(b);
+        ctl->shutdown();
+        QTRY_VERIFY(b->entered.load());
+        QPointer<QThread> serviceOwner = b->holder.load();
+        QVERIFY(serviceOwner && serviceOwner != motionOwner);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        control.reset();
+        auto destroyUs = elapsed.nsecsElapsed() / 1000;
+        QVERIFY(!ctl && !motion && !service && worker && serviceOwner && motionOwner);
+        QVERIFY(!a->expired && !b->expired);
+        a->release();
+        QTRY_VERIFY(!worker && !motionOwner);
+        QVERIFY(serviceOwner);
+        b->release();
+        QTRY_VERIFY(!serviceOwner);
+        QVERIFY(!a->expired && !b->expired);
+        QCOMPARE(relayed, 0);
+        qInfo().nospace() << "STRESS arm=" << arm << " destroyed_while_held=2 destroy_us=" << destroyUs
+                          << " late_relays=" << relayed;
+    }
+#endif
+
     void crossings() {
         DanmakuController c;
         setup(c);
@@ -456,12 +511,41 @@ class DanmakuRasterHandoffTest final : public QObject {
         constexpr int high = 4 * boundary;
         c.appendComments(rows(0, high), 0);
         mem.sample();
+        auto timedMotion = [&](const char *op, int active) {
+            Samples gui, ack, roundTrip;
+            QVERIFY(marker(c.m_updateWorker));
+            QVERIFY(identity(c, 0, active));
+            for (int i = 0; i < 32; ++i) {
+                const auto retained = c.renderSnapshot();
+                const auto x = c.m_items[1].x;
+                QElapsedTimer total;
+                total.start();
+                gui.timed([&] { tick(c); });
+                if (!arm) {
+                    QVERIFY(marker(c.m_updateWorker));
+                    ack.timed([&] { deliver(c); });
+                }
+                roundTrip.us.push_back(total.nsecsElapsed() / 1000);
+                QVERIFY(c.m_items[1].x < x);
+                QCOMPARE(retained->instances.size(), active);
+                QVERIFY(identity(c, 0, active));
+                mem.sample();
+            }
+            gui.report(op);
+            if (!arm)
+                ack.report(active == high ? "worker_18432_ack" : "worker_4609_sparse_ack");
+            roundTrip.report(active == high ? "total_18432" : "total_4609_sparse");
+        };
+        timedMotion("at_18432", high);
         // An active drag defers compaction. Pin a live row while the tail retires.
         QVERIFY(c.beginDragInternal(0, 0, 0, false));
         QVector<int> expired;
-        for (int row = boundary; row < high; ++row)
+        for (int row = boundary + 1; row < high; ++row)
             expired.append(row);
         c.releaseRowsDescending(expired);
+        c.flushPendingDiffs(true);
+        timedMotion("at_4609_sparse", boundary + 1);
+        c.releaseRowsDescending({boundary});
         QVERIFY(!c.maybeCompactRows());
         c.flushPendingDiffs(true);
         QVERIFY(identity(c, 0, boundary));
