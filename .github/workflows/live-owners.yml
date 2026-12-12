@@ -11,10 +11,19 @@ jobs:
   qualify:
     runs-on: windows-latest
     timeout-minutes: 26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: original
+            product: 95bdd573426da261370a54acf33d0e61d7e3de76
+            tree: 7933380ec6ab5002ef52120874ec0ea25b36a2a6
+          - arm: bounded
+            product: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
+            tree: 746f4686e0163e65da68ff0b4884fcb2ecc5e594
     env:
-      BASE: 03c080b5b08caac9446f4648b16967850efe7db4
-      PRODUCT: 95bdd573426da261370a54acf33d0e61d7e3de76
-      PRODUCT_TREE: 7933380ec6ab5002ef52120874ec0ea25b36a2a6
+      PRODUCT: ${{ matrix.product }}
+      PRODUCT_TREE: ${{ matrix.tree }}
       ORIGINAL: 95bdd573426da261370a54acf33d0e61d7e3de76
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
@@ -32,6 +41,7 @@ jobs:
           git diff --exit-code "$ORIGINAL" HEAD -- . ':!tests/qa/live-owners' ':!.github/workflows/live-owners.yml'
           git merge-base --is-ancestor "$ORIGINAL" "$PRODUCT"
           git diff --check "$ORIGINAL" "$PRODUCT"
+          git diff --exit-code "$ORIGINAL" "$PRODUCT" -- . ':!docs/application-contracts.md' ':!src/filters/FilterManager.cpp' ':!src/storage/Store.cpp' ':!src/storage/Store.hpp' ':!tests/unit/filter_manager_test.cpp'
           mkdir -p D:/product evidence
           echo "workflow=$GITHUB_SHA product=$PRODUCT tree=$PRODUCT_TREE runtime=$RUNTIME_SHA" | tee evidence/source.txt
           git archive "$PRODUCT" | tee D:/product.tar | tar -xf - -C D:/product
@@ -102,7 +112,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: motion-direct-${{ github.sha }}
+          name: motion-direct-${{ matrix.arm }}-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14

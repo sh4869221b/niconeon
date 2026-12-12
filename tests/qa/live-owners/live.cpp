@@ -1,6 +1,7 @@
 #include "app/ApplicationController.hpp"
 #include "danmaku/DanmakuUpdateWorker.hpp"
 
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QPointer>
 #include <QScopeGuard>
@@ -114,8 +115,17 @@ class DanmakuMotionTest final : public QObject {
         auto bytes = std::make_shared<std::atomic<qsizetype>>(0);
         // Installed after production connections. Both owner signal stacks
         // remain live and the GUI has not consumed the queued replies.
-        QVERIFY(connect(comment, SIGNAL(filtersChanged(niconeon::FilterSnapshot)), &observer, SLOT(hold()),
-                        Qt::DirectConnection));
+        const auto *meta = comment->metaObject();
+        QMetaMethod published;
+        for (int i = meta->methodOffset(); i < meta->methodCount(); ++i) {
+            const auto method = meta->method(i);
+            if (method.methodType() == QMetaMethod::Signal && method.name() == "filtersChanged")
+                published = method;
+        }
+        const auto *sink = observer.metaObject();
+        QVERIFY(published.isValid());
+        QVERIFY(
+            connect(comment, published, &observer, sink->method(sink->indexOfSlot("hold()")), Qt::DirectConnection));
         connect(
             d->m_updateWorker, &DanmakuUpdateWorker::frameProcessed, &observer,
             [mg, bytes](const DanmakuWorkerFramePtr &f) {
