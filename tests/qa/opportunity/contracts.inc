@@ -249,3 +249,164 @@
         QCoreApplication::processEvents();
         QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
     }
+
+    void denseEntry_data() {
+        QTest::addColumn<int>("pose");
+        const char *labels[]={"fifo-original-negative","entry-ready","entry-held","seek-after-take",
+                              "cancel-held","DPR-after-take","changed-identity","paused-before-transfer"};
+        for(int i=0;i<8;++i) QTest::newRow(labels[i])<<i;
+    }
+    void denseEntry() {
+        QFETCH(int,pose);
+        using namespace niconeon;
+        rankSameTimeEntry=pose!=0;
+        const auto reset=qScopeGuard([]{rankSameTimeEntry=false;});
+        FilterEngine filters;
+        CommentList rows;
+        for(int i=0;i<12;++i) rows.push_back({QString::number(i+14),26500,"user"+QString::number(i),
+                                               QStringLiteral("初見%1 ไทย 한글").arg(i)});
+        CommentTimeline t("burst",rows);
+        const PlaybackTick before{26466,false,false};
+        QVERIFY(t.process({before},filters,{}));
+        EntryHint hint;
+        const auto keys=t.previewFor(before,filters,&hint);
+        QCOMPARE(keys.size(),8);
+        QCOMPARE(hint.rows,pose?12:0);
+        QCOMPARE(t.previewFor(before,filters,&hint),keys);
+        auto batch=t.process({{26599,false,false}},filters,{});
+        QVERIFY(batch);
+        QCOMPARE(batch->emitComments.size(),12);
+        PaintGate gate(pose==2||pose==4?1:99);
+        DanmakuController c(nullptr,[&]{gate.beforePaint();});
+        const auto release=qScopeGuard([&]{gate.release.release();});
+        c.m_frameTimer.stop();
+        c.setPlaybackPaused(false);
+        c.setViewportSize(1012,610);
+        QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+        c.rasterizePendingSpritesWithinBudget();
+        c.prepareUpcoming(keys,hint);
+        if (pose==2 || pose==4) QTRY_VERIFY(gate.entered.load());
+        else QTRY_COMPARE(c.preparedCountForTesting(),8);
+        c.prepareUpcoming(keys,hint);
+        QVariantList admitted;
+        if (pose==6)
+            batch->emitComments[6].text="changed";
+        for (const auto &e:std::as_const(batch->emitComments))
+            admitted.append(comment(e.commentId,e.text,e.atMs));
+        c.appendComments(admitted,26599);
+        auto frame=c.renderSnapshot();
+        QCOMPARE(frame->instances.size(),12);
+        for (int i=0;i<12;++i)
+            QCOMPARE(frame->instances[i].commentId,QString::number(i+14));
+        if (pose==6) {
+            QCOMPARE(c.m_splitLeader.load(),0u);
+            QCOMPARE(c.previewHitsForTesting(),0);
+            QTRY_COMPARE(c.m_pendingSpriteUploads.size(),8);
+            return;
+        }
+        if (pose==2 || pose==4) {
+            QCOMPARE(c.m_admittedPreview.size(),8);
+            QCOMPARE(gate.attempts.load(),1);
+            QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+            if (pose==4) c.resetForSeek();
+            gate.release.release();
+            QVERIFY(published(c));
+            if (pose==4) {
+                QVERIFY(!c.collectReadySpriteRaster());
+                QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+                QCOMPARE(c.m_splitLeader.load(),0u);
+                return;
+            }
+            QVERIFY(c.collectReadySpriteRaster());
+        }
+        QCOMPARE(c.m_pendingSpriteUploads.size(),8);
+        QCOMPARE(gate.attempts.load(),8);
+        QCOMPARE(c.previewHitsForTesting(),8);
+        if (pose==7) c.setPlaybackPaused(true);
+        quint64 ticket=0;
+        const auto first=c.takePendingSpriteUploads(1,&ticket);
+        QCOMPARE(first.size(),8);
+        QVERIFY(batchBytes(first)<=kBatchBytes);
+        QCOMPARE(bool(ticket),pose!=0);
+        if (pose==3 || pose==5) {
+            if (pose==3) c.resetForSeek();
+            else c.setRenderDevicePixelRatio(1.5);
+            c.resumeAfterTransfer(1,ticket);
+            if (pose==3) {
+                QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+                QCOMPARE(gate.attempts.load(),8);
+            } else {
+                QTRY_VERIFY(!c.m_pendingSpriteUploads.isEmpty());
+                for (const auto &image:c.takePendingSpriteUploads(1))
+                    QCOMPARE(image.image.devicePixelRatio(),1.5);
+            }
+            return;
+        }
+        c.resumeAfterTransfer(2,ticket);
+        QVERIFY(c.m_paintingSpriteIds.isEmpty());
+        if (pose) {
+            c.resumeAfterTransfer(1,ticket);
+            c.resumeAfterTransfer(1,ticket);
+        } else c.rasterizePendingSpritesWithinBudget();
+        QTRY_COMPARE(c.m_pendingSpriteUploads.size(),4);
+        quint64 stale=999;
+        const auto second=c.takePendingSpriteUploads(1,&stale);
+        QCOMPARE(second.size(),4);
+        QCOMPARE(stale,0ull);
+        QVERIFY(batchBytes(second)<=kBatchBytes);
+        QCOMPARE(gate.attempts.load(),12);
+        QVERIFY(gate.offGui.load());
+        c.resumeAfterTransfer(1,ticket);
+        c.rasterizePendingSpritesWithinBudget();
+        QVERIFY(c.takePendingSpriteUploads(1).isEmpty());
+        const auto all=first+second;
+        // Independent GUI reference. Reordering preparation must not renumber a single row.
+        QSet<int> leading;
+        for (int i=0;i<12;++i) {
+            const auto &e=rows[i];
+            const auto id=frame->instances[i].spriteId;
+            Cache oracle;
+            oracle.ensureSprite(e.text,DanmakuRenderStyle::kTextPixelSize,1);
+            auto match=std::find_if(all.cbegin(),all.cend(),[id](const auto &u){return u.spriteId==id;});
+            QVERIFY(match!=all.cend());
+            QCOMPARE(match->image,oracle.rasterizePendingSprites(1,kBatchBytes).front().image);
+            if (match-all.cbegin()<8) leading.insert(i+14);
+        }
+        // Two original hosted first-sync witnesses. Replay the fixed eligible sets.
+        const QSet<int> a{18,19,20,23,25}, b{18,19,20,22,23,25};
+        QCOMPARE((a-leading).size(),pose?0:2);
+        QCOMPARE((b-leading).size(),pose?0:3);
+        if (pose) QCOMPARE(leading,QSet<int>({20,25,23,18,19,22,16,21}));
+    }
+    void entryScope() {
+        using namespace niconeon;
+        rankSameTimeEntry=true;
+        const auto reset=qScopeGuard([]{rankSameTimeEntry=false;});
+        CommentList rows;
+        for(int i=0;i<12;++i) rows.push_back({QString::number(i+14),26500,"u"+QString::number(i),QString::number(i)});
+        rows[6].text=rows[0].text;
+        FilterEngine filters;
+        EntryHint hint;
+        auto forecast=[&]{
+            CommentTimeline timeline("fixture",rows);
+            const PlaybackTick tick{26466,false,false};
+            if (!timeline.process({tick},filters,{})) return QStringList{};
+            return timeline.previewFor(tick,filters,&hint);
+        };
+        QCOMPARE(forecast().front(),QString("0"));
+        QCOMPARE(hint.unique,11);
+        filters.addNgUser("u0");
+        forecast();
+        QCOMPARE(hint.rows,0);
+        rows[0].userId="other";
+        rows.back().atMs+=1;
+        forecast();
+        QCOMPARE(hint.rows,11);
+        rows.back().atMs-=1;
+        for(int i=0;i<5;++i) rows.push_back({QString::number(i+26),26500,"extra",QString::number(i+12)});
+        forecast();
+        QCOMPARE(hint.rows,0);
+        EntryKeys stable;
+        stable.add("a",150); stable.add("b",150); stable.add("c",170);
+        QCOMPARE(stable.leading(),QStringList({"c","a","b"}));
+    }

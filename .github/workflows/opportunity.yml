@@ -13,8 +13,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     env:
-      ORIGINAL_KIT_ID: '16595353677'
-      ORIGINAL_KIT_SHA256: 0e87309b0719c580a361522ce13ee4c6736205a443bab84868f267db278123fc
+      ORIGINAL_KIT_ID: '16609759616'
+      ORIGINAL_KIT_SHA256: 3e3a9567a918fdf961936a2d37488e99ab2389731ccd1793397c9c92b776cfa4
       NICONEON_TEST_SOURCE: 76ce1695a0c127f84d417377e8a7aebb719ede36
       STANDARD_RUNTIME_ID: '16598159981'
       STANDARD_RUNTIME_SHA256: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
@@ -70,6 +70,15 @@ jobs:
               [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$pwd/kit/media/sm90001.mp4")
           } finally { $zip.Dispose() }
           if ((Get-FileHash kit/media/sm90001.mp4).Hash -ine '6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4') { throw 'Wrong clip' }
+          $negative = Join-Path $env:RUNNER_TEMP 'prior-evidence.zip'
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16610173961/zip" -Headers $headers -OutFile $negative
+          if ((Get-FileHash $negative).Hash -ine 'a1c08ed7424c8250ed254643b2d75fc3c70fc36dc191ebba523b34ea40ba2368') { throw 'Prior evidence hash mismatch' }
+          Expand-Archive -LiteralPath $negative -DestinationPath D:/previous
+          $env:PYTHONPATH='D:/ink'
+          $folder=Get-ChildItem -Directory D:/previous -Filter 'results-*'
+          python -B tests/qa/opportunity/dense.py --freeze "$($folder.FullName)" --hosted
+          if ($LASTEXITCODE) { throw 'Original negative or replay drifted' }
+          Copy-Item "$($folder.FullName)/original.json" kit/
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -109,7 +118,7 @@ jobs:
           cp "$bin"/{early_strict_test,early_contract_test}.exe /ucrt64/bin/Qt6Test.dll kit/
           echo 'e697a991ec014c0defbf21db4b180be41e2ff5efba84d9a9ba8b6bc58c0fa024  kit/Qt6Test.dll' | sha256sum -c -
           cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt kit/
-          cp /d/ink/{early.json,natural.json,opportunity.json,child.ps1,run.ps1,audit.py} tests/qa/opportunity/{opportunity.py,reservations.py,test_reservations.py,README.md} kit/
+          cp /d/ink/{early.json,natural.json,opportunity.json,child.ps1,run.ps1,audit.py} tests/qa/opportunity/{dense.py,opportunity.py,reservations.py,test_reservations.py,README.md} kit/
           git rev-parse HEAD 'HEAD^{tree}' > kit/revision.txt
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv} > kit/build.txt
           (cd kit && sha256sum *.exe *.dll media/sm90001.mp4 *.ps1 *.py *.md *.txt *.json LICENSE COPYING > SHA256SUMS)
@@ -133,11 +142,11 @@ jobs:
         run: |
           kit/run.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -Hosted
       - name: Check natural timing, exact identities and visible pixel witnesses
-        if: always() && hashFiles('kit/results-*/*.json') != ''
+        if: always() && hashFiles('kit/results-*/**/*.json') != ''
         shell: pwsh
         run: |
           $dir = Get-ChildItem -Path kit -Directory -Filter 'results-*'
-          python -B kit/opportunity.py "$($dir.FullName)" --hosted
+          python -B kit/dense.py "$($dir.FullName)" --hosted
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7.0.2
         if: always() && hashFiles('kit/results-*/*') != ''

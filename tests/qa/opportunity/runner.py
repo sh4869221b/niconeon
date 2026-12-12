@@ -15,16 +15,38 @@ def replace(text,old,new,n=1):
 
 run=(src/'run.ps1').read_text(encoding='utf8')
 run=replace(run,"'gui.exe','worker.exe'", "'worker.exe','early_contract_test.exe','early_strict_test.exe','Qt6Test.dll'",2)
-run=replace(run,"'natural.json','compare.py'", "'natural.json','opportunity.json','opportunity.py','audit.py','reservations.py'")
-run=replace(run,"    $arms = @('gui','early','confirmed')","""    Run-Arm 'early_strict_test' 'unit' 'unit'
+run=replace(run,"'natural.json','compare.py'", "'natural.json','opportunity.json','opportunity.py','audit.py','reservations.py','dense.py','original.json'")
+run=replace(run,"    $arms = @('gui','early','confirmed')","""    $entryOrder = 'fifo'
+    Run-Arm 'early_strict_test' 'unit' 'unit'
     Run-Arm 'early_contract_test' 'unit' 'unit'
     $arms = @('confirmed','direct','lead','warm')""")
 run=replace(run,"                Run-Arm $arm","""                if ($scenario -eq 'fresh' -and $arm -in @('direct','warm')) { continue }
                 Run-Arm $arm""")
-run=replace(run,'Run compare.py','Run opportunity.py')
+start=run.index("    foreach ($sample in")
+end=run.index("} finally {",start)
+run=run[:start]+"""    $out = $results
+    $orders = @('fifo','entry')
+    if ($Reverse) { [array]::Reverse($orders) }
+    foreach ($order in $orders) { New-Item -ItemType Directory -Path "$out/$order" | Out-Null }
+    foreach ($sample in 'timing','pixels') {
+        foreach ($scenario in 'fresh','late') {
+            foreach ($arm in $arms) {
+                if ($scenario -eq 'fresh' -and $arm -in @('direct','warm')) { continue }
+                foreach ($entryOrder in $orders) {
+                    $results = Join-Path $out $entryOrder
+                    Run-Arm $arm $scenario $sample
+                }
+            }
+        }
+        [array]::Reverse($orders)
+    }
+    $results = $out
+"""+run[end:]
+run=replace(run,'Run compare.py','Run dense.py')
 child=(src/'child.ps1').read_text(encoding='utf8')
 child=replace(child,"if ($Arm -eq 'gui') { 'gui.exe' }", """if ($Sample -eq 'unit') { "$Arm.exe" }""")
-child=replace(child,"$proc = $null","""$child.Environment['QT_DISABLE_SHADER_DISK_CACHE']='1'
+child=replace(child,"$proc = $null","""$child.Environment['NICONEON_ENTRY_ORDER']=$entryOrder
+$child.Environment['QT_DISABLE_SHADER_DISK_CACHE']='1'
 $child.Environment['QSG_RHI_DISABLE_SHADER_DISK_CACHE']='1'
 $child.Environment['QML_DISK_CACHE']='aot'
 $child.Environment['MESA_SHADER_CACHE_DISABLE']='true'

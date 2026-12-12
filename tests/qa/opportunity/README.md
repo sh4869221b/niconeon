@@ -7,10 +7,10 @@ exposed throughout. Use a new extraction for each invocation.
 
 ```powershell
 pwsh -NoProfile -File ./run.ps1 -RuntimeArchive C:/qa/runtime.zip
-python -B ./opportunity.py (Get-ChildItem -Directory -Filter "results-*").FullName
+python -B ./dense.py (Get-ChildItem -Directory -Filter "results-*").FullName
 ```
 
-The collector checks both CPU suites, then runs twelve separate instances of
+The collector checks both CPU suites, then runs twelve pairs of
 one instrumented executable. It validates all temporary profiles and cleanup.
 The standard executable is removed from its scratch extraction before launch.
 Only CI uses -Hosted and --hosted for software OpenGL. Native analysis requires
@@ -61,3 +61,34 @@ An interrupted marker only detects a preview observed cancelled at its
 worker boundary. Ordinary dispatch markers include first-time work. A
 replacement label requires a declined reservation and one more matching
 start before the next independent batch. Other cases are unassigned.
+
+## Equal-time entry trial
+
+Each pair uses the same binary and one isolated process per arm. Timing uses
+FIFO then entry, pixel checks use entry then FIFO. Reverse with -Reverse.
+The two original opportunity summaries remain independent. The paired
+analyzer requires the same oracle across both, both original gates, actual
+exercise, one use of each accepted reservation, observed bounded work and
+the fixed replay. Inspect paired.json even if a control misses. No ordinary
+user input or production executable is accepted.
+
+Only a complete group of 9 to 16 same-time rows with more than eight distinct
+text keys is eligible for the experiment. The existing short preview checks
+up to 16 rows. Shared keys use their fastest instance, ties stay stable.
+At fixed origin, timestamp and playback rate, faster comments reach the edge
+earlier. Leading transparent pixels vary, so actual alpha eligibility still
+decides the result. The controller rechecks active rows, current priorities,
+key order, style, dimensions, byte budget and consumer. A declined prediction
+leaves actual work on the standard path. No extra image reservation exists.
+A queued GUI opportunity follows the actual first node receipt and rechecks
+the serial, binding, generation, consumer and remaining work. Ordinary
+scheduling can win that race. Cancelled work keeps the worker occupied until
+acknowledged. A later callback cannot request the old cohort by ID.
+
+The reference in original.json comes from the authenticated synthetic traces
+of 29331ee5, run 48959417539. It freezes the original receipt sync numbers
+and projected nonzero-alpha windows. The replay asks whether the measured
+leader set fits those windows. It cannot stand in for the new live draws.
+Neither ordering can promise 12 new images on an initial already-visible
+frame with only eight transfers. The original instantaneous, unannounced
+cold failures remain failures.

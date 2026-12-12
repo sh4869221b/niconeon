@@ -41,6 +41,13 @@
 +                m_danmaku.resetForSeek();
          }
          if (!result.emitComments.isEmpty()) {
+@@ -74,5 +92,5 @@
+         // Empty ticks can offer the only lead time. Real work always goes first.
+         if (m_renderQueue.isEmpty())
+-            m_danmaku.prepareUpcoming(result.upcomingText);
++            m_danmaku.prepareUpcoming(result.upcomingText,result.entryHint);
+         else
+             m_danmaku.expirePreview();
 @@ -181,4 +199,5 @@
      if (m_player)
          disconnect(m_player, nullptr, this, nullptr);
@@ -113,6 +120,13 @@
 +    }
      void tick(PlaybackTick tick, quint64 generation, quint64 revision) {
          PlaybackBatchResult result;
+@@ -79,5 +86,5 @@
+                 result = std::move(*processed);
+                 if (m_preview && !tick.paused && current(generation) && revision == m_control->revision.load())
+-                    result.upcomingText = m_timeline->previewFor(tick, m_filters->engine());
++                    result.upcomingText = m_timeline->previewFor(tick, m_filters->engine(), &result.entryHint);
+             } else
+                 error = processed.error().message;
 @@ -164,5 +171,6 @@
    signals:
      void ready();
@@ -249,26 +263,32 @@
      quint64 m_staleResults = 0;
 --- a/src/app/main.cpp
 +++ b/src/app/main.cpp
-@@ -117,7 +117,10 @@
+@@ -117,11 +117,18 @@
      const QString arm=qEnvironmentVariable("NICONEON_ARM");
      auto scenario=qgetenv("NICONEON_CASE"), mode=qgetenv("NICONEON_SAMPLE");
 -    if ((arm!="early" && arm!="confirmed") || (scenario!="fresh" && scenario!="late") ||
 +    if ((arm!="direct" && arm!="lead" && arm!="warm" && arm!="confirmed") || (scenario!="fresh" && scenario!="late") ||
          (mode!="timing" && mode!="pixels")) return 70;
 -    Natural::confirmed=arm=="confirmed";
++    const auto order=qgetenv("NICONEON_ENTRY_ORDER");
++    if (order!="fifo" && order!="entry") return 71;
++    niconeon::rankSameTimeEntry=order=="entry";
 +    Natural::confirmed=true;
 +    Natural::condition=arm=="warm";
 +    Natural::lead=Natural::condition || arm=="lead";
 +    Natural::direct=Natural::lead || arm=="direct";
      Natural::late=scenario=="late";
      Natural::pixels=mode=="pixels";
+     Natural::measuring.store(true);
+     Natural::note("startup");
++    Natural::note("order",niconeon::rankSameTimeEntry);
+     qputenv("NICONEON_QA_PREVIEW","1"); qputenv("NICONEON_QA_RASTER","worker");
+     const QString clip = qEnvironmentVariable("NICONEON_AUTO_VIDEO_PATH");
 --- a/src/comments/CommentTimeline.cpp
 +++ b/src/comments/CommentTimeline.cpp
-@@ -28,4 +28,26 @@
- qsizetype CommentTimeline::size() const {
-     return m_comments.size();
-+}
-+
+@@ -30,4 +30,26 @@
+ }
+ 
 +QStringList CommentTimeline::restoreKeys(qint64 target, const FilterEngine &filters) const {
 +    if (target<=0 || filters.hasRegexFilters())
 +        return {};
@@ -289,26 +309,92 @@
 +        keys.append(first->text);
 +    }
 +    return keys;
++}
++
+ QStringList CommentTimeline::upcoming(const FilterEngine &filters) const {
+     // One normal 1x playback tick. Do not guess a start position, advance the
+@@ -36,5 +58,7 @@
  }
  
+-QStringList CommentTimeline::previewFor(const PlaybackTick &tick, const FilterEngine &filters) const {
++QStringList CommentTimeline::previewFor(const PlaybackTick &tick, const FilterEngine &filters, EntryHint *hint) const {
++    if (hint)
++        *hint={};
+     // Only a committed clock is eligible. On restoration the cursor points
+     // at the first unconsumed event >= target, including target zero.
+@@ -44,4 +68,26 @@
+     // Look one service interval beyond the imminent batch, using the same
+     // 16-row scan and one 8-key slot. No prediction of wall-clock time.
++    if (rankSameTimeEntry && hint && !filters.hasRegexFilters() && m_cursor+8<m_comments.size()) {
++        const auto at=m_comments.at(m_cursor).atMs;
++        if (at>=tick.positionMs && at-tick.positionMs<=2*50 && m_comments.at(m_cursor+8).atMs==at) {
++            EntryKeys keys;
++            int count=0;
++            bool complete=true;
++            for (auto i=m_cursor;i<m_comments.size() && m_comments.at(i).atMs==at;++i) {
++                const auto &row=m_comments.at(i);
++                if (count==16 || row.text.isEmpty() || row.text.size()>128 || row.commentId.isEmpty() ||
++                    filters.containsNgUser(row.userId)) {
++                    complete=false;
++                    break;
++                }
++                keys.add(row.text,movementSpeed(row.commentId));
++                ++count;
++            }
++            if (complete && keys.values.size()>8) {
++                *hint={at,count,int(keys.values.size())};
++                return keys.leading();
++            }
++        }
++    }
+     return peek(tick.positionMs, 2 * 50, filters);
+ }
 --- a/src/comments/CommentTimeline.hpp
 +++ b/src/comments/CommentTimeline.hpp
-@@ -11,4 +11,5 @@
+@@ -11,6 +11,8 @@
      const QString &id() const;
      qsizetype size() const;
 +    QStringList restoreKeys(qint64 target, const FilterEngine &filters) const;
      QStringList upcoming(const FilterEngine &filters) const;
-     QStringList previewFor(const PlaybackTick &tick, const FilterEngine &filters) const;
+-    QStringList previewFor(const PlaybackTick &tick, const FilterEngine &filters) const;
++    QStringList previewFor(const PlaybackTick &tick, const FilterEngine &filters,
++                           EntryHint *hint=nullptr) const;
+     Result<PlaybackBatchResult> process(const QVector<PlaybackTick> &ticks, const FilterEngine &filters,
+                                         const RuntimeProfileConfig &profile,
 --- a/src/danmaku/DanmakuController.cpp
 +++ b/src/danmaku/DanmakuController.cpp
-@@ -278,4 +278,6 @@
+@@ -232,4 +232,8 @@
+     appendedRows.reserve(comments.size());
+     bool appendedAny = false;
++    bool rankEntry = niconeon::rankSameTimeEntry && m_asyncRaster && !m_playbackPaused &&
++                 m_entryHint.rows>8 && comments.size()==m_entryHint.rows &&
++                 playbackPositionMs>=m_entryHint.atMs && !m_textSpriteCache.hasPendingRasters() &&
++                 m_paintingSpriteIds.isEmpty() && m_admittedPreview.isEmpty() && !m_validateRestore;
+     for (const QVariant &entry : comments) {
+         const QVariantMap map = entry.toMap();
+@@ -248,5 +252,7 @@
+         item.spriteId = spriteResult.spriteId;
+         item.widthEstimate = spriteResult.widthEstimate;
+-        item.speedPxPerSec = 120 + (qHash(item.commentId) % 70);
++        item.speedPxPerSec = niconeon::movementSpeed(item.commentId);
++        if (rankEntry && (atMs!=m_entryHint.atMs || item.text.size()>128 || item.text.isEmpty()))
++            rankEntry=false;
+         item.active = true;
+ 
+@@ -278,9 +284,11 @@
      }
  
 +    if (!appendedAny && m_validateRestore)
 +        expirePreview();
      if (appendedAny) {
          queueSpatialUpsertRows(appendedRows);
-@@ -521,4 +523,8 @@
+         queueSnapshotUpsertRows(appendedRows);
+         flushPendingDiffs(true);
+-        rasterizePendingSpritesWithinBudget();
++        rasterizePendingSpritesWithinBudget(rankEntry && appendedRows.size()==comments.size() ? &appendedRows : nullptr);
+         syncWorkerRows(appendedRows);
+     }
+@@ -521,4 +529,8 @@
  
  void DanmakuController::resetForSeek() {
 +    resetOverlay(false);
@@ -317,7 +403,7 @@
 +void DanmakuController::resetOverlay(bool keepReservation) {
      invalidateWorkerGeneration();
      QVector<int> activeRows;
-@@ -530,5 +536,6 @@
+@@ -530,5 +542,6 @@
      }
      releaseRowsDescending(activeRows);
 -    cancelSpriteRaster();
@@ -325,18 +411,40 @@
 +        cancelSpriteRaster();
      m_textSpriteCache.suspendPendingRasters();
      maybeCompactRows();
-@@ -1298,4 +1305,6 @@
+@@ -628,5 +641,7 @@
+ }
+ 
+-QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads(quint64 consumerId) {
++QVector<DanmakuSpriteUpload> DanmakuController::takePendingSpriteUploads(quint64 consumerId,quint64 *ticket) {
++    if (ticket)
++        *ticket=0;
+     QMutexLocker locker(&m_pendingSpriteUploadsMutex);
+     if (consumerId < m_observedSpriteConsumerId)
+@@ -635,4 +650,12 @@
+     if (!m_pendingSpriteUploads.isEmpty()) {
+         m_receiptConsumerId = consumerId;
++        qint64 bytes=0;
++        for (const auto &u : std::as_const(m_pendingSpriteUploads))
++            bytes+=u.image.sizeInBytes();
++        Natural::note("transfer",int(m_pendingSpriteUploads.size()),int(consumerId),double(bytes));
++        ++m_transferSerial;
++        const auto first=m_splitLeader.exchange(0);
++        if (first && first==m_pendingSpriteUploads.front().spriteId && ticket)
++            *ticket=m_transferSerial;
+         // The consumer takes at most one batch before the GUI observes its receipt.
+         Q_ASSERT(m_receivedSpriteUploads.isEmpty());
+@@ -1298,4 +1321,7 @@
  
  void DanmakuController::expirePreview() {
++    m_entryHint={};
 +    m_validateRestore=false;
 +    m_restorePreview=false;
      m_previewImages.clear();
      if (m_admittedPreview.isEmpty())
-@@ -1324,4 +1333,65 @@
-     prepareUpcoming(texts);
-     return m_previewBusy ? int(texts.size()) : 0;
-+}
-+
+@@ -1326,9 +1352,71 @@
+ }
+ 
+-void DanmakuController::prepareUpcoming(const QStringList &texts) {
 +void DanmakuController::prepareRestoration(const QStringList &keys, int origin) {
 +    if (keys.isEmpty() || keys.size()>kSpriteRasterBudgetPerFrame || activeItemCount() ||
 +        m_previewBusy || !m_previewImages.isEmpty() || !m_previewTexts.isEmpty() ||
@@ -396,21 +504,51 @@
 +    m_previewFont=font;
 +    m_validateRestore=true;
 +    Natural::note("carry",int(m_previewTexts.size()));
- }
++}
++
++void DanmakuController::prepareUpcoming(const QStringList &texts, niconeon::EntryHint hint) {
+     // Overlapping empty responses can describe the same first cohort.
+     // Keep its original dispatch and byte reservation until admission.
+     // Pause, source, filter, seek and DPR invalidation still clear it.
+-    if (!m_previewTexts.isEmpty() && !m_playbackPaused && !m_stoppingRaster &&
++    if (hint.atMs==m_entryHint.atMs && hint.rows==m_entryHint.rows && hint.unique==m_entryHint.unique &&
++        !m_previewTexts.isEmpty() && !m_playbackPaused && !m_stoppingRaster &&
+         (m_previewBusy || !m_previewImages.isEmpty()) && !m_textSpriteCache.hasPendingRasters() &&
+         texts.size() >= m_previewTexts.size() &&
+@@ -1361,4 +1449,8 @@
+     if (recipes.isEmpty())
+         return;
++    if (hint.rows && recipes.size()==kSpriteRasterBudgetPerFrame && texts==m_previewTexts) {
++        m_entryHint=hint;
++        Natural::note("orderedOffer",hint.rows,hint.unique,hint.atMs);
++    }
+     EarlyClock::request.mark(); Natural::note("preview",int(recipes.size()));
+     m_previewBusy = true;
+@@ -1369,4 +1461,5 @@
  
-@@ -1423,4 +1493,5 @@
+ void DanmakuController::cancelSpriteRaster() {
++    m_splitLeader.store(0);
+     m_admittedPreview.clear();
+     expirePreview();
+@@ -1423,4 +1516,5 @@
  
  void DanmakuController::finishSpriteRaster() {
 +    Natural::note("wake");
      collectSpriteRaster(true);
      if (std::exchange(m_retryPreviewWake, false))
-@@ -1447,4 +1518,5 @@
+@@ -1447,4 +1541,5 @@
      if (!result)
          return false;
 +    Natural::note("claim",int(result->uploads.size()),acknowledgeWake);
      if (m_previewBusy || (!result->uploads.isEmpty() && !result->uploads.front().spriteId)) EarlyClock::claim.mark();
      const bool preview = std::exchange(m_previewBusy, false);
-@@ -1525,7 +1597,11 @@
+@@ -1491,4 +1586,5 @@
+             for (const auto &recipe : std::as_const(m_admittedPreview))
+                 m_textSpriteCache.retryPaint(recipe.id);
++            m_splitLeader.store(0);
+             m_admittedPreview.clear();
+             m_previewTexts.clear();
+@@ -1525,7 +1621,11 @@
      // A GUI scheduling opportunity while the only slot was occupied may
      // have introduced new exit deadlines. Recheck before the next timer.
 +    Natural::note("handoff",int(result->uploads.size()),acknowledgeWake);
@@ -423,9 +561,96 @@
 +        emit renderSnapshotChanged();
      return true;
  }
-@@ -1674,4 +1750,23 @@
+@@ -1629,5 +1729,77 @@
+ }
+ 
+-bool DanmakuController::rasterizePendingSpritesWithinBudget() {
++void DanmakuController::resumeAfterTransfer(quint64 consumer,quint64 ticket) {
++    Q_ASSERT(thread()==QThread::currentThread());
++    if (!ticket || m_stoppingRaster || m_splitGeneration!=m_rasterGeneration)
++        return;
++    {
++        std::unique_lock lock(m_pendingSpriteUploadsMutex,std::try_to_lock);
++        if (!lock || ticket!=m_transferSerial || m_receivedSpriteUploads.isEmpty() ||
++            m_observedSpriteConsumerId!=consumer || m_receiptConsumerId!=consumer)
++            return;
++    }
++    // No image ownership here. Re-evaluate real requests, including new exits.
++    Natural::note("resumeTail",int(ticket));
++    rasterizePendingSpritesWithinBudget();
++}
++
++bool DanmakuController::admitEntryPreview(const QVector<int> &rows) {
++    // The ordinary receipt path has already run. Do not rank across groups,
++    // replay work, held images, urgent exits, stale keys or a partial offer.
++    if (!m_entryHint.rows || rows.size()!=m_entryHint.rows || m_previewTexts.size()!=kSpriteRasterBudgetPerFrame ||
++        (!m_previewBusy && m_previewImages.size()!=kSpriteRasterBudgetPerFrame) ||
++        m_textSpriteCache.pendingRasterCountForTesting()!=m_entryHint.unique || m_playbackPaused)
++        return false;
++    niconeon::EntryKeys actual;
++    auto priorities=pendingRasterPriorities();
++    if (priorities.size()!=m_entryHint.unique)
++        return false;
++    for (const auto row : rows) {
++        const auto &item=m_items.at(row);
++        if (!item.active || item.frozen || item.dragging || item.fading || item.x<0 || item.y>=m_viewportHeight ||
++            !m_textSpriteCache.isPending(item.spriteId) ||
++            priorities.value(item.spriteId).rank==DanmakuTextSpriteCache::RasterPriority::NearExit)
++            return false;
++        actual.add(item.text,int(item.speedPxPerSec));
++        auto &p=priorities[item.spriteId];
++        p.remainingMs=std::min(p.remainingMs,-item.speedPxPerSec);
++    }
++    if (actual.values.size()!=m_entryHint.unique || actual.leading()!=m_previewTexts)
++        return false;
++    auto recipes=m_textSpriteCache.takePaintRecipes(kSpriteRasterBudgetPerFrame,kSpriteUploadBudgetBytesPerFrame,priorities);
++    bool matched=recipes.size()==kSpriteRasterBudgetPerFrame;
++    for (qsizetype i=0;matched && i<recipes.size();++i) {
++        const auto &recipe=recipes[i];
++        matched=recipe.text==m_previewTexts[i] && recipe.font==m_previewFont;
++        if (!m_previewBusy) {
++            const auto &u=m_previewImages[i];
++            matched=matched && u.logicalSize==recipe.logicalSize && !u.image.isNull() &&
++                     u.image.size()==recipe.pixelSize && u.image.devicePixelRatio()==recipe.dpr;
++        }
++    }
++    if (!matched) {
++        for (const auto &recipe : std::as_const(recipes))
++            m_textSpriteCache.retryPaint(recipe.id);
++        return false;
++    }
++    Natural::note("orderedTake",int(rows.size()),int(recipes.size()),m_previewBusy);
++    for (int i=0;i<recipes.size();++i)
++        Natural::note("orderedKey",int(recipes[i].id),i);
++    m_splitGeneration=m_rasterGeneration;
++    m_splitLeader.store(recipes.front().id);
++    m_entryHint={};
++    if (!m_previewBusy)
++        return submitSpriteRaster(std::move(recipes));
++    // Join the existing work, retaining its one reservation until consumption.
++    m_previewBusy=false;
++    m_revisitRaster=false;
++    m_admittedPreview=std::move(recipes);
++    for (const auto &recipe : std::as_const(m_admittedPreview))
++        m_paintingSpriteIds.append(recipe.id);
++    collectReadySpriteRaster();
++    return true;
++}
++
++bool DanmakuController::rasterizePendingSpritesWithinBudget(const QVector<int> *cohort) {
+     m_retryPreviewWake = false;
+     if (m_stoppingRaster)
+@@ -1673,5 +1845,30 @@
+                         [this](const auto &upload) { return m_activeSpriteReferences.contains(upload.spriteId); });
      }
-     applyReceipt();
+-    applyReceipt();
++    const bool rebound=applyReceipt();
++    if (m_entryHint.rows && m_textSpriteCache.hasPendingRasters()) {
++        if (cohort && !hasUndelivered && !rebound && admitEntryPreview(*cohort))
++            return true;
++        Natural::note("orderDeclined");
++        expirePreview();
++    }
 +    // Only after registration, culling, rebind and byte accounting is the
 +    // actual cohort known. Validate before consuming a racing completion,
 +    // even when the worker finished during GUI layout.
@@ -454,8 +679,19 @@
 +#include "domain/Domain.hpp"
  
  #include "danmaku/DanmakuRasterWorker.hpp"
-@@ -75,4 +76,10 @@
-     void prepareUpcoming(const QStringList &texts);
+@@ -58,5 +59,6 @@
+     Q_INVOKABLE void rollbackPendingNgUserFade(const QString &userId);
+     DanmakuRenderFrameConstPtr renderSnapshot() const;
+-    QVector<DanmakuSpriteUpload> takePendingSpriteUploads(quint64 consumerId);
++    QVector<DanmakuSpriteUpload> takePendingSpriteUploads(quint64 consumerId, quint64 *ticket=nullptr);
++    void resumeAfterTransfer(quint64 consumer, quint64 ticket);
+ 
+     bool ngDropZoneVisible() const;
+@@ -73,6 +75,12 @@
+     bool collectReadySpriteRaster();
+     void stopRasterWorker();
+-    void prepareUpcoming(const QStringList &texts);
++    void prepareUpcoming(const QStringList &texts, niconeon::EntryHint hint={});
      int prepareConfirmed(const QVariantList &);
 +    void conditionIfIdle() {
 +        if (m_asyncRaster && !m_playbackPaused && !m_stoppingRaster && !m_rasterWorker.isRunning())
@@ -465,13 +701,25 @@
 +    void resetForRestoration(const niconeon::CommentList &events, bool sameReplacement=false);
      void expirePreview();
      bool rasterWorkerStopped() const;
-@@ -102,4 +109,5 @@
+@@ -102,4 +110,5 @@
      void ngDropRequested(const QString &userId);
      void renderSnapshotChanged();
 +    void completedRasterBatch();
  
    private:
-@@ -280,4 +288,7 @@
+@@ -201,5 +210,10 @@
+     DanmakuTextSpriteCache::RasterPriorities pendingRasterPriorities() const;
+     bool promotePendingExitRasters(const DanmakuTextSpriteCache::RasterPriorities &priorities);
+-    bool rasterizePendingSpritesWithinBudget();
++    bool rasterizePendingSpritesWithinBudget(const QVector<int> *cohort=nullptr);
++    bool admitEntryPreview(const QVector<int> &rows);
++    niconeon::EntryHint m_entryHint;
++    std::atomic<DanmakuSpriteId> m_splitLeader{0};
++    quint64 m_splitGeneration=0; // GUI thread only
++    quint64 m_transferSerial=0; // Protected by m_pendingSpriteUploadsMutex
+ 
+     bool submitSpriteRaster(QVector<DanmakuTextSpriteCache::PaintRecipe> recipes);
+@@ -280,4 +294,7 @@
      bool m_revisitRaster = false;
      bool m_previewBusy = false;
 +    bool m_restorePreview = false;
@@ -487,7 +735,17 @@
 +#include <QFontMetrics>
  #include "danmaku/timing.hpp"
  #include "danmaku/DanmakuRasterWorker.hpp"
-@@ -63,4 +65,19 @@
+@@ -18,4 +20,9 @@
+     QMutexLocker lock(&m_mutex);
+     Q_ASSERT(!m_busy && !m_stopping.load() && !recipes.isEmpty());
++    qint64 reserved=previewBytes;
++    if (!previewBytes)
++        for (const auto &r : std::as_const(recipes))
++            reserved+=qint64(r.pixelSize.width())*r.pixelSize.height()*4;
++    Natural::note("reserveSlot",int(recipes.size()),int(previewBytes>0),double(reserved),double(generation));
+     m_busy = true;
+     m_yieldPreview.store(false);
+@@ -63,4 +70,19 @@
  
  void DanmakuRasterWorker::run() { Natural::painting=1;
 +    bool condition=false;
@@ -507,7 +765,7 @@
 +    }
      for (;;) {
          Work work;
-@@ -96,5 +113,8 @@
+@@ -96,5 +118,12 @@
                  work.previewBytes -= result.uploads.back().image.sizeInBytes();
          }
 -        if (preview && interrupted()) EarlyClock::cancelled.mark();
@@ -515,6 +773,10 @@
 +            Natural::note("interrupted");
 +            EarlyClock::cancelled.mark();
 +        }
++        qint64 bytes=0;
++        for (const auto &u : std::as_const(result.uploads))
++            bytes+=u.image.sizeInBytes();
++        Natural::note("built",int(result.uploads.size()),int(interrupted()),double(bytes),double(work.generation));
          work.recipes.clear();
  
 --- a/src/danmaku/DanmakuRasterWorker.hpp
@@ -561,18 +823,106 @@
 +    Natural::note("syncEnter");
      const auto binding = m_controllerBinding;
      const auto consumerId = node->bindController(binding);
-@@ -1410,4 +1416,5 @@
+@@ -1397,17 +1403,30 @@
+     }
+ 
++    quint64 ticket=0;
+     QVector<DanmakuSpriteUpload> uploads;
+     DanmakuRenderFrameConstPtr snapshot;
+     if (m_controller) {
+         snapshot = m_controller->renderSnapshot();
+-        uploads = m_controller->takePendingSpriteUploads(consumerId);
++        uploads = m_controller->takePendingSpriteUploads(consumerId,&ticket);
+     }
+     m_pendingPresentedBinding.store(snapshot && !snapshot->instances.isEmpty() ? binding : 0,
+                                     std::memory_order_release);
+     node->setFrame(snapshot, uploads, QSize(itemWidth, itemHeight), devicePixelRatio, rendererBackendFromEnv());
++    if (ticket) {
++        Natural::note("tailReceipt",int(ticket),int(uploads.size()));
++        const bool queued=m_resume.ticket!=0;
++        m_resume={binding,consumerId,ticket};
++        if (!queued)
++            QMetaObject::invokeMethod(this,[this] {
++                const auto next=std::exchange(m_resume,Resume{});
++                if (m_controller && next.binding==m_controllerBinding)
++                    m_controller->resumeAfterTransfer(next.consumer,next.ticket);
++            },Qt::QueuedConnection);
++    }
+     return node;
+ }
  
  void DanmakuRenderNodeItem::handleControllerRenderSnapshotChanged() {
 +    Natural::note("queuedUpdate");
      update();
  }
-@@ -1433,4 +1440,5 @@
+@@ -1433,4 +1452,5 @@
          window, &QQuickWindow::afterAnimating, this,
          [this] {
 +            Natural::note("preSync");
              if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())
                  update();
+--- a/src/danmaku/DanmakuRenderNodeItem.hpp
++++ b/src/danmaku/DanmakuRenderNodeItem.hpp
+@@ -32,4 +32,7 @@
+     void invalidateControllerBinding();
+ 
++    // Shared only during GUI-blocked Qt Quick synchronization and by the
++    // GUI callback. Latest ticket replaces an obsolete one in one event.
++    struct Resume { quint64 binding=0, consumer=0, ticket=0; } m_resume;
+     QPointer<DanmakuController> m_controller;
+     QMetaObject::Connection m_frameSwappedConnection, m_beforeGuiSyncConnection;
+--- a/src/domain/Domain.hpp
++++ b/src/domain/Domain.hpp
+@@ -6,4 +6,5 @@
+ #include <QStringList>
+ #include <QVector>
++#include <algorithm>
+ #include <expected>
+ #include <optional>
+@@ -51,4 +52,37 @@
+     bool isSeek = false;
+ };
++// Set once before worker creation in the diagnostic app. No row or sprite
++// is registered here. The timeline and controller independently compute
++// the same ordering, without transferring IDs or additional image storage.
++inline bool rankSameTimeEntry = false;
++inline int movementSpeed(const QString &id) {
++    return 120 + int(qHash(id) % 70);
++}
++struct EntryHint {
++    qint64 atMs = -1;
++    int rows = 0;
++    int unique = 0;
++};
++struct EntryKeys {
++    struct Key { QString text; int speed; };
++    QVector<Key> values;
++    void add(const QString &text, int speed) {
++        for (auto &key : values)
++            if (key.text == text) {
++                key.speed = std::max(key.speed, speed);
++                return;
++            }
++        values.append(Key{text, speed});
++    }
++    QStringList leading() {
++        // At equal media time, spawn offset and playback rate the faster
++        // sprite reaches the viewport edge first. Actual ink can differ.
++        std::stable_sort(values.begin(),values.end(),[](const Key &a,const Key &b){return a.speed>b.speed;});
++        QStringList result;
++        for (int i=0; i<std::min<qsizetype>(8,values.size()); ++i)
++            result.append(values[i].text);
++        return result;
++    }
++};
+ struct PlaybackBatchResult {
+     CommentList emitComments;
+@@ -60,4 +94,5 @@
+     // Only single-tick playback results can replace the visible overlay.
+     bool replacesOverlay = false;
++    EntryHint entryHint;
+     QStringList upcomingText; // Immutable text only. No emission, id or layout before admission.
+ };
 --- a/src/natural/Trace.hpp
 +++ b/src/natural/Trace.hpp
 @@ -12,4 +12,5 @@
