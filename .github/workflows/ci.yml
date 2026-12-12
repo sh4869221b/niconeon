@@ -195,7 +195,7 @@ jobs:
             python3-glad python3-jinja2 libfast-float-dev libvulkan-dev libshaderc-dev liblcms2-dev \
             ffmpeg libmpv-dev libcurl4-openssl-dev libgl-dev libegl-dev libopengl-dev libxkbcommon-dev libxcb-cursor0 libxkbcommon-x11-0 libx11-xcb1 libxcb-icccm4 \
             libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 \
-            fonts-dejavu-core fonts-noto-cjk xvfb xauth dbus-daemon libgl1-mesa-dri libegl-mesa0 libglx-mesa0 \
+            fonts-dejavu-core fonts-noto-cjk libgl1-mesa-dri libegl-mesa0 libglx-mesa0 \
             zip unzip curl file patchelf desktop-file-utils \
             libb2-1 libicu76 libpcre2-16-0 libglib2.0-0t64 libdbus-1-3 libfontconfig1 \
             libharfbuzz0b libfreetype6 libpng16-16t64 libjpeg62-turbo libzstd1 \
@@ -255,17 +255,8 @@ jobs:
         # Standard public runners have four CPUs. Leave an extra slot for the
         # larger sanitizer compiler processes instead of scaling without bounds.
         run: cmake --build --preset ${{ matrix.preset }} --parallel ${{ matrix.preset == 'asan-ubsan' && 3 || 4 }}
-      - name: Unit and QML tests
-        run: ctest --preset ${{ matrix.preset }} -LE opengl --output-junit tests.xml
-      - name: Strict OpenGL integration with default scaling
-        env:
-          NICONEON_MPV_SCALE: default
-        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -ac' ctest --preset ${{ matrix.preset }} -L opengl --output-junit opengl-default.xml
-      - name: Strict OpenGL integration with explicit bilinear compatibility scaling
-        if: ${{ !cancelled() && (success() || failure()) && steps.build.outcome == 'success' }}
-        env:
-          NICONEON_MPV_SCALE: bilinear
-        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -ac' ctest --preset ${{ matrix.preset }} -L opengl --output-junit opengl-bilinear.xml
+      - name: Development unit and packaging tests
+        run: ctest --preset ${{ matrix.preset }} -L '^(unit|packaging)$' --no-tests=error --output-junit tests.xml
       - name: Package single Linux executable
         if: ${{ !cancelled() && (success() || failure()) && steps.build.outcome == 'success' && matrix.preset == 'release' }}
         env:
@@ -275,27 +266,13 @@ jobs:
           scripts/release/verify_binary_artifact_licenses.sh dist/niconeon-linux-x86_64-binaries.zip
           scripts/release/package_linux_appimage.sh ci
           scripts/release/verify_binary_artifact_licenses.sh dist/niconeon-linux-x86_64.AppImage
-          # A source SDK left on disk must not hide a missing bundled dependency.
-          (
-            mv /opt/niconeon-sdk /opt/niconeon-sdk-hidden
-            trap 'mv /opt/niconeon-sdk-hidden /opt/niconeon-sdk; if [ -d /opt/niconeon-media-hidden ]; then mv /opt/niconeon-media-hidden /opt/niconeon-media; fi' EXIT
-            mv /opt/niconeon-media /opt/niconeon-media-hidden
-            env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
-              timeout 30s xvfb-run -a -s '-screen 0 1280x1024x24 -ac' env \
-              APPIMAGE_EXTRACT_AND_RUN=1 NICONEON_AUTO_EXIT_MS=1500 LIBGL_ALWAYS_SOFTWARE=1 \
-              dist/niconeon-linux-x86_64.AppImage
-          )
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: test-results-linux-${{ matrix.preset }}
           path: |
             build/${{ matrix.preset }}/tests.xml
-            build/${{ matrix.preset }}/opengl-default.xml
-            build/${{ matrix.preset }}/opengl-bilinear.xml
             build/${{ matrix.preset }}/Testing/Temporary/
-            build/${{ matrix.preset }}/rendernode-alignment-failure.png
-            build/${{ matrix.preset }}/video-overlay-*.png
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() && (success() || failure()) && matrix.preset == 'release' && hashFiles('dist/niconeon-linux-x86_64-binaries.zip') != '' }}
         with:

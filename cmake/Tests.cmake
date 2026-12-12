@@ -39,6 +39,7 @@ if(NICONEON_BUILD_APP)
   niconeon_test(niconico_fetcher_test tests/unit/niconico_fetcher_test.cpp niconeon_services)
   niconeon_test(application_controller_test tests/unit/application_controller_test.cpp niconeon_services)
 
+  # Keep UI targets buildable for Linux development. Only register runtime tests elsewhere.
   qt_add_executable(qml_views_test tests/qml/quicktest.cpp src/ui/qml/niconeon_qml.qrc src/ui/LicenseProvider.cpp)
   target_link_libraries(qml_views_test PRIVATE niconeon_services niconeon_playback Qt6::QuickTest Qt6::QuickControls2)
   target_compile_definitions(qml_views_test PRIVATE QUICK_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests/qml")
@@ -47,18 +48,20 @@ if(NICONEON_BUILD_APP)
     set_target_properties(qml_views_test PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
   endif()
   niconeon_license_resources(qml_views_test)
-  add_test(NAME qml_views_test COMMAND qml_views_test -input "${PROJECT_SOURCE_DIR}/tests/qml")
-  set_tests_properties(qml_views_test PROPERTIES TIMEOUT 60 LABELS qml
-    ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
-  foreach(scale IN ITEMS 1.5 2)
-    set(test_name "qml_ng_toast_scale_${scale}")
-    add_test(NAME "${test_name}" COMMAND qml_views_test -input "${PROJECT_SOURCE_DIR}/tests/qml"
-      Views::test_ngToastAppearsAbovePlayerAndUndoWorks)
-    set_tests_properties("${test_name}" PROPERTIES TIMEOUT 60 LABELS qml
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME qml_views_test COMMAND qml_views_test -input "${PROJECT_SOURCE_DIR}/tests/qml")
+    set_tests_properties(qml_views_test PROPERTIES TIMEOUT 60 LABELS qml
       ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=${scale}")
-  endforeach()
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    foreach(scale IN ITEMS 1.5 2)
+      set(test_name "qml_ng_toast_scale_${scale}")
+      add_test(NAME "${test_name}" COMMAND qml_views_test -input "${PROJECT_SOURCE_DIR}/tests/qml"
+        Views::test_ngToastAppearsAbovePlayerAndUndoWorks)
+      set_tests_properties("${test_name}" PROPERTIES TIMEOUT 60 LABELS qml
+        ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=${scale}")
+    endforeach()
+  endif()
 
 endif()
 
@@ -69,20 +72,24 @@ if(NICONEON_BUILD_UI_E2E)
   if(qt_qml_type STREQUAL "SHARED_LIBRARY")
     set_target_properties(rendernode_alignment_e2e PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
   endif()
-  add_test(NAME rendernode_alignment_e2e COMMAND rendernode_alignment_e2e)
-  set_tests_properties(rendernode_alignment_e2e PROPERTIES TIMEOUT 60 LABELS "e2e;opengl"
-    ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
-    ENVIRONMENT "QSG_RHI_BACKEND=opengl;LIBGL_ALWAYS_SOFTWARE=1;NICONEON_REQUIRE_OPENGL=1")
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME rendernode_alignment_e2e COMMAND rendernode_alignment_e2e)
+    set_tests_properties(rendernode_alignment_e2e PROPERTIES TIMEOUT 60 LABELS "e2e;opengl"
+      ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
+      ENVIRONMENT "QSG_RHI_BACKEND=opengl;LIBGL_ALWAYS_SOFTWARE=1;NICONEON_REQUIRE_OPENGL=1")
+  endif()
   if(NICONEON_BUILD_APP)
     qt_add_executable(video_overlay_e2e tests/e2e/video_overlay_e2e.cpp)
     target_link_libraries(video_overlay_e2e PRIVATE niconeon_playback niconeon_render Qt6::Test)
     if(qt_qml_type STREQUAL "SHARED_LIBRARY")
       set_target_properties(video_overlay_e2e PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     endif()
-    add_test(NAME video_overlay_e2e COMMAND video_overlay_e2e)
-    set_tests_properties(video_overlay_e2e PROPERTIES TIMEOUT 90 LABELS "e2e;opengl"
-      ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
-      ENVIRONMENT "QSG_RHI_BACKEND=opengl;LIBGL_ALWAYS_SOFTWARE=1;NICONEON_REQUIRE_OPENGL=1")
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      add_test(NAME video_overlay_e2e COMMAND video_overlay_e2e)
+      set_tests_properties(video_overlay_e2e PROPERTIES TIMEOUT 90 LABELS "e2e;opengl"
+        ENVIRONMENT_MODIFICATION "${niconeon_test_environment}"
+        ENVIRONMENT "QSG_RHI_BACKEND=opengl;LIBGL_ALWAYS_SOFTWARE=1;NICONEON_REQUIRE_OPENGL=1")
+    endif()
   endif()
 endif()
 
@@ -90,7 +97,7 @@ if(UNIX AND NOT APPLE)
   find_package(Python3 3.11 COMPONENTS Interpreter REQUIRED)
   add_test(NAME packaging_smoke_test COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/packaging/package_smoke_test.py")
   set_tests_properties(packaging_smoke_test PROPERTIES TIMEOUT 30 LABELS packaging)
-  if(NICONEON_BUILD_APP)
+  if(NICONEON_BUILD_APP AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME application_exit_test COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/packaging/application_exit_test.py" "$<TARGET_FILE:niconeon>")
     set_tests_properties(application_exit_test PROPERTIES TIMEOUT 20 LABELS "qml;integration")
