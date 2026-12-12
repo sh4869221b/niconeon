@@ -113,6 +113,7 @@ jobs:
             grep -q '3 passed, 2 failed, 0 skipped' "$name.txt"
             test "$(grep -c 'worker owners still pending at application teardown' "$name.txt")" = 2
             test "$(grep -c 'LOOP exit-.* exit=37 .*stranded=2 ready=0' "$name.txt")" = 2
+          done
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
