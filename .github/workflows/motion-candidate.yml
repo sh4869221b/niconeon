@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 26
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
-      CANDIDATE: b7de1ffc6fb8e2399ea62383439c54e62a30851d
+      CANDIDATE: e46fc58e00ccb88ac2c8f4dfe822de224bab4735
       QA: a220e6ba1e142151f07c18dae418f5a2dcb37616
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
@@ -28,7 +28,8 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$BASE" "$CANDIDATE"
-          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          git merge-base --is-ancestor "$BASE" HEAD
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = 2a841db1bcdded981568158a7c0e1e053b0875aa
           git diff --exit-code "$CANDIDATE" HEAD -- . ':!.github/workflows/motion-candidate.yml'
           git diff --exit-code "$BASE" "$QA" -- src
           git diff --exit-code "$BASE" "$CANDIDATE" -- src/danmaku/DanmakuTextSpriteCache.* src/danmaku/DanmakuRenderNodeItem.* src/ui

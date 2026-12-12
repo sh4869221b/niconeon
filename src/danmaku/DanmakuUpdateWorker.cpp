@@ -70,8 +70,8 @@ void DanmakuUpdateWorker::processFrame(const DanmakuWorkerSyncBatch &batch, Danm
             m_changedMask[i] = 0;
         }
         DanmakuSimdUpdater::updatePositions({x.data() + first, size_t(size)}, {speed.constData() + first, size_t(size)},
-                                             {m_movableMask.constData() + first, size_t(size)}, movementFactor,
-                                             {m_changedMask.data() + first, size_t(size)}, m_simdMode);
+                                            {m_movableMask.constData() + first, size_t(size)}, movementFactor,
+                                            {m_changedMask.data() + first, size_t(size)}, m_simdMode);
     }
     changedRows.reserve(count);
     removeRowsOut.reserve(count / 4);
