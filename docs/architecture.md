@@ -99,9 +99,14 @@ and fallback frames since construction.
 Window close forwards to ApplicationController. It stops producers/timers, clears GUI
 render backlog, atomically stops admission and invalidates generation. The worker skips
 queued nonstarted commands, aborts HTTP, destroys timeline/filter/SQL on its own thread,
-then quits. The GUI event loop stays alive until the worker signals completion; normal
-close does not synchronously wait. A bounded 2-second destructor fallback exists for
-emergency teardown, retaining a still-running owner rather than destroying its QThread.
+then quits. Motion shutdown closes admission before interrupting the simulation and
+requesting event loop exit. Neither worker captures the controller for cleanup.
+Each QThread owner survives direct controller destruction. After the worker's finished
+signal a pool task joins native cleanup and schedules owner deletion on the GUI thread.
+The Qt event loop must remain active through both owner destructions. Only then may
+ApplicationController signal readyToQuit, once. The 2-second watchdog warns without
+reporting success or terminating a live thread. A permanently stalled worker leaves
+shutdown pending. This contract requires an active Qt application event loop.
 
 The mpv renderer retains shared state independently of QQuickItem lifetime. Render context
 and callbacks are released by the render-thread owner before the final handle destruction.

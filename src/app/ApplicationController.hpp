@@ -108,6 +108,7 @@ class ApplicationController : public QObject {
     void resetComments();
     void reconcileSeek(qint64 positionMs);
     void restoreCommentsAt(qint64 positionMs);
+    void notifyWhenStopped();
     void playbackTick();
     void drainRenderBatch();
     void performanceWindow();
@@ -135,6 +136,7 @@ class ApplicationController : public QObject {
     bool m_commentsVisible = true;
     bool m_perfLog = false;
     bool m_closing = false;
+    bool m_quitNotified = false;
     bool m_waitingSeek = false;
     quint64 m_seekRequest = 0;
     qint64 m_seekFallbackPosition = 0;

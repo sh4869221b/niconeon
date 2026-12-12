@@ -39,7 +39,11 @@ NG drop, seek and service tests. Exercise 512/513 pending row edits, 4,608/4,609
 live rows, a delayed duplicate acknowledgement, epoch invalidation mid-update and
 a replacement row whose first result is a removal. Use the independent probe from
 `a220e6ba1e142151f07c18dae418f5a2dcb37616` for the original negative controls.
-The probe's old main arm must still reproduce the defects.
+The probe's old main arm must still reproduce the defects. Hold the motion queue
+through the shutdown warning, destroy a controller before release, hold worker-owned
+cleanup after finished, and deliver a previously queued reply after stop. Verify the
+GUI still dispatches events, cleanup runs once, and readyToQuit follows both worker
+owners in either order. A finite gate does not qualify a permanent stall.
 
 ## Windows application and OpenGL qualification
 

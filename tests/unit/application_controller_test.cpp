@@ -3,6 +3,7 @@
 #include "comments/CommentTimeline.hpp"
 #include "playback/MpvItem.hpp"
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -357,6 +358,45 @@ class ControllerTest : public QObject {
         // may reconcile the artificial seek before this stale delivery check.
         QVERIFY(controller.danmaku()->renderSnapshot()->instances.isEmpty());
         controller.shutdown();
+    }
+
+    void quitAfterBothOwners_data() {
+        QTest::addColumn<int>("first");
+        QTest::newRow("both-active") << 0;
+        QTest::newRow("motion-first") << 1;
+        QTest::newRow("service-first") << 2;
+    }
+
+    void quitAfterBothOwners() {
+        QFETCH(int, first);
+        qputenv("NICONEON_DANMAKU_WORKER", "on");
+        const auto restore = qScopeGuard([] { qputenv("NICONEON_DANMAKU_WORKER", "off"); });
+        ServiceOptions options;
+        options.memoryStore = true;
+        ApplicationController controller(options);
+        auto *service = controller.findChild<CommentService *>();
+        QVERIFY(service);
+        auto *motion = controller.danmaku();
+        QVERIFY(!motion->isMotionWorkerStopped());
+        QSignalSpy quit(&controller, &ApplicationController::readyToQuit);
+        bool joined = false;
+        connect(&controller, &ApplicationController::readyToQuit, &controller, [&] {
+            joined = service->isStopped() && motion->isMotionWorkerStopped();
+        });
+        if (first == 1) {
+            motion->stopMotionWorker();
+            QTRY_VERIFY(motion->isMotionWorkerStopped());
+        } else if (first == 2) {
+            service->shutdown();
+            QTRY_VERIFY(service->isStopped());
+        }
+        QCOMPARE(quit.size(), 0);
+        controller.shutdown();
+        controller.shutdown();
+        QTRY_COMPARE(quit.size(), 1);
+        QVERIFY(joined);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QCOMPARE(quit.size(), 1);
     }
 
     void settingsAndCommands() {

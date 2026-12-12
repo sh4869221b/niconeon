@@ -8,6 +8,7 @@
 
 #include <QMutex>
 #include <QObject>
+#include <QPointer>
 #include <QQueue>
 #include <QSet>
 #include <QString>
@@ -71,6 +72,8 @@ class DanmakuController : public QObject {
     qint64 overlayMetricsUpdatedAtMs() const;
     void recordPresentedCommentFrame(qint64 presentedAtMs = 0);
     int widthMeasurementCountForTesting() const;
+    void stopMotionWorker();
+    bool isMotionWorkerStopped() const;
 
   signals:
     void ngDropZoneVisibleChanged();
@@ -85,6 +88,7 @@ class DanmakuController : public QObject {
     void overlayMetricsUpdatedAtMsChanged();
     void ngDropRequested(const QString &userId);
     void renderSnapshotChanged();
+    void motionWorkerStopped();
 
   private:
     friend class DanmakuMotionTest;
@@ -252,7 +256,8 @@ class DanmakuController : public QObject {
     quint64 m_workerSeq = 0;
     DanmakuMotionMailbox m_motion;
     DanmakuUpdateWorker *m_updateWorker = nullptr;
-    QThread m_updateThread;
+    QPointer<QThread> m_updateThread;
+    bool m_motionStopping = false;
     QString m_simdModeName = QStringLiteral("auto");
 
     QTimer m_frameTimer;
