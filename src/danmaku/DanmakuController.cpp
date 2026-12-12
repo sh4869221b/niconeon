@@ -681,6 +681,11 @@ void DanmakuController::onFrame() {
             return;
         }
         ++m_motion.fallbackFrames;
+        if (active)
+            runFrameSingleThread(std::min(elapsedMs, int(kWorkerElapsedCapMs)), now);
+        else
+            maybeWritePerfLog(now);
+        return;
     }
     if (active)
         runFrameSingleThread(elapsedMs, now);
