@@ -15,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: drained
-            product: 033a17a863083f01fbc6c9271a52936dd0bd6114
-            tree: e28db3987e988f73fcb017bba373801bfcd65803
+          - arm: reuse
+            product: 51935e711e7e94a3c43b8f1f389600fcedecae65
+            tree: 4a9425e67817707f74ff663879aea9eed790150f
     env:
       PRODUCT: ${{ matrix.product }}
       PRODUCT_TREE: ${{ matrix.tree }}
@@ -38,8 +38,10 @@ jobs:
           git diff --exit-code "$ORIGINAL" HEAD -- . ':!tests/qa/live-owners' ':!.github/workflows/live-owners.yml'
           git merge-base --is-ancestor "$ORIGINAL" "$PRODUCT"
           git diff --check "$ORIGINAL" "$PRODUCT"
-          test "$(git rev-parse "$PRODUCT^")" = e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
-          git diff --exit-code e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47 "$PRODUCT" -- . ':!docs/architecture.md' ':!src/app/ApplicationController.cpp' ':!src/app/ApplicationController.hpp' ':!src/app/main.cpp' ':!tests/unit/application_controller_test.cpp'
+          test "$(git rev-parse "$PRODUCT^")" = 033a17a863083f01fbc6c9271a52936dd0bd6114
+          git diff --exit-code 3696a0f8f8b38149c85a5992a9d29c2bd6d550f8 HEAD -- tests/qa/live-owners
+          git diff --exit-code "$PRODUCT^" "$PRODUCT" -- . ':!docs/application-contracts.md' ':!src/filters/FilterEngine.cpp' ':!src/filters/FilterEngine.hpp' ':!src/filters/FilterManager.cpp' ':!tests/unit/filter_manager_test.cpp'
+          git diff --exit-code e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47 "$PRODUCT^" -- . ':!docs/architecture.md' ':!src/app/ApplicationController.cpp' ':!src/app/ApplicationController.hpp' ':!src/app/main.cpp' ':!tests/unit/application_controller_test.cpp'
           mkdir -p D:/product evidence
           echo "workflow=$GITHUB_SHA product=$PRODUCT tree=$PRODUCT_TREE runtime=$RUNTIME_SHA" | tee evidence/source.txt
           git archive "$PRODUCT" | tee D:/product.tar | tar -xf - -C D:/product
