@@ -6,6 +6,8 @@ void AtlasProof::sync(const DanmakuRenderFrameConstPtr &frame, const QVector<Dan
     auto &n = static_cast<DanmakuRenderNode &>(*node);
     if (n.bindController(1) != 1)
         qFatal("unexpected consumer");
+    if (FitAudit::current)
+        FitAudit::current->start(frame, t);
     n.setFrame(frame, uploads, QSize(1264, 661), 1, DanmakuRendererBackend::Atlas);
     if (n.m_atlasPages.size() > 8 || n.m_atlasPages.size() != n.m_pageInstances.size() ||
         n.m_runtimeBackend != DanmakuRendererBackend::Atlas || n.m_atlasInstancingUnsupported)
@@ -65,6 +67,40 @@ void AtlasProof::sync(const DanmakuRenderFrameConstPtr &frame, const QVector<Dan
             painter.drawImage(QRectF(q.x, q.y, q.width, q.height), image,
                               QRectF(q.u0 * 2048, q.v0 * 2048, (q.u1 - q.u0) * 2048, (q.v1 - q.v0) * 2048));
     }
+    if (FitAudit::current) {
+        auto &a = *FitAudit::current;
+        int ready = 0, locked = 0, placedInk = 0, visiblePx = 0, placedPx = 0, area = 0;
+        QSet<DanmakuSpriteId> seen;
+        for (const auto &i : frame->instances) {
+            if (seen.contains(i.spriteId))
+                continue;
+            seen.insert(i.spriteId);
+            area += i.widthEstimate * 42;
+            const auto it = n.m_sprites.constFind(i.spriteId);
+            if (it == n.m_sprites.cend())
+                continue;
+            const int px = it->image.width() * it->image.height();
+            const bool inside = a.visible.contains(i.spriteId);
+            ready += px;
+            if (inside)
+                visiblePx += px;
+            if (it->pageIndex < 0)
+                continue;
+            locked += px;
+            if (inside) {
+                ++placedInk;
+                placedPx += px;
+            }
+        }
+        if (a.visible.size() != placedInk + a.failedVisible)
+            qFatal("ink placement accounting");
+        if (!a.wroteWhole && t >= 30000 && ready == area && a.failedVisible && a.visible.size() <= 1920)
+            whole(n);
+        a.stream << t << ',' << a.active.size() << ',' << a.visible.size() << ',' << visiblePx << ','
+                 << QSet<DanmakuSpriteId>(placed.cbegin(), placed.cend()).size() << ',' << placedInk << ','
+                 << a.failedVisible << ',' << a.failStateCount << ',' << n.m_atlasPages.size() << ',' << area << ','
+                 << ready << ',' << locked << ',' << placedPx << ',' << locked - placedPx << '\n';
+    }
     if (sample) {
         painter.end();
         const auto view = QByteArrayView(reinterpret_cast<const char *>(canvas.constBits()), canvas.sizeInBytes());
@@ -73,3 +109,7 @@ void AtlasProof::sync(const DanmakuRenderFrameConstPtr &frame, const QVector<Dan
                        QString::fromLatin1(QCryptographicHash::hash(view, QCryptographicHash::Sha256).toHex())});
     }
 }
+
+#include "fit.inc"
+
+#include "fit-controls.inc"

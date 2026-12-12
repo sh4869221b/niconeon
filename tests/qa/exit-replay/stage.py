@@ -39,3 +39,20 @@ if text.count(anchor) != 1:
     sys.exit("unexpected node definition")
 text = '#include "atlas.hpp"\n' + text.replace(anchor, anchor + '\n    friend struct ::AtlasProof;')
 node.write_bytes((text + '\n#include "atlas.inc"\n').encode())
+
+# Observe exactly failed attempts, before any later instance changes the mapping.
+text = node.read_text(encoding="utf8")
+for old, new in [
+    ('        page.residents.insert(spriteId);',
+     '        page.residents.insert(spriteId);\n        if (FitAudit::current) FitAudit::current->changed = true;'),
+    ('        return false;\n    }\n\n    void placeSpriteOnPage',
+     '''        if (FitAudit::current) AtlasProof::blocked(*this, spriteId);
+        return false;
+    }
+
+    void placeSpriteOnPage'''),
+]:
+    if text.count(old) != 1:
+        sys.exit('node anchor mismatch')
+    text = text.replace(old, new)
+node.write_bytes(text.encode())

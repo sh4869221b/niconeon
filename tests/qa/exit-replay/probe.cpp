@@ -117,15 +117,25 @@ class DanmakuRasterHandoffTest {
   public:
     // clang-format off
 #include "policy.inc"
-#include "controls.inc"
     // clang-format on
+    static QVariantMap row(int index, int speed, const QString &text, int lag) {
+        for (int suffix = 0; suffix < 5000; ++suffix) {
+            const auto id = QStringLiteral("edge-%1-%2").arg(index).arg(suffix);
+            if (120 + int(qHash(id) % 70) == speed)
+                return {{"comment_id", id}, {"user_id", id}, {"text", text}, {"at_ms", 12000 - lag}};
+        }
+        qFatal("fixed speed ID");
+    }
 
+    static void fitControls(const QString &path);
     static void run(const niconeon::CommentList &comments, int period, QTextStream &out, bool candidate,
                     const QString &target) {
         QCryptographicHash snapshots(QCryptographicHash::Sha256);
         QFile meta(target + ".json");
         require(meta.open(QIODevice::WriteOnly | QIODevice::NewOnly), "new metadata path required");
         AtlasProof atlas;
+        FitAudit fit;
+        fit.open(target);
         DanmakuController c;
         attach(c, candidate);
         c.m_frameTimer.stop();
@@ -228,6 +238,8 @@ class DanmakuRasterHandoffTest {
                 r.activeAtTake = r.lastSnapshot == t;
                 r.ordinal = ++takes;
                 r.readRaster(u.image);
+                require(u.image.width() == r.width, "layout differs from uploaded dimensions");
+                fit.ink.insert(u.spriteId, QRect(r.leftInk, r.topInk, r.rightInk - r.leftInk, r.bottomInk - r.topInk));
                 require(r.digest ==
                             QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char *>(u.image.constBits()),
                                                                     u.image.sizeInBytes()),
@@ -267,6 +279,14 @@ class DanmakuRasterHandoffTest {
                 << r.firstRect << ',' << r.lastRect << ',' << r.firstInk << ',' << r.lastInk << ',' << r.firstInkReceipt
                 << ',' << r.firstPlaced << ',' << r.placedInk << '\n';
         }
+        fit.finish();
+        QFile widths(target + ".widths");
+        require(widths.open(QIODevice::NewOnly | QIODevice::WriteOnly), "new dimension file");
+        QTextStream w(&widths);
+        for (int i = 1; i <= sent; ++i)
+            w << i << ',' << stamps[i].width << '\n';
+        w.flush();
+        require(w.status() == QTextStream::Ok && widths.flush(), "dimensions incomplete");
         const auto result =
             QJsonDocument(QJsonObject{{"page_commands", QString::fromLatin1(atlas.commands.result().toHex())},
                                       {"pixel_checks", atlas.checks},
@@ -292,12 +312,16 @@ int main(int argc, char **argv) {
     qputenv("NICONEON_DANMAKU_WORKER", "off");
     QGuiApplication app(argc, argv);
     const auto args = app.arguments();
-    if (args.size() == 2 && args[1] == "controls") {
-        DanmakuRasterHandoffTest::controls();
+    if (args.size() == 3 && args[1] == "shelves") {
+        AtlasProof::controls(args[2]);
+        return 0;
+    }
+    if (args.size() == 3 && args[1] == "controls") {
+        DanmakuRasterHandoffTest::fitControls(args[2]);
         return 0;
     }
     require(args.size() == 5 && (args[2] == "17" || args[2] == "34") && (args[1] == "40" || args[1] == "400"),
-            "expected 40|400 17|34 current|defer output.csv");
+            "expected 40|400 17|34 current output.csv");
     qputenv("NICONEON_SYNTHETIC_DURATION_SEC", "30");
     qputenv("NICONEON_SYNTHETIC_BASE_PER_SEC", args[1].toLatin1());
     qputenv("NICONEON_SYNTHETIC_RAMP_PER_SEC", "0");
@@ -305,14 +329,66 @@ int main(int argc, char **argv) {
     qputenv("NICONEON_SYNTHETIC_USER_SPAN", "200");
     const auto rows = niconeon::generateSyntheticComments(QStringLiteral("sm90001"));
     require(rows && rows->size() == 30 * args[1].toInt(), "bad source");
-    require(args[3] == "current" || args[3] == "defer", "unknown policy");
+    require(args[3] == "current", "unknown policy");
     QFile file(args[4]);
     require(file.open(QIODevice::WriteOnly | QIODevice::NewOnly), "new output file required");
     QTextStream out(&file);
     out << "period_ms,id,source_ms,admit_ms,first_ready_ms,last_ready_ms,withdrawals,take_ms,last_snapshot_ms,active_"
            "at_take,ordinal,image_sha256,first_snapshot_ms,first_rect_ms,last_rect_ms,first_ink_ms,last_ink_ms,first_"
            "ink_receipt_ms,first_placed_ms,placed_ink_ms\n";
-    DanmakuRasterHandoffTest::run(*rows, args[2].toInt() / 17, out, args[3] == "defer", args[4]);
+    DanmakuRasterHandoffTest::run(*rows, args[2].toInt() / 17, out, false, args[4]);
     out.flush();
     require(out.status() == QTextStream::Ok && file.flush(), "output truncated");
+}
+
+void DanmakuRasterHandoffTest::fitControls(const QString &path) {
+    DanmakuController c;
+    attach(c, false);
+    c.m_frameTimer.stop();
+    c.setViewportSize(1264, 661);
+    c.setPlaybackPaused(false);
+    const auto text = QStringLiteral("W-shared");
+    const auto outside = row(1, 120, text, 0), inside = row(2, 120, text, 1100);
+    c.appendComments({outside, inside}, 12000);
+    const auto uploads = c.takePendingSpriteUploads(1);
+    require(uploads.size() == 1 && c.activeItemCount() == 2, "shared key");
+    const auto id = uploads.first().spriteId;
+    Stamp ink;
+    ink.readRaster(uploads.first().image);
+    FitAudit fit;
+    fit.open(path);
+    fit.ink.insert(id, QRect(ink.leftInk, ink.topInk, ink.rightInk - ink.leftInk, ink.bottomInk - ink.topInk));
+    AtlasProof a;
+    a.sync(c.renderSnapshot(), uploads, 1);
+    require(fit.active.size() == 1 && fit.visible.size() == 1 && a.placed.size() == 2, "deduplicated mixed visibility");
+    c.rasterizePendingSpritesWithinBudget();
+    c.resetForSeek();
+    a.sync(c.renderSnapshot(), {}, 2);
+    require(fit.active.isEmpty() && fit.visible.isEmpty() && a.placed.isEmpty(), "seek cleared visibility");
+    c.appendComments({outside}, 12000);
+    require(c.takePendingSpriteUploads(1).isEmpty(), "seek re-uploaded same key");
+    a.sync(c.renderSnapshot(), {}, 3);
+    require(fit.active.contains(id) && fit.visible.isEmpty(), "offscreen key");
+    require(c.beginDragInternal(0, 0, 0, false), "start edge control");
+    c.moveActiveDrag(-ink.rightInk + 1., 10);
+    c.cancelActiveDrag();
+    a.sync(c.renderSnapshot(), {}, 4);
+    require(fit.visible.contains(id) && a.placed == QVector<Id>{id}, "missing last ink column");
+    const auto &i = c.renderSnapshot()->instances.first();
+    QImage canvas(1264, 661, QImage::Format_RGBA8888_Premultiplied);
+    canvas.fill(Qt::transparent);
+    QPainter painter(&canvas);
+    painter.drawImage(QPointF(i.x, i.y), uploads.first().image);
+    painter.end();
+    int visible = 0;
+    for (int y = 0; y < 661; ++y) {
+        visible += canvas.pixelColor(0, y).alpha() != 0;
+        require(canvas.pixelColor(1, y).alpha() == 0, "more than one column");
+    }
+    require(visible > 0, "no edge pixel");
+    c.runFrameSingleThread(17, 12017);
+    a.sync(c.renderSnapshot(), {}, 5);
+    require(fit.active.contains(id) && fit.visible.isEmpty(), "transparent margin");
+    fit.finish();
+    qInfo() << "shared sprite, seek, retained CPU image, single alpha column and transparent edge passed";
 }

@@ -1,19 +1,19 @@
-name: Niconeon pages8 Windows exit-only retry experiment
+name: Niconeon pages8 Windows placement certificates
 on:
   push:
-    branches: [codex/windows-pages8-exit-replay-qa]
+    branches: [codex/windows-pages8-fit-evidence]
 permissions:
   actions: read
   contents: read
 jobs:
-  windows-pages8-exit:
+  windows-pages8-fit:
     runs-on: windows-latest
     timeout-minutes: 29
     env:
       BASELINE: 727bf9e1e750d6e5174a1c7d17c698e4f3e89f49
       BASELINE_TREE: 947947708c17c6b8cbd5d6a2172c9afe53e26462
-      PREVIOUS: 6d732123c6aa283f3f17226065ff402699df5dde
-      PREVIOUS_TREE: 3a091aae83a87556dc7e04a66f220b1e3b712650
+      PREVIOUS: 681d2741b39a47a1ec0cb32dfcc0d02efd4dc331
+      PREVIOUS_TREE: cbb288209512aa1d32df210915ea08f860909455
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -57,9 +57,9 @@ jobs:
           if ((Get-FileHash dist/original-candidate.zip).Hash -ine '40757536a1290a9cfb0dc829f3494eee613adaa682c2cef38ecc80c398583df0') {
             throw 'Original Windows candidate archive digest mismatch'
           }
-          $previous = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16590893923/zip"
+          $previous = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16594202810/zip"
           Invoke-WebRequest -Uri $previous -Headers $headers -OutFile dist/old.zip
-          if ((Get-FileHash dist/old.zip).Hash -ine '3abb1b120be5478cdc000dfaca8bc32ea1a3b223abf4536e6a3b54c567f8127e') {
+          if ((Get-FileHash dist/old.zip).Hash -ine '554a1a9a350bf81c28007048d7530b41d8f81bb3bfc88768f8babee8777531cb') {
             throw 'Fixed replay archive digest mismatch'
           }
       - name: Exercise controller, handoff and CPU atlas with the pinned Windows inputs
@@ -86,9 +86,7 @@ jobs:
           git worktree add --detach "$src" "$BASELINE"
           qa=tests/qa/exit-replay
           kit=dist/exit-kit
-          unzip -p dist/old.zip pristine.exe > "$kit/pristine.exe"
-          printf '%s  %s\n' c3c5d7cbed5054194ddbf79949f51e01864e4cb12c70cb80039ec8c8b7c1fd1d "$kit/pristine.exe" | sha256sum -c
-          unzip -p dist/old.zip runtime-sha256.txt | cmp - "$kit/runtime-sha256.txt"
+          unzip -p dist/old.zip dist/replay/comparison.json > "$kit/reference.json"
           python -B "$qa/stage.py" "$src"
           test "$(git -C "$src" diff --name-only | tr '\n' ' ')" = 'src/danmaku/DanmakuController.cpp src/danmaku/DanmakuRenderNodeItem.cpp '
           (cd "$src" && sha256sum src/danmaku/Danmaku{Controller,RenderNodeItem,TextSpriteCache}.cpp) > "$kit/inputs.sha256"
@@ -99,28 +97,33 @@ jobs:
             -DMPV_INCLUDE_DIR="$(cygpath -am dist/mpv-0.42.0/include)" -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
           cmake --build build/exit --parallel 4 --target exit_replay danmaku_sprite_cache_test danmaku_raster_handoff_test
           ctest --test-dir build/exit -R '^(danmaku_sprite_cache_test|danmaku_raster_handoff_test)$' --output-on-failure --output-junit tests.xml
-          cp build/exit/exit_replay.exe "$qa/replay.py" "$qa/README.md" LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt "$kit/"
-          printf '{"head":"%s","tree":"%s","baseline":"%s","baseline_tree":"%s","runtime_artifact":16504855750,"old_probe_artifact":16590893923,"old_qa":"%s"}\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$BASELINE" "$BASELINE_TREE" "$PREVIOUS" > "$kit/source.json"
+          cp build/exit/exit_replay.exe "$kit/fit.exe"
+          cp "$qa/fit.py" "$qa/replay.py" "$qa/README.md" LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt "$kit/"
+          printf '{"head":"%s","tree":"%s","baseline":"%s","baseline_tree":"%s","runtime_artifact":16504855750,"old_evidence":16594202810,"old_kit":16594442409,"old_qa":"%s"}\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$BASELINE" "$BASELINE_TREE" "$PREVIOUS" > "$kit/source.json"
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,qt6-tools} > "$kit/toolchain.txt"
-          (cd "$kit" && sha256sum *.exe *.py *.md THIRD_PARTY_NOTICES.txt runtime-sha256.txt inputs.sha256 toolchain.txt source.json LICENSE COPYING > SHA256SUMS && cat source.json toolchain.txt SHA256SUMS)
-      - name: Fixed handoff clocks, CPU pixels and rejection checks
+          (cd "$kit" && sha256sum *.exe *.py *.md THIRD_PARTY_NOTICES.txt runtime-sha256.txt inputs.sha256 toolchain.txt source.json reference.json LICENSE COPYING > SHA256SUMS && cat source.json toolchain.txt SHA256SUMS)
+      - name: Fixed cadence, residency, same-order CPU witnesses and negative tests
         shell: pwsh
         run: |
-          python -B dist/exit-kit/replay.py dist/original-candidate.zip dist/replay
+          python -B dist/exit-kit/fit.py dist/original-candidate.zip dist/replay
           if ($LASTEXITCODE -ne 0) { throw "Unqualified fixed comparison" }
-          python -B tests/qa/exit-replay/reject.py dist/replay
+          python -B tests/qa/exit-replay/check_fit.py dist/replay
           if ($LASTEXITCODE -ne 0) { throw "Negative control failed" }
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: pages8-exit-evidence
+          name: pages8-fit-evidence
           path: |
-            dist/replay/comparison.json
+            dist/replay/*.csv
+            dist/replay/*.json
+            dist/replay/*.frames
+            dist/replay/*.failed
+            dist/replay/*.widths
             build/exit/tests.xml
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: windows-pages8-exit-replay
+          name: windows-pages8-fit
           path: dist/exit-kit/
           if-no-files-found: error
           retention-days: 14
