@@ -11,6 +11,7 @@
 #include <QTest>
 #include <QThreadPool>
 #include <QWindow>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 
@@ -91,6 +92,9 @@ class DanmakuRasterHandoffTest final : public QObject {
     static QThread *ownerFrom(QThread *worker) {
         return worker;
     }
+    static QThread *ownerFrom(const QPointer<QThread> &worker) {
+        return worker.data();
+    }
     static QThread *rasterOwner(DanmakuController *d) {
         return ownerFrom(d->m_rasterWorker);
     }
@@ -103,8 +107,13 @@ class DanmakuRasterHandoffTest final : public QObject {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
         QCoreApplication::setOrganizationName("JoinQA");
         QCoreApplication::setApplicationName("OwnerTail");
+#if defined(INTEGRATED_HEAD) || defined(STANDALONE_HEAD)
+        QVERIFY(qEnvironmentVariableIsEmpty("NICONEON_DANMAKU_WORKER"));
+        QVERIFY(qEnvironmentVariableIsEmpty("NICONEON_QA_RASTER"));
+#else
         qputenv("NICONEON_DANMAKU_WORKER", "on");
-#if defined(HISTORICAL_RASTER) || defined(INTEGRATED_HEAD)
+#endif
+#if defined(HISTORICAL_RASTER)
         qputenv("NICONEON_QA_RASTER", "worker");
 #endif
     }
@@ -114,14 +123,18 @@ class DanmakuRasterHandoffTest final : public QObject {
         QTest::addColumn<bool>("destroy");
 #if defined(HISTORICAL_RASTER)
         QTest::newRow("reference-early-raster") << QByteArray("R") << false;
-#elif defined(MOTION_ONLY) || defined(FALLBACK_FIXED)
+#elif defined(MOTION_ONLY) || defined(FALLBACK_FIXED) || defined(STANDALONE_HEAD)
         for (auto tag : {"CM", "MC"})
             QTest::newRow(tag) << QByteArray(tag) << false;
         QTest::newRow("destroy") << QByteArray("CM") << true;
+#if defined(STANDALONE_HEAD)
+        QTest::newRow("negative") << QByteArray("CM") << false;
+#endif
 #else
         for (auto tag : {"CMR", "CRM", "MCR", "MRC", "RCM", "RMC"})
             QTest::newRow(tag) << QByteArray(tag) << false;
         QTest::newRow("destroy") << QByteArray("RCM") << true;
+        QTest::newRow("negative") << QByteArray("CMR") << false;
 #endif
     }
 
@@ -158,6 +171,9 @@ class DanmakuRasterHandoffTest final : public QObject {
 
         int ready = 0, beats = 0;
         bool premature = false;
+        const bool negative = QByteArrayView(QTest::currentDataTag()) == "negative";
+        bool injecting = false;
+        int detected = 0;
         Window window;
         window.ctl = ctl.get();
         window.resize(480, 320);
@@ -185,9 +201,14 @@ class DanmakuRasterHandoffTest final : public QObject {
         QTRY_VERIFY(poolGate->entered.load());
 #endif
         connect(ctl.get(), &ApplicationController::readyToQuit, &window, [&] {
+            const bool outstanding =
+                std::any_of(owners.cbegin(), owners.cend(), [](const auto &p) { return !p.isNull(); });
+            if (injecting && outstanding) {
+                ++detected;
+                return;
+            }
+            premature |= outstanding;
             ++ready;
-            for (const auto &p : std::as_const(owners))
-                premature |= !p.isNull();
             // Sample ownership synchronously. A historical controller may
             // signal inside closeEvent, where recursive close() is ignored.
             window.approved = true;
@@ -229,6 +250,18 @@ class DanmakuRasterHandoffTest final : public QObject {
         for (char id : order) {
             const auto &g = tails[id];
             QVERIFY(owners[id] && !g->done);
+            if (negative && remaining == 1) {
+                // Explicit QA fault. Run the same synchronous owner predicate
+                // on the real signal while the final native tail is held.
+                QCOMPARE(ready, 0);
+                QVERIFY(!premature && window.isVisible());
+                injecting = true;
+                emit ctl->readyToQuit();
+                injecting = false;
+                QCOMPARE(detected, 1);
+                QCOMPARE(ready, 0);
+                QVERIFY(window.isVisible() && !g->done && !g->expired);
+            }
             g->resume.release();
             QTRY_VERIFY_WITH_TIMEOUT(owners[id].isNull(), 2000);
             QVERIFY(g->done && !g->expired);
@@ -247,8 +280,10 @@ class DanmakuRasterHandoffTest final : public QObject {
         QTest::qWait(80);
         QCOMPARE(ready, int(!destroy));
         QVERIFY(!poolGate->done && !poolGate->expired);
+        QCOMPARE(detected, int(negative));
         qInfo().nospace() << "JOIN order=" << order << " owners=" << owners.size() << " destroy=" << int(destroy)
-                          << " premature=" << int(premature) << " ready=" << ready << " beats=" << beats;
+                          << " premature=" << int(premature) << " ready=" << ready << " beats=" << beats
+                          << " injected=" << int(negative) << " detected=" << detected;
 #endif
     }
 
