@@ -10,8 +10,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 16
     env:
-      PRIOR: 95bdd573426da261370a54acf33d0e61d7e3de76
-      FIXED: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
+      PRIOR: e7eb5bdd718daafbe3b4f8a2ce1cc4dfcfb04a47
+      FIXED: 51935e711e7e94a3c43b8f1f389600fcedecae65
       ARMS: PRIOR FIXED
     steps:
       - uses: actions/checkout@v7.0.1
@@ -23,11 +23,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git diff --exit-code "$PRIOR" HEAD -- . ':!tests/qa/filter-reservations' ':!.github/workflows/filter-reservations.yml'
-          test "$(git rev-parse "$PRIOR^{tree}")" = 7933380ec6ab5002ef52120874ec0ea25b36a2a6
-          test "$(git rev-parse "$FIXED^")" = "$PRIOR"
-          test "$(git rev-parse "$FIXED^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
-          git diff --exit-code "$PRIOR" "$FIXED" -- . ':!docs/application-contracts.md' ':!src/filters/FilterManager.cpp' ':!src/storage/Store.cpp' ':!src/storage/Store.hpp' ':!tests/unit/filter_manager_test.cpp'
+          git diff --exit-code f71f604bc9b4968b8a9419205a5c32ee404f2229 HEAD -- . ':!.github/workflows/filter-reservations.yml'
+          test "$(git rev-parse "$PRIOR^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
+          test "$(git rev-parse "$FIXED^")" = 033a17a863083f01fbc6c9271a52936dd0bd6114
+          test "$(git rev-parse "$FIXED^^")" = "$PRIOR"
+          test "$(git rev-parse "$FIXED^{tree}")" = 4a9425e67817707f74ff663879aea9eed790150f
+          git diff --exit-code "$PRIOR" "$FIXED^" -- . ':!docs/architecture.md' ':!src/app/ApplicationController.cpp' ':!src/app/ApplicationController.hpp' ':!src/app/main.cpp' ':!tests/unit/application_controller_test.cpp'
+          git diff --exit-code "$FIXED^" "$FIXED" -- . ':!docs/application-contracts.md' ':!src/filters/FilterEngine.cpp' ':!src/filters/FilterEngine.hpp' ':!src/filters/FilterManager.cpp' ':!tests/unit/filter_manager_test.cpp'
           mkdir -p evidence
           echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID" | tee evidence/source.txt
           for arm in $ARMS; do
@@ -75,11 +77,7 @@ jobs:
             tail -3 "$file.txt"
             grep -q '8 passed, 0 failed, 0 skipped' "$file.txt"
             test "$(grep -c 'REFRESH .* next_gui_ns=' "$file.txt")" = 72
-            if [[ "$arm" == PRIOR ]]; then
-              test "$(grep -c 'REFRESH .* count=10001 ' "$file.txt")" = 48
-            else
-              test "$(grep -c 'REFRESH .* count=10000 ' "$file.txt")" = 72
-            fi
+            test "$(grep -c 'REFRESH .* count=10000 ' "$file.txt")" = 72
           done
           for arm in PRIOR FIXED; do
             for run in 1 2 3; do
@@ -89,19 +87,14 @@ jobs:
               grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
               grep -q 'BACKLOG deliver .*distinct=32 ack=32 delivered=32 depth=0 retired=1' "$file.txt"
               grep -q 'BACKLOG stop .*distinct=16 ack=32 delivered=0 depth=0 retired=1' "$file.txt"
-              if [[ "$arm" == PRIOR ]]; then
-                grep -q 'BACKLOG deliver .*final_entries=320017 ' "$file.txt"
-                grep -q 'BACKLOG stop .*final_entries=160001 ' "$file.txt"
-              else
-                grep -q 'BACKLOG deliver .*final_entries=320000 ' "$file.txt"
-                grep -q 'BACKLOG stop .*final_entries=160000 ' "$file.txt"
-              fi
+              grep -q 'BACKLOG deliver .*final_entries=320000 ' "$file.txt"
+              grep -q 'BACKLOG stop .*final_entries=160000 ' "$file.txt"
             done
           done
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: motion-backlog-${{ github.sha }}
+          name: motion-reuse-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14
