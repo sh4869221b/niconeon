@@ -247,3 +247,50 @@ array-capability and GLSL probe, layer update/repack tests, bounded
 allocation/growth with no simultaneous page/array duplication in steady
 state, context-loss/cleanup tests, and full framebuffer equality against
 the ordered runs before comparing measured cost.
+
+### Opt-in array texture contrast for #65 / #71
+
+The diagnostic uses the same snapshot order as the ordered-run reference, with
+one indexed layer attribute per instance. It checks desktop GL 3.3+ or ES 3+,
+the physical page extent and the array depth limit. All contributing quads
+are emitted in one instanced draw. This is pinned to the diagnostic candidate
+and the previous QA reference. Porting and revalidating against the actual
+merge target is a separate gate.
+
+No array is allocated before the first nonempty resident frame. A single
+RGBA8 array grows from 1 to 2, 4, 8 and, for the larger arm, 12 layers. Unused
+reserved layers are not uploaded. Growth releases the old name and uploads
+only established pages from their canonical CPU images. A steady frame
+updates only dirty layers; unchanged pages are left in GL. Layer capacities
+and upload counts are reported alongside the requested bytes, placement,
+render CPU and geometry bytes. The capacity times 16 MiB is nominal texture
+storage, not measured driver residency. A driver may retain a deleted
+allocation until prior commands complete. Process private bytes and working
+set are independently sampled by the Windows natural-playback launcher.
+
+The fixed replay checks complete same-cohort output, intrinsic color and
+hover opacity, order reversal, cross-page wide tiles, growth/repack, a
+one-layer cold start and reuse, and ABBA with 256 alternating quads. A
+synthetic depth refusal, a rejection after eight successful layer uploads,
+and a forced vertex path exercise the same-frame ordered fallback before
+any array draw. Actual GL failure codes are recorded separately. GL does
+not guarantee context state after GL_OUT_OF_MEMORY; synthetic checks do not
+qualify physical OOM recovery. A reported draw error never triggers a second
+overlay submission on that pass.
+
+```powershell
+py -3 .\run_windows_atlas_order.py --candidate-archive .\candidate.zip --output .\array-fixed.json --frames 120
+$common = @("--candidate-archive", ".\candidate.zip", "--video", ".\sm90001.mp4", "--overlay", "1264x661")
+py -3 .\run_windows_atlas_stages.py @common --mode ordered12 --rate 400 --output .\run-a
+py -3 .\run_windows_atlas_stages.py @common --mode array12 --rate 400 --output .\run-b
+py -3 .\compare_windows_atlas_stages.py .\run-a .\run-b
+```
+
+Repeat BA and run a separate pair at `--rate 40` for startup and low density.
+`array8` versus `array12` varies the budget. `ordered12` versus `array12`
+varies the submission method at the same budget. Natural receipts compare
+the input rate and exact admitted/submitted sets, CPU p95/p99, and intervals
+of 34/50/100 ms in the fixed post-start analysis window. Qt frameSwapped is
+distinct from display scanout. Native runs reject unexpected fallbacks and
+retain the receipts for diagnosis; fixed negative controls deliberately
+exercise those paths.

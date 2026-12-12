@@ -47,6 +47,10 @@ int main(int argc, char *argv[]) {
             atlasQaMode = AtlasQaMode::Ordered8;
         else if (mode == QStringLiteral("ordered12"))
             atlasQaMode = AtlasQaMode::Ordered12;
+        else if (mode == QStringLiteral("array8"))
+            atlasQaMode = AtlasQaMode::Array8;
+        else if (mode == QStringLiteral("array12"))
+            atlasQaMode = AtlasQaMode::Array12;
         if (atlasQaMode == AtlasQaMode::Control || !atlasResidencyTrace ||
             qEnvironmentVariableIntValue("NICONEON_ATLAS_STAGE_TRACE") != 1) {
             qCritical("Atlas QA mode requires the isolated stage observer and a single valid mode");

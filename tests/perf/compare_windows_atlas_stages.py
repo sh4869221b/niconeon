@@ -18,11 +18,11 @@ def load(directory):
 def compare(control_dir, experiment_dir):
     control, a = load(control_dir)
     experiment, b = load(experiment_dir)
-    allowed = {"control": {"cap12", "shelf-gap8", "ordered8", "ordered12"}, "cap12": {"ordered12"},
-               "ordered8": {"ordered12"}}
+    allowed = {"control": {"cap12", "shelf-gap8", "ordered8", "ordered12"}, "cap12": {"ordered12", "array12"},
+               "ordered8": {"ordered12", "array8"}, "ordered12": {"array12"}, "array8": {"array12"}}
     if experiment["qa_mode"] not in allowed.get(control["qa_mode"], ()):
         raise ValueError("use a documented QA pair")
-    for name in ("source", "candidate_archive_sha256", "fixture_sha256"):
+    for name in ("source", "candidate_archive_sha256", "fixture_sha256", "rate"):
         if control[name] != experiment[name]:
             raise ValueError(f"mismatched {name}")
     a_geo, b_geo = (item["summary"]["geometry"] for item in (control, experiment))

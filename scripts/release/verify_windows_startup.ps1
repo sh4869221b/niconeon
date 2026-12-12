@@ -8,7 +8,7 @@ param(
     [string]$AppResidencyOverride,
     [switch]$AtlasResidencyTrace,
     [switch]$AtlasStageTrace,
-    [ValidateSet("cap12", "shelf-gap8", "ordered8", "ordered12")][string]$AtlasQaMode
+    [ValidateSet("cap12", "shelf-gap8", "ordered8", "ordered12", "array8", "array12")][string]$AtlasQaMode
 )
 $ErrorActionPreference = "Stop"
 if ($AtlasQaMode -and (-not $AtlasStageTrace -or -not $RasterPerf)) { throw "Atlas QA mode requires stage smoke" }
@@ -161,11 +161,20 @@ try {
             Write-Host "RASTER_APP_TRACE admitted=$($profile.summary.admitted) submitted=$($profile.summary.submitted_unique) atlas_submitted=$($atlasSubmissions.Count) frames=$($trace.frames.Count) dropped=$($trace.dropped_observations)"
         }
         if ($AtlasQaMode) {
-            $expected = if ($AtlasQaMode -in @("cap12", "ordered12")) { 12 } else { 8 }
+            $expected = if ($AtlasQaMode -in @("cap12", "ordered12", "array12")) { 12 } else { 8 }
             if ($profile.atlas_residency_trace.stages.atlas_page_limit -ne $expected) {
                 throw "QA app smoke did not report the requested atlas capacity"
             }
-            $ordered = $AtlasQaMode.StartsWith("ordered")
+            $array = $AtlasQaMode.StartsWith("array")
+            $ordered = $array -or $AtlasQaMode.StartsWith("ordered")
+            if ($array) {
+                $drawn = @($profile.render_samples | Where-Object { $_.submitted_quads -gt 0 })
+                $failures = @($profile.render_samples | Where-Object { $_.array_failure -ne 0 -or $_.array_gl_error -ne 0 })
+                if ($drawn.Count -eq 0 -or $failures.Count -gt 0 -or
+                    @($drawn | Where-Object { $_.array_draw_calls -ne 1 }).Count -gt 0) {
+                    throw "QA app smoke fell back from array rendering"
+                }
+            }
             if (@($profile.render_samples | Where-Object {
                 $_.submitted_quads -gt 0 -and $_.atlas_order_preserved -ne $ordered
             }).Count -ne 0) { throw "QA app smoke used the wrong atlas order" }

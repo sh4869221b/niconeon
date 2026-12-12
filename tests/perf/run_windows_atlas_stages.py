@@ -20,7 +20,7 @@ OUTER = "40757536a1290a9cfb0dc829f3494eee613adaa682c2cef38ecc80c398583df0"
 FIXTURE = "08146bc284b6aaf0d6975ce6b38e47e38e991dce09895a3a521953e5c2cbdc16"
 APP = "niconeon-atlas-diagnostic.exe"
 PROFILE_FILES = ("settings.ini", "data.db", "comment-cache.db")
-MODES = {"control": 8, "cap12": 12, "shelf-gap8": 8, "ordered8": 8, "ordered12": 12}
+MODES = {"control": 8, "cap12": 12, "shelf-gap8": 8, "ordered8": 8, "ordered12": 12, "array8": 8, "array12": 12}
 
 
 def digest(path):
@@ -147,8 +147,8 @@ def run(args):
             "NICONEON_DANMAKU_RENDERER": "atlas", "NICONEON_DANMAKU_WORKER": "on",
             "NICONEON_APP_PROFILE_OUTPUT": str(raw), "NICONEON_AUTO_VIDEO_PATH": str(fixture),
             "NICONEON_AUTO_EXIT_MS": "48000", "NICONEON_SYNTHETIC_COMMENTS": "ramp",
-            "NICONEON_SYNTHETIC_DURATION_SEC": "30", "NICONEON_SYNTHETIC_BASE_PER_SEC": "400",
-            "NICONEON_SYNTHETIC_RAMP_PER_SEC": "0", "NICONEON_SYNTHETIC_MAX_PER_SEC": "400",
+            "NICONEON_SYNTHETIC_DURATION_SEC": "30", "NICONEON_SYNTHETIC_BASE_PER_SEC": str(args.rate),
+            "NICONEON_SYNTHETIC_RAMP_PER_SEC": "0", "NICONEON_SYNTHETIC_MAX_PER_SEC": str(args.rate),
             "NICONEON_MPV_AO": "null",
         })
         if args.mode != "control":
@@ -202,9 +202,15 @@ def run(args):
             errors.append(f"stage ledger rejected: {error}")
         if result:
             order = [row["atlas_order_preserved"] for row in payload["render_samples"] if row["submitted_quads"]]
-            if not order or any(value != args.mode.startswith("ordered") for value in order):
+            if not order or any(value != args.mode.startswith(("ordered", "array")) for value in order):
                 errors.append("ordered atlas path did not match the requested arm")
-            if result["offered"] != 12000 or result["mode"] != "normal_adaptive_qos":
+            if args.mode.startswith("array"):
+                passes = payload["render_samples"]
+                if (not any(row["array_draw_calls"] for row in passes) or
+                        any(row["array_failure"] or (row["submitted_quads"] and row["array_draw_calls"] != 1)
+                            for row in passes)):
+                    errors.append("texture-array rendering fell back or did not use one draw per nonempty pass")
+            if result["offered"] != 30 * args.rate or result["mode"] != "normal_adaptive_qos":
                 errors.append("not the fixed normal-app workload")
             usage = result["atlas_usage"]
             cap = MODES[args.mode]
@@ -223,7 +229,7 @@ def run(args):
     receipt = {"source": json.loads((kit / "source.json").read_text(encoding="utf-8-sig")),
                "candidate_archive_sha256": OUTER, "fixture_sha256": FIXTURE, "app_exit": child.returncode,
                "app_profile_sha256": digest(raw) if raw.is_file() else None,
-               "qa_mode": args.mode, "process_memory": memory.result,
+               "qa_mode": args.mode, "rate": args.rate, "process_memory": memory.result,
                "client_windows_width_height_dpi": sorted(clients), "isolated_ini_and_dbs": observed,
                "profile_files_remaining": leftover, "historical_overlay_requested": args.overlay,
                "diagnostic_collection_errors": errors, "summary": result}
@@ -247,6 +253,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("candidate-archive", "video", "output"):
         parser.add_argument("--" + option, type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--rate", type=int, choices=(40, 400), default=400)
     parser.add_argument("--mode", choices=MODES, default="control")
     parser.add_argument("--overlay", type=dimensions, help="Require the archived control's Qt overlay WIDTHxHEIGHT")
     args = parser.parse_args()

@@ -56,6 +56,8 @@ struct DanmakuRenderDiagnosticsState {
     std::unique_ptr<DanmakuAtlasResidencyTrace> residency;
     bool tryJointRepack = false;
     bool forceAtlasVerticesForReplay = false;
+    int arrayLayerBudgetForReplay = 0;
+    int arrayRejectUploadLayerForReplay = -1;
     DanmakuRenderNodeItem::AtlasQaMode atlasQaMode = DanmakuRenderNodeItem::AtlasQaMode::Control;
 
     DanmakuRenderDiagnosticsState() {
@@ -133,7 +135,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
   public:
     explicit DanmakuRenderNode(QSharedPointer<DanmakuRenderDiagnosticsState> diagnostics)
         : m_quadVbo(QOpenGLBuffer::VertexBuffer), m_instanceVbo(QOpenGLBuffer::VertexBuffer),
-          m_frameVbo(QOpenGLBuffer::VertexBuffer), m_diagnostics(std::move(diagnostics)) {}
+          m_frameVbo(QOpenGLBuffer::VertexBuffer), m_arrayLayerVbo(QOpenGLBuffer::VertexBuffer),
+          m_diagnostics(std::move(diagnostics)) {}
 
     ~DanmakuRenderNode() override {
         releaseResources();
@@ -328,64 +331,76 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
                                        !(m_diagnostics && m_diagnostics->forceAtlasVerticesForReplay) &&
                                        supportsAtlasInstancing(ctx);
             if (useInstancing) {
-                if (!ensureAtlasGlResources() || !updateAtlasTextures() || !m_atlasProgram) {
+                const bool ready = ensureAtlasGlResources();
+                const bool array =
+                    ready && wantsAtlasArray() && !m_orderedInstances.isEmpty() && prepareAtlasArray(ctx);
+                const bool idleArray = wantsAtlasArray() && !m_arrayFailure && m_orderedInstances.isEmpty();
+                if (!ready || (!array && !idleArray && !updateAtlasTextures()) || !m_atlasProgram) {
                     activateFrameImageFallback(QStringLiteral("atlas_gl_resources_unavailable"));
                     backendForRender = m_runtimeBackend;
                 } else {
-                    m_atlasProgram->bind();
-                    m_atlasProgram->setUniformValue(m_atlasMatrixLoc, mvp);
-                    m_atlasProgram->setUniformValue(m_atlasTextureLoc, 0);
+                    auto *program = array ? m_atlasArrayProgram.get() : m_atlasProgram;
+                    program->bind();
+                    program->setUniformValue(array ? m_arrayMatrixLoc : m_atlasMatrixLoc, mvp);
+                    program->setUniformValue(array ? m_arraySamplerLoc : m_atlasTextureLoc, 0);
 
                     m_quadVbo.bind();
-                    m_atlasProgram->enableAttributeArray(m_atlasLocalPositionLoc);
-                    m_atlasProgram->enableAttributeArray(m_atlasLocalUvLoc);
-                    m_atlasProgram->setAttributeBuffer(m_atlasLocalPositionLoc, GL_FLOAT, offsetof(QuadVertex, x), 2,
-                                                       sizeof(QuadVertex));
-                    m_atlasProgram->setAttributeBuffer(m_atlasLocalUvLoc, GL_FLOAT, offsetof(QuadVertex, u), 2,
-                                                       sizeof(QuadVertex));
+                    program->enableAttributeArray(m_atlasLocalPositionLoc);
+                    program->enableAttributeArray(m_atlasLocalUvLoc);
+                    program->setAttributeBuffer(m_atlasLocalPositionLoc, GL_FLOAT, offsetof(QuadVertex, x), 2,
+                                                sizeof(QuadVertex));
+                    program->setAttributeBuffer(m_atlasLocalUvLoc, GL_FLOAT, offsetof(QuadVertex, u), 2,
+                                                sizeof(QuadVertex));
 
                     m_instanceVbo.bind();
-                    m_atlasProgram->enableAttributeArray(m_atlasRectLoc);
-                    m_atlasProgram->enableAttributeArray(m_atlasUvRectLoc);
-                    m_atlasProgram->enableAttributeArray(m_atlasColorLoc);
+                    program->enableAttributeArray(m_atlasRectLoc);
+                    program->enableAttributeArray(m_atlasUvRectLoc);
+                    program->enableAttributeArray(m_atlasColorLoc);
                     const auto instanceAttributes = [&](int first) {
                         const int base = first * int(sizeof(InstanceData));
-                        m_atlasProgram->setAttributeBuffer(m_atlasRectLoc, GL_FLOAT, base + offsetof(InstanceData, x),
-                                                           4, sizeof(InstanceData));
-                        m_atlasProgram->setAttributeBuffer(m_atlasUvRectLoc, GL_FLOAT,
-                                                           base + offsetof(InstanceData, u0), 4, sizeof(InstanceData));
-                        m_atlasProgram->setAttributeBuffer(m_atlasColorLoc, GL_FLOAT, base + offsetof(InstanceData, r),
-                                                           4, sizeof(InstanceData));
+                        program->setAttributeBuffer(m_atlasRectLoc, GL_FLOAT, base + offsetof(InstanceData, x), 4,
+                                                    sizeof(InstanceData));
+                        program->setAttributeBuffer(m_atlasUvRectLoc, GL_FLOAT, base + offsetof(InstanceData, u0), 4,
+                                                    sizeof(InstanceData));
+                        program->setAttributeBuffer(m_atlasColorLoc, GL_FLOAT, base + offsetof(InstanceData, r), 4,
+                                                    sizeof(InstanceData));
                     };
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasRectLoc), 1);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasUvRectLoc), 1);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasColorLoc), 1);
 
-                    if (!preserveAtlasOrder())
+                    if (array) {
                         instanceAttributes(0);
-                    drawCallsThisFrame +=
-                        submitAtlasBatches(m_instanceVbo, m_pageInstances, m_orderedInstances, submittedPages,
-                                           stageDrawTimes, 1, [&](int first, int count) {
-                                               if (preserveAtlasOrder())
-                                                   instanceAttributes(first);
-                                               glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
-                                           });
+                        drawCallsThisFrame += submitAtlasArray(*program, submittedPages, stageDrawTimes);
+                    } else {
+                        if (!preserveAtlasOrder())
+                            instanceAttributes(0);
+                        drawCallsThisFrame +=
+                            submitAtlasBatches(m_instanceVbo, m_pageInstances, m_orderedInstances, submittedPages,
+                                               stageDrawTimes, 1, [&](int first, int count) {
+                                                   if (preserveAtlasOrder())
+                                                       instanceAttributes(first);
+                                                   glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
+                                               });
+                    }
 
                     if (m_diagnostics)
                         m_frameDiagnostics.atlasInstancedDrawCalls = drawCallsThisFrame;
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasRectLoc), 0);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasUvRectLoc), 0);
                     glVertexAttribDivisor(static_cast<GLuint>(m_atlasColorLoc), 0);
-                    m_atlasProgram->disableAttributeArray(m_atlasLocalPositionLoc);
-                    m_atlasProgram->disableAttributeArray(m_atlasLocalUvLoc);
-                    m_atlasProgram->disableAttributeArray(m_atlasRectLoc);
-                    m_atlasProgram->disableAttributeArray(m_atlasUvRectLoc);
-                    m_atlasProgram->disableAttributeArray(m_atlasColorLoc);
+                    program->disableAttributeArray(m_atlasLocalPositionLoc);
+                    program->disableAttributeArray(m_atlasLocalUvLoc);
+                    program->disableAttributeArray(m_atlasRectLoc);
+                    program->disableAttributeArray(m_atlasUvRectLoc);
+                    program->disableAttributeArray(m_atlasColorLoc);
                     m_instanceVbo.release();
                     m_quadVbo.release();
-                    m_atlasProgram->release();
+                    program->release();
                 }
             } else {
+                if (wantsAtlasArray() && !m_arrayFailure)
+                    disableAtlasArray(1);
                 if (!(m_diagnostics && m_diagnostics->forceAtlasVerticesForReplay))
                     activateAtlasVertexFallback(QStringLiteral("instancing_unavailable"));
                 if (!m_atlasVerticesPrepared) {
@@ -460,11 +475,16 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         if (m_diagnostics) {
             m_frameDiagnostics.atlasOrderPreserved =
                 backendForRender == DanmakuRendererBackend::Atlas && preserveAtlasOrder();
+            m_frameDiagnostics.atlasArrayLayers = m_arrayLayers;
+            m_frameDiagnostics.atlasArrayFailure = m_arrayFailure;
+            m_frameDiagnostics.atlasArrayGlError = m_arrayGlError;
+            m_frameDiagnostics.atlasArrayStorageBytes = quint64(m_arrayLayers) * kArrayLayerBytes;
             m_frameDiagnostics.orderedGeometryCapacityBytes =
                 quint64(m_orderedInstances.capacity()) * sizeof(InstanceData) +
                 quint64(m_orderedVertices.capacity()) * sizeof(Vertex) +
                 quint64(m_orderedRuns.capacity()) * sizeof(AtlasRun) +
-                quint64(m_orderedRunDrawTimes.capacity()) * sizeof(qint64);
+                quint64(m_orderedRunDrawTimes.capacity()) * sizeof(qint64) +
+                quint64(m_orderedLayers.capacity()) * sizeof(float);
         }
         maybeWritePerfLog();
     }
@@ -716,6 +736,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         QImage image;
         QOpenGLTexture *texture = nullptr;
         bool textureDirty = true;
+        bool arrayDirty = true;
         QSet<quint64> residents;
     };
 
@@ -1032,6 +1053,255 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         return true;
     }
 
+    static constexpr quint64 kArrayLayerBytes = quint64(kAtlasPagePixelSize) * kAtlasPagePixelSize * 4;
+    static constexpr int kArrayLayerLocation = 5;
+
+    void releaseAtlasArray() {
+        if (m_arrayTexture && m_arrayContext == QOpenGLContext::currentContext())
+            glDeleteTextures(1, &m_arrayTexture);
+        m_arrayTexture = 0;
+        m_arrayLayers = 0;
+        m_atlasArrayProgram.reset();
+        if (m_arrayLayerVbo.isCreated())
+            m_arrayLayerVbo.destroy();
+        m_arrayContext = nullptr;
+    }
+
+    bool disableAtlasArray(int reason, GLenum error = GL_NO_ERROR) {
+        releaseAtlasArray();
+        m_arrayFailure = reason;
+        m_arrayGlError = error;
+        return false;
+    }
+
+    bool ensureArrayProgram(bool es) {
+        if (m_atlasArrayProgram)
+            return true;
+        const QByteArray prefix =
+            es ? "#version 300 es\nprecision mediump float;\nprecision lowp sampler2DArray;\n" : "#version 330 core\n";
+        const QByteArray vertex = prefix + R"(
+            layout(location = 0) in vec2 a_localPos;
+            layout(location = 1) in vec2 a_localUv;
+            layout(location = 2) in vec4 a_instanceRect;
+            layout(location = 3) in vec4 a_instanceUvRect;
+            layout(location = 4) in vec4 a_instanceColor;
+            layout(location = 5) in float a_layer;
+            uniform mat4 u_matrix;
+            out vec2 v_uv;
+            out vec4 v_color;
+            flat out int v_layer;
+            void main() {
+                vec2 position = a_instanceRect.xy + (a_localPos * a_instanceRect.zw);
+                v_uv = mix(a_instanceUvRect.xy, a_instanceUvRect.zw, a_localUv);
+                v_color = a_instanceColor;
+                v_layer = int(a_layer);
+                gl_Position = u_matrix * vec4(position, 0.0, 1.0);
+            }
+        )";
+        const QByteArray fragment = prefix + R"(
+            in vec2 v_uv;
+            in vec4 v_color;
+            flat in int v_layer;
+            uniform sampler2DArray u_texture;
+            out vec4 fragColor;
+            void main() {
+                vec4 tex = texture(u_texture, vec3(v_uv, float(v_layer)));
+                if (tex.a == 0.0) discard;
+                vec3 rgb = all(equal(v_color.rgb, vec3(1.0))) ? tex.rgb : v_color.rgb * tex.a;
+                fragColor = vec4(rgb * v_color.a, tex.a * v_color.a);
+            }
+        )";
+        auto program = std::make_unique<QOpenGLShaderProgram>();
+        if (!program->addShaderFromSourceCode(QOpenGLShader::Vertex, vertex) ||
+            !program->addShaderFromSourceCode(QOpenGLShader::Fragment, fragment) || !program->link())
+            return false;
+        m_arrayMatrixLoc = program->uniformLocation("u_matrix");
+        m_arraySamplerLoc = program->uniformLocation("u_texture");
+        m_atlasArrayProgram = std::move(program);
+        if (!m_arrayLayerVbo.create())
+            return false;
+        m_arrayLayerVbo.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+        return true;
+    }
+
+    bool prepareAtlasArray(QOpenGLContext *ctx) {
+        if (!updateAtlasArrayTextures(ctx))
+            return false;
+        if (!m_atlasArrayProgram->bind() || !m_instanceVbo.bind())
+            return disableAtlasArray(3);
+        m_atlasArrayProgram->release();
+        const int instanceBytes = int(m_orderedInstances.size() * sizeof(InstanceData));
+        m_instanceVbo.allocate(m_orderedInstances.constData(), instanceBytes);
+        m_frameDiagnostics.geometryUploadBytes += instanceBytes;
+        if (!m_arrayLayerVbo.bind())
+            return disableAtlasArray(3);
+        const int layerBytes = int(m_orderedLayers.size() * sizeof(float));
+        m_arrayLayerVbo.allocate(m_orderedLayers.constData(), layerBytes);
+        m_frameDiagnostics.geometryUploadBytes += layerBytes;
+        m_arrayLayerVbo.release();
+        if (const GLenum error = glGetError(); error != GL_NO_ERROR)
+            return disableAtlasArray(4, error);
+        return true;
+    }
+
+    bool updateAtlasArrayTextures(QOpenGLContext *ctx) {
+        if (m_arrayFailure) {
+            if (m_arrayTexture)
+                releaseAtlasArray();
+            return false;
+        }
+        const auto [major, minor] = ctx->format().version();
+        if (major < 3 || (!ctx->isOpenGLES() && major == 3 && minor < 3) ||
+            m_orderedLayers.size() != m_orderedInstances.size())
+            return disableAtlasArray(1);
+        if (m_arrayContext != ctx) {
+            releaseAtlasArray();
+            m_arrayContext = ctx;
+        }
+
+        const bool grow = m_atlasPages.size() > m_arrayLayers;
+        int capacity = m_arrayLayers;
+        if (grow) {
+            GLint layers = 0, size = 0;
+            glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &layers);
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &size);
+            layers = std::min(layers, atlasPageLimit());
+            if (layers < m_atlasPages.size() || size < kAtlasPagePixelSize)
+                return disableAtlasArray(1);
+            capacity = 1;
+            while (capacity < m_atlasPages.size())
+                capacity = std::min(capacity * 2, int(layers));
+            if (m_diagnostics->arrayLayerBudgetForReplay && capacity > m_diagnostics->arrayLayerBudgetForReplay)
+                return disableAtlasArray(2);
+        }
+        if (!ensureArrayProgram(ctx->isOpenGLES()))
+            return disableAtlasArray(3);
+        if (!grow && std::none_of(m_atlasPages.cbegin(), m_atlasPages.cend(),
+                                  [](const AtlasPage &page) { return page.arrayDirty; }))
+            return true;
+
+        // The array experiment does not share unpack buffers or pixel-store
+        // settings with Qt or mpv. Restore the state on success and failure.
+        GLint active = 0, previous = 0, pbo = 0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &previous);
+        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo);
+        constexpr std::array<GLenum, 6> unpack{GL_UNPACK_ALIGNMENT,   GL_UNPACK_ROW_LENGTH,   GL_UNPACK_SKIP_ROWS,
+                                               GL_UNPACK_SKIP_PIXELS, GL_UNPACK_IMAGE_HEIGHT, GL_UNPACK_SKIP_IMAGES};
+        std::array<GLint, unpack.size()> saved{};
+        for (unsigned i = 0; i < unpack.size(); ++i) {
+            glGetIntegerv(unpack[i], &saved[i]);
+            glPixelStorei(unpack[i], i == 0 ? 1 : 0);
+        }
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        const auto restore = qScopeGuard([&] {
+            for (unsigned i = 0; i < unpack.size(); ++i)
+                glPixelStorei(unpack[i], saved[i]);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, GLuint(pbo));
+            glBindTexture(GL_TEXTURE_2D_ARRAY, GLuint(previous));
+            glActiveTexture(GLenum(active));
+        });
+        const auto fail = [&](int reason, GLenum error = GL_NO_ERROR) {
+            if (GLuint(previous) == m_arrayTexture)
+                previous = 0;
+            return disableAtlasArray(reason, error);
+        };
+        if (const GLenum error = glGetError(); error != GL_NO_ERROR)
+            return fail(4, error);
+
+        if (grow) {
+            // Discard the old GL name first. CPU backing holds the canonical
+            // pixels. No second atlas is intentionally kept during growth.
+            if (GLuint(previous) == m_arrayTexture)
+                previous = 0;
+            if (m_arrayTexture)
+                glDeleteTextures(1, &m_arrayTexture);
+            m_arrayTexture = 0;
+            m_arrayLayers = 0;
+            const auto started = DiagnosticClock::now();
+            glGenTextures(1, &m_arrayTexture);
+            if (const GLenum error = glGetError(); error != GL_NO_ERROR || !m_arrayTexture)
+                return fail(4, error);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, m_arrayTexture);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, kAtlasPagePixelSize, kAtlasPagePixelSize, capacity, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            if (const GLenum error = glGetError(); error != GL_NO_ERROR)
+                return fail(4, error);
+            m_arrayLayers = capacity;
+            m_frameDiagnostics.glAllocationNs += diagnosticElapsedNs(started);
+            m_frameDiagnostics.glAllocationBytes += quint64(capacity) * kArrayLayerBytes;
+            ++m_frameDiagnostics.glAllocationCount;
+        } else {
+            glBindTexture(GL_TEXTURE_2D_ARRAY, m_arrayTexture);
+        }
+        for (int index = 0; index < m_atlasPages.size(); ++index) {
+            auto &page = m_atlasPages[index];
+            if (!grow && !page.arrayDirty)
+                continue;
+            if (index == m_diagnostics->arrayRejectUploadLayerForReplay)
+                return fail(5);
+            if (page.image.isNull() || page.image.bytesPerLine() != kAtlasPagePixelSize * 4)
+                return fail(3);
+            const auto started = DiagnosticClock::now();
+            glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, index, kAtlasPagePixelSize, kAtlasPagePixelSize, 1, GL_RGBA,
+                            GL_UNSIGNED_BYTE, page.image.constBits());
+            if (const GLenum error = glGetError(); error != GL_NO_ERROR)
+                return fail(4, error);
+            page.arrayDirty = false;
+            m_frameDiagnostics.glUploadNs += diagnosticElapsedNs(started);
+            m_frameDiagnostics.glUploadBytes += kArrayLayerBytes;
+            ++m_frameDiagnostics.glUploadCount;
+            ++m_frameDiagnostics.atlasPagesUploaded;
+            ++m_frameDiagnostics.atlasArrayUploadedLayers;
+        }
+        return true;
+    }
+
+    int submitAtlasArray(QOpenGLShaderProgram &program, QVector<bool> &submittedPages,
+                         std::array<qint64, kMaxAtlasPages> &stageDrawTimes) {
+        const auto count = int(m_orderedInstances.size());
+        m_arrayLayerVbo.bind();
+        program.enableAttributeArray(kArrayLayerLocation);
+        program.setAttributeBuffer(kArrayLayerLocation, GL_FLOAT, 0, 1, sizeof(float));
+        glVertexAttribDivisor(kArrayLayerLocation, 1);
+        GLint active = 0, previous = 0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &previous);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, m_arrayTexture);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
+        const auto error = glGetError();
+        if (error == GL_NO_ERROR && stageTrace()) {
+            const auto at = diagnosticNowNs();
+            stageDrawTimes.fill(at);
+            m_orderedRunDrawTimes.fill(at, m_orderedRuns.size());
+        }
+        if (error == GL_NO_ERROR) {
+            for (const auto &run : std::as_const(m_orderedRuns))
+                submittedPages[run.page] = true;
+            m_frameDiagnostics.submittedQuads += count;
+            m_frameDiagnostics.atlasArrayDrawCalls = 1;
+        }
+        glBindTexture(GL_TEXTURE_2D_ARRAY, GLuint(previous));
+        glActiveTexture(GLenum(active));
+        glVertexAttribDivisor(kArrayLayerLocation, 0);
+        program.disableAttributeArray(kArrayLayerLocation);
+        m_arrayLayerVbo.release();
+        // Never draw a second overlay after attempting a draw, even on driver
+        // error. Keep the failure visible and fall back on the next pass.
+        if (error != GL_NO_ERROR) {
+            m_arrayFailure = 6;
+            m_arrayGlError = error;
+            return 0;
+        }
+        return 1;
+    }
+
     bool updateAtlasTextures() {
         for (AtlasPage &page : m_atlasPages) {
             if (!page.textureDirty) {
@@ -1065,6 +1335,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
     void clearPageInstanceBuffers() {
         m_orderedInstances.clear();
+        m_orderedLayers.clear();
         for (QVector<InstanceData> &instances : m_pageInstances) {
             instances.clear();
         }
@@ -1077,16 +1348,23 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         }
     }
 
-    bool preserveAtlasOrder() const {
+    bool wantsAtlasArray() const {
         using Mode = DanmakuRenderNodeItem::AtlasQaMode;
         return m_diagnostics &&
-               (m_diagnostics->atlasQaMode == Mode::Ordered8 || m_diagnostics->atlasQaMode == Mode::Ordered12);
+               (m_diagnostics->atlasQaMode == Mode::Array8 || m_diagnostics->atlasQaMode == Mode::Array12);
+    }
+
+    bool preserveAtlasOrder() const {
+        using Mode = DanmakuRenderNodeItem::AtlasQaMode;
+        return m_diagnostics && (m_diagnostics->atlasQaMode == Mode::Ordered8 ||
+                                 m_diagnostics->atlasQaMode == Mode::Ordered12 || wantsAtlasArray());
     }
 
     int atlasPageLimit() const {
         using Mode = DanmakuRenderNodeItem::AtlasQaMode;
         return m_diagnostics &&
-                       (m_diagnostics->atlasQaMode == Mode::Cap12 || m_diagnostics->atlasQaMode == Mode::Ordered12)
+                       (m_diagnostics->atlasQaMode == Mode::Cap12 || m_diagnostics->atlasQaMode == Mode::Ordered12 ||
+                        m_diagnostics->atlasQaMode == Mode::Array12)
                    ? kMaxAtlasPages
                    : kDefaultAtlasPages;
     }
@@ -1225,6 +1503,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         part->pixelRect = rect;
         page.residents.insert(key);
         page.textureDirty = true;
+        page.arrayDirty = true;
         if (m_diagnostics) {
             m_frameDiagnostics.spriteCopyNs += diagnosticElapsedNs(started);
             m_frameDiagnostics.spriteCopyBytes += quint64(rect.width()) * rect.height() * 4;
@@ -1243,6 +1522,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
         page.residents.remove(spriteId);
         page.textureDirty = true;
+        page.arrayDirty = true;
     }
 
     bool repackPageForSprites(int pageIndex, const QVector<DanmakuAtlasRepackCandidate> &pending,
@@ -1334,6 +1614,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             page.residents.insert(placement.spriteId);
         }
         page.textureDirty = true;
+        page.arrayDirty = true;
         if (m_diagnostics) {
             ++m_frameDiagnostics.repackSuccesses;
             m_frameDiagnostics.repackedSprites += plan.placements.size();
@@ -1353,6 +1634,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             m_frameDiagnostics.pageClearBytes += page.image.sizeInBytes();
         }
         page.textureDirty = true;
+        page.arrayDirty = true;
         m_atlasPages.push_back(std::move(page));
     }
 
@@ -1454,6 +1736,8 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
             if (ordered) {
                 appendAtlasRun(page, int(m_orderedInstances.size()), 1);
                 m_orderedInstances.push_back(instance);
+                if (wantsAtlasArray() && !m_arrayFailure)
+                    m_orderedLayers.push_back(float(page));
                 return int(m_orderedRuns.size()) - 1;
             }
             m_pageInstances[page].push_back(instance);
@@ -1676,6 +1960,9 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
 
     void releaseResources() override {
         releaseGpuQueries();
+        releaseAtlasArray();
+        m_arrayFailure = 0;
+        m_arrayGlError = 0;
         for (AtlasPage &page : m_atlasPages) {
             delete page.texture;
             page.texture = nullptr;
@@ -1684,6 +1971,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
         m_pageInstances = {};
         m_pageVertices = {};
         m_orderedInstances = {};
+        m_orderedLayers = {};
         m_orderedVertices = {};
         m_orderedRuns = {};
         m_orderedRunDrawTimes = {};
@@ -1737,6 +2025,7 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     QVector<QVector<InstanceData>> m_pageInstances;
     QVector<QVector<Vertex>> m_pageVertices;
     QVector<InstanceData> m_orderedInstances;
+    QVector<float> m_orderedLayers;
     QVector<Vertex> m_orderedVertices;
     QVector<AtlasRun> m_orderedRuns;
     QVector<qint64> m_orderedRunDrawTimes;
@@ -1755,6 +2044,15 @@ class DanmakuRenderNode final : public QSGRenderNode, protected QOpenGLExtraFunc
     QOpenGLBuffer m_quadVbo;
     QOpenGLBuffer m_instanceVbo;
     QOpenGLBuffer m_frameVbo;
+    QOpenGLBuffer m_arrayLayerVbo;
+    std::unique_ptr<QOpenGLShaderProgram> m_atlasArrayProgram;
+    GLuint m_arrayTexture = 0;
+    QOpenGLContext *m_arrayContext = nullptr;
+    int m_arrayLayers = 0;
+    int m_arrayFailure = 0;
+    GLenum m_arrayGlError = GL_NO_ERROR;
+    int m_arrayMatrixLoc = -1;
+    int m_arraySamplerLoc = -1;
     int m_atlasLocalPositionLoc = -1;
     int m_atlasLocalUvLoc = -1;
     int m_atlasRectLoc = -1;

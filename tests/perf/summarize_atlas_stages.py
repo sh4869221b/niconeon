@@ -75,10 +75,14 @@ def inspect(profile):
             key = row["frame_sequence"]
             duplicate_positive_sync += key in sync_samples
             sync_samples.setdefault(key, row)
+    swaps = [row["interval_ns"] for row in profile.get("frame_samples", [])
+             if row["interval_ns"] > 0 and window(row["elapsed_ns"])]
     phase_timing = {
         "window": "first actual GL receipt +5 to +25 seconds, steady wall clock",
-        "qt_swap_interval": distribution(row["interval_ns"] for row in profile.get("frame_samples", [])
-                                         if row["interval_ns"] > 0 and window(row["elapsed_ns"])),
+        "first_gl_receipt_elapsed_ns": begin,
+        "qt_swap_interval": distribution(swaps),
+        "qt_swap_intervals_at_least": {f"{ms}_ms": sum(dt >= ms * 1_000_000 for dt in swaps)
+                                       for ms in (34, 50, 100)},
         "set_frame": distribution(row["set_frame_ns"] for row in sync_samples.values() if window(row["elapsed_ns"])),
         "residency": distribution(row["residency_ns"] for row in sync_samples.values() if window(row["elapsed_ns"])),
         "render_cpu": distribution(row["render_cpu_ns"] for row in profile.get("render_samples", [])
@@ -97,6 +101,20 @@ def inspect(profile):
         "geometry_upload_bytes": sum(row["geometry_upload_bytes"] for row in geometry),
         "ordered_staging_capacity_bytes_max": max((row["ordered_geometry_capacity_bytes"] for row in geometry),
                                                   default=0),
+    }
+
+    array_rows = [row for row in profile.get("render_samples", []) if "array_draw_calls" in row]
+    phase_timing["texture_array"] = {
+        "active_passes": sum(bool(row["array_draw_calls"]) for row in array_rows),
+        "layer_capacity_peak": max((row["array_layer_capacity"] for row in array_rows), default=0),
+        "nominal_storage_bytes_peak": max((row["array_nominal_storage_bytes"] for row in array_rows), default=0),
+        "layers_uploaded_total": sum(row["array_layers_uploaded"] for row in array_rows),
+        "first_allocations": [{"capacity": row["array_layer_capacity"], "layer_uploads": row["array_layers_uploaded"],
+                               "allocated_bytes": row["gl_allocation_bytes"], "upload_bytes": row["gl_upload_bytes"],
+                               "allocation_ns": row["gl_allocation_ns"], "upload_ns": row["gl_upload_ns"]}
+                              for row in array_rows if row["array_draw_calls"] and row["gl_allocation_bytes"]],
+        "failure_codes": sorted({row["array_failure"] for row in array_rows if row["array_failure"]}),
+        "gl_errors": sorted({row["array_gl_error"] for row in array_rows if row["array_gl_error"]}),
     }
 
     totals = Counter()

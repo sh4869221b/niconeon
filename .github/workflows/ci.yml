@@ -631,7 +631,7 @@ jobs:
         if: env.RASTER_STAGE_ONLY == 'true'
         shell: pwsh
         run: |
-          foreach ($mode in @("cap12", "ordered8", "ordered12")) {
+          foreach ($mode in @("cap12", "array8", "array12")) {
             pwsh -NoProfile -File scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace -AtlasStageTrace -AtlasQaMode $mode `
               -RasterFixture "dist/raster-smoke-sm90001.mp4" `
               -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
@@ -644,7 +644,7 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          for mode in app profiler cap12.app ordered8.app ordered12.app; do
+          for mode in app profiler cap12.app array8.app array12.app; do
             /usr/bin/python3 tests/perf/summarize_atlas_stages.py "dist/raster-stage-startup.log.$mode.json" \
               > "dist/stage-$mode-summary.json"
           done

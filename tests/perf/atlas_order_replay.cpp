@@ -25,10 +25,12 @@ using Backend = DanmakuRendererBackend;
 
 class ReplayItem final : public QQuickItem {
   public:
-    ReplayItem(QQuickItem *parent, Mode mode, Backend backend, bool forceVertices)
+    ReplayItem(QQuickItem *parent, Mode mode, Backend backend, bool forceVertices, int layerBudget, int rejectUpload)
         : QQuickItem(parent), diagnostics(QSharedPointer<DanmakuRenderDiagnosticsState>::create()), backend(backend) {
         diagnostics->atlasQaMode = mode;
         diagnostics->forceAtlasVerticesForReplay = forceVertices;
+        diagnostics->arrayLayerBudgetForReplay = layerBudget;
+        diagnostics->arrayRejectUploadLayerForReplay = rejectUpload;
         diagnostics->residency = std::make_unique<DanmakuAtlasResidencyTrace>();
         diagnostics->residency->enableStages();
         setFlag(ItemHasContents);
@@ -87,8 +89,9 @@ Cohort makeCohort(bool wide, bool reverse) {
         data.seedUploads.push_back(seedImage);
         data.seed->instances.push_back(makeInstance(id, id, {300, 300}));
     }
-    data.uploads.push_back(
-        whiteSprite(99, wide ? QSize(4092, 24) : QSize(400, 400), wide ? QSize(64, 32) : QSize(32, 32)));
+    auto colored = whiteSprite(99, wide ? QSize(4092, 24) : QSize(400, 400), wide ? QSize(64, 32) : QSize(32, 32));
+    colored.image.fill(QColor(91, 221, 173, 192));
+    data.uploads.push_back(colored);
     data.frame->instances.push_back(makeInstance(99, 99, {8, 8}));
     data.frame->instances.push_back(makeInstance(2, 2, wide ? QPoint(24, 8) : QPoint(8, 8), .5, true));
     data.frame->instances.push_back(makeInstance(100, 99, wide ? QPoint(8, 32) : QPoint(16, 16), .25));
@@ -105,6 +108,12 @@ QJsonObject describeFrame(const DanmakuRenderFrameDiagnostics &f) {
             {"quads", f.submittedQuads},
             {"draw_calls", f.drawCalls},
             {"instanced_draw_calls", f.atlasInstancedDrawCalls},
+            {"array_draw_calls", f.atlasArrayDrawCalls},
+            {"array_layers", f.atlasArrayLayers},
+            {"array_layers_uploaded", f.atlasArrayUploadedLayers},
+            {"array_failure", f.atlasArrayFailure},
+            {"array_gl_error", qint64(f.atlasArrayGlError)},
+            {"array_storage_bytes", qint64(f.atlasArrayStorageBytes)},
             {"atlas_pages", f.atlasPageCount},
             {"repack_successes", f.repackSuccesses},
             {"geometry_upload_bytes", qint64(f.geometryUploadBytes)},
@@ -130,9 +139,12 @@ struct Evidence {
     quint32 page2 = 0;
     bool splitPageTimestampsOrdered = false;
     DanmakuRenderFrameDiagnostics measured;
+    DanmakuRenderFrameDiagnostics seed;
+    DanmakuRenderFrameDiagnostics first;
 };
 
-Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, int frames) {
+Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, int frames, int layerBudget = 0,
+                int rejectUpload = -1) {
     Evidence out;
     QOpenGLContext context;
     QSurfaceFormat format;
@@ -169,7 +181,7 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
         return out;
     }
     auto *background = new BackgroundItem(window.contentItem());
-    auto *item = new ReplayItem(window.contentItem(), mode, backend, vertices);
+    auto *item = new ReplayItem(window.contentItem(), mode, backend, vertices, layerBudget, rejectUpload);
     item->setZ(background->z() + 1);
     const auto render = [&](const DanmakuRenderFramePtr &next, const QVector<DanmakuSpriteUpload> &uploads = {}) {
         if (!context.makeCurrent(&surface))
@@ -186,12 +198,15 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
     };
     const auto &pending = item->diagnostics->pending;
     const bool seeded = render(data.seed, data.seedUploads);
+    if (seeded)
+        out.seed = pending.frames.last();
     const bool primed = render(data.frame, data.uploads);
     if (!seeded || !primed) {
         control.invalidate();
         return out;
     }
     const auto first = pending.frames.last();
+    out.first = first;
     out.image = target.toImage().convertToFormat(QImage::Format_RGBA8888);
     for (const auto &receipt : pending.submissions) {
         if (receipt.commentId == QStringLiteral("99"))
@@ -200,7 +215,8 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
             out.page2 = receipt.atlasPageMask;
     }
     const auto expected = data.frame->instances.size();
-    const bool ordered = mode == Mode::Ordered8 || mode == Mode::Ordered12;
+    const bool ordered =
+        mode == Mode::Ordered8 || mode == Mode::Ordered12 || mode == Mode::Array8 || mode == Mode::Array12;
     const auto valid = [&](const DanmakuRenderFrameDiagnostics &f) {
         return f.activeInstances == expected && f.submittedInstances == expected &&
                (backend == Backend::FrameImage ||
@@ -256,6 +272,7 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
                   {"split_page_timestamps_distinct_and_ordered", out.splitPageTimestampsOrdered},
                   {"viewport_sha256",
                    QString::fromLatin1(QCryptographicHash::hash(imageBytes, QCryptographicHash::Sha256).toHex())},
+                  {"seed", describeFrame(out.seed)},
                   {"first_frame", describeFrame(first)},
                   {"samples", cpuSync.size()},
                   {"sync_cpu", distribution(cpuSync)},
@@ -351,12 +368,82 @@ int main(int argc, char **argv) {
                               costA.measured.geometryUploadBytes == costB.measured.geometryUploadBytes &&
                               costA2.measured.geometryUploadBytes == costB2.measured.geometryUploadBytes;
 
-    const bool success = orderPassed && widePassed && timingPassed;
+    const auto array8 = replay(cohort, Mode::Array8, Backend::Atlas, false, 0);
+    const auto array12 = replay(cohort, Mode::Array12, Backend::Atlas, false, 0);
+    const auto arrayReverse = replay(makeCohort(false, true), Mode::Array12, Backend::Atlas, false, 0);
+    const auto arrayWide = replay(wide, Mode::Array8, Backend::Atlas, false, 0);
+    const auto rejected = replay(cohort, Mode::Array12, Backend::Atlas, false, 0, 8);
+    const auto uploadRejected = replay(cohort, Mode::Array12, Backend::Atlas, false, 0, 0, 8);
+    const auto vertexRejected = replay(cohort, Mode::Array12, Backend::Atlas, true, 0);
+    constexpr quint64 layerBytes = 2048ULL * 2048 * 4;
+    const auto arrayUsed = [](const Evidence &e) {
+        return e.complete && e.first.atlasArrayDrawCalls == 1 && e.first.drawCalls == 1 && !e.first.atlasArrayFailure &&
+               !e.first.atlasArrayGlError;
+    };
+    const bool arrayPixelsPassed = arrayUsed(array8) && arrayUsed(array12) && arrayUsed(arrayReverse) &&
+                                   arrayUsed(arrayWide) && array8.image == ordered8.image &&
+                                   array12.image == ordered12.image && arrayReverse.image == reverse.image &&
+                                   arrayWide.image == wide8.image && arrayWide.first.submittedQuads == 5 &&
+                                   array8.page99 == 1 && array12.page99 == 256 && arrayWide.page99 == 3 &&
+                                   array8.seed.atlasArrayLayers == 8 && array8.first.atlasArrayLayers == 8 &&
+                                   array8.first.atlasArrayUploadedLayers == 1 && array12.seed.atlasArrayLayers == 8 &&
+                                   array12.first.atlasArrayLayers == 12 && array12.first.atlasArrayUploadedLayers == 9;
+    const bool fallbackPassed =
+        rejected.complete && uploadRejected.complete && vertexRejected.complete &&
+        rejected.seed.atlasArrayDrawCalls == 1 && uploadRejected.seed.atlasArrayDrawCalls == 1 &&
+        rejected.first.atlasArrayFailure == 2 && uploadRejected.first.atlasArrayFailure == 5 &&
+        vertexRejected.first.atlasArrayFailure == 1 && !rejected.first.atlasArrayLayers &&
+        !uploadRejected.first.atlasArrayLayers && !vertexRejected.first.atlasArrayLayers &&
+        !rejected.first.atlasArrayDrawCalls && !uploadRejected.first.atlasArrayDrawCalls &&
+        !vertexRejected.first.atlasArrayDrawCalls && uploadRejected.first.atlasArrayUploadedLayers == 8 &&
+        rejected.first.glUploadBytes == 9 * layerBytes && uploadRejected.first.glUploadBytes == 17 * layerBytes &&
+        rejected.image == ordered12.image && uploadRejected.image == ordered12.image &&
+        vertexRejected.image == ordered12.image;
+
+    Cohort sparse;
+    sparse.seedUploads.push_back(whiteSprite(1, {32, 32}, {32, 32}));
+    sparse.seed->instances.push_back(makeInstance(1, 1, {8, 8}));
+    sparse.frame = sparse.seed;
+    const auto sparseArray = replay(sparse, Mode::Array12, Backend::Atlas, false, frames);
+    const auto sparseGrouped = replay(sparse, Mode::Cap12, Backend::Atlas, false, frames);
+    const bool sparsePassed =
+        arrayUsed(sparseArray) && sparseGrouped.complete && sparseArray.image == sparseGrouped.image &&
+        sparseArray.seed.atlasArrayLayers == 1 && sparseArray.seed.atlasArrayUploadedLayers == 1 &&
+        sparseArray.seed.atlasArrayStorageBytes == layerBytes && sparseArray.measured.atlasArrayLayers == 1 &&
+        !sparseArray.measured.atlasArrayUploadedLayers;
+
+    const auto runsA = replay(alternating, Mode::Ordered8, Backend::Atlas, false, frames);
+    const auto arrayB = replay(alternating, Mode::Array8, Backend::Atlas, false, frames);
+    const auto arrayB2 = replay(alternating, Mode::Array8, Backend::Atlas, false, frames);
+    const auto runsA2 = replay(alternating, Mode::Ordered8, Backend::Atlas, false, frames);
+    const bool arrayCostPassed = runsA.complete && runsA2.complete && arrayUsed(arrayB) && arrayUsed(arrayB2) &&
+                                 runsA.image == arrayB.image && runsA2.image == arrayB2.image &&
+                                 runsA.measured.drawCalls == 256 && runsA2.measured.drawCalls == 256 &&
+                                 arrayB.measured.drawCalls == 1 && arrayB2.measured.drawCalls == 1 &&
+                                 arrayB.measured.geometryUploadBytes == runsA.measured.geometryUploadBytes + 256 * 4 &&
+                                 arrayB2.measured.geometryUploadBytes == runsA2.measured.geometryUploadBytes + 256 * 4;
+    const bool success = orderPassed && widePassed && timingPassed && arrayPixelsPassed && fallbackPassed &&
+                         sparsePassed && arrayCostPassed;
+
     const QJsonObject report{
         {"success", success},
         {"same_cohort_cross_page", orderPassed},
         {"same_cohort_multitile", widePassed},
         {"same_cohort_cost_abba", timingPassed},
+        {"array_same_cohort_pixels", arrayPixelsPassed},
+        {"array_fallback_capacity_upload_vertex", fallbackPassed},
+        {"array_sparse_no_eager_allocation", sparsePassed},
+        {"array_same_cohort_cost_abba", arrayCostPassed},
+        {"array8", array8.report},
+        {"array12", array12.report},
+        {"array_reverse", arrayReverse.report},
+        {"array_wide", arrayWide.report},
+        {"array_budget_rejected", rejected.report},
+        {"array_upload_rejected", uploadRejected.report},
+        {"array_vertex_rejected", vertexRejected.report},
+        {"array_sparse", sparseArray.report},
+        {"grouped_sparse", sparseGrouped.report},
+        {"array_abba", QJsonArray{runsA.report, arrayB.report, arrayB2.report, runsA2.report}},
         {"grouped8", grouped8.report},
         {"grouped12", grouped12.report},
         {"ordered8", ordered8.report},
