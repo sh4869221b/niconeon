@@ -51,12 +51,12 @@ class CommentWorker : public QObject {
         if (m_store) {
             auto mapped = m_store->upsertVideoMap(path, id);
             if (!mapped)
-                emit warning(mapped.error().message);
+                emit videoWarning(generation, mapped.error().message);
         }
         if (syntheticCommentModeEnabled()) {
             auto comments = generateSyntheticComments(id);
             if (!comments) {
-                emit warning(comments.error().message);
+                emit videoWarning(generation, comments.error().message);
                 commit({}, CommentSource::None, generation);
             } else {
                 commit(std::move(*comments), CommentSource::Network, generation);
@@ -170,6 +170,7 @@ class CommentWorker : public QObject {
     void regexRemoved(bool removed);
     void operationFailed(const QString &operation, const QString &detail, const QString &userId);
     void warning(const QString &message);
+    void videoWarning(quint64 generation, const QString &message);
     void commandFinished(qint64 elapsedNs);
 
   private:
@@ -195,12 +196,12 @@ class CommentWorker : public QObject {
             if (m_store && !m_store->cacheError()) {
                 auto saved = m_store->saveCommentCache(m_videoId, comments);
                 if (!saved)
-                    emit warning(saved.error().message);
+                    emit videoWarning(generation, saved.error().message);
             }
             commit(std::move(comments), CommentSource::Network, generation);
             return;
         }
-        emit warning(QStringLiteral("コメント取得に失敗しました（動画再生は継続）: ") + error);
+        emit videoWarning(generation, QStringLiteral("コメント取得に失敗しました（動画再生は継続）: ") + error);
         if (m_store && !m_store->cacheError()) {
             auto cached = m_store->loadCommentCache(m_videoId);
             if (cached && cached->has_value()) {
@@ -208,7 +209,7 @@ class CommentWorker : public QObject {
                 return;
             }
             if (!cached)
-                emit warning(cached.error().message);
+                emit videoWarning(generation, cached.error().message);
         }
         commit({}, CommentSource::None, generation);
     }
@@ -268,14 +269,26 @@ CommentService::CommentService(ServiceOptions options, QObject *parent)
         pumpOpen();
         pumpTick();
     });
-    connect(m_worker, &CommentWorker::opened, this, [this](quint64 generation, CommentSource source, qsizetype count) {
-        if (m_control->stopping.load() || generation != m_control->generation.load()) {
-            ++m_staleResults;
-            return;
-        }
-        m_sessionReady = true;
-        emit opened(generation, source, count);
-    });
+    // A warning can already be queued when navigation replaces its video.
+    // Startup diagnostics are independent of the current video.
+    const auto acceptVideo = [this](quint64 generation) {
+        if (!m_control->stopping.load() && generation == m_control->generation.load())
+            return true;
+        ++m_staleResults;
+        return false;
+    };
+    connect(m_worker, &CommentWorker::videoWarning, this,
+            [this, acceptVideo](quint64 generation, const QString &message) {
+                if (acceptVideo(generation))
+                    emit warning(message);
+            });
+    connect(m_worker, &CommentWorker::opened, this,
+            [this, acceptVideo](quint64 generation, CommentSource source, qsizetype count) {
+                if (!acceptVideo(generation))
+                    return;
+                m_sessionReady = true;
+                emit opened(generation, source, count);
+            });
     connect(m_worker, &CommentWorker::tickCompleted, this,
             [this](quint64 generation, quint64 revision, PlaybackBatchResult result, const QString &error) {
                 m_tickInFlight = false;
