@@ -107,8 +107,9 @@ jobs:
           $strict=$LASTEXITCODE
           Copy-Item "$env:RAW_RESULTS/hybrid-report.json" audit/
           if ($strict -notin 0,3) { throw 'Evidence integrity failed' }
-          python -B audit/report.py audit
+          python -B audit/report.py "$env:RAW_RESULTS"
           if ($LASTEXITCODE) { throw 'No descriptive summary' }
+          Copy-Item "$env:RAW_RESULTS/paired.json" audit/
           "Qualification exit $strict" | Set-Content -Encoding utf8NoBOM audit/disposition.txt
           "STRICT=$strict" >> $env:GITHUB_ENV
           exit 0
