@@ -14,7 +14,7 @@ function Confirm-Manifest([string] $Directory, [string] $Manifest) {
     }
 }
 
-function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] $Backend) {
+function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] $Backend, [string] $Fixture = 'firstInk') {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path $Bundle "$Name.exe"
     $start.WorkingDirectory = $Temp
@@ -44,10 +44,11 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
     }
     if ($Backend -ne 'CPU') {
         $start.Environment['QSG_RHI_BACKEND'] = 'opengl'
-        $start.ArgumentList.Add('firstInk')
+        $start.ArgumentList.Add($Fixture)
     }
-    $junit = Join-Path $results "$Backend.xml"
-    $log = Join-Path $results "$Backend.log"
+    $prefix = if ($Fixture -eq 'windowInk') { 'timeline-' } else { '' }
+    $junit = Join-Path $results "$prefix$Backend.xml"
+    $log = Join-Path $results "$prefix$Backend.log"
     foreach ($arg in @('-o', "$log,txt", '-o', "$junit,junitxml")) { $start.ArgumentList.Add($arg) }
     $child = [Diagnostics.Process]::Start($start)
     try {
@@ -62,8 +63,12 @@ function Invoke-Test([string] $Bundle, [string] $Temp, [string] $Name, [string] 
         $cases = @($report.testsuite.testcase | ForEach-Object { $_.name })
         $required = if ($Backend -eq 'CPU') {
             @('inFlightExitAndRebind','failedImageCanRetry','multipleExitsAndRebind','stopDoesNotWaitForPaint',
+              'previewOnlyOnAdmission','previewByteLimitAndPriority','previewInvalidation(seek)',
+              'interruptedPreviewStillDispatches','rebindBetweenHitAndMiss','rebindDuringPreview',
               'boundedBurstPreservesIdsAndPixels','restartsGeneration(seek-retains-key)',
               'restartsGeneration(source-new-ids)','restartsGeneration(dpr-new-ids)')
+        } elseif ($Fixture -eq 'windowInk') {
+            @('windowInk(known-1-0)','windowInk(off-2-0)','windowInk(beyond-3-3)','windowInk(late-3-3)')
         } else {
             @('firstInk(ready-0-0-0)', 'firstInk(held-0-1-0)', 'firstInk(free-0-1-7)', 'firstInk(free-16-0-7)')
         }
@@ -97,8 +102,12 @@ try {
         try { Invoke-Test $bundle $work $arm $arm }
         catch { $problems += $_.Exception.Message }
     }
+    foreach ($arm in @('gui','worker')) {
+        try { Invoke-Test $bundle $work $arm $arm 'windowInk' }
+        catch { $problems += $_.Exception.Message }
+    }
     if ($problems.Count) { throw ($problems -join ', ') }
-    Write-Host 'Collected both arms. Pixel verdict requires check.py on gui.log and worker.log.'
+    Write-Host 'Collected both arms. Analyze timeline logs via window.py and the unchanged cold oracle via check.py.'
 } finally {
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($work)) -ne [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') -or
         ((Get-Item -Force -LiteralPath $work).Attributes -band [IO.FileAttributes]::ReparsePoint) -or

@@ -1,8 +1,8 @@
-name: Windows QA first ink and bounded raster
+name: Windows QA timeline preparation and first ink
 
 on:
   push:
-    branches: [qa/sprite-worker-03c-receipt]
+    branches: [qa/sprite-worker-timeline-03c]
 
 permissions:
   actions: read
@@ -69,7 +69,7 @@ jobs:
           done
           (cd /d/ink/worker && cmake --build --preset windows-release --target danmaku_raster_slice_test --parallel 4)
           cp /d/ink/worker/build/windows-release/danmaku_raster_slice_test.exe /d/ink/source.json node-test/
-          cp tests/qa/first-ink/{check.py,README.md} node-test/
+          cp tests/qa/first-ink/{check.py,window.py,README.md} node-test/
           offscreen=$(find /ucrt64 -path '*/platforms/qoffscreen.dll' -print -quit)
           test -f "$offscreen"
           pacman -Qo "$offscreen" /ucrt64/bin/Qt6Test.dll
@@ -77,11 +77,11 @@ jobs:
           cp /ucrt64/bin/Qt6Test.dll node-test/
           cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt tests/qa/first-ink/verify.ps1 node-test/
           printf 'workflow=%s\nqa_source=%s\ncandidate=%s\nqa_tree=%s\nruntime_artifact=%s\nruntime_sha256=%s\n' \
-            "$GITHUB_SHA" "$NICONEON_TEST_SOURCE" "$NICONEON_CANDIDATE" "$(git rev-parse "${NICONEON_TEST_SOURCE}^{tree}")" \
+            "$GITHUB_SHA" "$GITHUB_SHA" "$NICONEON_CANDIDATE" "$(git rev-parse "HEAD^{tree}")" \
             "$STANDARD_RUNTIME_ID" "$STANDARD_RUNTIME_SHA256" > node-test/source.txt
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > node-test/toolchain.txt
           (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml}.dll) > node-test/runtime-sha256.txt
-          (cd node-test && sha256sum ./*.exe Qt6Test.dll platforms/qoffscreen.dll runtime-sha256.txt source.json source.txt check.py verify.ps1 > SHA256SUMS)
+          (cd node-test && sha256sum ./*.exe Qt6Test.dll platforms/qoffscreen.dll runtime-sha256.txt source.json source.txt check.py window.py verify.ps1 README.md > SHA256SUMS)
       - name: Download verified project runtime for the test executables
         shell: pwsh
         env:
@@ -97,13 +97,20 @@ jobs:
           node-test/verify.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -SoftwareOpenGL
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: qa-first-ink-only
+          name: qa-window-ink-only
           path: |
             node-test/
             !node-test/observations-*/**
           if-no-files-found: error
           retention-days: 14
+      - name: Require matching frames with and without usable advance knowledge
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem -Path node-test -Directory -Filter 'observations-*'
+          python -B node-test/window.py "$($dir.FullName)/timeline-gui.log" "$($dir.FullName)/timeline-worker.log" | Tee-Object -FilePath "$($dir.FullName)/timeline.json"
+          exit $LASTEXITCODE
       - name: Require identical first visible frames
+        if: always() && hashFiles('node-test/observations-*/worker.log') != ''
         shell: pwsh
         run: |
           $dir = Get-ChildItem -Path node-test -Directory -Filter 'observations-*'
@@ -112,7 +119,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always() && hashFiles('node-test/observations-*/*.log') != ''
         with:
-          name: qa-first-ink-evidence
+          name: qa-window-ink-evidence
           path: node-test/observations-*/
           retention-days: 14
 
@@ -257,6 +264,6 @@ jobs:
           cp build/windows-release/tests.xml "$checkout/ctest.xml"
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: qa-first-ink-ctest-${{ matrix.arm }}
+          name: qa-window-ink-ctest-${{ matrix.arm }}
           path: ctest.xml
           retention-days: 14

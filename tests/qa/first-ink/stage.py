@@ -44,6 +44,10 @@ def pin_sources(out):
         raise RuntimeError('unexpected test registration delta')
 
 
+    subprocess.run(['git', '-c', 'core.autocrlf=false', 'apply', '--whitespace=error', '-'], cwd=out/'worker', check=True,
+                   input=(HERE/'preview.patch').read_text(encoding='utf8').encode())
+
+
 def instrument(out):
     template = git('show', MAIN+':'+FIXTURE).decode()
     declaration = '    void repackedSpritesMatchFrameImage_data();'
@@ -55,15 +59,28 @@ def instrument(out):
     setup = fixture[fixture.index('    QSurfaceFormat format;'):fixture.index('    DanmakuController controller;')]
     probe = (HERE/'probe.inc').read_text(encoding='utf8').replace('    // INSERT_WINDOW', setup)
     text = template.replace(declaration, '    void firstInk_data();\n    void firstInk();\n'+declaration)
-    text = text.replace(marker, probe+'\n'+marker)
-    manifest = dict(main=MAIN, old=OLD, slice=SLICE, source_trees={}, fixtures={})
+    draw = probe[probe.index('    int pulses = 0;'):probe.index('    const QStringList ids')]
+    window = (HERE/'window.inc').read_text(encoding='utf8').replace('    // INSERT_WINDOW', setup).replace('    // INSERT_DRAW', draw)
+    text = text.replace(declaration, '    void windowInk_data();\n    void windowInk();\n'+declaration)
+    text = text.replace(marker, probe+'\n'+window+'\n'+marker)
+    manifest = dict(main=MAIN, old=OLD, slice=SLICE, upstream_source_trees={}, fixtures={}, staged_src_sha256={},
+                    preview_patch_sha256=sha256((HERE/'preview.patch').read_text(encoding='utf8').encode()).hexdigest())
     for arm, rev in [('gui', MAIN), ('worker', SLICE)]:
         fixture = out/arm/FIXTURE
         if fixture.read_bytes() != template.encode():
             raise RuntimeError('not a fresh stage')
         source = (('#define INK_WORKER 1\n' if arm == 'worker' else '')+text).encode()
         fixture.write_bytes(source)
-        manifest['source_trees'][arm] = git('rev-parse', rev+':src').decode().strip()
+        cmake = out/arm/'cmake/Tests.cmake'
+        needle = 'rendernode_alignment_e2e PRIVATE niconeon_render Qt6::Test'
+        tests = cmake.read_text()
+        assert tests.count(needle) == 1
+        cmake.write_bytes(tests.replace(needle, needle.replace('Qt6::Test','niconeon_domain Qt6::Test')).encode())
+        base = out/arm/'src'
+        paths = sorted((f.relative_to(base).as_posix(), f) for f in base.rglob('*') if f.is_file())
+        manifest['staged_src_sha256'][arm] = sha256(b''.join(
+            name.encode()+b'\0'+sha256(f.read_bytes()).digest() for name, f in paths)).hexdigest()
+        manifest['upstream_source_trees'][arm] = git('rev-parse', rev+':src').decode().strip()
         manifest['fixtures'][arm] = sha256(source).hexdigest()
     (out/'source.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf8')
 

@@ -1,0 +1,786 @@
+diff --git a/src/app/ApplicationController.cpp b/src/app/ApplicationController.cpp
+index 2ec621e..3cbe8e1 100644
+--- a/src/app/ApplicationController.cpp
++++ b/src/app/ApplicationController.cpp
+@@ -55,17 +55,24 @@ ApplicationController::ApplicationController(ServiceOptions options, QObject *pa
+             m_renderQueue.clear();
+             m_danmaku.resetForSeek();
+         }
+-        if (result.emitComments.isEmpty())
+-            return;
+-        if (m_renderQueue.size() >= 2) {
+-            m_dropped += result.emitComments.size();
+-            ++m_overBudget;
+-            return;
++        if (!result.emitComments.isEmpty()) {
++            if (m_renderQueue.size() >= 2) {
++                m_dropped += result.emitComments.size();
++                ++m_overBudget;
++                m_danmaku.expirePreview();
++                return;
++            }
++            m_renderQueue.enqueue({result.emitComments, 0, result.lastPositionMs});
++            drainRenderBatch();
+         }
+-        m_renderQueue.enqueue({result.emitComments, 0, result.lastPositionMs});
+-        drainRenderBatch();
++        // Empty ticks can offer the only lead time. Real work always goes first.
++        if (m_renderQueue.isEmpty())
++            m_danmaku.prepareUpcoming(result.upcomingText);
++        else
++            m_danmaku.expirePreview();
+     });
+     connect(&m_service, &CommentService::filtersChanged, this, [this](const FilterSnapshot &snapshot) {
++        m_danmaku.expirePreview();
+         m_ngUsers = snapshot.ngUsers;
+         m_regexFilters.clear();
+         for (const auto &filter : snapshot.regexFilters)
+diff --git a/src/app/CommentService.cpp b/src/app/CommentService.cpp
+index 29c484e..5b11dc9 100644
+--- a/src/app/CommentService.cpp
++++ b/src/app/CommentService.cpp
+@@ -72,9 +72,12 @@ class CommentWorker : public QObject {
+             auto processed = m_timeline->process({tick}, m_filters->engine(), m_profile, [this, generation, revision] {
+                 return !current(generation) || revision != m_control->revision.load();
+             });
+-            if (processed)
++            if (processed) {
+                 result = std::move(*processed);
+-            else
++                if (m_preview && !tick.paused && !result.replacesOverlay && current(generation) &&
++                    revision == m_control->revision.load())
++                    result.upcomingText = m_timeline->upcoming(m_filters->engine());
++            } else
+                 error = processed.error().message;
+         }
+         emit tickCompleted(generation, revision, std::move(result), error);
+@@ -215,6 +218,8 @@ class CommentWorker : public QObject {
+     std::shared_ptr<SessionControl> m_control;
+     std::unique_ptr<Store> m_store;
+     std::unique_ptr<FilterManager> m_filters;
++    const bool m_preview =
++        qEnvironmentVariable("NICONEON_QA_PREVIEW") == "1" && qEnvironmentVariable("NICONEON_QA_RASTER") == "worker";
+     std::unique_ptr<CommentTimeline> m_timeline;
+     NiconicoFetcher *m_fetcher = nullptr;
+     RuntimeProfileConfig m_profile;
+diff --git a/src/comments/CommentTimeline.cpp b/src/comments/CommentTimeline.cpp
+index efef150..2dbf694 100644
+--- a/src/comments/CommentTimeline.cpp
++++ b/src/comments/CommentTimeline.cpp
+@@ -29,6 +29,25 @@ qsizetype CommentTimeline::size() const {
+     return m_comments.size();
+ }
+
++QStringList CommentTimeline::upcoming(const FilterEngine &filters) const {
++    // One normal 1x playback tick. Do not guess a start position, advance the
++    // cursor, execute extra regexes or change coalescing/the emission budget.
++    QStringList texts;
++    if (m_lastPositionMs < 0 || filters.hasRegexFilters())
++        return texts;
++    for (auto i = m_cursor; i < m_comments.size() && i - m_cursor < 16 && texts.size() < 8; ++i) {
++        const auto &c = m_comments.at(i);
++        if (c.atMs <= m_lastPositionMs)
++            continue;
++        if (c.atMs - m_lastPositionMs > 50)
++            break;
++        if (c.text.isEmpty() || c.text.size() > 128 || filters.containsNgUser(c.userId) || texts.contains(c.text))
++            continue;
++        texts.append(c.text);
++    }
++    return texts;
++}
++
+ Result<PlaybackBatchResult> CommentTimeline::process(const QVector<PlaybackTick> &ticks, const FilterEngine &filters,
+                                                      const RuntimeProfileConfig &profile,
+                                                      const std::function<bool()> &cancelled) {
+diff --git a/src/comments/CommentTimeline.hpp b/src/comments/CommentTimeline.hpp
+index 1186f89..0ab64e5 100644
+--- a/src/comments/CommentTimeline.hpp
++++ b/src/comments/CommentTimeline.hpp
+@@ -10,6 +10,7 @@ class CommentTimeline {
+     CommentTimeline(QString sessionId, CommentList comments);
+     const QString &id() const;
+     qsizetype size() const;
++    QStringList upcoming(const FilterEngine &filters) const;
+     Result<PlaybackBatchResult> process(const QVector<PlaybackTick> &ticks, const FilterEngine &filters,
+                                         const RuntimeProfileConfig &profile,
+                                         const std::function<bool()> &cancelled = {});
+diff --git a/src/danmaku/DanmakuController.cpp b/src/danmaku/DanmakuController.cpp
+index ef7923d..e18fbf0 100644
+--- a/src/danmaku/DanmakuController.cpp
++++ b/src/danmaku/DanmakuController.cpp
+@@ -144,6 +144,8 @@ void DanmakuController::setPlaybackPaused(bool paused) {
+         return;
+     }
+     m_playbackPaused = paused;
++    if (paused)
++        expirePreview();
+     syncWorkerFullState();
+     emit playbackPausedChanged();
+ }
+@@ -1292,7 +1294,50 @@ bool DanmakuController::rasterWorkerStopped() const {
+     return !m_rasterWorker.isRunning();
+ }
+
++void DanmakuController::expirePreview() {
++    m_previewImages.clear();
++    m_previewTexts.clear();
++    if (m_previewBusy)
++        m_rasterWorker.yieldPreview();
++}
++
++void DanmakuController::prepareUpcoming(const QStringList &texts) {
++    // One response owns at most one speculative batch until the next response.
++    // Never register a future row or put an unrequested image in the render queue.
++    expirePreview();
++    if (!m_asyncRaster || m_stoppingRaster || m_playbackPaused || texts.isEmpty() || m_previewBusy ||
++        !m_paintingSpriteIds.isEmpty() || m_textSpriteCache.hasPendingRasters())
++        return;
++    {
++        std::unique_lock lock(m_pendingSpriteUploadsMutex, std::try_to_lock);
++        if (!lock || !m_pendingSpriteUploads.isEmpty() ||
++            m_observedSpriteConsumerId != m_textSpriteCache.spriteConsumer())
++            return;
++    }
++    const auto dpr = std::round(m_renderDevicePixelRatio * 1000.0) / 1000.0;
++    if (!std::isfinite(dpr) || dpr < 1.0 || dpr > 8.0)
++        return;
++    m_previewFont = QFont{};
++    m_previewFont.setPixelSize(DanmakuRenderStyle::kTextPixelSize);
++    QVector<DanmakuTextSpriteCache::PaintRecipe> recipes;
++    for (qsizetype i = 0; i < std::min<qsizetype>(texts.size(), kSpriteRasterBudgetPerFrame); ++i) {
++        const auto &text = texts.at(i);
++        if (text.isEmpty() || text.size() > 128 || m_previewTexts.contains(text) ||
++            m_textSpriteCache.isRegistered(text, m_previewFont.pixelSize(), dpr))
++            continue;
++        m_previewTexts.append(text);
++        recipes.append({0, text, m_previewFont, {}, {}, dpr});
++    }
++    if (recipes.isEmpty())
++        return;
++    m_previewBusy = true;
++    if (!m_rasterWorker.isRunning())
++        m_rasterWorker.start();
++    m_rasterWorker.submit(m_rasterGeneration, std::move(recipes), kSpriteUploadBudgetBytesPerFrame);
++}
++
+ void DanmakuController::cancelSpriteRaster() {
++    expirePreview();
+     m_rasterWorker.cancelBefore(++m_rasterGeneration);
+     for (const auto id : std::as_const(m_paintingSpriteIds))
+         m_textSpriteCache.cancelPaint(id);
+@@ -1303,18 +1348,51 @@ bool DanmakuController::submitSpriteRaster(QVector<DanmakuTextSpriteCache::Paint
+     if (recipes.isEmpty())
+         return false;
+
+-    Q_ASSERT(m_paintingSpriteIds.isEmpty());
++    Q_ASSERT(m_paintingSpriteIds.isEmpty() && !m_previewBusy);
++    // The genuine priority/FIFO selection and byte preflight have already run.
++    // Publish only a contiguous ready prefix. Never promote a hit ahead of a miss.
++    qsizetype hits = 0;
++    if (!m_previewImages.isEmpty()) {
++        for (const auto &recipe : std::as_const(recipes)) {
++            const auto index = m_previewTexts.indexOf(recipe.text);
++            if (index < 0 || index >= m_previewImages.size() || recipe.font != m_previewFont)
++                break;
++            auto &image = m_previewImages[index];
++            if (image.image.isNull() || image.logicalSize != recipe.logicalSize ||
++                image.image.size() != recipe.pixelSize || image.image.devicePixelRatio() != recipe.dpr)
++                break;
++            image.spriteId = recipe.id;
++            if (!m_textSpriteCache.finishPaint(image))
++                break;
++            {
++                QMutexLocker locker(&m_pendingSpriteUploadsMutex);
++                m_pendingSpriteUploads.append(std::move(image));
++            }
++            ++hits;
++        }
++        m_previewHits += hits;
++        recipes.remove(0, hits);
++    }
++    expirePreview();
++    if (recipes.isEmpty()) {
++        emit renderSnapshotChanged();
++        return true;
++    }
+     for (const auto &recipe : std::as_const(recipes))
+         m_paintingSpriteIds.append(recipe.id);
+
+     if (!m_rasterWorker.isRunning())
+         m_rasterWorker.start();
+     m_rasterWorker.submit(m_rasterGeneration, std::move(recipes));
++    if (hits)
++        emit renderSnapshotChanged();
+     return true;
+ }
+
+ void DanmakuController::finishSpriteRaster() {
+     collectSpriteRaster(true);
++    if (std::exchange(m_retryPreviewWake, false))
++        rasterizePendingSpritesWithinBudget();
+ }
+
+ bool DanmakuController::collectReadySpriteRaster() {
+@@ -1336,8 +1414,13 @@ bool DanmakuController::collectSpriteRaster(bool acknowledgeWake) {
+     auto result = m_rasterWorker.takeResult(acknowledgeWake);
+     if (!result)
+         return false;
++    const bool preview = std::exchange(m_previewBusy, false);
+     m_paintingSpriteIds.clear();
+     const bool revisit = std::exchange(m_revisitRaster, false);
++    // Pre-sync can claim a preempted hint without consuming the queued wake.
++    // A pending admission must still run on that wake, even with the timer stopped.
++    if (preview && revisit && !acknowledgeWake)
++        m_retryPreviewWake = true;
+     if (result->generation != m_rasterGeneration) {
+         uploadsLock.unlock();
+         result.reset();
+@@ -1348,6 +1431,15 @@ bool DanmakuController::collectSpriteRaster(bool acknowledgeWake) {
+         return false;
+     }
+
++    if (preview) {
++        uploadsLock.unlock();
++        if (!m_previewTexts.isEmpty())
++            m_previewImages = std::move(result->uploads);
++        result.reset();
++        if (revisit && acknowledgeWake)
++            return rasterizePendingSpritesWithinBudget();
++        return false;
++    }
+     result->uploads.removeIf([this](const auto &upload) {
+         if (m_textSpriteCache.finishPaint(upload))
+             return false;
+@@ -1473,6 +1565,7 @@ bool DanmakuController::promotePendingExitRasters(const DanmakuTextSpriteCache::
+ }
+
+ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
++    m_retryPreviewWake = false;
+     if (m_stoppingRaster)
+         return false;
+     if (m_asyncRaster && !m_paintingSpriteIds.isEmpty()) {
+@@ -1516,6 +1609,18 @@ bool DanmakuController::rasterizePendingSpritesWithinBudget() {
+                         [this](const auto &upload) { return m_activeSpriteReferences.contains(upload.spriteId); });
+     }
+     applyReceipt();
++    // Observe a renderer rebind first. A replay preempts preview just like a new admission.
++    if (m_previewBusy) {
++        m_revisitRaster = false;
++        collectReadySpriteRaster();
++        if (m_previewBusy) {
++            if (m_textSpriteCache.hasPendingRasters()) {
++                m_revisitRaster = true;
++                m_rasterWorker.yieldPreview();
++            }
++            return false;
++        }
++    }
+     if (!m_textSpriteCache.hasPendingRasters()) {
+         return false;
+     }
+diff --git a/src/danmaku/DanmakuController.hpp b/src/danmaku/DanmakuController.hpp
+index 03eb748..d54646a 100644
+--- a/src/danmaku/DanmakuController.hpp
++++ b/src/danmaku/DanmakuController.hpp
+@@ -72,8 +72,19 @@ class DanmakuController : public QObject {
+     void recordPresentedCommentFrame(qint64 presentedAtMs = 0);
+     bool collectReadySpriteRaster();
+     void stopRasterWorker();
++    void prepareUpcoming(const QStringList &texts);
++    void expirePreview();
+     bool rasterWorkerStopped() const;
+     int widthMeasurementCountForTesting() const;
++    quint64 consumerForTesting() const {
++        return m_textSpriteCache.spriteConsumer();
++    }
++    qsizetype preparedCountForTesting() const {
++        return m_previewImages.size();
++    }
++    quint64 previewHitsForTesting() const {
++        return m_previewHits;
++    }
+
+   signals:
+     void rasterWorkerFinished();
+@@ -266,6 +277,12 @@ class DanmakuController : public QObject {
+     QVector<DanmakuSpriteId> m_paintingSpriteIds;
+     quint64 m_rasterGeneration = 0;
+     bool m_revisitRaster = false;
++    bool m_previewBusy = false;
++    bool m_retryPreviewWake = false;
++    QStringList m_previewTexts;
++    QFont m_previewFont;
++    QVector<DanmakuSpriteUpload> m_previewImages;
++    quint64 m_previewHits = 0;
+     bool m_asyncRaster = false;
+     bool m_stoppingRaster = false;
+     qreal m_renderDevicePixelRatio = 1.0;
+diff --git a/src/danmaku/DanmakuRasterWorker.cpp b/src/danmaku/DanmakuRasterWorker.cpp
+index 577b5ed..91e4629 100644
+--- a/src/danmaku/DanmakuRasterWorker.cpp
++++ b/src/danmaku/DanmakuRasterWorker.cpp
+@@ -11,11 +11,13 @@ DanmakuRasterWorker::~DanmakuRasterWorker() {
+     wait();
+ }
+
+-void DanmakuRasterWorker::submit(quint64 generation, QVector<DanmakuTextSpriteCache::PaintRecipe> recipes) {
++void DanmakuRasterWorker::submit(quint64 generation, QVector<DanmakuTextSpriteCache::PaintRecipe> recipes,
++                                 qint64 previewBytes) {
+     QMutexLocker lock(&m_mutex);
+     Q_ASSERT(!m_busy && !m_stopping.load() && !recipes.isEmpty());
+     m_busy = true;
+-    m_work.emplace(Work{generation, std::move(recipes)});
++    m_yieldPreview.store(false);
++    m_work.emplace(Work{generation, std::move(recipes), previewBytes});
+     m_wake.wakeOne();
+ }
+
+@@ -71,14 +73,24 @@ void DanmakuRasterWorker::run() {
+         }
+
+         Result result{work.generation, {}};
+-        for (const auto &recipe : std::as_const(work.recipes)) {
+-            if (m_stopping.load() || m_generation.load() != work.generation)
++        const bool preview = work.previewBytes > 0;
++        const auto interrupted = [&] {
++            return m_stopping.load() || m_generation.load() != work.generation || (preview && m_yieldPreview.load());
++        };
++        for (auto &recipe : work.recipes) {
++            if (interrupted())
++                break;
++            if (preview && !DanmakuTextSpriteCache::sizePreview(recipe, work.previewBytes))
++                break;
++            if (interrupted())
+                 break;
+             if (m_beforePaint)
+                 m_beforePaint();
+-            if (m_stopping.load() || m_generation.load() != work.generation)
++            if (interrupted())
+                 break;
+             result.uploads.append(DanmakuTextSpriteCache::paint(recipe));
++            if (preview)
++                work.previewBytes -= result.uploads.back().image.sizeInBytes();
+         }
+         work.recipes.clear();
+
+diff --git a/src/danmaku/DanmakuRasterWorker.hpp b/src/danmaku/DanmakuRasterWorker.hpp
+index 1cd38c3..2723cbe 100644
+--- a/src/danmaku/DanmakuRasterWorker.hpp
++++ b/src/danmaku/DanmakuRasterWorker.hpp
+@@ -24,8 +24,11 @@ class DanmakuRasterWorker final : public QThread {
+     explicit DanmakuRasterWorker(BeforePaint beforePaint = {});
+     ~DanmakuRasterWorker() override;
+     // Result claims and worker control are confined to the GUI thread.
+-    void submit(quint64 generation, QVector<DanmakuTextSpriteCache::PaintRecipe> recipes);
++    void submit(quint64 generation, QVector<DanmakuTextSpriteCache::PaintRecipe> recipes, qint64 previewBytes = 0);
+     void cancelBefore(quint64 generation);
++    void yieldPreview() {
++        m_yieldPreview.store(true);
++    }
+     bool hasReadyResult() const;
+     std::optional<Result> takeResult(bool acknowledgeWake);
+     void stop();
+@@ -41,11 +44,13 @@ class DanmakuRasterWorker final : public QThread {
+     struct Work {
+         quint64 generation;
+         QVector<DanmakuTextSpriteCache::PaintRecipe> recipes;
++        qint64 previewBytes;
+     };
+
+     const BeforePaint m_beforePaint;
+     std::atomic<quint64> m_generation{0};
+     std::atomic<bool> m_stopping{false};
++    std::atomic<bool> m_yieldPreview{false};
+     QMutex m_mutex;
+     QWaitCondition m_wake;
+     std::optional<Work> m_work;
+diff --git a/src/danmaku/DanmakuTextSpriteCache.cpp b/src/danmaku/DanmakuTextSpriteCache.cpp
+index 1b079df..cb1cf64 100644
+--- a/src/danmaku/DanmakuTextSpriteCache.cpp
++++ b/src/danmaku/DanmakuTextSpriteCache.cpp
+@@ -287,16 +287,31 @@ int DanmakuTextSpriteCache::ensureWidthEstimate(const QString &text, int fontPix
+
+     QFont font;
+     font.setPixelSize(fontPixelSize);
+-    QFontMetrics metrics(font);
+-    const int textWidth = metrics.horizontalAdvance(text);
+-    const qint64 paddedWidth = qint64(textWidth) + DanmakuRenderStyle::kHorizontalPaddingPx * 2;
+-    const int widthEstimate = static_cast<int>(
+-        std::clamp(paddedWidth, qint64(DanmakuRenderStyle::kMinWidthPx), qint64(std::numeric_limits<int>::max())));
++    const auto widthEstimate = measureWidth(text, font);
+     m_widthCache.insert(key, widthEstimate);
+     ++m_widthMeasurementCount;
+     return widthEstimate;
+ }
+
++int DanmakuTextSpriteCache::measureWidth(const QString &text, const QFont &font) {
++    const int textWidth = QFontMetrics(font).horizontalAdvance(text);
++    const qint64 width = qint64(textWidth) + DanmakuRenderStyle::kHorizontalPaddingPx * 2;
++    return static_cast<int>(
++        std::clamp(width, qint64(DanmakuRenderStyle::kMinWidthPx), qint64(std::numeric_limits<int>::max())));
++}
++
++bool DanmakuTextSpriteCache::sizePreview(PaintRecipe &recipe, qint64 remaining) {
++    const auto width = measureWidth(recipe.text, recipe.font);
++    recipe.logicalSize = QSize(width, DanmakuRenderStyle::kItemHeightPx);
++    recipe.pixelSize = rasterPixelSize(width, recipe.dpr);
++    // Oversized leaders are allowed for real requests only.
++    return fitsUploadBudget(recipe.pixelSize, remaining);
++}
++
++bool DanmakuTextSpriteCache::isRegistered(const QString &text, int fontPx, qreal dpr) const {
++    return m_spriteIds.contains({text, fontPx, rasterDprMilli(dpr)});
++}
++
+ QSize DanmakuTextSpriteCache::rasterPixelSize(int widthEstimate, qreal dpr) {
+     constexpr auto maxDimension = std::numeric_limits<int>::max();
+     if (widthEstimate <= 0 || !(dpr >= 1.0 && dpr <= maxDimension))
+diff --git a/src/danmaku/DanmakuTextSpriteCache.hpp b/src/danmaku/DanmakuTextSpriteCache.hpp
+index 3b3a18f..5357a3f 100644
+--- a/src/danmaku/DanmakuTextSpriteCache.hpp
++++ b/src/danmaku/DanmakuTextSpriteCache.hpp
+@@ -71,10 +71,16 @@ class DanmakuTextSpriteCache {
+     void discardBakedRaster(DanmakuSpriteId id);
+     void markDelivered(DanmakuSpriteId id, quint64 consumerId);
+     bool setSpriteConsumer(quint64 consumerId);
++    quint64 spriteConsumer() const {
++        return m_spriteConsumerId;
++    }
+     QVector<DanmakuSpriteUpload> rasterizePendingSprites(int maxSprites, qint64 maxUploadBytes,
+                                                          const RasterPriorities &priorities = {});
+     QVector<PaintRecipe> takePaintRecipes(int maxSprites, qint64 maxUploadBytes, const RasterPriorities &priorities);
+     static DanmakuSpriteUpload paint(const PaintRecipe &recipe);
++    static bool sizePreview(PaintRecipe &recipe, qint64 remaining);
++    bool isRegistered(const QString &text, int fontPx, qreal dpr) const;
++    static int measureWidth(const QString &text, const QFont &font);
+     bool finishPaint(const DanmakuSpriteUpload &upload);
+     void cancelPaint(DanmakuSpriteId id);
+     int widthMeasurementCountForTesting() const;
+diff --git a/src/domain/Domain.hpp b/src/domain/Domain.hpp
+index d1308b9..95c1439 100644
+--- a/src/domain/Domain.hpp
++++ b/src/domain/Domain.hpp
+@@ -59,6 +59,7 @@ struct PlaybackBatchResult {
+     bool emitOverBudget = false;
+     // Only single-tick playback results can replace the visible overlay.
+     bool replacesOverlay = false;
++    QStringList upcomingText; // Immutable text only. No emission, id or layout before admission.
+ };
+ enum class RuntimeProfile { High, Balanced, LowSpec };
+ struct RuntimeProfileConfig {
+diff --git a/src/filters/FilterEngine.hpp b/src/filters/FilterEngine.hpp
+index 52dca8b..2f87bba 100644
+--- a/src/filters/FilterEngine.hpp
++++ b/src/filters/FilterEngine.hpp
+@@ -14,6 +14,9 @@ class FilterEngine {
+     QVector<RegexFilter> listRegexFilters() const;
+     FilterSnapshot snapshot() const;
+     bool atCapacity() const;
++    bool hasRegexFilters() const {
++        return !m_regexFilters.isEmpty();
++    }
+     bool containsNgUser(const QString &userId) const;
+     bool addNgUser(const QString &userId);
+     bool removeNgUser(const QString &userId);
+diff --git a/tests/unit/application_controller_test.cpp b/tests/unit/application_controller_test.cpp
+index 15c8bb5..6f5dfe6 100644
+--- a/tests/unit/application_controller_test.cpp
++++ b/tests/unit/application_controller_test.cpp
+@@ -39,6 +39,86 @@ class ControllerTest : public QObject {
+         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+         qputenv("NICONEON_DANMAKU_WORKER", "off");
+     }
++    void previewDoesNotAdvanceOrBypassFilters() {
++        CommentTimeline timeline("demo", {{"a", 101, "blocked", "hidden"},
++                                          {"b", 102, "b", "known"},
++                                          {"c", 103, "c", "known"},
++                                          {"d", 150, "d", "edge"},
++                                          {"e", 151, "e", "beyond"}});
++        FilterEngine filters;
++        filters.addNgUser("blocked");
++        QVERIFY(timeline.upcoming(filters).isEmpty());
++        QVERIFY(timeline.process({{100, false, false}}, filters, {}));
++        QCOMPARE(timeline.upcoming(filters), QStringList({"known", "edge"}));
++        QVERIFY(filters.addRegexFilter({1, "edge", {}}));
++        QVERIFY(timeline.upcoming(filters).isEmpty());
++        const auto result = timeline.process({{150, false, false}}, filters, {});
++        QVERIFY(result);
++        QCOMPARE(result->emitComments.size(), 2);
++        QCOMPARE(result->emitComments.first().commentId, QStringLiteral("b"));
++        QCOMPARE(result->emitComments.last().commentId, QStringLiteral("c"));
++    }
++
++    void servicePreparesBetweenEmptyTickAndDelivery() {
++        const QMap<QByteArray, QByteArray> env{{"NICONEON_QA_PREVIEW", "1"},
++                                               {"NICONEON_QA_RASTER", "worker"},
++                                               {"NICONEON_SYNTHETIC_COMMENTS", "ramp"},
++                                               {"NICONEON_SYNTHETIC_BASE_PER_SEC", "10"},
++                                               {"NICONEON_SYNTHETIC_MAX_PER_SEC", "10"},
++                                               {"NICONEON_SYNTHETIC_DURATION_SEC", "1"}};
++        QMap<QByteArray, QByteArray> old;
++        for (auto i = env.cbegin(); i != env.cend(); ++i) {
++            old.insert(i.key(), qgetenv(i.key().constData()));
++            qputenv(i.key().constData(), i.value());
++        }
++        const auto restore = qScopeGuard([&] {
++            for (auto i = old.cbegin(); i != old.cend(); ++i)
++                if (i.value().isNull())
++                    qunsetenv(i.key().constData());
++                else
++                    qputenv(i.key().constData(), i.value());
++        });
++        ServiceOptions options;
++        options.memoryStore = true;
++        ApplicationController controller(options);
++        auto *service = controller.findChild<CommentService *>();
++        QVERIFY(service);
++        auto *c = controller.danmaku();
++        controller.setCommentsVisible(true);
++        c->setViewportSize(1280, 720);
++        c->setPlaybackPaused(false);
++        QSignalSpy opened(service, &CommentService::opened);
++        QSignalSpy batches(service, &CommentService::commentsReady);
++        service->openVideo("sm90001.mp4", "sm90001");
++        QTRY_COMPARE(opened.count(), 1);
++        service->requestTick(1, false, false);
++        QTRY_COMPARE(batches.count(), 1);
++        QVector<DanmakuSpriteUpload> got;
++        QTRY_VERIFY([&] {
++            if (got.isEmpty())
++                got = c->takePendingSpriteUploads(1);
++            return !got.isEmpty();
++        }());
++        QCOMPARE(got.size(), 1);
++        QTRY_COMPARE(c->consumerForTesting(), 1);
++        service->requestTick(50, false, false);
++        QTRY_COMPARE(batches.count(), 2);
++        QTRY_COMPARE(c->preparedCountForTesting(), 1);
++        QCOMPARE(c->renderSnapshot()->instances.size(), 1);
++        QVERIFY(c->takePendingSpriteUploads(1).isEmpty());
++        service->requestTick(100, false, false);
++        QTRY_COMPARE(batches.count(), 3);
++        QCOMPARE(c->previewHitsForTesting(), 1);
++        QCOMPARE(c->renderSnapshot()->instances.size(), 2);
++        QCOMPARE(c->renderSnapshot()->instances.last().commentId, QStringLiteral("sm90001-dummy-0-1"));
++        QCOMPARE(c->takePendingSpriteUploads(1).size(), 1);
++        service->requestTick(0, true, true);
++        QTRY_COMPARE(batches.count(), 4);
++        QVERIFY(c->renderSnapshot()->instances.isEmpty());
++        QCOMPARE(c->preparedCountForTesting(), 0);
++        controller.shutdown();
++    }
++
+     void ratesAndFileUrls() {
+         QCOMPARE(
+             ApplicationController::normalizedPresets({3.5, 1.5, 1.5, 0.1, std::numeric_limits<double>::quiet_NaN()}),
+diff --git a/tests/unit/danmaku_raster_slice_test.cpp b/tests/unit/danmaku_raster_slice_test.cpp
+index 3a33b18..0d4470d 100644
+--- a/tests/unit/danmaku_raster_slice_test.cpp
++++ b/tests/unit/danmaku_raster_slice_test.cpp
+@@ -53,6 +53,13 @@ class DanmakuRasterSliceTest : public QObject {
+     Q_OBJECT
+   private slots:
+     void initTestCase();
++    void previewOnlyOnAdmission();
++    void previewByteLimitAndPriority();
++    void previewInvalidation_data();
++    void previewInvalidation();
++    void interruptedPreviewStillDispatches();
++    void rebindDuringPreview();
++    void rebindBetweenHitAndMiss();
+     void inFlightExitAndRebind();
+     void failedImageCanRetry();
+     void multipleExitsAndRebind();
+@@ -73,6 +80,191 @@ void DanmakuRasterSliceTest::initTestCase() {
+     qputenv("NICONEON_QA_RASTER", "worker");
+ }
+
++void DanmakuRasterSliceTest::rebindDuringPreview() {
++    PaintGate gate(2);
++    DanmakuController c(nullptr, [&] { gate.beforePaint(); });
++    const auto release = qScopeGuard([&] { gate.release.release(); });
++    c.m_frameTimer.stop();
++    c.setPlaybackPaused(false);
++    c.appendComments({comment("live", "visible")}, 0);
++    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
++    const auto prior = c.takePendingSpriteUploads(1);
++    c.rasterizePendingSpritesWithinBudget();
++    c.prepareUpcoming({"future", "also future"});
++    QTRY_VERIFY(gate.entered.load());
++    QVERIFY(c.takePendingSpriteUploads(2).isEmpty());
++    c.rasterizePendingSpritesWithinBudget();
++    gate.release.release();
++    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
++    const auto replay = c.takePendingSpriteUploads(2);
++    QCOMPARE(replay.first().spriteId, prior.first().spriteId);
++    QCOMPARE(replay.first().image, prior.first().image);
++    QVERIFY(!c.rasterizePendingSpritesWithinBudget());
++    QCOMPARE(gate.attempts.load(), 3);
++    QVERIFY(c.takePendingSpriteUploads(2).isEmpty());
++}
++
++void DanmakuRasterSliceTest::rebindBetweenHitAndMiss() {
++    PaintGate gate(2);
++    DanmakuController c(nullptr, [&] { gate.beforePaint(); });
++    const auto release = qScopeGuard([&] { gate.release.release(); });
++    c.m_frameTimer.stop();
++    c.setPlaybackPaused(false);
++    c.prepareUpcoming({"hit"});
++    QTRY_VERIFY(!c.m_previewBusy);
++    c.appendComments({comment("a", "hit"), comment("b", "cold")}, 0);
++    QTRY_VERIFY(gate.entered.load());
++    QCOMPARE(c.m_previewHits, 1);
++    const auto scene = c.renderSnapshot();
++    const auto prefix = c.takePendingSpriteUploads(1);
++    QCOMPARE(prefix.size(), 1);
++    QCOMPARE(prefix.first().spriteId, scene->instances[0].spriteId);
++    QVERIFY(c.takePendingSpriteUploads(2).isEmpty());
++    c.rasterizePendingSpritesWithinBudget();
++    gate.release.release();
++    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
++    const auto suffix = c.takePendingSpriteUploads(2);
++    QCOMPARE(suffix.first().spriteId, scene->instances[1].spriteId);
++    c.rasterizePendingSpritesWithinBudget();
++    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
++    const auto replay = c.takePendingSpriteUploads(2);
++    QCOMPARE(replay.first().spriteId, prefix.first().spriteId);
++    QCOMPARE(replay.first().image, prefix.first().image);
++    QVERIFY(!c.rasterizePendingSpritesWithinBudget());
++    QCOMPARE(gate.attempts.load(), 3);
++}
++
++void DanmakuRasterSliceTest::previewOnlyOnAdmission() {
++    PaintGate gate(0);
++    DanmakuController c(nullptr, [&] { gate.beforePaint(); });
++    c.m_frameTimer.stop();
++    c.setRenderDevicePixelRatio(1.2501);
++    c.setPlaybackPaused(false);
++    const QString key = QStringLiteral("日本語 العربية e\u0301");
++    c.prepareUpcoming({key, key});
++    QTRY_VERIFY(!c.m_previewBusy);
++    QCOMPARE(gate.attempts.load(), 1);
++    QVERIFY(gate.offGui.load());
++    QCOMPARE(c.widthMeasurementCountForTesting(), 0);
++    QCOMPARE(c.activeItemCount(), 0);
++    QVERIFY(c.m_pendingSpriteUploads.isEmpty());
++    QCOMPARE(c.m_previewImages.size(), 1);
++    c.appendComments({comment("a", key), comment("b", key)}, 0);
++    QCOMPARE(c.m_previewHits, 1);
++    QCOMPARE(c.activeItemCount(), 2);
++    const auto snapshot = c.renderSnapshot();
++    QCOMPARE(snapshot->instances[0].spriteId, snapshot->instances[1].spriteId);
++    auto batch = c.takePendingSpriteUploads(1);
++    QCOMPARE(batch.size(), 1);
++    QCOMPARE(batch.first().spriteId, snapshot->instances[0].spriteId);
++    DanmakuTextSpriteCache ref;
++    ref.ensureSprite(key, DanmakuRenderStyle::kTextPixelSize, 1.25);
++    QCOMPARE(batch.first().image, ref.takePendingUpload(key, DanmakuRenderStyle::kTextPixelSize, 1.25).image);
++    c.prepareUpcoming({key});
++    QVERIFY(!c.m_previewBusy);
++    QCOMPARE(gate.attempts.load(), 1);
++}
++
++void DanmakuRasterSliceTest::previewByteLimitAndPriority() {
++    DanmakuController c;
++    c.m_frameTimer.stop();
++    c.setPlaybackPaused(false);
++    c.setRenderDevicePixelRatio(3);
++    c.prepareUpcoming({QString(120, 'W')});
++    QTRY_VERIFY(!c.m_previewBusy);
++    QVERIFY(c.m_previewImages.isEmpty());
++    c.setRenderDevicePixelRatio(1);
++    QStringList keys;
++    for (int i = 0; i < 20; ++i)
++        keys << QStringLiteral("word-%1").arg(i);
++    c.prepareUpcoming(keys);
++    QTRY_VERIFY(!c.m_previewBusy);
++    QCOMPARE(c.m_previewImages.size(), kBatchCount);
++    QVERIFY(batchBytes(c.m_previewImages) <= kBatchBytes);
++    c.appendComments({comment("1", "fresh"), comment("2", keys.first())}, 0);
++    QCOMPARE(c.m_previewHits, 0);
++    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 2);
++    const auto got = c.takePendingSpriteUploads(1);
++    for (int i = 0; i < 2; ++i)
++        QCOMPARE(got[i].spriteId, c.renderSnapshot()->instances[i].spriteId);
++}
++
++void DanmakuRasterSliceTest::previewInvalidation_data() {
++    QTest::addColumn<int>("kind");
++    QTest::newRow("seek") << 0;
++    QTest::newRow("source") << 1;
++    QTest::newRow("dpr") << 2;
++    QTest::newRow("paused") << 3;
++    QTest::newRow("next-response") << 4;
++    QTest::newRow("filters") << 5;
++}
++
++void DanmakuRasterSliceTest::previewInvalidation() {
++    QFETCH(int, kind);
++    PaintGate gate(1);
++    DanmakuController c(nullptr, [&] { gate.beforePaint(); });
++    const auto release = qScopeGuard([&] { gate.release.release(); });
++    c.m_frameTimer.stop();
++    c.setPlaybackPaused(false);
++    c.prepareUpcoming({"same", "discard"});
++    QTRY_VERIFY(gate.entered.load());
++    switch (kind) {
++    case 0:
++        c.resetForSeek();
++        break;
++    case 1:
++        c.resetGlyphSession();
++        break;
++    case 2:
++        c.setRenderDevicePixelRatio(1.5);
++        break;
++    case 3:
++        c.setPlaybackPaused(true);
++        break;
++    case 4:
++        c.prepareUpcoming({"replacement"});
++        break;
++    default:
++        c.expirePreview();
++        break;
++    }
++    gate.release.release();
++    QTRY_VERIFY(!c.m_previewBusy);
++    QVERIFY(c.m_previewImages.isEmpty());
++    QVERIFY(c.m_pendingSpriteUploads.isEmpty());
++    QCOMPARE(gate.attempts.load(), 1);
++    c.setPlaybackPaused(false);
++    c.appendComments({comment("new", "same")}, 0);
++    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
++    QCOMPARE(c.m_previewHits, 0);
++    QCOMPARE(gate.attempts.load(), 2);
++    QCOMPARE(c.takePendingSpriteUploads(1).first().image.devicePixelRatio(), kind == 2 ? 1.5 : 1.0);
++}
++
++void DanmakuRasterSliceTest::interruptedPreviewStillDispatches() {
++    PaintGate gate(1);
++    DanmakuController c(nullptr, [&] { gate.beforePaint(); });
++    const auto release = qScopeGuard([&] { gate.release.release(); });
++    c.m_frameTimer.stop();
++    c.setPlaybackPaused(false);
++    c.prepareUpcoming({"future", "also future"});
++    QTRY_VERIFY(gate.entered.load());
++    c.appendComments({comment("now", "urgent")}, 0);
++    QCOMPARE(c.activeItemCount(), 1);
++    QVERIFY(c.m_pendingSpriteUploads.isEmpty());
++    gate.release.release();
++    QDeadlineTimer deadline(2000);
++    while (!c.m_rasterWorker.hasReadyResult() && !deadline.hasExpired())
++        QThread::yieldCurrentThread();
++    QVERIFY(c.m_rasterWorker.hasReadyResult());
++    QVERIFY(!c.collectReadySpriteRaster());
++    QVERIFY(!c.m_previewBusy);
++    QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 1);
++    QCOMPARE(c.takePendingSpriteUploads(1).first().spriteId, c.renderSnapshot()->instances.first().spriteId);
++    QCOMPARE(c.m_previewHits, 0);
++    QCOMPARE(gate.attempts.load(), 2);
++}
++
+ void DanmakuRasterSliceTest::boundedBurstPreservesIdsAndPixels() {
+     PaintGate gate(1);
+     DanmakuController control(nullptr, [&gate] { gate.beforePaint(); });
