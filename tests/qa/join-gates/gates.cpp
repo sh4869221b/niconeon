@@ -188,8 +188,10 @@ class DanmakuRasterHandoffTest final : public QObject {
             ++ready;
             for (const auto &p : std::as_const(owners))
                 premature |= !p.isNull();
+            // Sample ownership synchronously. A historical controller may
+            // signal inside closeEvent, where recursive close() is ignored.
             window.approved = true;
-            window.close();
+            QTimer::singleShot(0, &window, [&window] { window.close(); });
         });
         window.close();
         ctl->shutdown();
@@ -204,7 +206,9 @@ class DanmakuRasterHandoffTest final : public QObject {
         // Negative control. The reference accepts !isRunning() even though
         // worker-owned deletion is held. Its motion thread is still running.
         QTRY_COMPARE_WITH_TIMEOUT(ready, 1, 2000);
-        QVERIFY(!window.isVisible() && premature && service->isStopped());
+        QVERIFY(premature);
+        QVERIFY(service->isStopped());
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 1000);
         QVERIFY(owners['M']->isRunning());
         QVERIFY(!tails['R']->done && !tails['R']->expired);
         qInfo() << "JOIN reference early_ready=1 raster_cleanup_pending=1 motion_running=1";
@@ -236,7 +240,8 @@ class DanmakuRasterHandoffTest final : public QObject {
         }
         if (!destroy) {
             QTRY_COMPARE_WITH_TIMEOUT(ready, 1, 1000);
-            QVERIFY(!window.isVisible() && !premature && service->isStopped() && d->isMotionWorkerStopped());
+            QVERIFY(!premature && service->isStopped() && d->isMotionWorkerStopped());
+            QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 1000);
             ctl->shutdown();
         }
         QTest::qWait(80);
