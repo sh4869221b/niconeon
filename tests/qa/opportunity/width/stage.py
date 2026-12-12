@@ -25,6 +25,11 @@ sub('Controller.hpp','    bool m_asyncRaster = false;', '''    bool m_useClaimed
     bool m_asyncRaster = false;''')
 sub('Controller.cpp','    m_previewBusy = true;', '''    m_widthGeneration = m_rasterGeneration;
     m_previewBusy = true;''')
+# Re-authorize only an exactly checked, already claimed replacement. No
+# unrelated generation can attach a width to old work.
+sub('Controller.cpp','    m_previewFont=font;', '''    m_previewFont=font;
+    if (sameReplacement && m_widthGeneration == generation)
+        m_widthGeneration = m_rasterGeneration;''')
 sub('Controller.cpp','''        const DanmakuTextSpriteCache::EnsureResult spriteResult =
             m_textSpriteCache.registerSprite(item.text, DanmakuRenderStyle::kTextPixelSize, m_renderDevicePixelRatio);''', '''        const DanmakuSpriteUpload *ready = nullptr;
         if (m_useClaimedWidth && m_widthGeneration == m_rasterGeneration &&
@@ -58,6 +63,27 @@ sub('TextSpriteCache.cpp','    const int widthEstimate = ensureWidthEstimate(tex
         }
     }
     const int widthEstimate = ensureWidthEstimate(text, fontPixelSize);''')
+# Thread CPU ticks can quantize a short paint to zero on Windows.
+sub('RasterWorker.cpp','qint64 consumedCpuNs() {',"""qint64 currentCycles() {
+#ifdef Q_OS_WIN
+    ULONG64 cycles{};
+    if (QueryThreadCycleTime(GetCurrentThread(), &cycles))
+        return qint64(cycles);
+#endif
+    return 0;
+}
+
+qint64 consumedCpuNs() {""")
+sub('RasterWorker.cpp','        const auto cpu=consumedCpuNs();','        const auto cpu=consumedCpuNs();\n        const auto cycleStart=currentCycles();')
+sub('RasterWorker.cpp','cpu>=0 && endCpu>=cpu ? double(endCpu-cpu) : -1.);',
+    'cpu>=0 && endCpu>=cpu ? double(endCpu-cpu) : -1.,double(currentCycles()-cycleStart));')
+# One isolated test app binary. Only its explicit worker mode can opt in.
+sub('Controller.cpp','    connect(&m_rasterWorker, &DanmakuRasterWorker::resultReady,',
+    '''    if (m_asyncRaster && qEnvironmentVariable("NICONEON_QA_WIDTH") == "claimed")
+        m_useClaimedWidth = true;
+    if (m_asyncRaster && qEnvironmentVariableIsSet("NICONEON_QA_WIDTH"))
+        Natural::note("widthMode", int(m_useClaimedWidth));
+    connect(&m_rasterWorker, &DanmakuRasterWorker::resultReady,''')
 info['trial']=digest(src.parent)
 for arm in ('worker','gui'):
     unit=base/arm/'tests/unit'
@@ -81,16 +107,29 @@ endif()
 ''')
 (base/'width.json').write_text(json.dumps(info,indent=2),encoding='utf8')
 run=(base/'run.ps1').read_text(encoding='utf8')
-run=run.replace("'worker.exe',","'width-gui.exe','width-worker.exe',")
-run=run.replace("'media/sm90001.mp4',","'width.json','width.py','archived.json',")
-run=run[:run.index("$clip = Join-Path")]+"$clip = ''\n"+run[run.index(". \"$kit/child.ps1\""):]
+run=run.replace("'worker.exe',","'width-gui.exe','width-worker.exe','worker.exe',")
+run=run.replace("'media/sm90001.mp4',","'width.json','width.py','archived.json','media/sm90001.mp4',")
 lo,hi=run.index("    $entryOrder='entry'"),run.index("} finally {")
 run=run[:lo]+"""    $order=@('gui','jit','images','width')
     if ($Reverse) { [array]::Reverse($order) }
-    foreach ($scene in 'known','mixed','unknown','seek','cancel') {
+    foreach ($scene in 'known','mixed','unknown','seek','cancel','revoked','drift') {
         foreach ($probe in $order) { Run-Arm "ink-$probe-$scene" $scene 'unit' }
         [array]::Reverse($order)
     }
+    $entryOrder='entry'
+    $out=$results
+    $arms=@('images','width')
+    $policy='one'
+    if ($Reverse) { [array]::Reverse($arms) }
+    foreach ($name in $arms) { New-Item -ItemType Directory -Path "$out/$name" | Out-Null }
+    foreach ($sampleName in 'timing','pixels') {
+        foreach ($choice in $arms) {
+            $results=Join-Path $out $choice
+            Run-Arm 'lead' 'late' $sampleName
+        }
+        [array]::Reverse($arms)
+    }
+    $results=$out
     foreach ($probe in 'direct','split','thread-direct','thread-split','after-direct','after-split') {
         Run-Arm "font-$probe" 'font' 'unit'
     }
@@ -99,9 +138,10 @@ run=run.replace('Natural observations','Width observations').replace('Run qualif
 child=(base/'child.ps1').read_text(encoding='utf8')
 child=child.replace('FAULT_JSON|NATIVE_GL','WIDTH_JSON|FAULT_JSON|NATIVE_GL')
 child=child.replace('if ($Sample -eq \'unit\') { "$Arm.exe" } else { \'worker.exe\' }',
-    '''if ($Arm -like 'ink-gui-*') { 'width-gui.exe' } elseif ($Arm -like 'ink-*' -or $Arm -like 'font-*') { 'width-worker.exe' } else { "$Arm.exe" }''')
-child=child.replace("$child.Environment['NICONEON_AUTO_VIDEO_PATH'] = $clip","if ($Sample -ne 'unit') { throw 'Test executables only' }")
+    '''if ($Arm -like 'ink-gui-*') { 'width-gui.exe' } elseif ($Arm -like 'ink-*' -or $Arm -like 'font-*') { 'width-worker.exe' } elseif ($Sample -ne 'unit') { 'worker.exe' } else { "$Arm.exe" }''')
 child=child.replace("-notmatch '^PASS '","-notmatch '^(PASS |QINFO .* WIDTH_JSON )'")
+child=child.replace("$child.Environment['NICONEON_HELD_RECEIPT']='one'", """$child.Environment['NICONEON_HELD_RECEIPT']='one'
+    $child.Environment['NICONEON_QA_WIDTH']=$(if ($choice -eq 'width') { 'claimed' } else { 'images' })""")
 assert run.count("'width-gui.exe'")==2 and 'width-worker.exe' in child
 (base/'run.ps1').write_bytes(run.encode())
 (base/'child.ps1').write_bytes(child.encode())

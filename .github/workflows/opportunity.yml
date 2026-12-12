@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 35
     env:
       NICONEON_TEST_SOURCE: 76ce1695a0c127f84d417377e8a7aebb719ede36
+      ORIGINAL_KIT_ID: '16609759616'
+      ORIGINAL_KIT_SHA256: 3e3a9567a918fdf961936a2d37488e99ab2389731ccd1793397c9c92b776cfa4
       STANDARD_RUNTIME_ID: '16598159981'
       STANDARD_RUNTIME_SHA256: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -61,8 +63,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          New-Item -ItemType Directory -Path kit -Force | Out-Null
+          $archive = Join-Path $env:RUNNER_TEMP 'original-ink.zip'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ORIGINAL_KIT_ID/zip" -Headers $headers -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:ORIGINAL_KIT_SHA256) { throw 'Prior test kit hash mismatch' }
+          New-Item -ItemType Directory -Path kit/media -Force | Out-Null
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+              $entry = $zip.GetEntry('media/sm90001.mp4')
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$pwd/kit/media/sm90001.mp4")
+          } finally { $zip.Dispose() }
+          if ((Get-FileHash kit/media/sm90001.mp4).Hash -ine '6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4') { throw 'Wrong clip' }
           $negative = Join-Path $env:RUNNER_TEMP 'prior-evidence.zip'
           Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16610173961/zip" -Headers $headers -OutFile $negative
           if ((Get-FileHash $negative).Hash -ine 'a1c08ed7424c8250ed254643b2d75fc3c70fc36dc191ebba523b34ea40ba2368') { throw 'Prior evidence hash mismatch' }
@@ -123,7 +134,7 @@ jobs:
           (
             cd /d/ink/worker
             cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=ON
-            cmake --build --preset windows-release --target early_contract_test early_strict_test fault_test width_test --parallel 4
+            cmake --build --preset windows-release --target niconeon early_contract_test early_strict_test fault_test width_test --parallel 4
           )
           (
             cd /d/ink/gui
@@ -132,6 +143,7 @@ jobs:
           )
           cp /d/ink/gui/build/windows-release/fault_test.exe kit/fault-gui.exe
           bin=/d/ink/worker/build/windows-release
+          cp "$bin/niconeon.exe" kit/worker.exe
           cp "$bin/fault_test.exe" kit/fault-worker.exe
           cp /d/ink/fault.json tests/qa/opportunity/fault/{replay.py,qualify.py,drift.py,FAULT.md} kit/
           cp /d/ink/gui/build/windows-release/width_test.exe kit/width-gui.exe
@@ -143,7 +155,7 @@ jobs:
           cp /d/ink/{early.json,natural.json,opportunity.json,child.ps1,run.ps1,audit.py} tests/qa/opportunity/{dense.py,opportunity.py,reservations.py,test_reservations.py,README.md} kit/
           git rev-parse HEAD 'HEAD^{tree}' > kit/revision.txt
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv} > kit/build.txt
-          (cd kit && sha256sum *.exe *.dll *.ps1 *.py *.md *.txt *.json LICENSE COPYING > SHA256SUMS)
+          (cd kit && sha256sum *.exe *.dll media/sm90001.mp4 *.ps1 *.py *.md *.txt *.json LICENSE COPYING > SHA256SUMS)
       - name: Download verified project runtime for the test executables
         shell: pwsh
         env:

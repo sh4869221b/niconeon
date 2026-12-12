@@ -59,7 +59,11 @@ void report(const QJsonObject &row) {
 
 // Only for comparing two runs *inside* the same process, after all timers.
 // Do not emit font data, file names, identifiers, or fingerprints.
-QByteArray runs(const QString &text) {
+struct FaceCheck {
+    QByteArray exact, legacy;
+    QList<QByteArray> merged;
+};
+FaceCheck runs(const QString &text) {
     QFont f;
     f.setPixelSize(DanmakuRenderStyle::kTextPixelSize);
     QTextLayout layout(text,f);
@@ -69,19 +73,42 @@ QByteArray runs(const QString &text) {
     line.setLineWidth(10000);
     layout.endLayout();
     QCryptographicHash digest(QCryptographicHash::Sha256);
-    const auto parts=layout.glyphRuns();
+    // QTextLayout merges runs by QFontEngine* and returns QHash::values().
+    // QTextLine preserves the actual ordered runs of this one line.
+    const auto parts=line.glyphRuns(0,int(text.size()),QTextLayout::RetrieveAll);
     if (parts.empty()) return {};
     for (const auto &run:parts) {
         const auto font=run.rawFont();
         if (!font.isValid()) return {};
         for (const char *tag:{"head","hhea","maxp"}) digest.addData(font.fontTable(tag));
+        const auto indexes=run.stringIndexes();
+        const qint64 boundary[]{qint64(int(run.flags())),qint64(indexes.size()),qint64(run.glyphIndexes().size())};
+        digest.addData(QByteArrayView(reinterpret_cast<const char *>(boundary),sizeof(boundary)));
+        digest.addData(QByteArrayView(reinterpret_cast<const char *>(indexes.constData()),indexes.size()*sizeof(qsizetype)));
         const auto glyphs=run.glyphIndexes();
         const auto positions=run.positions();
         if (glyphs.isEmpty() || glyphs.size()!=positions.size()) return {};
         digest.addData(QByteArrayView(reinterpret_cast<const char *>(glyphs.constData()),glyphs.size()*sizeof(quint32)));
         digest.addData(QByteArrayView(reinterpret_cast<const char *>(positions.constData()),positions.size()*sizeof(QPointF)));
     }
-    return digest.result();
+    FaceCheck check;
+    check.exact=digest.result();
+    // Retain the former comparison, plus a permutation test. Only counts
+    // and booleans leave this process. No private font assets or digests.
+    QCryptographicHash old(QCryptographicHash::Sha256);
+    for (const auto &run:layout.glyphRuns()) {
+        QCryptographicHash item(QCryptographicHash::Sha256);
+        const auto add=[&](QByteArrayView data) { old.addData(data); item.addData(data); };
+        for (const char *tag:{"head","hhea","maxp"}) add(run.rawFont().fontTable(tag));
+        const auto glyphs=run.glyphIndexes();
+        const auto positions=run.positions();
+        add(QByteArrayView(reinterpret_cast<const char *>(glyphs.constData()),glyphs.size()*sizeof(quint32)));
+        add(QByteArrayView(reinterpret_cast<const char *>(positions.constData()),positions.size()*sizeof(QPointF)));
+        check.merged.append(item.result());
+    }
+    check.legacy=old.result();
+    std::sort(check.merged.begin(),check.merged.end());
+    return check;
 }
 QJsonObject profile(const QString &text,bool split) {
     // Split is a cold counterfactual, never injected into the public API run.

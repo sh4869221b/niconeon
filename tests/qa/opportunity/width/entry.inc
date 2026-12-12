@@ -24,7 +24,7 @@ class RenderNodeAlignmentE2E : public QObject {
             const auto text=Natural::fixture().first().text;
             const bool split=arm.endsWith("split");
             QJsonArray passes;
-            QByteArray local;
+            FaceCheck local;
             auto doProfile=[&] {
                 for (int i=0;i<3;++i) passes.append(profile(text,split));
                 local=runs(text);
@@ -44,8 +44,12 @@ class RenderNodeAlignmentE2E : public QObject {
                 std::thread probe(doProfile);
                 probe.join(); // standalone profiler only, no controller or playback
             } else doProfile();
-            const bool match=!local.isEmpty() && local==runs(text);
-            report({{"arm",arm},{"passes",passes},{"matchGuiRuns",match},{"mem",memory()}});
+            const auto other=runs(text);
+            const bool match=!local.exact.isEmpty() && local.exact==other.exact &&
+                !local.merged.isEmpty() && local.merged==other.merged;
+            report({{"arm",arm},{"passes",passes},{"matchGuiRuns",match},{"mem",memory()},
+                {"legacyOrder",local.legacy==other.legacy},{"sameMerged",local.merged==other.merged},
+                {"sameLine",local.exact==other.exact},{"parts",int(local.merged.size())}});
             QVERIFY(match);
             return;
         }
@@ -62,7 +66,7 @@ class RenderNodeAlignmentE2E : public QObject {
         const QStringList expected=seek?QStringList{"12","13"}:QStringList{"1","2","3","4","5"};
         const QSize viewport(1012,610);
         niconeon::FilterEngine filters;
-        int offered=0,ready=0,claimKeys=0,hit=0;
+        int prior=0,offered=0,ready=0,claimKeys=0,hit=0;
         std::atomic_bool guiPaint{false};
 #if FAULT_WORKER
         Natural::rescue=true;
@@ -84,13 +88,14 @@ class RenderNodeAlignmentE2E : public QObject {
         const auto supply=Counters::read();
 #if FAULT_WORKER
         if (scene!="unknown" && !arm.startsWith("ink-jit-")) {
-            const int n=scene=="mixed"?4:scene=="seek"?13:5;
+            const int n=(scene=="mixed" || scene=="drift")?4:scene=="seek"?13:5;
             niconeon::CommentTimeline partial("qa",Natural::fixture().first(n));
             keys=partial.restoreKeys(cancel?1266:position,filters);
-            QCOMPARE(keys.size(),scene=="mixed"?3:scene=="seek"?2:4);
+            QCOMPARE(keys.size(),n==4?3:n==13?2:4);
         }
         if (!keys.isEmpty()) {
-            c.prepareUpcoming(keys);
+            if (scene=="mixed") c.prepareUpcoming(keys);
+            else c.prepareRestoration(keys,scene=="seek"?2:1);
             QVERIFY(c.m_previewBusy);
             offered=int(c.m_previewTexts.size());
             QCOMPARE(offered,keys.size());
@@ -151,9 +156,18 @@ class RenderNodeAlignmentE2E : public QObject {
         auto marker=[&](){return double(Natural::now()-origin);};
 #if FAULT_WORKER
         c.collectReadySpriteRaster();
+        prior=int(c.m_previewImages.size());
+        // A direct mixed admission on an already reset overlay is distinct
+        // from a changed restoration, which must decline the stale forecast.
+        if (scene=="revoked")
+            c.resetForSeek();
+        else if (scene!="mixed")
+            c.resetForRestoration(packet->emitComments,true);
         ready=int(c.m_previewImages.size());
-        if (cancel || scene=="unknown") QCOMPARE(ready,0);
+        if (cancel || scene=="unknown" || scene=="revoked" || scene=="drift") QCOMPARE(ready,0);
         claimKeys=c.prepareConfirmed(batch);
+#else
+        if (scene!="mixed") c.resetForSeek();
 #endif
         c.appendComments(batch,packet->lastPositionMs);
         const auto appended=Counters::read();
@@ -254,12 +268,41 @@ class RenderNodeAlignmentE2E : public QObject {
         }
         report({{"arm",arm},{"scene",scene},{"position",position},{"repeat",iteration},
             {"cases",frames},{"blank",QString::fromLatin1(frameSha(blank))},{"hashes",hashes},
-            {"events",markers},{"offer",offered},{"keys",claimKeys},{"ready",ready},{"hits",hit},
+            {"events",markers},{"prior",prior},{"offer",offered},{"keys",claimKeys},{"ready",ready},{"hits",hit},
             {"qtNs",double(qtReady-entered)},{"arrivalNs",double(provided.wall-origin)},
             {"processToAdmission",double(origin-entered)},{"beforeLead",supply.delta(start)},
             {"dispatch",dispatch.delta(supply)},{"setup",setup.delta(dispatch)},{"append",appended.delta(admission)},
             {"leadNs",double(origin-dispatch.wall)},{"untilAdmission",admission.delta(start)},
             {"total",done.delta(start)},{"teardown",stopped.delta(done)},{"mem",QJsonArray{mem0,mem1,mem2}}});
         QVERIFY(!Natural::invalid);
+#if FAULT_WORKER
+        if (iteration==1 && arm=="ink-width-revoked") {
+            // Negative controls use their own cache only after all draw
+            // samples and counters. A false hit would change width by >1 px.
+            Natural::measuring=false;
+            QFont f;
+            f.setPixelSize(DanmakuRenderStyle::kTextPixelSize);
+            const auto text=Natural::fixture().first().text;
+            const int px=f.pixelSize();
+            const int expectedWidth=DanmakuTextSpriteCache::measureWidth(text,f);
+            const QSize wrong(expectedWidth+13,DanmakuRenderStyle::kItemHeightPx);
+            for (int i=0;i<6;++i) {
+                DanmakuTextSpriteCache cache;
+                auto font=f;
+                DanmakuSpriteUpload invalid{0,wrong,QImage(wrong,QImage::Format_RGBA8888_Premultiplied)};
+                if (i==0) invalid.spriteId=42;
+                if (i==1) invalid.logicalSize.rheight()+=1;
+                if (i==2) invalid.image.setDevicePixelRatio(1.25);
+                if (i==3) font.setPixelSize(px+1);
+                if (i==4) invalid.image=QImage();
+                if (i==5) cache.registerSprite(text,px,1.25);
+                auto observed=cache.registerSprite(text,px,1.,&invalid,&font);
+                QCOMPARE(observed.widthEstimate,expectedWidth);
+                QCOMPARE(cache.widthMeasurementCountForTesting(),1);
+                QCOMPARE(cache.registerSprite(text,px,1.,&invalid,&font).spriteId,observed.spriteId);
+                QCOMPARE(cache.widthMeasurementCountForTesting(),1);
+            }
+        }
+#endif
     }
 };
