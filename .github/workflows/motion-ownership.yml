@@ -1,0 +1,91 @@
+name: Windows motion ownership controls
+on:
+  push:
+    branches: [qa/motion-ownership-03c]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      BASE: 03c080b5b08caac9446f4648b16967850efe7db4
+      REFERENCE: 6f0856876b7442737d24e691492e228308127d27
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source boundaries and stage the historical control
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --exit-code "$BASE" HEAD -- . ':!tests/qa/motion-ownership' ':!.github/workflows/motion-ownership.yml'
+          test "$(git rev-parse "$BASE^{tree}")" = 2ae1d420804f79167bc4b0e494cf17ed77120672
+          test "$(git rev-parse "$REFERENCE^{tree}")" = ac4fd353b71c0a2f2ba9fbae5828885bad72bbcb
+          mkdir -p evidence archive
+          git archive "$REFERENCE" src/danmaku tests/unit/danmaku_motion_queue_test.cpp | tar -xf - -C archive
+          printf 'probe=%s\ncurrent=%s\nreference=%s\nrun=%s\nattempt=%s\n' \
+            "$GITHUB_SHA" "$BASE" "$REFERENCE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" | tee evidence/source.txt
+          git ls-tree -r "$BASE" src/danmaku > evidence/current-tree.txt
+          git ls-tree -r "$REFERENCE" src/danmaku tests/unit/danmaku_motion_queue_test.cpp > evidence/reference-tree.txt
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Build both isolated controllers with signed Qt
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
+          cmake -S tests/qa/motion-ownership -B build/control -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DREFERENCE_ROOT="$(cygpath -am archive)"
+          cmake --build build/control --parallel 4 2>&1 | tee evidence/build.txt
+          sha256sum build/control/*.exe /ucrt64/bin/Qt6{Core,Gui,Test}.dll > evidence/SHA256SUMS
+      - name: Exercise burst, seek, delayed cull, completion and teardown three times
+        shell: msys2 {0}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          failed=0
+          for run in 1 2 3; do
+            for arm in current reference reference_suite; do
+              name="evidence/$arm-$run"
+              echo "Run $run $arm"
+              if ! "build/control/$arm.exe" -o "$name.txt,txt" -o "$name.xml,junitxml"; then
+                failed=1
+              fi
+              cat "$name.txt"
+              grep -q '0 failed, 0 skipped' "$name.txt" || failed=1
+              if [[ $arm != reference_suite ]]; then
+                test "$(grep -c 'MOTION ' "$name.txt")" = 6 || failed=1
+                grep 'MOTION ' "$name.txt" | sed "s/^/$arm $run /" >> evidence/observations.txt || failed=1
+              fi
+            done
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: motion-ownership-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
