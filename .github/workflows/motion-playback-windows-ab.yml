@@ -16,6 +16,8 @@ jobs:
       PREVIOUS_TREE: fd2f44b221a33ec7919e4eb187a6c79c2ec5d049
       CANDIDATE: ca6f3d4a935b7f8bcca53fa1d42c8f6f0ca8fe16
       CANDIDATE_TREE: 4df87408a66921714bfd18e9cd8fff468d624b65
+      FIXTURE_ID: '16606625523'
+      FIXTURE_ARCHIVE_SHA: 0e4ed9fb17cbab9a224c4d6c6345dabae971843d14c88ebf8bc08cd0d7cbc337
       EXPECTED_CLIP_SHA: 4ffd83d6efacc4c0c89e31057bd5c274a0f54fe1780dd70568319646c919dea6
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
@@ -52,7 +54,7 @@ jobs:
           git diff --exit-code "$PREVIOUS" HEAD -- src cmake CMakeLists.txt scripts/deps
           scripts/deps/install_windows_qt_prebuilt.sh
           test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
-      - name: Verify the pinned Windows runtime and generate the shared 1080p60 fixture
+      - name: Verify the pinned Windows runtime and recover the exact NUCBOX trial fixture
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,20 +71,22 @@ jobs:
           Get-PinnedArchive $env:RUNTIME_ID $env:RUNTIME_SHA "$media/runtime.zip"
           Expand-Archive -LiteralPath "$media/runtime.zip" -DestinationPath "$media/outer"
           Expand-Archive -LiteralPath "$media/outer/niconeon-windows-x86_64-binaries.zip" -DestinationPath "$media/runtime"
+          Get-PinnedArchive $env:FIXTURE_ID $env:FIXTURE_ARCHIVE_SHA "$media/previous.zip"
           New-Item -ItemType Directory -Path "$media/clip" | Out-Null
-          "imageio-ffmpeg==0.6.0 --hash=sha256:02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a" | Set-Content "$media/ffmpeg-pin.txt" -Encoding ascii
-          python -m pip download --require-hashes --only-binary=:all: --no-deps -r "$media/ffmpeg-pin.txt" -d $media
-          if ($LASTEXITCODE) { throw 'Pinned ffmpeg download failed' }
-          python -m zipfile -e "$media/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl" "$media/generator"
-          $ff = (Get-ChildItem "$media/generator/imageio_ffmpeg/binaries/ffmpeg*.exe").FullName
-          & $ff -loglevel error -nostdin -f lavfi -i testsrc2=size=1920x1080:rate=60:duration=24 -f lavfi -i "aevalsrc=0.125*sin(2*PI*440*t)*lt(mod(t\,1)\,0.25):s=48000:d=24" -c:v libx264 -preset veryfast -crf 21 -threads 4 -pix_fmt yuv420p -g 60 -c:a aac -ar 48000 -ac 2 -movflags +faststart "$media/clip/sm90001.mp4"
-          if ($LASTEXITCODE) { throw 'Fixture generation failed' }
-          & $ff -loglevel error -nostdin -i "$media/clip/sm90001.mp4" -map 0:v:0 -map 0:a:0 -fps_mode passthrough -f framemd5 "$media/clip/frames.txt"
-          if ($LASTEXITCODE) { throw 'Fixture decode failed' }
+          $zip = [IO.Compression.ZipFile]::OpenRead("$media/previous.zip")
+          try {
+            foreach ($file in 'sm90001.mp4', 'frames.txt') {
+              $entry = $zip.GetEntry($file)
+              if (!$entry) { throw "Missing fixture member $file" }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$media/clip/$file")
+            }
+          } finally {
+            $zip.Dispose()
+          }
           $rows = Get-Content "$media/clip/frames.txt"
           if (!($rows -match '^#tb 0: 1/60$') -or !($rows -match '^#dimensions 0: 1920x1080$') -or !($rows -match '^#sample_rate 1: 48000$') -or @($rows -match '^0,').Count -ne 1440 -or @($rows -match '^1,').Count -eq 0) { throw 'Wrong fixture shape' }
           $clipSha = (Get-FileHash "$media/clip/sm90001.mp4").Hash.ToLowerInvariant()
-          if ($clipSha -ne $env:EXPECTED_CLIP_SHA) { throw "Regenerated fixture hash mismatch: $clipSha" }
+          if ($clipSha -ne $env:EXPECTED_CLIP_SHA) { throw "Original fixture hash mismatch: $clipSha" }
           "CLIP_SHA=$clipSha" >> $env:GITHUB_ENV
       - name: Build actual QML playback app from both instrumented source trees
         shell: msys2 {0}
@@ -113,7 +117,7 @@ jobs:
           (cd "$runtime" && sha256sum libmpv-2.dll) >> motion-artifact/runtime-sha256.txt
           (cd "$runtime" && sha256sum -c "$top/motion-artifact/runtime-sha256.txt")
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > motion-artifact/toolchain.txt
-          printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE"             "previous=$PREVIOUS" "previous_tree=$PREVIOUS_TREE" "candidate=$CANDIDATE" "candidate_tree=$CANDIDATE_TREE" "runtime_artifact=$RUNTIME_ID"             "runtime_sha256=$RUNTIME_SHA" "clip_sha256=$CLIP_SHA" > motion-artifact/source.txt
+          printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE"             "previous=$PREVIOUS" "previous_tree=$PREVIOUS_TREE" "candidate=$CANDIDATE" "candidate_tree=$CANDIDATE_TREE" "runtime_artifact=$RUNTIME_ID"             "runtime_sha256=$RUNTIME_SHA" "fixture_archive_id=$FIXTURE_ID" "fixture_archive_sha256=$FIXTURE_ARCHIVE_SHA" "clip_sha256=$CLIP_SHA" > motion-artifact/source.txt
           cp "$media/clip/"{sm90001.mp4,frames.txt} motion-artifact/
           cp scripts/qa/run_windows_motion_ab.ps1 tests/qa/motion-playback/{summarize.py,entry.py,README.md}             LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt motion-artifact/
           (cd motion-artifact && sha256sum baseline.exe previous.exe candidate.exe sm90001.mp4 README.md run_windows_motion_ab.ps1 summarize.py entry.py source.txt > SHA256SUMS)
