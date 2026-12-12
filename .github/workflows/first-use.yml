@@ -97,14 +97,15 @@ jobs:
            cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=ON
            cmake --build --preset windows-release --target rendernode_alignment_e2e --parallel 4)
           cp /d/ink/worker/build/windows-release/rendernode_alignment_e2e.exe node-test/first-use.exe
-          cp /d/ink/{first-use.ps1,use.json} tests/qa/first-use/{first-use.py,FIRST-USE.md} node-test/
+          cp /d/ink/{first-use.ps1,use.json} tests/qa/first-use/{first-use.py,FIRST-USE.md,test_clock.py} node-test/
+          python -B node-test/test_clock.py node-test
           printf 'workflow=%s\ntree=%s\nparent=%s\noriginal=%s\nsha256=%s\n' \
             "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$NICONEON_TEST_SOURCE" "$ORIGINAL_KIT_ID" "$ORIGINAL_KIT_SHA256" > node-test/first-use.txt
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > node-test/first-use-toolchain.txt
           cmp node-test/Qt6Test.dll /ucrt64/bin/Qt6Test.dll
           manifest="$PWD/node-test/runtime-sha256.txt"
           (cd /ucrt64/bin && sha256sum -c "$manifest")
-          (cd node-test && sha256sum first-use.exe first-use.ps1 first-use.py FIRST-USE.md use.json first-use.txt first-use-toolchain.txt EARLY-SHA256SUMS > FIRST-USE-SHA256SUMS)
+          (cd node-test && sha256sum first-use.exe first-use.ps1 first-use.py test_clock.py FIRST-USE.md use.json first-use.txt first-use-toolchain.txt EARLY-SHA256SUMS > FIRST-USE-SHA256SUMS)
       - name: Download verified project runtime for the test executables
         shell: pwsh
         env:

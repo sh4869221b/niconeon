@@ -57,6 +57,21 @@ def analyze(scene, gui, points, mode):
                  'publishLock','publishAcquired','releaseBefore','releaseAfter','unlocked','acquired','receipt']:
         ts[name] = only(name,after=base)
     ts.update(request=request,sync=sync[2],syncEnd=syncend[2])
+    for name in ['dequeueLocked','outsideLock','publishLock','publishAcquired','releaseBefore',
+                 'releaseAfter','unlocked','threadBegin','recipe','paintBegin','paintEnd']:
+        require(all(row[3] == 2 for row in rows(name)),name+' worker lane')
+    for name in ['previewRequest','coldRequest','submitLock','submitAcquired','enqueue','acquired','claimLock',
+                 'claimAttempt','handoff','pollBegin','pollEnd','tryFailed','afterAnimating']:
+        require(all(row[3] == 1 for row in rows(name)),name+' GUI lane')
+    require(len(rows('claimLock',after=base)) >= 1 and len(rows('claimAttempt',after=base)) >= 1, 'missing claim')
+    path = [r for r in points if r[2] >= base and r[1] in ('claimLock','tryFailed','claimAttempt','acquired')]
+    ok = next(i for i,row in enumerate(path) if row[1]=='acquired')
+    require(ok >= 2 and [row[1] for row in path[ok-2:ok]] == ['claimLock','claimAttempt'] and
+            path[ok-2][4] == path[ok-1][4] and path[ok-1][4] in (0,1),'claim path')
+    polls = rows('pollBegin')
+    require(len(polls)==len(rows('pollEnd')), 'split readiness observation')
+    for before,after in zip(polls,rows('pollEnd')):
+        require(ts['admit'] <= before[2] <= after[2] <= ts['grabEnd'] and after[4] in (0,1),'GUI poll')
     sequence = [ts[k] for k in ['request','submitLock','submitAcquired','enqueue','dequeueLocked','outsideLock',
                                  'publishLock','publishAcquired','releaseBefore','releaseAfter','unlocked']]
     require(sequence == sorted(sequence), 'worker ordering')
@@ -99,6 +114,13 @@ def analyze(scene, gui, points, mode):
     data['published_by_sync'] = ('yes' if ts['releaseAfter'] < ts['sync'] else
                                  'no' if ts['releaseBefore'] > ts['sync'] else 'overlap')
     data['by_sync_receipt'] = ts['receipt'] <= ts['syncEnd']
+    data['receipt_phase'] = ('before' if ts['receipt'] < ts['sync'] else
+                             'inside' if data['by_sync_receipt'] else 'after')
+    data['successful_claim'] = dict(lock_ns=path[ok-2][2], attempt_ns=path[ok-1][2],
+                                     from_queued_wake=bool(path[ok-1][4]))
+    data['gui_polls'] = [[a[2],b[2],bool(b[4])] for a,b in zip(polls,rows('pollEnd'))]
+    data['after_animating_ns'] = [p[2] for p in rows('afterAnimating')]
+    data['try_failed_ns'] = [p[2] for p in rows('tryFailed',after=base)]
     if mode == 'probe':
         start,end = only('lookupBegin',3),only('lookupEnd',3)
         data['lookup'] = dict(start_ns=start,elapsed_ns=end-start,
@@ -126,7 +148,8 @@ def run(folder,hosted):
     for label in CASES:
         try:
             mode = {'repeatLead':'lead','repeatService':'service'}.get(label,label)
-            text,device = native.load(folder,label+'-worker',1,hosted)
+            log_name = 'live-service-worker' if label=='service' else label+'-worker'
+            text,device = native.load(folder,log_name,1,hosted)
             require(device == raw['device'], 'different rendering device')
             scene, = native.rows(text,'NATIVE_SCENE')
             ref = raw['known' if mode not in ('cold','warmCold') else 'cold']['gui']

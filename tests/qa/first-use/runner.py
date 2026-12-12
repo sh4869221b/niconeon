@@ -17,6 +17,11 @@ change("Confirm-Manifest $PSScriptRoot 'EARLY-SHA256SUMS'",
 change('"early-$([Guid]::NewGuid())"', '"clock-$([Guid]::NewGuid())"')
 change("'native-gui.exe','early-worker.exe'", "'first-use.exe','native-gui.exe','early-worker.exe'")
 change('(NATIVE_GL|NATIVE_SCENE|PIXEL_AUDIT', '(USE_TRACE|NATIVE_GL|NATIVE_SCENE|PIXEL_AUDIT')
+change('    $junit = Join-Path $Temp "$Label.xml"',
+       """    if ((Test-Path -LiteralPath (Join-Path $results "$Label.xml")) -or (Test-Path -LiteralPath (Join-Path $results "$Label.log"))) {
+        throw "Duplicate evidence label $Label"
+    }
+    $junit = Join-Path $Temp "$Label.xml" """.rstrip())
 # Keep the original cold firstInk/windowInk pairs and every CPU gate.
 # The 4 before/after contract tests run only on the corresponding pinned binaries.
 begin = s.index("    foreach ($scenario in @('known','cold','lead','landed'))")
@@ -32,7 +37,8 @@ s = s[:begin]+"""    foreach ($scenario in @('known','cold')) {
             'repeatService' { 'service' }
             default { $scenario }
         }
-        try { Invoke-Test $bundle $work 'first-use' 'worker' "desktopInk:$fixture" "$scenario-worker" }
+        $label = if ($scenario -eq 'service') { 'live-service-worker' } else { "$scenario-worker" }
+        try { Invoke-Test $bundle $work 'first-use' 'worker' "desktopInk:$fixture" $label }
         catch { $problems += $_.Exception.Message }
     }
 """+s[end:]

@@ -62,3 +62,7 @@ inline qint64 admit = 0, appendEnd = 0;
 inline int ready = 0;
 inline bool busy = false, published = false;
 }
+namespace InkUse {
+// GUI reads and writes only, limited to the first admission-through-grab.
+inline bool observing = false;
+}

@@ -72,6 +72,7 @@ patch(src/'danmaku/DanmakuTextSpriteCache.cpp',
     InkUse::mark("advanceEnd", -1, true);'''))
 patch(src/'danmaku/DanmakuController.cpp',
       ('void DanmakuController::appendComments(const QVariantList &comments, qint64 playbackPositionMs) {','''void DanmakuController::appendComments(const QVariantList &comments, qint64 playbackPositionMs) {
+    InkUse::observing = true;
     InkUse::admit = InkUse::mark("admit", int(comments.size()));
     InkUse::busy = m_previewBusy;
     InkUse::ready = int(m_previewImages.size());
@@ -81,10 +82,27 @@ patch(src/'danmaku/DanmakuController.cpp',
       ('EarlyClock::actual.mark();','InkUse::mark("coldRequest"); EarlyClock::actual.mark();'),
       ('m_receiptConsumerId = consumerId;', 'InkUse::mark("receipt", int(m_pendingSpriteUploads.size())); m_receiptConsumerId = consumerId;'),
       ('EarlyClock::handoff.mark();', 'InkUse::mark("handoff"); EarlyClock::handoff.mark();',2),
+      ('''    if (m_stoppingRaster || (!acknowledgeWake && !m_rasterWorker.hasReadyResult()))
+        return false;''','''    if (m_stoppingRaster)
+        return false;
+    if (!acknowledgeWake) {
+        if (InkUse::observing)
+            InkUse::mark("pollBegin");
+        const bool hasResult = m_rasterWorker.hasReadyResult();
+        if (InkUse::observing)
+            InkUse::mark("pollEnd", int(hasResult));
+        if (!hasResult)
+            return false;
+    }'''),
+      ('} else if (!uploadsLock.try_lock()) {','} else if (!uploadsLock.try_lock()) { InkUse::mark("tryFailed");'),
       ('std::unique_lock uploadsLock(m_pendingSpriteUploadsMutex, std::defer_lock);',
        'InkUse::mark("claimLock", int(acknowledgeWake)); std::unique_lock uploadsLock(m_pendingSpriteUploadsMutex, std::defer_lock);'),
       ('auto result = m_rasterWorker.takeResult(acknowledgeWake);','InkUse::mark("claimAttempt", int(acknowledgeWake)); auto result = m_rasterWorker.takeResult(acknowledgeWake);'),
       ('m_previewImages = std::move(result->uploads);','{ InkUse::mark("cached", int(result->uploads.size())); m_previewImages = std::move(result->uploads); }'))
+
+patch(src/'danmaku/DanmakuRenderNodeItem.cpp',
+      ('if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())',
+       'if (InkUse::observing) InkUse::mark("afterAnimating");\n            if (isVisible() && m_controller && m_controller->collectReadySpriteRaster())'))
 
 # Attest the real controller clock separately. Zero means disarmed. No player,
 # account, network or filesystem media access. The source is a memory fixture.
@@ -157,7 +175,7 @@ a = a[:a.index('    QElapsedTimer timer;')] + '''    c.appendComments(batch, tic
 ''' + a[a.index('    int hits = 0;'):]
 a = sub(a,'if (earlier)\n        c.prepareUpcoming({});','if (earlier && !serviceCase)\n        c.prepareUpcoming({});')
 a = sub(a,'const auto cut = EarlyClock::ns();','const auto cut = InkUse::mark("grabBegin");')
-a = sub(a,'const auto firstNs = timer.nsecsElapsed();','const auto firstNs = InkUse::mark("grabEnd") - admit;')
+a = sub(a,'const auto firstNs = timer.nsecsElapsed();','const auto firstNs = InkUse::mark("grabEnd") - admit; InkUse::observing = false;')
 a = sub(a,'const auto settledNs = timer.nsecsElapsed();','const auto settledNs = InkUse::mark("stable") - admit;')
 a = sub(a,'    using namespace EarlyClock;',template('emit.inc')+'    using namespace EarlyClock;')
 test.write_bytes(('''#include "danmaku/UseClock.hpp"
