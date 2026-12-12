@@ -46,6 +46,10 @@ struct DanmakuRenderFrameDiagnostics {
     quint64 orderedGeometryCapacityBytes = 0;
     bool atlasOrderPreserved = false;
     int atlasInstancedDrawCalls = 0;
+    int atlasSamplerDrawCalls = 0;
+    int atlasSamplerUnits = 0;
+    int atlasSamplerUnitLimit = 0;
+    int atlasSamplerUploads = 0;
     int atlasArrayDrawCalls = 0;
     int atlasArrayLayers = 0;
     int atlasArrayUploadedLayers = 0;
@@ -111,7 +115,18 @@ class DanmakuRenderNodeItem : public QQuickItem {
     // One event per distinct comment ID that reached a draw call, not pixel/presentation proof.
     DanmakuRenderDiagnosticsBatch takeRenderDiagnostics();
     // Benchmark-only opt-in before the item can synchronize with the render thread.
-    enum class AtlasQaMode { Control, Cap12, ShelfGap8, Ordered8, Ordered12, Array8, Array12 };
+    enum class AtlasQaMode {
+        Control,
+        Cap12,
+        ShelfGap8,
+        Ordered8,
+        Ordered12,
+        Array8,
+        Array12,
+        Preallocated12,
+        Samplers8,
+        Samplers12
+    };
     void configureAtlasDiagnostics(bool traceResidency, bool tryJointRepack, AtlasQaMode mode = AtlasQaMode::Control);
     DanmakuAtlasResidencyTrace::Result finishAtlasResidencyTrace(DanmakuRenderDiagnosticsBatch *batch = nullptr);
 

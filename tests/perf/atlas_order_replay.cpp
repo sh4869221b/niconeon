@@ -108,6 +108,13 @@ QJsonObject describeFrame(const DanmakuRenderFrameDiagnostics &f) {
             {"quads", f.submittedQuads},
             {"draw_calls", f.drawCalls},
             {"instanced_draw_calls", f.atlasInstancedDrawCalls},
+            {"sampler_draw_calls", f.atlasSamplerDrawCalls},
+            {"sampler_pages", f.atlasSamplerUnits},
+            {"sampler_unit_limit", f.atlasSamplerUnitLimit},
+            {"sampler_uploads", f.atlasSamplerUploads},
+            {"allocation_bytes", qint64(f.glAllocationBytes)},
+            {"allocation_ns", f.glAllocationNs},
+            {"upload_ns", f.glUploadNs},
             {"array_draw_calls", f.atlasArrayDrawCalls},
             {"array_layers", f.atlasArrayLayers},
             {"array_layers_uploaded", f.atlasArrayUploadedLayers},
@@ -144,7 +151,7 @@ struct Evidence {
 };
 
 Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, int frames, int layerBudget = 0,
-                int rejectUpload = -1) {
+                int rejectUpload = -1, int unitLimit = 0, bool probeState = false, bool rejectResources = false) {
     Evidence out;
     QOpenGLContext context;
     QSurfaceFormat format;
@@ -183,9 +190,66 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
     auto *background = new BackgroundItem(window.contentItem());
     auto *item = new ReplayItem(window.contentItem(), mode, backend, vertices, layerBudget, rejectUpload);
     item->setZ(background->z() + 1);
+    item->diagnostics->samplerUnitLimitForReplay = unitLimit;
+    item->diagnostics->rejectAtlasResourcesForReplay = rejectResources;
+    int stateChecks = 0;
+    bool stateOk = true;
+    if (probeState) {
+        // Deliberately contaminate only the private replay context. Check
+        // restoration directly around the overlay, before Qt can reset it.
+        auto *gl = context.extraFunctions();
+        item->diagnostics->checkTextureStateForReplay =
+            [&, gl, foreign = std::array<GLuint, kMaxAtlasPages>{}, sampler = GLuint{}, pbo = GLuint{},
+             saved = std::array<GLint, kMaxAtlasPages>{}, oldSamplers = std::array<GLint, kMaxAtlasPages>{},
+             oldActive = GLint{}, oldPbo = GLint{}, oldRow = GLint{}](bool before) mutable {
+                const auto read = [gl](GLenum name) {
+                    GLint result = 0;
+                    gl->glGetIntegerv(name, &result);
+                    return result;
+                };
+                if (before) {
+                    oldActive = read(GL_ACTIVE_TEXTURE);
+                    oldPbo = read(GL_PIXEL_UNPACK_BUFFER_BINDING);
+                    oldRow = read(GL_UNPACK_ROW_LENGTH);
+                    gl->glGenTextures(kMaxAtlasPages, foreign.data());
+                    gl->glGenSamplers(1, &sampler);
+                    gl->glGenBuffers(1, &pbo);
+                    gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+                    gl->glPixelStorei(GL_UNPACK_ROW_LENGTH, 41);
+                    for (int i = 0; i < kMaxAtlasPages; ++i) {
+                        gl->glActiveTexture(GL_TEXTURE0 + i);
+                        saved[i] = read(GL_TEXTURE_BINDING_2D);
+                        oldSamplers[i] = read(GL_SAMPLER_BINDING);
+                        gl->glBindTexture(GL_TEXTURE_2D, foreign[i]);
+                        gl->glBindSampler(i, sampler);
+                    }
+                    return;
+                }
+                ++stateChecks;
+                stateOk &= read(GL_ACTIVE_TEXTURE) == GL_TEXTURE0 + kMaxAtlasPages - 1 &&
+                           read(GL_PIXEL_UNPACK_BUFFER_BINDING) == GLint(pbo) && read(GL_UNPACK_ROW_LENGTH) == 41;
+                for (int i = 0; i < kMaxAtlasPages; ++i) {
+                    gl->glActiveTexture(GL_TEXTURE0 + i);
+                    stateOk &=
+                        read(GL_TEXTURE_BINDING_2D) == GLint(foreign[i]) && read(GL_SAMPLER_BINDING) == GLint(sampler);
+                    gl->glBindTexture(GL_TEXTURE_2D, saved[i]);
+                    gl->glBindSampler(i, oldSamplers[i]);
+                }
+                gl->glActiveTexture(oldActive);
+                gl->glBindBuffer(GL_PIXEL_UNPACK_BUFFER, oldPbo);
+                gl->glPixelStorei(GL_UNPACK_ROW_LENGTH, oldRow);
+                gl->glDeleteBuffers(1, &pbo);
+                gl->glDeleteSamplers(1, &sampler);
+                gl->glDeleteTextures(kMaxAtlasPages, foreign.data());
+                stateOk &= gl->glGetError() == GL_NO_ERROR;
+            };
+    }
     const auto render = [&](const DanmakuRenderFramePtr &next, const QVector<DanmakuSpriteUpload> &uploads = {}) {
         if (!context.makeCurrent(&surface))
             return false;
+        const auto &framesSoFar = item->diagnostics->pending.frames;
+        const auto before = framesSoFar.size();
+        const auto previous = before ? framesSoFar.last().frameSequence : 0;
         item->frame = next;
         item->uploads = uploads;
         item->update();
@@ -194,7 +258,7 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
         const bool synced = control.sync();
         control.render();
         control.endFrame();
-        return synced && !item->diagnostics->pending.frames.isEmpty();
+        return synced && framesSoFar.size() == before + 1 && framesSoFar.last().frameSequence > previous;
     };
     const auto &pending = item->diagnostics->pending;
     const bool seeded = render(data.seed, data.seedUploads);
@@ -215,22 +279,39 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
             out.page2 = receipt.atlasPageMask;
     }
     const auto expected = data.frame->instances.size();
-    const bool ordered =
-        mode == Mode::Ordered8 || mode == Mode::Ordered12 || mode == Mode::Array8 || mode == Mode::Array12;
+    const bool sampler = mode == Mode::Samplers8 || mode == Mode::Samplers12;
+    const bool single = sampler || mode == Mode::Array8 || mode == Mode::Array12 || mode == Mode::Preallocated12;
+    const bool ordered = mode == Mode::Ordered8 || mode == Mode::Ordered12 || single;
+    const bool requireSingle =
+        single && !rejectResources && !vertices && !unitLimit && !layerBudget && rejectUpload < 0;
+    const auto singlePass = [&](const DanmakuRenderFrameDiagnostics &f) {
+        return !requireSingle || (f.drawCalls == 1 && !f.atlasArrayFailure && !f.atlasArrayGlError &&
+                                  (sampler ? f.atlasSamplerDrawCalls == 1 && !f.atlasArrayDrawCalls
+                                           : f.atlasArrayDrawCalls == 1 && !f.atlasSamplerDrawCalls));
+    };
     const auto valid = [&](const DanmakuRenderFrameDiagnostics &f) {
-        return f.activeInstances == expected && f.submittedInstances == expected &&
+        if (rejectResources)
+            return f.activeInstances == expected && f.submittedInstances == expected && f.drawCalls == 1 &&
+                   !f.atlasOrderPreserved && !f.atlasSamplerDrawCalls && !f.atlasArrayDrawCalls;
+        return singlePass(f) && f.activeInstances == expected && f.submittedInstances == expected &&
                (backend == Backend::FrameImage ||
                 (f.activeAtlasPageMask && f.submittedQuads >= expected && f.drawCalls > 0 &&
                  f.atlasInstancedDrawCalls == (vertices ? 0 : f.drawCalls) && f.atlasOrderPreserved == ordered));
     };
-    bool complete = !out.image.isNull() && valid(first);
+    bool complete = !out.image.isNull() && valid(first) && singlePass(out.seed);
+    QSet<QString> ids;
+    for (const auto &row : data.seed->instances)
+        ids.insert(row.commentId);
+    for (const auto &row : data.frame->instances)
+        ids.insert(row.commentId);
+    complete &= item->diagnostics->submittedIds == ids;
     QVector<qint64> cpuSync, cpuRender;
     quint64 drawTotal = 0, quadTotal = 0, geometryTotal = 0, textureTotal = 0, stagingPeak = 0;
     for (int i = 0; i < frames; ++i) {
         if (!render(data.frame))
             break;
         const auto &row = pending.frames.last();
-        complete &= valid(row);
+        complete &= valid(row) && row.submittedQuads == first.submittedQuads && !row.glUploadBytes;
         cpuSync.push_back(row.setFrameNs);
         cpuRender.push_back(row.renderCpuNs);
         drawTotal += row.drawCalls;
@@ -255,8 +336,11 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
     // Re-entering the same fixed IDs after the deliberate blank is outside the
     // natural-playback one-life ledger contract. Judge this replay's own frame receipts.
     complete &= !pending.droppedFrames && !pending.droppedSubmissionObservations;
-    if (backend == Backend::Atlas)
+    if (rejectResources)
+        complete &= result.fallbackPasses >= 3;
+    else if (backend == Backend::Atlas)
         complete &= !result.fallbackPasses;
+    complete &= !probeState || (stateOk && stateChecks >= frames + 4);
     out.complete = complete;
     const auto firstSubmit = result.rows.value(QStringLiteral("99")).submittedAt;
     const auto secondSubmit = result.rows.value(QStringLiteral("100")).submittedAt;
@@ -265,6 +349,9 @@ Evidence replay(const Cohort &data, Mode mode, Backend backend, bool vertices, i
         QByteArrayView(reinterpret_cast<const char *>(out.image.constBits()), out.image.sizeInBytes());
     out.report = {{"complete", complete},
                   {"renderer", renderer},
+                  {"state_checks", stateChecks},
+                  {"state_matched", stateChecks > 0 && stateOk},
+                  {"exact_unique_receipts", item->diagnostics->submittedIds == ids},
                   {"gl_version", version},
                   {"probe_page_mask", qint64(out.page99)},
                   {"tint_page_mask", qint64(out.page2)},
@@ -293,6 +380,23 @@ bool closeAt(const QImage &a, const QImage &b, QPoint point) {
     const auto ca = a.pixelColor(point), cb = b.pixelColor(point);
     return std::abs(ca.red() - cb.red()) <= 2 && std::abs(ca.green() - cb.green()) <= 2 &&
            std::abs(ca.blue() - cb.blue()) <= 2;
+}
+
+Cohort coloredPages(int seed, int total) {
+    Cohort data;
+    for (int id = 1; id <= total; ++id) {
+        auto upload = whiteSprite(id, {2046, 2046}, {24, 24});
+        upload.image.fill(QColor(10 + id * 17, 245 - id * 15, id * 11));
+        const auto row = makeInstance(id, id, {8 + (id - 1) % 6 * 40, 8 + (id - 1) / 6 * 60}, 1);
+        data.frame->instances.push_back(row);
+        if (id <= seed) {
+            data.seed->instances.push_back(row);
+            data.seedUploads.push_back(upload);
+        } else {
+            data.uploads.push_back(upload);
+        }
+    }
+    return data;
 }
 
 Cohort alternatingCohort() {
@@ -422,11 +526,102 @@ int main(int argc, char **argv) {
                                  arrayB.measured.drawCalls == 1 && arrayB2.measured.drawCalls == 1 &&
                                  arrayB.measured.geometryUploadBytes == runsA.measured.geometryUploadBytes + 256 * 4 &&
                                  arrayB2.measured.geometryUploadBytes == runsA2.measured.geometryUploadBytes + 256 * 4;
+    const auto reserved = replay(cohort, Mode::Preallocated12, Backend::Atlas, false, 0);
+    const auto named = replay(cohort, Mode::Samplers12, Backend::Atlas, false, 0);
+    const auto named8 = replay(cohort, Mode::Samplers8, Backend::Atlas, false, 0);
+    const auto namedWide = replay(wide, Mode::Samplers8, Backend::Atlas, false, 0);
+    const auto namedReverse = replay(makeCohort(false, true), Mode::Samplers12, Backend::Atlas, false, 0);
+    const auto unitRejected = replay(cohort, Mode::Samplers12, Backend::Atlas, false, 0, 0, -1, 8, true);
+    const auto pageRejected = replay(cohort, Mode::Samplers12, Backend::Atlas, false, 0, 0, 8, 0, true);
+    const auto frameFallback = replay(cohort, Mode::Samplers12, Backend::Atlas, false, 0, 0, -1, 0, true, true);
+    const bool samplerParity =
+        frameFallback.complete && frameFallback.image == reference.image && named.complete && named8.complete &&
+        namedWide.complete && namedReverse.complete && named.image == ordered12.image &&
+        named8.image == ordered8.image && namedReverse.image == reverse.image && namedWide.image == wide8.image &&
+        namedWide.first.submittedQuads == 5 && namedWide.page99 == 3 && named8.first.repackSuccesses &&
+        named8.first.atlasSamplerUploads == 1 && named8.first.glUploadBytes == layerBytes &&
+        named.first.atlasSamplerUploads == 1 && named.first.glUploadBytes == layerBytes &&
+        named.first.glAllocationBytes == layerBytes && named.first.atlasSamplerUnits == 9 &&
+        !named.first.atlasArrayLayers && unitRejected.complete && pageRejected.complete &&
+        unitRejected.first.atlasArrayFailure == 7 && pageRejected.first.atlasArrayFailure == 5 &&
+        !unitRejected.first.atlasSamplerDrawCalls && !pageRejected.first.atlasSamplerDrawCalls &&
+        unitRejected.image == ordered12.image && pageRejected.image == ordered12.image;
+    const auto namedSparse = replay(sparse, Mode::Samplers12, Backend::Atlas, false, frames);
+    const auto reservedSparse = replay(sparse, Mode::Preallocated12, Backend::Atlas, false, frames);
+    const bool sparseContrast =
+        reservedSparse.complete && namedSparse.complete && reservedSparse.image == sparseArray.image &&
+        namedSparse.image == sparseArray.image && reservedSparse.seed.glAllocationBytes == 12 * layerBytes &&
+        namedSparse.seed.glAllocationBytes == layerBytes && reservedSparse.seed.glUploadBytes == layerBytes &&
+        namedSparse.seed.glUploadBytes == layerBytes && namedSparse.seed.atlasSamplerUnits == 1 &&
+        !namedSparse.first.glUploadBytes && !reservedSparse.first.glUploadBytes;
+    const auto perfSamplerA = replay(alternating, Mode::Samplers12, Backend::Atlas, false, frames);
+    const auto perfArrayB = replay(alternating, Mode::Array12, Backend::Atlas, false, frames);
+    const auto perfArrayB2 = replay(alternating, Mode::Array12, Backend::Atlas, false, frames);
+    const auto perfSamplerA2 = replay(alternating, Mode::Samplers12, Backend::Atlas, false, frames);
+    const bool samplerTiming = perfSamplerA.complete && perfArrayB.complete && perfArrayB2.complete &&
+                               perfSamplerA2.complete && perfSamplerA.image == runsA.image &&
+                               perfSamplerA2.image == runsA.image && perfArrayB.image == runsA.image &&
+                               perfArrayB2.image == runsA.image && perfSamplerA.measured.submittedQuads == 256 &&
+                               perfSamplerA.measured.geometryUploadBytes == perfArrayB.measured.geometryUploadBytes;
+    bool transition = reserved.complete && reserved.image == ordered12.image && !reserved.first.glAllocationBytes &&
+                      reserved.seed.glAllocationBytes == 12 * layerBytes && reserved.first.glUploadBytes == layerBytes;
+    QJsonArray growth;
+    for (const auto &[start, finish] : {std::pair{8, 9}, std::pair{9, 12}}) {
+        const auto pages = coloredPages(start, finish);
+        const auto runs = replay(pages, Mode::Ordered12, Backend::Atlas, false, 0);
+        const auto growing = replay(pages, Mode::Array12, Backend::Atlas, false, 0);
+        const auto fixed = replay(pages, Mode::Preallocated12, Backend::Atlas, false, 0);
+        const auto units = replay(pages, Mode::Samplers12, Backend::Atlas, false, 0);
+        const auto state = replay(pages, Mode::Samplers12, Backend::Atlas, false, 0, 0, -1, 0, true);
+        bool exact = runs.complete && growing.complete && fixed.complete && units.complete && state.complete &&
+                     runs.image == growing.image && runs.image == fixed.image && runs.image == units.image &&
+                     runs.image == state.image;
+        for (int id = 1; id <= finish && exact; ++id) {
+            const auto point = QPoint{20 + (id - 1) % 6 * 40, 20 + (id - 1) / 6 * 60};
+            exact &= runs.image.pixelColor(point) == QColor(10 + id * 17, 245 - id * 15, id * 11);
+        }
+        const auto delta = quint64(finish - start) * layerBytes;
+        for (const auto *arm : {&runs, &growing, &fixed, &units})
+            exact &= arm->seed.atlasPageCount == start && arm->first.atlasPageCount == finish &&
+                     arm->first.submittedQuads == finish && !arm->first.repackSuccesses;
+        exact &= units.first.glUploadBytes == delta && units.first.glAllocationBytes == delta &&
+                 units.first.atlasSamplerUnits == finish && fixed.first.glUploadBytes == delta &&
+                 !fixed.first.glAllocationBytes && fixed.seed.glAllocationBytes == 12 * layerBytes &&
+                 growing.first.glUploadBytes == (start == 8 ? 9 * layerBytes : delta) &&
+                 growing.first.glAllocationBytes == (start == 8 ? 12 * layerBytes : 0);
+        transition &= exact;
+        growth.append(QJsonObject{{"from", start},
+                                  {"to", finish},
+                                  {"exact", exact},
+                                  {"runs", runs.report},
+                                  {"growable", growing.report},
+                                  {"preallocated", fixed.report},
+                                  {"samplers", units.report},
+                                  {"state_probe", state.report}});
+    }
     const bool success = orderPassed && widePassed && timingPassed && arrayPixelsPassed && fallbackPassed &&
-                         sparsePassed && arrayCostPassed;
+                         sparsePassed && arrayCostPassed && samplerParity && sparseContrast && samplerTiming &&
+                         transition;
 
     const QJsonObject report{
         {"success", success},
+        {"named_pixels_and_fallback", samplerParity},
+        {"named_sparse_and_reserved", sparseContrast},
+        {"named_timing_abba", samplerTiming},
+        {"capacity_transitions", transition},
+        {"colored_page_growth", growth},
+        {"frame_fallback_state", frameFallback.report},
+        {"samplers12", named.report},
+        {"samplers8", named8.report},
+        {"preallocated12", reserved.report},
+        {"samplers_reverse", namedReverse.report},
+        {"samplers_wide", namedWide.report},
+        {"unit_limit_rejected", unitRejected.report},
+        {"named_upload_rejected", pageRejected.report},
+        {"named_sparse", namedSparse.report},
+        {"preallocated_sparse", reservedSparse.report},
+        {"samplers_array_abba",
+         QJsonArray{perfSamplerA.report, perfArrayB.report, perfArrayB2.report, perfSamplerA2.report}},
         {"same_cohort_cross_page", orderPassed},
         {"same_cohort_multitile", widePassed},
         {"same_cohort_cost_abba", timingPassed},

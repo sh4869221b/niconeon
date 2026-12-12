@@ -294,3 +294,59 @@ of 34/50/100 ms in the fixed post-start analysis window. Qt frameSwapped is
 distinct from display scanout. Native runs reject unexpected fallbacks and
 retain the receipts for diagnosis; fixed negative controls deliberately
 exercise those paths.
+
+### Capacity transitions and independent 2D pages
+
+These arms exist only in the isolated stage experiment on the historical
+candidate. The ordinary page limit stays at eight. No changes to comment
+selection, placement, visibility, timers or lifetime are part of this test.
+
+* `array12` is the original growth schedule. On arrival of page 9 it replaces
+  an eight-layer array with twelve layers and resends all nine active pages.
+* `preallocated12` reserves the full 192 MiB at first nonempty use. It uploads
+  exactly the initial pages, then just dirty pages. This counterfactual shifts
+  work to startup even with only one 16 MiB page of content.
+* `samplers12` and `samplers8` bind the existing individual RGBA8 textures.
+  One flat page attribute selects a statically named sampler via a switch
+  with explicit LOD zero. No sampler array is dynamically indexed. Unused
+  uniforms alias the first valid texture. The shader requires GL 3.3 or
+  GLES 3 and enough fragment and combined texture units for the selected
+  limit. Failure before submission uses ordered runs and fails the natural
+  arm's single-draw gate. A draw error is recorded without a second draw.
+
+Use the fixed replay command above with a fresh output file. Each measured
+iteration requires a new renderer receipt and increasing frame sequence.
+Check `capacity_transitions`, `named_pixels_and_fallback`, `named_sparse_and_reserved`,
+and `named_timing_abba`. The two `colored_page_growth` cohorts add pages 8→9
+and 9→12 with distinct colors, identical IDs and no repack. They check
+whole-target equality to ordered runs and every page's expected color.
+The first transition uploads 144/16/16 MiB respectively. All three send
+48 MiB on 9→12. Separately `samplers8` repacks one page and uploads just
+that page. The replay also checks rejected sampler capacity, rejected page
+upload and forced frame-image fallback, with foreign sampler, active unit,
+2D texture, pixel unpack buffer and row length in a private GL context.
+
+For the natural experiment use the same verified runtime, media, overlay
+and child-only environment. In the directory containing the runner scripts,
+choose a new output prefix per pair and change the rate for a separate
+400/s run. Stop on a collection error. Run the opposite order in fresh
+directories and keep the comparison arguments in the original order.
+
+```powershell
+$common = @("--candidate-archive", ".\candidate.zip", "--video", ".\sm90001.mp4", "--overlay", "1264x661")
+foreach ($mode in @("array12", "preallocated12", "samplers12")) {
+    py -3 .\run_windows_atlas_stages.py @common --mode $mode --rate 40 --output ".\sparse-$mode"
+    if ($LASTEXITCODE) { throw "collection failed for $mode" }
+}
+py -3 .\compare_windows_atlas_stages.py .\sparse-array12 .\sparse-preallocated12
+py -3 .\compare_windows_atlas_stages.py .\sparse-array12 .\sparse-samplers12
+```
+
+Report first GL receipt from the profile clock and full-run texture costs
+separately from the steady window. A natural allocation may coincide with
+a repack or updates to earlier pages. Only the fixed transitions isolate
+the expansion cost. CPU allocation timing covers different API wrappers
+for arrays and Qt 2D textures. Inspect render CPU including state restoration,
+first pass, uploaded bytes, process memory and Qt swap tails as well.
+The byte counts describe requested storage and transfers. They do not
+establish GPU residency, completed GPU time or physical display latency.

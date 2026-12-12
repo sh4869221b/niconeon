@@ -12,6 +12,17 @@ import zipfile
 from run_windows_atlas_stages import OUTER, verify, verify_manifest
 
 
+def renderers(item):
+    if isinstance(item, dict):
+        if "renderer" in item:
+            yield item["renderer"], item["gl_version"]
+        for child in item.values():
+            yield from renderers(child)
+    elif isinstance(item, list):
+        for child in item:
+            yield from renderers(child)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate-archive", required=True, type=Path)
@@ -45,17 +56,18 @@ def main():
             system = Path(os.environ["SystemRoot"])
             env.update({"PATH": f"{system / 'System32'};{system}", "TMP": folder, "TEMP": folder,
                         "QT_QPA_PLATFORM": "windows", "QT_SCALE_FACTOR": "1",
-                        "QT_FORCE_STDERR_LOGGING": "1",
+                        "QT_FORCE_STDERR_LOGGING": "1", "QML_DISK_CACHE": "aot",
                         "QT_DISABLE_SHADER_DISK_CACHE": "1", "QSG_RHI_DISABLE_SHADER_DISK_CACHE": "1"})
             result = subprocess.run([str(exe), str(args.output), str(args.frames)], cwd=bundle,
                                     env=env, timeout=180, check=False)
         if result.returncode or not args.output.is_file():
             parser.exit(3, f"replay failed (exit {result.returncode})\n")
         report = json.loads(args.output.read_text(encoding="utf-8"))
-        for label in ("ordered8", "ordered12"):
-            renderer = report[label]["renderer"].lower()
-            if "intel" not in renderer or any(word in renderer for word in ("llvmpipe", "software", "warp")):
-                parser.exit(4, "replay completed without the required Intel hardware renderer\n")
+        devices = set(renderers(report))
+        renderer = report["samplers12"]["renderer"].lower()
+        if len(devices) != 1 or "intel" not in renderer or any(
+                word in renderer for word in ("llvmpipe", "software", "warp")):
+            parser.exit(4, "all replay contexts must use the same Intel hardware renderer and driver\n")
         if not report["success"]:
             parser.exit(3, "replay did not pass\n")
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.SubprocessError) as error:

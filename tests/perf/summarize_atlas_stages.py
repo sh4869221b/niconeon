@@ -117,6 +117,31 @@ def inspect(profile):
         "gl_errors": sorted({row["array_gl_error"] for row in array_rows if row["array_gl_error"]}),
     }
 
+    sampler_rows = [row for row in array_rows if row.get("sampler_draw_calls")]
+    phase_timing["named_samplers"] = {
+        "active_passes": len(sampler_rows),
+        "available_units": min((row["sampler_unit_limit"] for row in sampler_rows), default=0),
+        "pages_peak": max((row["sampler_pages"] for row in sampler_rows), default=0),
+        "nominal_storage_bytes_peak": max((row["sampler_nominal_storage_bytes"] for row in sampler_rows), default=0),
+        "pages_uploaded_total": sum(row["sampler_uploads"] for row in sampler_rows),
+    }
+    # A dirty old page can be uploaded in the same pass as a new allocation.
+    # Do not call every such upload a migration. Only fixed replays isolate it.
+    def costs(row):
+        return {key: row[key] for key in ("elapsed_ns", "frame_sequence", "gl_upload_ns", "gl_allocation_ns",
+                                           "gl_upload_bytes", "gl_allocation_bytes", "render_cpu_ns",
+                                           "array_layer_capacity", "sampler_pages", "repack_successes")}
+
+    active = [row for row in array_rows if "sampler_pages" in row and row["submitted_quads"]]
+    phase_timing["texture_costs_full_run"] = {
+        "first_draw": costs(active[0]) if active else None,
+        "allocating_passes": [costs(row) for row in active if row["gl_allocation_bytes"]],
+        "total_uploaded_bytes": sum(row["gl_upload_bytes"] for row in active),
+        "largest_upload_cpu": costs(max(active, key=lambda row: row["gl_upload_ns"])) if active else None,
+        "upload_cpu_without_allocation": distribution(row["gl_upload_ns"] for row in active
+                                                       if row["gl_upload_bytes"] and not row["gl_allocation_bytes"]),
+    }
+
     totals = Counter()
     transitions = defaultdict(list)
     missing = []

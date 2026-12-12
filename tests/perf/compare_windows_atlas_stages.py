@@ -19,7 +19,9 @@ def compare(control_dir, experiment_dir):
     control, a = load(control_dir)
     experiment, b = load(experiment_dir)
     allowed = {"control": {"cap12", "shelf-gap8", "ordered8", "ordered12"}, "cap12": {"ordered12", "array12"},
-               "ordered8": {"ordered12", "array8"}, "ordered12": {"array12"}, "array8": {"array12"}}
+               "ordered8": {"ordered12", "array8", "samplers8"}, "ordered12": {"array12", "samplers12"},
+               "array8": {"array12", "samplers8"}, "array12": {"preallocated12", "samplers12"},
+               "preallocated12": {"samplers12"}, "samplers8": {"samplers12"}}
     if experiment["qa_mode"] not in allowed.get(control["qa_mode"], ()):
         raise ValueError("use a documented QA pair")
     for name in ("source", "candidate_archive_sha256", "fixture_sha256", "rate"):

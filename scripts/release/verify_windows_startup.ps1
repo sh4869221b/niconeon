@@ -8,7 +8,7 @@ param(
     [string]$AppResidencyOverride,
     [switch]$AtlasResidencyTrace,
     [switch]$AtlasStageTrace,
-    [ValidateSet("cap12", "shelf-gap8", "ordered8", "ordered12", "array8", "array12")][string]$AtlasQaMode
+    [ValidateSet("cap12", "shelf-gap8", "ordered8", "ordered12", "array8", "array12", "preallocated12", "samplers8", "samplers12")][string]$AtlasQaMode
 )
 $ErrorActionPreference = "Stop"
 if ($AtlasQaMode -and (-not $AtlasStageTrace -or -not $RasterPerf)) { throw "Atlas QA mode requires stage smoke" }
@@ -85,6 +85,8 @@ try {
         $fixture = (Resolve-Path -LiteralPath $RasterFixture).Path
         $smokeDirectory = (Resolve-Path -LiteralPath $extraction).Path
         Write-Host "RASTER_SMOKE_FIXTURE_SHA256=$((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash)"
+        $start.Environment["QT_DISABLE_SHADER_DISK_CACHE"] = "1"
+        $start.Environment["QML_DISK_CACHE"] = "aot"
         $start.Environment["NICONEON_PERF_TEMP_PROFILE"] = "1"
         $start.Environment["NICONEON_RENDER_DIAGNOSTICS"] = "1"
         $start.Environment["NICONEON_RENDER_GPU_TIMING"] = "0"
@@ -161,18 +163,25 @@ try {
             Write-Host "RASTER_APP_TRACE admitted=$($profile.summary.admitted) submitted=$($profile.summary.submitted_unique) atlas_submitted=$($atlasSubmissions.Count) frames=$($trace.frames.Count) dropped=$($trace.dropped_observations)"
         }
         if ($AtlasQaMode) {
-            $expected = if ($AtlasQaMode -in @("cap12", "ordered12", "array12")) { 12 } else { 8 }
+            $expected = if ($AtlasQaMode -in @("cap12", "ordered12", "array12", "preallocated12", "samplers12")) { 12 } else { 8 }
             if ($profile.atlas_residency_trace.stages.atlas_page_limit -ne $expected) {
                 throw "QA app smoke did not report the requested atlas capacity"
             }
-            $array = $AtlasQaMode.StartsWith("array")
-            $ordered = $array -or $AtlasQaMode.StartsWith("ordered")
-            if ($array) {
+            $array = $AtlasQaMode.StartsWith("array") -or $AtlasQaMode -eq "preallocated12"
+            $named = $AtlasQaMode.StartsWith("samplers")
+            $ordered = $array -or $named -or $AtlasQaMode.StartsWith("ordered")
+            if ($array -or $named) {
                 $drawn = @($profile.render_samples | Where-Object { $_.submitted_quads -gt 0 })
                 $failures = @($profile.render_samples | Where-Object { $_.array_failure -ne 0 -or $_.array_gl_error -ne 0 })
                 if ($drawn.Count -eq 0 -or $failures.Count -gt 0 -or
-                    @($drawn | Where-Object { $_.array_draw_calls -ne 1 }).Count -gt 0) {
-                    throw "QA app smoke fell back from array rendering"
+                    @($drawn | Where-Object {
+                        $_.draw_calls -ne 1 -or $_.sampler_draw_calls -ne [int]$named -or
+                        $_.array_draw_calls -ne [int]$array -or
+                        ($named -and ($_.sampler_unit_limit -lt $expected -or $_.sampler_pages -le 0 -or
+                         $_.sampler_pages -gt $expected -or $_.array_layer_capacity -ne 0)) -or
+                        ($AtlasQaMode -eq "preallocated12" -and $_.array_layer_capacity -ne 12)
+                    }).Count -gt 0) {
+                    throw "QA app smoke fell back from requested single draw path"
                 }
             }
             if (@($profile.render_samples | Where-Object {

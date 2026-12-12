@@ -20,7 +20,8 @@ OUTER = "40757536a1290a9cfb0dc829f3494eee613adaa682c2cef38ecc80c398583df0"
 FIXTURE = "08146bc284b6aaf0d6975ce6b38e47e38e991dce09895a3a521953e5c2cbdc16"
 APP = "niconeon-atlas-diagnostic.exe"
 PROFILE_FILES = ("settings.ini", "data.db", "comment-cache.db")
-MODES = {"control": 8, "cap12": 12, "shelf-gap8": 8, "ordered8": 8, "ordered12": 12, "array8": 8, "array12": 12}
+MODES = {"control": 8, "cap12": 12, "shelf-gap8": 8, "ordered8": 8, "ordered12": 12, "array8": 8, "array12": 12,
+         "preallocated12": 12, "samplers8": 8, "samplers12": 12}
 
 
 def digest(path):
@@ -202,14 +203,21 @@ def run(args):
             errors.append(f"stage ledger rejected: {error}")
         if result:
             order = [row["atlas_order_preserved"] for row in payload["render_samples"] if row["submitted_quads"]]
-            if not order or any(value != args.mode.startswith(("ordered", "array")) for value in order):
+            if not order or any(value != args.mode.startswith(("ordered", "array", "preallocated", "samplers")) for value in order):
                 errors.append("ordered atlas path did not match the requested arm")
-            if args.mode.startswith("array"):
+            if args.mode.startswith(("array", "preallocated", "samplers")):
+                sampler = args.mode.startswith("samplers")
                 passes = payload["render_samples"]
-                if (not any(row["array_draw_calls"] for row in passes) or
-                        any(row["array_failure"] or (row["submitted_quads"] and row["array_draw_calls"] != 1)
-                            for row in passes)):
-                    errors.append("texture-array rendering fell back or did not use one draw per nonempty pass")
+                draws = [row for row in passes if row["submitted_quads"]]
+                if (not draws or any(row["array_failure"] or row["array_gl_error"] for row in passes)
+                        or any(row["draw_calls"] != 1 or row["sampler_draw_calls"] != int(sampler)
+                               or row["array_draw_calls"] != int(not sampler) for row in draws)):
+                    errors.append("requested one-draw path fell back or failed")
+                if sampler and any(row["array_layer_capacity"] or row["sampler_unit_limit"] < MODES[args.mode]
+                                   or not 0 < row["sampler_pages"] <= MODES[args.mode] for row in draws):
+                    errors.append("invalid 2D page capacity or texture-unit coverage")
+                if args.mode == "preallocated12" and any(row["array_layer_capacity"] != 12 for row in draws):
+                    errors.append("reserved array did not allocate twelve layers on first use")
             if result["offered"] != 30 * args.rate or result["mode"] != "normal_adaptive_qos":
                 errors.append("not the fixed normal-app workload")
             usage = result["atlas_usage"]

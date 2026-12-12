@@ -631,7 +631,7 @@ jobs:
         if: env.RASTER_STAGE_ONLY == 'true'
         shell: pwsh
         run: |
-          foreach ($mode in @("cap12", "array8", "array12")) {
+          foreach ($mode in @("cap12", "array8", "array12", "preallocated12", "samplers8", "samplers12")) {
             pwsh -NoProfile -File scripts/release/verify_windows_startup.ps1 -RasterPerf -AtlasResidencyTrace -AtlasStageTrace -AtlasQaMode $mode `
               -RasterFixture "dist/raster-smoke-sm90001.mp4" `
               -AppResidencyOverride "dist/atlas-residency/niconeon-atlas-diagnostic.exe" `
@@ -644,7 +644,7 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          for mode in app profiler cap12.app array8.app array12.app; do
+          for mode in app profiler cap12.app array8.app array12.app preallocated12.app samplers8.app samplers12.app; do
             /usr/bin/python3 tests/perf/summarize_atlas_stages.py "dist/raster-stage-startup.log.$mode.json" \
               > "dist/stage-$mode-summary.json"
           done
@@ -675,6 +675,8 @@ jobs:
           $start.Environment['QT_QPA_PLATFORM'] = 'windows'
           $start.Environment['QT_SCALE_FACTOR'] = '1'
           $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
+          $start.Environment['QT_DISABLE_SHADER_DISK_CACHE'] = '1'
+          $start.Environment['QML_DISK_CACHE'] = 'aot'
           foreach ($arg in @($output, "12")) { $start.ArgumentList.Add($arg) }
           $process = [Diagnostics.Process]::Start($start)
           try {
