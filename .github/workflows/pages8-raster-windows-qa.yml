@@ -1,0 +1,126 @@
+name: Niconeon pages8 Windows queue QA
+on:
+  push:
+    branches: [codex/windows-pages8-raster-receipts-qa]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  windows-pages8:
+    runs-on: windows-latest
+    timeout-minutes: 29
+    env:
+      BASELINE: 727bf9e1e750d6e5174a1c7d17c698e4f3e89f49
+      BASELINE_TREE: 947947708c17c6b8cbd5d6a2172c9afe53e26462
+      SAMPLER: 2ea38bb230c3f022ca7ad141ea2527edf75fc74a
+      SAMPLER_TREE: 4f814f0cbf7cbdb3b857312a598afaa03f4c3eca
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Verify exact sources and signed Qt
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
+          test "$(git rev-parse "${SAMPLER}^{tree}")" = "$SAMPLER_TREE"
+          git diff --exit-code "$BASELINE" HEAD -- . ':(exclude)tests/qa/pages8-raster/**' ':(exclude).github/workflows/pages8-raster-windows-qa.yml'
+          scripts/deps/install_windows_qt_prebuilt.sh
+          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
+      - name: Get the exact candidate runtime
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/16504855750/zip"
+          Invoke-WebRequest -Uri $url -Headers $headers -OutFile dist/original-candidate.zip
+          if ((Get-FileHash dist/original-candidate.zip).Hash -ine '40757536a1290a9cfb0dc829f3494eee613adaa682c2cef38ecc80c398583df0') {
+            throw 'Original Windows candidate archive digest mismatch'
+          }
+      - name: Build the atlas stage app against the verified candidate runtime
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          unzip -p dist/original-candidate.zip niconeon-raster-candidate-binaries.zip > dist/niconeon-raster-candidate-binaries.zip
+          unzip -q dist/niconeon-raster-candidate-binaries.zip -d dist/runtime
+          runtime="$(pwd)/dist/runtime/niconeon-raster-candidate"
+          mkdir -p dist/atlas-residency
+          printf '%s\n' 'aac048168bca0c1b759eb079e27a117a944a6c4f460ae5e730705b5641b1db50 *libmpv-2.dll' \
+            'df38c27c5b866fa7601c9621a34fd0b446507c2b857060ab86e70fd5a84e7676 *Qt6Core.dll' > dist/runtime-pins.txt
+          (cd "$runtime" && sha256sum -c ../../runtime-pins.txt && sha256sum *.dll | LC_ALL=C sort) > dist/runtime-checks.log
+          tail -n +3 dist/runtime-checks.log > dist/atlas-residency/runtime-sha256.txt
+          (cd /ucrt64/bin && sha256sum Qt6{Core,Gui,OpenGL,Quick,Qml,Sql}.dll) > dist/compiler-qt.sha256
+          (cd "$runtime" && sha256sum -c ../../compiler-qt.sha256)
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.42.0 -o dist/mpv-0.42.0.tar.gz
+          printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd \
+            dist/mpv-0.42.0.tar.gz | sha256sum -c
+          tar -xzf dist/mpv-0.42.0.tar.gz -C dist
+          src="$(cygpath -u "$RUNNER_TEMP")/queue-app"
+          prev="$(cygpath -u "$RUNNER_TEMP")/queue-observer"
+          git worktree add --detach "$src" "$BASELINE"
+          git worktree add --detach "$prev" "$SAMPLER"
+          qa=tests/qa/pages8-raster
+          kit=dist/atlas-residency
+          old="$prev/tests/qa/main-sampler"
+          python -B "$qa/instrument.py" "$prev" "$src"
+          python -B "$old/test_analyze.py" -v
+          python -B "$qa/assemble.py" "$old" "$kit"
+          PYTHONPATH="$kit" python -B "$qa/test_ledger.py" -v
+          test "$(git -C "$src" diff --name-only | tr '\n' ' ')" = 'CMakeLists.txt src/app/ApplicationController.cpp src/app/main.cpp src/danmaku/DanmakuController.cpp src/danmaku/DanmakuRenderNodeItem.cpp src/danmaku/DanmakuTextSpriteCache.cpp '
+          (cd "$src" && sha256sum CMakeLists.txt src/app/{main,ApplicationController}.cpp src/danmaku/Danmaku{Controller,RenderNodeItem,TextSpriteCache}.cpp src/{fixed.cpp,launch.hpp,receipts.hpp,guard.inc,methods.inc}) > "$kit/inputs.sha256"
+          configure() {
+            cmake -S "$1" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON               -DNICONEON_BUILD_APP="$3" -DNICONEON_BUILD_UI_E2E=OFF               -DCMAKE_PROJECT_INCLUDE="$(cygpath -am "$qa/probe.cmake")"               -DMPV_INCLUDE_DIR="$(cygpath -am dist/mpv-0.42.0/include)" -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
+          }
+          configure . build/pristine OFF
+          cmake --build build/pristine --parallel 4 --target pages8_probe
+          configure "$src" build/trace ON
+          cmake --build build/trace --parallel 4 --target niconeon pages8_probe danmaku_sprite_cache_test danmaku_raster_handoff_test
+          ctest --test-dir build/trace -R '^(danmaku_sprite_cache_test|danmaku_raster_handoff_test)$' --output-on-failure --output-junit tests.xml
+          cp build/pristine/pages8_probe.exe "$kit/pristine.exe"
+          cp build/trace/pages8_probe.exe "$kit/timing.exe"
+          cp build/trace/niconeon.exe "$kit/niconeon-atlas-diagnostic.exe"
+          cp LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt "$kit/"
+          printf '{"head":"%s","tree":"%s","baseline":"%s","baseline_tree":"%s","runtime_artifact":16504855750,"observer_source":"%s","local_design":"e01c5a91d96597458ba399fa1070a4d52913c472"}\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$BASELINE" "$BASELINE_TREE" "$SAMPLER" > "$kit/source.json"
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,qt6-tools} > "$kit/toolchain.txt"
+          (cd "$kit" && sha256sum *.exe *.py *.md THIRD_PARTY_NOTICES.txt runtime-sha256.txt inputs.sha256 toolchain.txt source.json LICENSE COPYING > SHA256SUMS && cat source.json toolchain.txt SHA256SUMS)
+      - name: Compare pristine, control and detailed handoffs with fixed synthetic input
+        shell: pwsh
+        run: |
+          python -B dist/atlas-residency/fixed.py dist/original-candidate.zip dist/fixed
+          if ($LASTEXITCODE -ne 0) { throw "Fixed replay differed or did not drain" }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: pages8-fixed-evidence
+          path: |
+            dist/fixed/fixed.json
+            build/trace/tests.xml
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-pages8-raster-queue
+          path: dist/atlas-residency/
+          if-no-files-found: error
+          retention-days: 14
