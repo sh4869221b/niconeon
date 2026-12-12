@@ -239,18 +239,29 @@ CommentService::CommentService(ServiceOptions options, QObject *parent)
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_thread, &QObject::destroyed, this, &CommentService::stopped);
     connect(m_worker, &CommentWorker::ready, this, [this] {
+        if (m_control->stopping.load())
+            return;
         pumpProfile();
         pumpOpen();
         emit ready();
     });
-    connect(m_worker, &CommentWorker::warning, this, &CommentService::warning);
-    connect(m_worker, &CommentWorker::filtersChanged, this, &CommentService::filtersChanged);
-    connect(m_worker, &CommentWorker::ngAdded, this, &CommentService::ngAdded);
-    connect(m_worker, &CommentWorker::ngRemoved, this, &CommentService::ngRemoved);
-    connect(m_worker, &CommentWorker::ngUndone, this, &CommentService::ngUndone);
-    connect(m_worker, &CommentWorker::regexAdded, this, &CommentService::regexAdded);
-    connect(m_worker, &CommentWorker::regexRemoved, this, &CommentService::regexRemoved);
-    connect(m_worker, &CommentWorker::operationFailed, this, &CommentService::operationFailed);
+    // Test the gate on GUI delivery. A write may have committed and queued
+    // its signals before shutdown. Command acknowledgements still drain.
+    const auto forwardResult = [this]<typename... Args>(void (CommentWorker::*source)(Args...),
+                                                        void (CommentService::*destination)(Args...)) {
+        connect(m_worker, source, this, [this, destination](Args... args) {
+            if (!m_control->stopping.load())
+                (this->*destination)(args...);
+        });
+    };
+    forwardResult(&CommentWorker::warning, &CommentService::warning);
+    forwardResult(&CommentWorker::filtersChanged, &CommentService::filtersChanged);
+    forwardResult(&CommentWorker::ngAdded, &CommentService::ngAdded);
+    forwardResult(&CommentWorker::ngRemoved, &CommentService::ngRemoved);
+    forwardResult(&CommentWorker::ngUndone, &CommentService::ngUndone);
+    forwardResult(&CommentWorker::regexAdded, &CommentService::regexAdded);
+    forwardResult(&CommentWorker::regexRemoved, &CommentService::regexRemoved);
+    forwardResult(&CommentWorker::operationFailed, &CommentService::operationFailed);
     connect(m_worker, &CommentWorker::commandFinished, this, [this](qint64) {
         m_pendingCommands = std::max(0, m_pendingCommands - 1);
         pumpProfile();
