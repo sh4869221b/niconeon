@@ -3,13 +3,14 @@ param([switch]$Hosted)
 $ErrorActionPreference = 'Stop'
 $kit = $PSScriptRoot
 foreach ($line in Get-Content -LiteralPath "$kit/SHA256SUMS") {
-    if ($line -cnotmatch '^([a-f0-9]{64})  ((?:[A-Za-z0-9_-]+/)*[A-Za-z0-9._ +()-]+)$') { throw 'Invalid manifest' }
-    if ($Matches[2] -in '.', '..') { throw 'Invalid manifest path' }
+    if ($line -cnotmatch '^([a-f0-9]{64})  ((?:[A-Za-z0-9_+.-]+/)*[A-Za-z0-9._@ +()-]+)$') { throw 'Invalid manifest' }
+    if ($Matches[2] -match '(^|/)\.{1,2}(/|$)') { throw 'Invalid manifest path' }
     if ((Get-FileHash -LiteralPath (Join-Path $kit $Matches[2])).Hash -ine $Matches[1]) { throw 'Kit changed' }
 }
 $exe = Join-Path $kit 'app/niconeon-g1-qa.exe'
 $clip = Join-Path $kit 'media/sm90001.mp4'
-$scratch = [IO.Directory]::CreateTempSubdirectory('niconeon-g1-').FullName
+$scratch = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('niconeon-g1-' +
+    [Guid]::NewGuid().ToString('N')))).FullName
 $session = New-Item -ItemType Directory -Path "$scratch/session"
 $child = New-Object Diagnostics.ProcessStartInfo
 $child.FileName = $exe
