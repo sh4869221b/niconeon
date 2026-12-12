@@ -43,7 +43,10 @@ The probe's old main arm must still reproduce the defects. Hold the motion queue
 through the shutdown warning, destroy a controller before release, hold worker-owned
 cleanup after finished, and deliver a previously queued reply after stop. Verify the
 GUI still dispatches events, cleanup runs once, and readyToQuit follows both worker
-owners in either order. A finite gate does not qualify a permanent stall.
+owners in either order. Occupy the entire global pool with unrelated work and require
+both owners to retire before releasing it. Hold two worker-owned child destructors
+at once and verify that a third healthy owner can still retire. A finite gate does
+not qualify a permanent stall.
 
 ## Windows application and OpenGL qualification
 

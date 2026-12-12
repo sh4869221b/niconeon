@@ -7,6 +7,7 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+#include <QThreadPool>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -220,6 +221,26 @@ class DanmakuMotionTest final : public QObject {
         QCOMPARE(replies->load(), 0);
     }
 
+    void quitDoesNotDependOnUnrelatedPoolWork() {
+        DanmakuController controller;
+        configure(controller);
+        QSignalSpy stopped(&controller, &DanmakuController::motionWorkerStopped);
+        auto *pool = QThreadPool::globalInstance();
+        const int limit = pool->maxThreadCount();
+        auto gate = std::make_shared<Gate>();
+        auto release = qScopeGuard([&] {
+            gate->resume.set_value();
+            pool->setMaxThreadCount(limit);
+        });
+        pool->setMaxThreadCount(1);
+        pool->start([gate] { gate->hold(); });
+        QVERIFY(gate->entered.get_future().wait_for(3s) == std::future_status::ready);
+        controller.stopMotionWorker();
+        QTRY_VERIFY_WITH_TIMEOUT(controller.isMotionWorkerStopped(), 1500);
+        QCOMPARE(stopped.size(), 1);
+        QVERIFY(!gate->expired);
+    }
+
     void joinWaitsForWorkerCleanupOffGui() {
         struct HeldChild final : QObject {
             HeldChild(QObject *parent, std::shared_ptr<Gate> gate) : QObject(parent), gate(std::move(gate)) {}
@@ -228,28 +249,46 @@ class DanmakuMotionTest final : public QObject {
             }
             const std::shared_ptr<Gate> gate;
         };
-        DanmakuController controller;
-        configure(controller);
-        auto *worker = controller.m_updateWorker;
-        QPointer<QThread> owner = controller.m_updateThread;
-        auto gate = std::make_shared<Gate>();
+        auto holdCleanup = [](DanmakuController &controller, const std::shared_ptr<Gate> &gate) {
+            configure(controller);
+            auto *worker = controller.m_updateWorker;
+            auto installed = std::make_shared<std::promise<void>>();
+            if (!QMetaObject::invokeMethod(
+                    worker,
+                    [worker, gate, installed] {
+                        new HeldChild(worker, gate);
+                        installed->set_value();
+                    },
+                    Qt::QueuedConnection) ||
+                installed->get_future().wait_for(3s) != std::future_status::ready)
+                return false;
+            controller.stopMotionWorker();
+            if (gate->entered.get_future().wait_for(3s) != std::future_status::ready)
+                return false;
+            // finished() has fired but a worker-owned child is still being destroyed.
+            QPointer<QThread> owner = controller.m_updateThread;
+            QCoreApplication::sendPostedEvents(owner.data(), QEvent::MetaCall);
+            QCoreApplication::sendPostedEvents(owner.data(), QEvent::DeferredDelete);
+            return owner && !controller.isMotionWorkerStopped();
+        };
+
+        DanmakuController controller, other;
+        auto gate = std::make_shared<Gate>(), second = std::make_shared<Gate>();
         auto release = qScopeGuard([gate] { gate->resume.set_value(); });
-        auto installed = std::make_shared<std::promise<void>>();
-        QVERIFY(QMetaObject::invokeMethod(
-            worker,
-            [worker, gate, installed] {
-                new HeldChild(worker, gate);
-                installed->set_value();
-            },
-            Qt::QueuedConnection));
-        QVERIFY(installed->get_future().wait_for(3s) == std::future_status::ready);
-        controller.stopMotionWorker();
-        QVERIFY(gate->entered.get_future().wait_for(3s) == std::future_status::ready);
-        // QThread::finished has fired, but a worker-owned child is still being destroyed.
-        QCoreApplication::sendPostedEvents(owner.data(), QEvent::MetaCall);
-        QCoreApplication::sendPostedEvents(owner.data(), QEvent::DeferredDelete);
-        QVERIFY(owner);
+        auto releaseSecond = qScopeGuard([second] { second->resume.set_value(); });
+        QVERIFY(holdCleanup(controller, gate));
+        QVERIFY(holdCleanup(other, second));
+        // Even with both join lanes occupied, a later healthy owner must make progress.
+        DanmakuController healthy;
+        configure(healthy);
+        healthy.stopMotionWorker();
+        QTRY_VERIFY_WITH_TIMEOUT(healthy.isMotionWorkerStopped(), 1500);
         QVERIFY(!controller.isMotionWorkerStopped());
+        QVERIFY(!other.isMotionWorkerStopped());
+        QVERIFY(!second->expired);
+        second->resume.set_value();
+        releaseSecond.dismiss();
+        QTRY_VERIFY_WITH_TIMEOUT(other.isMotionWorkerStopped(), 3000);
         QVERIFY(!gate->expired);
         gate->resume.set_value();
         release.dismiss();
