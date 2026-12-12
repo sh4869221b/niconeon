@@ -34,6 +34,13 @@ CTest is the test entry point. Current build recipes and sanitizer constraints a
   an oversized first image, and exact pixels at fractional DPR.
 - Packaging: single application executable, required licenses, AppRun local paths and Unicode/spaced arguments
 
+On Windows, repeat `danmaku_motion_queue_test` and the existing raster handoff,
+NG drop, seek and service tests. Exercise 512/513 pending row edits, 4,608/4,609
+live rows, a delayed duplicate acknowledgement, epoch invalidation mid-update and
+a replacement row whose first result is a removal. Use the independent probe from
+`a220e6ba1e142151f07c18dae418f5a2dcb37616` for the original negative controls.
+The probe's old main arm must still reproduce the defects.
+
 ## Windows application and OpenGL qualification
 
 Run the Qt Quick views, application, graphics and playback checks on Windows.

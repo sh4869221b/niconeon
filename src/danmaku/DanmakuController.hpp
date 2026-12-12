@@ -1,5 +1,6 @@
 #pragma once
 
+#include "danmaku/DanmakuMotionMailbox.hpp"
 #include "danmaku/DanmakuRenderFrame.hpp"
 #include "danmaku/DanmakuSoAState.hpp"
 #include "danmaku/DanmakuSpatialGrid.hpp"
@@ -86,6 +87,7 @@ class DanmakuController : public QObject {
     void renderSnapshotChanged();
 
   private:
+    friend class DanmakuMotionTest;
     friend class DanmakuRasterHandoffTest;
     friend class RenderNodeAlignmentE2E;
 
@@ -111,6 +113,7 @@ class DanmakuController : public QObject {
         bool fading = false;
         bool ngDropHovered = false;
         bool active = false;
+        quint64 motionEditedAt = 0;
         int fadeRemainingMs = 0;
         bool pendingNgFade = false;
         bool pendingNgDraggedOrigin = false;
@@ -163,15 +166,9 @@ class DanmakuController : public QObject {
     void flushPendingDiffs(bool emitSnapshotSignal);
     void scheduleWorkerFrame(int elapsedMs, qint64 nowMs);
     void handleWorkerFrame(DanmakuWorkerFramePtr frame);
-    void invalidateWorkerGeneration();
     DanmakuWorkerRowState buildWorkerRowState(int row) const;
-    QVector<DanmakuWorkerRowState> buildWorkerRowStates(const QVector<int> &rows) const;
-    QVector<DanmakuWorkerRowState> buildAllWorkerRowStates() const;
-    void syncWorkerRows(const QVector<int> &rows);
-    void syncWorkerRemoveRows(const QVector<int> &rows);
+    void syncWorkerRows(const QVector<int> &rows, bool removed = false);
     void syncWorkerFullState();
-    void markWorkerRowsDirty(const QVector<int> &rows);
-    void markWorkerRowsRemoved(const QVector<int> &rows);
     void updateFrameTimerInterval();
     bool beginDragInternal(int index, qreal pointerX, qreal pointerY, bool hasPointerPosition);
     void moveDragInternal(int index, qreal pointerX, qreal pointerY, bool hasPointerPosition);
@@ -252,14 +249,11 @@ class DanmakuController : public QObject {
     qreal m_renderDevicePixelRatio = 1.0;
     bool m_workerEnabled = true;
     bool m_workerBusy = false;
-    qint64 m_workerSeq = 0;
-    int m_workerAccumulatedElapsedMs = 0;
-    DanmakuWorkerFramePtr m_workerReusableFrame;
+    quint64 m_workerSeq = 0;
+    DanmakuMotionMailbox m_motion;
     DanmakuUpdateWorker *m_updateWorker = nullptr;
     QThread m_updateThread;
     QString m_simdModeName = QStringLiteral("auto");
-    QSet<int> m_workerPendingDirtyRows;
-    QSet<int> m_workerPendingRemovedRows;
 
     QTimer m_frameTimer;
     qint64 m_lastTickMs = 0;

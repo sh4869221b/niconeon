@@ -1,5 +1,6 @@
 #include "danmaku/DanmakuUpdateWorker.hpp"
 
+#include <QThread>
 #include <algorithm>
 
 DanmakuUpdateWorker::DanmakuUpdateWorker(QObject *parent) : QObject(parent) {}
@@ -8,27 +9,28 @@ void DanmakuUpdateWorker::setSimdMode(DanmakuSimdMode mode) {
     m_simdMode = mode;
 }
 
-void DanmakuUpdateWorker::syncState(DanmakuWorkerSyncBatchPtr batch) {
-    if (batch.isNull()) {
+void DanmakuUpdateWorker::processFrame(const DanmakuWorkerSyncBatch &batch, DanmakuWorkerFramePtr frame,
+                                       const std::function<bool()> &obsolete) {
+    // A cancelled generation still owes its sequence ACK. The next generation
+    // starts with a replacement, so partial simulation cannot become its input.
+    const auto cancelled = [&] {
+        if (QThread::currentThread()->isInterruptionRequested())
+            return true;
+        if (!obsolete())
+            return false;
+        frame->changedRows.clear();
+        frame->removeRows.clear();
+        emit frameProcessed(frame);
+        return true;
+    };
+    if (!frame || cancelled())
         return;
-    }
-
-    if (batch->fullReset) {
+    if (batch.fullReset)
         clearState();
-    }
-    if (!batch->removeRows.isEmpty()) {
-        removeRows(batch->removeRows);
-    }
-    if (!batch->upsertRows.isEmpty()) {
-        upsertRows(batch->upsertRows);
-    }
-}
-
-void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
-    if (frame.isNull()) {
-        emit frameProcessed({});
-        return;
-    }
+    if (!batch.removeRows.isEmpty())
+        removeRows(batch.removeRows);
+    if (!batch.upsertRows.isEmpty())
+        upsertRows(batch.upsertRows);
 
     QVector<int> &rows = m_state.rows;
     QVector<qreal> &x = m_state.x;
@@ -46,7 +48,8 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
     const int count = rows.size();
     if (count <= 0 || x.size() != count || y.size() != count || speed.size() != count || alpha.size() != count ||
         widthEstimate.size() != count || fadeRemainingMs.size() != count || flags.size() != count) {
-        emit frameProcessed(frame);
+        if (!cancelled())
+            emit frameProcessed(frame);
         return;
     }
 
@@ -56,18 +59,26 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
     if (m_changedMask.size() != count) {
         m_changedMask.resize(count);
     }
-    std::fill(m_changedMask.begin(), m_changedMask.end(), 0);
-    for (int i = 0; i < count; ++i) {
-        const bool frozen = (flags[i] & DanmakuSoAFlagFrozen) != 0;
-        m_movableMask[i] = (!frame->playbackPaused && !frozen) ? 1 : 0;
-    }
-
+    constexpr int chunkSize = 128;
     const qreal movementFactor = (frame->elapsedMs / 1000.0) * frame->playbackRate;
-    DanmakuSimdUpdater::updatePositions(x, speed, m_movableMask, movementFactor, m_changedMask, m_simdMode);
+    for (int first = 0; first < count; first += chunkSize) {
+        if (cancelled())
+            return;
+        const int size = std::min(chunkSize, count - first);
+        for (int i = first; i < first + size; ++i) {
+            m_movableMask[i] = !frame->playbackPaused && !(flags[i] & DanmakuSoAFlagFrozen);
+            m_changedMask[i] = 0;
+        }
+        DanmakuSimdUpdater::updatePositions({x.data() + first, size_t(size)}, {speed.constData() + first, size_t(size)},
+                                             {m_movableMask.constData() + first, size_t(size)}, movementFactor,
+                                             {m_changedMask.data() + first, size_t(size)}, m_simdMode);
+    }
     changedRows.reserve(count);
     removeRowsOut.reserve(count / 4);
 
     for (int i = 0; i < count; ++i) {
+        if (i % chunkSize == 0 && cancelled())
+            return;
         const bool fading = (flags[i] & DanmakuSoAFlagFading) != 0;
         const bool dragging = (flags[i] & DanmakuSoAFlagDragging) != 0;
 
@@ -98,7 +109,8 @@ void DanmakuUpdateWorker::processFrame(DanmakuWorkerFramePtr frame) {
         removeRows(removeRowsOut);
     }
 
-    emit frameProcessed(frame);
+    if (!cancelled())
+        emit frameProcessed(frame);
 }
 
 void DanmakuUpdateWorker::clearState() {
