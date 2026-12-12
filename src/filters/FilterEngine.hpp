@@ -9,7 +9,8 @@ namespace niconeon {
 
 class FilterEngine {
   public:
-    Result<void> replace(const QStringList &ngUsers, const QVector<RegexFilter> &regexFilters);
+    Result<void> replace(const QStringList &ngUsers, const QVector<RegexFilter> &regexFilters,
+                         const FilterEngine *validated = nullptr);
     QStringList listNgUsers() const;
     QVector<RegexFilter> listRegexFilters() const;
     FilterSnapshot snapshot() const;
