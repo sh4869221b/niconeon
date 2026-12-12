@@ -115,6 +115,6 @@ child=(root/'child.ps1').read_text(encoding='utf8')
 child=child.replace("$child.Environment['NICONEON_ENTRY_ORDER']", """$child.Environment['NICONEON_QA_DEVICE']=$(if ($Hosted) { 'hosted' } else { 'intel' })
 if ($Sample -ne 'unit') { $child.Environment['NICONEON_HELD_RECEIPT']=$policy }
 $child.Environment['NICONEON_ENTRY_ORDER']""")
-child=child.replace("SKIP |Totals:)'",r"SKIP |Totals:|QINFO +: [^ ]+ (FAULT_JSON|NATIVE_GL) \\{)'".replace('\\\\','\\'))
+child=child.replace("SKIP |Totals:)'",r"SKIP |Totals:|QINFO +: [^ ]+ (FAULT_JSON|NATIVE_GL) \{)'")
 for name,src in [('run.ps1',run),('child.ps1',child)]:
     (root/name).write_bytes(src.encode('utf8'))

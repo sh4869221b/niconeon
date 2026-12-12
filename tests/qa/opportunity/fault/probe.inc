@@ -106,6 +106,7 @@ class RenderNodeAlignmentE2E : public QObject {
         const auto blank=draw();
         QVERIFY(!blank.isNull());
         QCOMPARE(pulses,1);
+        const auto d0=Natural::draws,s0=Natural::syncs;
         c.rasterizePendingSpritesWithinBudget(); // observe the actual live consumer
         c.resetForSeek();
 #if FAULT_WORKER
@@ -171,12 +172,21 @@ class RenderNodeAlignmentE2E : public QObject {
         QVERIFY(!first.isNull() && !next.isNull() && !final.isNull());
         QVERIFY(!Natural::invalid.load());
         QVERIFY(final!=blank);
+        QVERIFY(d1>d0 && s1>s0 && d2>d1 && Natural::draws>d2);
         QJsonArray one,two,three,handoffs,received;
+        QJsonArray pose1,pose2,pose3,firstSync,drawSync;
         int nudges=0,built=0,reissued=0;
         qint64 bytes=0;
         for (unsigned i=0;i<Natural::length.load();++i) {
             const auto &e=Natural::events[i];
             const QByteArrayView name(e.name);
+            if (name=="sync" && e.arg==s1) firstSync.append(e.id);
+            if (name=="draw" && e.id>d0) drawSync.append(e.arg);
+            if (name=="pose") {
+                if (e.arg==d1) pose1.append(e.id);
+                if (e.arg==d2) pose2.append(e.id);
+                if (e.arg==Natural::draws) pose3.append(e.id);
+            }
             if (name=="gl") {
                 if (e.arg==d1) one.append(e.id);
                 if (e.arg==d2) two.append(e.id);
@@ -192,6 +202,8 @@ class RenderNodeAlignmentE2E : public QObject {
              {"first",one},{"next",two},{"final",three},{"received",received},{"bytes",bytes},
              {"nudges",nudges},{"handoffs",handoffs},{"builds",built},{"dispatches",reissued},
              {"sync",QJsonArray{s1,s2,Natural::syncs}},{"draw",QJsonArray{d1,d2,Natural::draws}},
+             {"initial",QJsonArray{d0,s0}},{"firstSync",firstSync},{"drawSync",drawSync},
+             {"observed",QJsonArray{pose1,pose2,pose3}},
              {"appendNs",double(appendNs)},{"hashes",QJsonArray{QString::fromLatin1(frameSha(blank)),
                 QString::fromLatin1(frameSha(first)),QString::fromLatin1(frameSha(next)),
                 QString::fromLatin1(frameSha(final))}}};
@@ -214,5 +226,14 @@ class RenderNodeAlignmentE2E : public QObject {
 #endif
     }
 };
-QTEST_MAIN(RenderNodeAlignmentE2E)
+// Use exactly the same pre-QGuiApplication GPU selection as production and
+// rendernode_alignment_e2e. A default QTEST_MAIN bypasses Mesa selection.
+int main(int argc, char **argv) {
+    niconeon::configureGraphicsEnvironment();
+    QGuiApplication app(argc,argv);
+    if (QGuiApplication::platformName()!="windows" || QByteArray(qVersion())!="6.12.1" || !localQt())
+        return 79;
+    RenderNodeAlignmentE2E test;
+    return QTest::qExec(&test,argc,argv);
+}
 #include "fault_test.moc"

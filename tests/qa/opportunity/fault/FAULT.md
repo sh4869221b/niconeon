@@ -31,3 +31,12 @@ The fixed.json file is the audit of prior hosted raw traces. It includes the sev
 older GUI comparison. Relative times in milliseconds use admission as zero in each process. The
 source, pose timing and scheduler vary between processes. No inference about physical scanout.
 Prior forced cold failure and separate offscreen font mismatch remain open regardless of this result.
+
+The fixed test checks that both measured draws follow the empty initialization,
+carry the admitted IDs in their synchronized poses and preserve the same order.
+In the playback reports, held counts a distinct publication observed in the GUI
+callback. Unopposed means that no competing notified update was observed and
+the next sync received a sprite with its first visible GL submission in that
+sync. Qt can schedule other work, so this is an attribution bound. Only the
+controlled event ordering tests the counterfactual. An absent branch remains
+unexercised even if every visible image is correct.

@@ -60,7 +60,9 @@ def verify(poses):
             check(r['hashes']==[blank,solid if before else blank,solid if second else blank,solid],
                   'wrong GL pixels')
             a,b,c=r['draw']
-            check(0<a<b<c,'no independent draws')
+            d0,s0=r['initial']
+            check(d0<a<b<c and r['sync'][0]>s0 and r['drawSync']==r['sync'],'no independent draws')
+            check(r['firstSync']==ids and r['observed']==[ids]*3,'blank input or stale pose')
             if s!='gui':
                 check(r['builds']==1 and not r['dispatches'],'reissued work')
                 check(r['handoffs']==([] if s=='lead' else [int(s.endswith('ack') or s=='after-direct')]),
@@ -70,6 +72,32 @@ def verify(poses):
                     check((r['sync'][1]>r['sync'][0])==second,'second sync opportunity')
             out[f'{p}-{s}-{flag}']=r
     return out
+
+def receipts(data,ids):
+    # The counterfactual outcome of an ordinary QML repaint is unknowable.
+    # Classify only observed unopposed request => receipt => actual GL.
+    rows=sorted(data['events'],key=lambda e:e[0])
+    result=[]
+    for i,pulse in enumerate(rows):
+        if pulse[1]!='heldPulse':
+            continue
+        prev=next((j for j in range(i-1,-1,-1) if rows[j][1]=='syncEnter'),-1)
+        cut=next((j for j in range(i+1,len(rows)) if rows[j][1] in ('syncEnter','preSync')),len(rows))
+        notified=[e[1] for e in rows[prev+1:cut] if e[1] in ('queuedUpdate','rasterUpdate')]
+        end=next((j for j in range(cut+1,len(rows)) if rows[j][1]=='syncEnter'),len(rows))
+        claimed=[]; rendered=[]
+        if cut<len(rows) and rows[cut][1]=='syncEnter':
+            batch=[e for e in rows[cut:end] if e[1]=='receive']
+            for e in batch:
+                for id,detail in ids.items():
+                    if detail['sprite']==e[2] and detail['receipt_sync']==e[3]:
+                        claimed.append(id)
+                        if any(d[1]=='draw' and d[2]==detail['first_gl'] and d[3]==e[3] for d in rows[cut:end]):
+                            rendered.append(id)
+        result.append(dict(ticket=pulse[2],preexisting_pull_or_split=bool(pulse[3]),
+                           other_notifications=notified,received=claimed,first_gl_here=rendered,
+                           unopposed=not pulse[3] and not notified and bool(rendered)))
+    return result
 
 def natural(root,hosted,dev):
     rejected=[]; dormant=[]; invalid={}; samples={}; ref=None
@@ -98,11 +126,15 @@ def natural(root,hosted,dev):
                 if scenario=='late' and mode=='lead' and not taken['opening']['claimed']: dormant.append(k+'/opening')
                 for item in taken.values():
                     if item['reserved'] and (not item['claimed'] or item['replacement']): rejected.append(k+'/reuse')
+                if arm=='one' and not pulses: dormant.append(k+'/held')
+                if r['activation_unobserved']: dormant.append(k+'/confirmed')
+                details=receipts(data,r['ids'])
                 r.update(reservations=taken,windows=ev,dense=dense,held=len(pulses),
-                         incremental_requests=sum(not e[3] for e in pulses))
+                         pulse_receipts=details,unopposed=sum(x['unopposed'] for x in details),
+                         requests_outside_pull_or_split=sum(not e[3] for e in pulses))
                 samples[k]=r
                 print(k,'first',25-len(r['first_miss']),'misses',r['first_miss'],'held',r['held'],
-                      'requests beyond split or pull',r['incremental_requests'],'activation_unobserved',r['activation_unobserved'])
+                      'requests beyond split or pull',r['requests_outside_pull_or_split'],'activation_unobserved',r['activation_unobserved'])
             except (KeyError,ValueError,OSError,IndexError,TypeError,StopIteration) as ex:
                 invalid[k]=str(ex)
     return dict(invalid=invalid,rejected=rejected,unexercised=dormant,samples=samples)
