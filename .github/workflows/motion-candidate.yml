@@ -107,8 +107,9 @@ jobs:
           ctest --test-dir build/candidate --output-on-failure --no-tests=error --repeat until-fail:3 \
             -R '^(danmaku_motion_queue|danmaku_raster_handoff|danmaku_ng_drop|application_controller|comment_service|service_regression|comment_timeline)_test$' \
             --output-junit "$(cygpath -am evidence)/repeat.xml" | tee evidence/repeat.txt
-          grep -q '100% tests passed, 0 tests failed out of 19' evidence/all.txt
-          grep -q '100% tests passed, 0 tests failed out of 7' evidence/repeat.txt
+          # Count actual passing rows, including all three focused iterations.
+          test "$(grep -cE 'Test +#[0-9]+: .* +Passed ' evidence/all.txt)" -eq 19
+          test "$(grep -cE 'Test +#[0-9]+: .* +Passed ' evidence/repeat.txt)" -eq 21
           ! grep -iE 'Skipped|Not Run' evidence/all.txt evidence/repeat.txt || exit 1
           build/candidate/comment_service_test.exe queuedFetchWarningBelongsToItsVideo | tee evidence/queued-warning.txt
           grep -q '0 failed, 0 skipped' evidence/queued-warning.txt
