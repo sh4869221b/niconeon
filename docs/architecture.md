@@ -91,7 +91,8 @@ and limits a full request or response to 258,048 logical row bytes on Windows x6
 A delta carries up to 512 rows plus 512 integer removals. Headers, allocator overhead,
 GUI state and worker indexes are separate. Above 4,608 active rows the existing local
 simulation preserves every row until the outstanding request returns and a replacement
-fits again. GUI cost in that path needs qualification before adoption. Frame pacing and
+fits again. Automatic fallback applies the same 200 ms step cap as the worker.
+GUI cost in that path needs qualification before adoption. Frame pacing and
 the renderer's independent raster budget are unchanged. The optional `[perf-motion]`
 line reports queue occupancy, peak payload bytes, coalescing, overflow, stale replies
 and fallback frames since construction.
