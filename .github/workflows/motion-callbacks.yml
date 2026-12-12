@@ -1,0 +1,84 @@
+name: Windows comment admission and empty callback comparison
+on:
+  push:
+    branches: [qa/motion-callbacks-78]
+permissions:
+  contents: read
+
+jobs:
+  callbacks:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    env:
+      BASE: 03c080b5b08caac9446f4648b16967850efe7db4
+      PRODUCT: f7593b206882c32d9efb6017b2dc0361c788554c
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify both product archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code "$BASE" HEAD -- . ':!tests/qa/comment-callbacks' ':!.github/workflows/motion-callbacks.yml'
+          test "$(git rev-parse "$BASE^{tree}")" = 2ae1d420804f79167bc4b0e494cf17ed77120672
+          test "$(git rev-parse "$PRODUCT^{tree}")" = 30d4c097b1ab6fb39cdd5f21863bbe6be05d2da7
+          git diff --exit-code "$BASE" "$PRODUCT" -- src/comments src/domain src/filters src/storage src/app/CommentService.hpp
+          mkdir -p evidence
+          echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID" | tee evidence/source.txt
+          for arm in BASE PRODUCT; do
+            mkdir -p "input/$arm"
+            echo "$arm=${!arm}" | tee -a evidence/source.txt
+            git archive "${!arm}" src | tee "input/$arm.tar" | tar -xf - -C "input/$arm"
+            sha256sum "input/$arm.tar" | tee -a evidence/source.txt
+          done
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-tools
+            base-devel git python curl unzip patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: C:/nqt-prebuilt
+          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
+      - name: Use the pinned Qt SDK
+        shell: msys2 {0}
+        env:
+          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
+        run: |
+          set -euo pipefail
+          scripts/deps/install_windows_qt_prebuilt.sh
+          pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
+          sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
+      - name: Exercise the same comment facade in both revisions
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          unset NICONEON_SYNTHETIC_COMMENTS NICONEON_NICONICO_COOKIE NICONICO_COOKIE
+          cmake -S tests/qa/comment-callbacks -B build/qa -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSOURCE_DIR="$(cygpath -am input)"
+          cmake --build build/qa --parallel 4 2>&1 | tee evidence/build.txt
+          sha256sum build/qa/*.exe tests/qa/comment-callbacks/* >> evidence/SHA256SUMS
+          for run in 1 2 3; do
+            for arm in BASE PRODUCT; do
+              echo "arm=$arm repetition=$run"
+              file="evidence/$arm-$run"
+              timeout 45 "build/qa/$arm.exe" -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
+              cat "$file.txt"
+              grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
+              test "$(grep -c 'RECEIPT ' "$file.txt")" = 2
+            done
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: comment-callbacks-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
