@@ -1,7 +1,7 @@
-name: Windows direct destructor with two saturated live owners
+name: Windows stop the primary event loop with both owners live
 on:
   push:
-    branches: [qa/motion-direct-78]
+    branches: [qa/motion-postloop-78]
 
 permissions:
   actions: read
@@ -104,15 +104,19 @@ jobs:
           export QT_QPA_PLATFORM=windows
           for run in 1 2 3; do
             name="evidence/live-$run"
-            timeout 60 build/native/live_owners.exe -o "$name.xml,junitxml" -o "$name.txt,txt" || { cat "$name.txt"; exit 1; }
+            rc=0
+            timeout 70 build/native/live_owners.exe -o "$name.xml,junitxml" -o "$name.txt,txt" || rc=$?
             cat "$name.txt"
-            grep -q '6 passed, 0 failed, 0 skipped' "$name.txt"
-            test "$(grep -c 'LIVE .*gui_release=1 retired=2 .*comment_depth=32 request=258048 reply=258048 late=0' "$name.txt")" = 4
-          done
+            test "$(grep -c 'LOOP .*admitted=32 pending_lists=15 running=1 queued=16 motion_flight=1 request=258048 reply=258048 workers_destroyed=2 .*late=0 frame_released=1 cleaned=2' "$name.txt")" = 3
+            grep -q 'LOOP normal exit=0 .*stranded=0 ready=1' "$name.txt"
+            test "$rc" = 2
+            grep -q '3 passed, 2 failed, 0 skipped' "$name.txt"
+            test "$(grep -c 'worker owners still pending at application teardown' "$name.txt")" = 2
+            test "$(grep -c 'LOOP exit-.* exit=37 .*stranded=2 ready=0' "$name.txt")" = 2
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: motion-direct-${{ matrix.arm }}-${{ github.sha }}
+          name: motion-postloop-${{ matrix.arm }}-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14
