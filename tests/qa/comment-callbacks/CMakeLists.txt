@@ -6,7 +6,7 @@ endif()
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Core Sql Network Test)
-foreach(arm IN ITEMS BASE PRODUCT)
+foreach(arm IN ITEMS BASE PRODUCT CORRECTED)
   set(root "${SOURCE_DIR}/${arm}/src")
   add_executable(${arm}
     callbacks.cpp
@@ -24,3 +24,4 @@ foreach(arm IN ITEMS BASE PRODUCT)
   target_link_libraries(${arm} PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Test shell32 ole32 uuid)
 endforeach()
 target_compile_definitions(PRODUCT PRIVATE EXPECT_CLOSED_GATE)
+target_compile_definitions(CORRECTED PRIVATE EXPECT_CLOSED_GATE EXPECT_SCOPED_WARNINGS)

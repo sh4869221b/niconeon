@@ -12,12 +12,13 @@ jobs:
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
       PRODUCT: f7593b206882c32d9efb6017b2dc0361c788554c
+      CORRECTED: 95bdd573426da261370a54acf33d0e61d7e3de76
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify both product archives
+      - name: Verify three product archives
         shell: bash
         run: |
           set -euo pipefail
@@ -25,10 +26,14 @@ jobs:
           git diff --exit-code "$BASE" HEAD -- . ':!tests/qa/comment-callbacks' ':!.github/workflows/motion-callbacks.yml'
           test "$(git rev-parse "$BASE^{tree}")" = 2ae1d420804f79167bc4b0e494cf17ed77120672
           test "$(git rev-parse "$PRODUCT^{tree}")" = 30d4c097b1ab6fb39cdd5f21863bbe6be05d2da7
+          test "$(git rev-parse "$CORRECTED^{tree}")" = 7933380ec6ab5002ef52120874ec0ea25b36a2a6
+          test "$(git rev-parse "$CORRECTED^")" = "$PRODUCT"
+          git diff --exit-code "$PRODUCT" "$CORRECTED" -- . ':!src/app/CommentService.cpp' ':!tests/unit/comment_service_test.cpp' ':!docs/architecture.md'
+          git diff --exit-code 7ca6571147481fcf4b998bb73ef2ed32db38c849 HEAD -- tests/qa/comment-callbacks/callbacks.cpp
           git diff --exit-code "$BASE" "$PRODUCT" -- src/comments src/domain src/filters src/storage src/app/CommentService.hpp
           mkdir -p evidence
           echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID" | tee evidence/source.txt
-          for arm in BASE PRODUCT; do
+          for arm in BASE PRODUCT CORRECTED; do
             mkdir -p "input/$arm"
             echo "$arm=${!arm}" | tee -a evidence/source.txt
             git archive "${!arm}" src | tee "input/$arm.tar" | tar -xf - -C "input/$arm"
@@ -56,7 +61,7 @@ jobs:
           scripts/deps/install_windows_qt_prebuilt.sh
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
           sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
-      - name: Exercise the same comment facade in both revisions
+      - name: Exercise the same comment facade in all three revisions
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -66,13 +71,16 @@ jobs:
           cmake --build build/qa --parallel 4 2>&1 | tee evidence/build.txt
           sha256sum build/qa/*.exe tests/qa/comment-callbacks/* >> evidence/SHA256SUMS
           for run in 1 2 3; do
-            for arm in BASE PRODUCT; do
+            for arm in BASE PRODUCT CORRECTED; do
               echo "arm=$arm repetition=$run"
               file="evidence/$arm-$run"
-              timeout 45 "build/qa/$arm.exe" queuedFetchWarningBelongsToItsVideo -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
+              timeout 45 "build/qa/$arm.exe" -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
               cat "$file.txt"
-              grep -q '3 passed, 0 failed, 0 skipped' "$file.txt"
-              grep -q 'VIDEO_WARNING live=1 old=2 current=3 stale_warnings=1' "$file.txt"
+              grep -q '5 passed, 0 failed, 0 skipped' "$file.txt"
+              test "$(grep -c 'RECEIPT ' "$file.txt")" = 2
+              expected=1
+              if [[ "$arm" == CORRECTED ]]; then expected=0; fi
+              grep -q "VIDEO_WARNING live=1 old=2 current=3 stale_warnings=$expected" "$file.txt"
             done
           done
       - uses: actions/upload-artifact@v7.0.2
