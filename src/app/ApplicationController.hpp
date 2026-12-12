@@ -85,6 +85,8 @@ class ApplicationController : public QObject {
     Q_INVOKABLE void removeNgUser(const QString &id);
     Q_INVOKABLE void refreshFilters();
     Q_INVOKABLE void undoNg();
+    // Top-level application loop only. The controller must outlive this call.
+    int exec();
     Q_INVOKABLE void shutdown();
     static QVector<double> normalizedPresets(const QVector<double> &values);
     static QString localPath(const QString &value);

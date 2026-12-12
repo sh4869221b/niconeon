@@ -119,7 +119,13 @@ This slice is neither a shutdown deadline nor permission to delete an active own
 The Qt event loop must remain active through both owner destructions. Only then may
 ApplicationController signal readyToQuit, once. The 2-second watchdog warns without
 reporting success or terminating a live thread. A permanently stalled worker leaves
-shutdown pending. This contract requires an active Qt application event loop.
+shutdown pending. The top-level controller owns the application loop. If a separate
+exit request ends dispatch before retirement, it closes admission and resumes Qt
+dispatch until both owners are gone, preserving the first exit code. The normal close
+path needs only one loop. The controller and Qt application stay alive throughout.
+Each additional exit can cause another aboutToQuit notification. Worker lifetime
+ends at owner destruction. An embedded caller that bypasses this entry point must
+provide dispatch until retirement. No cleanup is promised after Qt itself is destroyed.
 
 The mpv renderer retains shared state independently of QQuickItem lifetime. Render context
 and callbacks are released by the render-thread owner before the final handle destruction.
