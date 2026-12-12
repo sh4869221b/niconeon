@@ -20,7 +20,7 @@ void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, 
         switch (step) {
         case 0:
             if (player->durationMs() < 51000 || player->positionMs() < 2000 ||
-                controller.totalComments() != 156 || controller.danmaku()->activeItemCount() == 0)
+                controller.totalComments() != 156 || controller.danmaku()->renderSnapshot()->instances.isEmpty())
                 return;
             if (controller.selectedVideoPath() != clip || player->paused() || !controller.commentsVisible())
                 qFatal("QA autoload or default window state mismatch");
@@ -37,7 +37,7 @@ void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, 
             if (qAbs(player->positionMs() - pausedAt) > 150)
                 qFatal("QA paused clock advanced");
             controller.setCommentsVisible(false);
-            if (controller.commentsVisible() || controller.danmaku()->activeItemCount())
+            if (controller.commentsVisible() || !controller.danmaku()->renderSnapshot()->instances.isEmpty())
                 qFatal("QA overlay did not clear");
             controller.setCommentsVisible(true);
             if (!controller.commentsVisible())
@@ -47,7 +47,7 @@ void qaSmoke(QQuickWindow *window, niconeon::ApplicationController &controller, 
             break;
         case 3:
             if (player->paused() || player->positionMs() < pausedAt + 400 ||
-                controller.danmaku()->activeItemCount() == 0)
+                controller.danmaku()->renderSnapshot()->instances.isEmpty())
                 return;
             if (!QMetaObject::invokeMethod(settings, "openAboutRequested"))
                 qFatal("QA About signal unavailable");
