@@ -23,14 +23,18 @@ class DanmakuRasterHandoffTest : public QObject {
     void exitInk_data() {
         QTest::addColumn<int>("phase");
         QTest::addColumn<bool>("held");
+        QTest::addColumn<bool>("unforced");
         for (int phase : {0, 8, 16}) {
-            QTest::addRow("ready-%d", phase) << phase << false;
-            QTest::addRow("paint-held-%d", phase) << phase << true;
+            QTest::addRow("ready-%d", phase) << phase << false << false;
+            QTest::addRow("paint-held-%d", phase) << phase << true << false;
+            for (int repeat = 0; repeat < 8; ++repeat)
+                QTest::addRow("unforced-%d-%d", phase, repeat) << phase << false << true;
         }
     }
     void exitInk() {
         QFETCH(int, phase);
         QFETCH(bool, held);
+        QFETCH(bool, unforced);
         QSemaphore entered, unlock;
 #ifdef RASTER_CANDIDATE
         DanmakuController c(nullptr, [&] {
@@ -58,9 +62,19 @@ class DanmakuRasterHandoffTest : public QObject {
             const qint64 lag = qint64((652 + edge) * 1000.0 / speed) - 35;
             input.append(row(id, id, 12000 - lag));
         }
+        QElapsedTimer elapsed;
+        elapsed.start();
         c.appendComments(input, 12000);
+        const auto appendNs = elapsed.nsecsElapsed();
+        // Model a known media step. Report actual wall delay separately, including oversleep.
+        if (unforced && phase)
+            QThread::msleep(phase);
         if (phase)
             c.runFrameSingleThread(phase, 12000 + phase);
+        auto checkNs = elapsed.nsecsElapsed();
+#ifdef RASTER_CANDIDATE
+        const bool claimed = unforced && c.collectReadySpriteRaster();
+#endif
         const auto snapshot = c.renderSnapshot();
         QCOMPARE(snapshot->instances.size(), 2);
         for (const auto &i : snapshot->instances) {
@@ -69,7 +83,9 @@ class DanmakuRasterHandoffTest : public QObject {
         }
         int expected = 2;
 #ifdef RASTER_CANDIDATE
-        if (held) {
+        if (unforced) {
+            expected = claimed ? 2 : 0;
+        } else if (held) {
             QVERIFY(entered.tryAcquire(1, 1000));
             QVERIFY(!c.collectReadySpriteRaster());
             expected = 0;
@@ -86,8 +102,15 @@ class DanmakuRasterHandoffTest : public QObject {
         for (const auto &i : c.renderSnapshot()->instances)
             QVERIFY(i.x + rightInk(images.value(i.commentId)) <= 0);
 #ifdef RASTER_CANDIDATE
-        if (held) {
-            unlock.release(2);
+        if (expected == 0) {
+            if (held)
+                unlock.release(2);
+            if (unforced) {
+                QDeadlineTimer deadline(2000);
+                while (!c.m_rasterWorker.hasReadyResult() && !deadline.hasExpired())
+                    QThread::yieldCurrentThread();
+                QVERIFY(c.collectReadySpriteRaster());
+            }
             QTRY_COMPARE(c.m_pendingSpriteUploads.size(), 2);
         }
 #endif
@@ -101,7 +124,8 @@ class DanmakuRasterHandoffTest : public QObject {
             QCOMPARE(pos->image, images.value(i.commentId));
         }
         qInfo() << "INK_WINDOW" << "phase_ms" << phase << "hold_requested" << held << "timely" << timely.size()
-                << "late" << late.size();
+                << "late" << late.size() << "unforced" << unforced << "append_ns" << appendNs << "precheck_ns"
+                << checkNs;
     }
     void leadingOversize() {
         DanmakuController c;
