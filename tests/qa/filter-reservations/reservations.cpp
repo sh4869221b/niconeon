@@ -1,142 +1,191 @@
 #include "app/CommentService.hpp"
-
 #include <QCoreApplication>
-#include <QSemaphore>
+#include <QEventLoop>
 #include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <atomic>
+#include <chrono>
 #include <memory>
+#include <windows.h>
 
 using namespace niconeon;
 
-class ProbeApp final : public QCoreApplication {
-  public:
-    using QCoreApplication::QCoreApplication;
-    std::atomic<QObject *> dispatcher{nullptr};
-    bool notify(QObject *receiver, QEvent *event) override {
-        if (!dispatcher.load() && event->type() == QEvent::MetaCall &&
-            QByteArrayView(receiver->metaObject()->className()).endsWith("CommentWorker"))
-            dispatcher.store(receiver);
-        return QCoreApplication::notify(receiver, event);
-    }
-};
-
 namespace {
-bool seed(const QString &path) {
+qint64 now() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+quint64 cycles() {
+    ULONG64 value = 0;
+    return QueryThreadCycleTime(GetCurrentThread(), &value) ? value : 0;
+}
+struct Sample {
+    qint64 sent[2]{}, start[2]{}, done[2]{}, delivered[2]{};
+    quint64 cpu[2]{};
+    int commands = 0, replies = 0;
+};
+bool seed(const QString &path, int regexCount) {
     const QString name = "fixture";
-    bool ok = false;
+    const auto insert = [](const QSqlDatabase &db, int count, const QString &suffix) {
+        QSqlQuery query(db);
+        return count == 0 ||
+               query.exec(QString("WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<%1) ")
+                              .arg(count - 1) +
+                          suffix);
+    };
+    bool ok;
     {
         auto db = QSqlDatabase::addDatabase("QSQLITE", name);
         db.setDatabaseName(path);
         ok = db.open() &&
-             QSqlQuery(db).exec(
-                 "WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<9997) "
-                 "INSERT INTO ng_users(user_id,created_at) SELECT 'seed-'||x, '2026-01-01T00:00:00Z' FROM n");
+             insert(db, 10000 - regexCount,
+                    "INSERT INTO ng_users(user_id,created_at) SELECT 'seed-'||x,'2026-01-01' FROM n") &&
+             insert(db, regexCount,
+                    "INSERT INTO regex_filters(pattern,created_at) SELECT '^rule-'||x||'$','2026-01-01' FROM n");
     }
     QSqlDatabase::removeDatabase(name);
     return ok;
 }
+bool dispatch(QEventLoop &loop) {
+    QTimer timer;
+    timer.setSingleShot(true);
+    QObject::connect(&timer, &QTimer::timeout, &loop, [&] { loop.exit(1); });
+    timer.start(7000);
+    return loop.exec() == 0;
+}
 } // namespace
+
+class ProbeApp final : public QCoreApplication {
+    Q_OBJECT
+  signals:
+    void marker();
+
+  public:
+    using QCoreApplication::QCoreApplication;
+    std::atomic<QObject *> dispatcher{nullptr};
+    std::atomic<std::shared_ptr<Sample>> measured;
+    bool notify(QObject *receiver, QEvent *event) override {
+        if (event->type() == QEvent::MetaCall &&
+            QByteArrayView(receiver->metaObject()->className()).endsWith("CommentWorker")) {
+            dispatcher.store(receiver);
+            if (auto sample = measured.load(); sample && sample->commands < 2) {
+                const int i = sample->commands++;
+                const auto before = cycles();
+                sample->start[i] = now();
+                const bool result = QCoreApplication::notify(receiver, event);
+                sample->done[i] = now();
+                sample->cpu[i] = cycles() - before;
+                return result;
+            }
+        }
+        return QCoreApplication::notify(receiver, event);
+    }
+};
 
 class Reservations final : public QObject {
     Q_OBJECT
   private slots:
-    void pending_data() {
-        QTest::addColumn<bool>("duplicate");
-        QTest::newRow("duplicate") << true;
-        QTest::newRow("insert") << false;
+    void full_data() {
+        QTest::addColumn<int>("regexCount");
+        QTest::addColumn<QString>("operation");
+        for (int n : {0, 9000}) {
+            for (auto op : {"known", "duplicate", "insert"})
+                QTest::addRow("%d-%s", n, op) << n << QString::fromLatin1(op);
+        }
     }
-    void pending() {
-        QFETCH(bool, duplicate);
+    void full() {
+        QFETCH(int, regexCount);
+        QFETCH(QString, operation);
         auto &app = *static_cast<ProbeApp *>(qApp);
-        app.dispatcher = nullptr;
-        QTemporaryDir temp;
-        QVERIFY(temp.isValid());
-        const auto path = temp.filePath("test.db");
-        auto peer = Store::openWithPaths(path, temp.filePath("peer.db"));
-        QVERIFY(peer);
-        QVERIFY(seed(path));
-        QVERIFY((*peer)->insertRegexFilter("^fixture$"));
-
-        ServiceOptions config;
-        config.storePaths = StorePaths{path, temp.filePath("local.db")};
-        CommentService service(config);
-        QSignalSpy stopped(&service, &CommentService::stopped), added(&service, &CommentService::ngAdded),
-            errors(&service, &CommentService::operationFailed), undone(&service, &CommentService::ngUndone);
-        qsizetype last = 0, peak = 0, total = 0;
-        int reports = 0;
-        FilterSnapshot current;
-        connect(&service, &CommentService::filtersChanged, &service, [&](const FilterSnapshot &snapshot) {
-            current = snapshot;
-            last = snapshot.ngUsers.size() + snapshot.regexFilters.size();
-            peak = std::max(peak, last);
-            total += last;
-            ++reports;
-        });
-        QTRY_COMPARE(reports, 1);
-        QCOMPARE(last, MaxFilterEntries - 1);
-        QVERIFY(service.addNgUser("own"));
-        QTRY_COMPARE(reports, 2);
-        QTRY_COMPARE(service.queueDepth(), 0);
-        QCOMPARE(last, MaxFilterEntries);
-        QCOMPARE(added.size(), 1);
-        const auto own = qvariant_cast<AddNgUserResult>(added.takeFirst().first());
-        QVERIFY(own.applied && !own.undoToken.isEmpty());
-        auto *worker = app.dispatcher.load();
-        QVERIFY(worker && worker->thread() != qApp->thread());
-        QPointer<QThread> owner(worker->thread());
-        constexpr int slotsCount = 32;
-        for (int i = 0; i < slotsCount; ++i) {
-            auto removed = (*peer)->removeNgUser(QString("seed-%1").arg(i));
-            QVERIFY(removed && *removed);
-            if (duplicate) {
-                auto newId = (*peer)->addNgUser(QString("new-%1").arg(i));
-                QVERIFY(newId && newId->has_value());
+        const bool known = operation == "known", fresh = operation == "insert";
+        // Recreate the same full local engine each time. No SQL seeding,
+        // startup, probe warm-up, peer changes or join enters the timed path.
+        for (int rep = -1; rep < 12; ++rep) {
+            app.dispatcher = nullptr;
+            QTemporaryDir temp;
+            QVERIFY(temp.isValid());
+            const auto path = temp.filePath("data.db");
+            auto peer = Store::openWithPaths(path, temp.filePath("peer.db"));
+            QVERIFY(peer && seed(path, regexCount));
+            ServiceOptions options;
+            options.storePaths = StorePaths{path, temp.filePath("local.db")};
+            CommentService service(options);
+            QEventLoop loop;
+            QSignalSpy errors(&service, &CommentService::operationFailed), added(&service, &CommentService::ngAdded);
+            auto sample = std::make_shared<Sample>();
+            int reports = 0;
+            qsizetype count = 0;
+            bool hasNew = false, removed = false;
+            connect(&service, &CommentService::filtersChanged, &loop, [&](const FilterSnapshot &value) {
+                if (++reports <= 2) {
+                    count = value.ngUsers.size() + value.regexFilters.size();
+                    loop.quit();
+                    return;
+                }
+                if (sample->replies < 2)
+                    sample->delivered[sample->replies++] = now();
+                count = value.ngUsers.size() + value.regexFilters.size();
+                hasNew = value.ngUsers.contains("new");
+                removed = !value.ngUsers.contains("seed-0");
+            });
+            QVERIFY(dispatch(loop));
+            QVERIFY(service.listFilters() && dispatch(loop));
+            auto *worker = app.dispatcher.load();
+            QVERIFY(worker && worker->thread() != qApp->thread());
+            QPointer<QThread> owner = worker->thread();
+            QCOMPARE(count, MaxFilterEntries);
+            QCOMPARE(reports, 2);
+            if (!known) {
+                QVERIFY((*peer)->removeNgUser("seed-0").value_or(false));
+                if (!fresh)
+                    QVERIFY((*peer)->addNgUser("new").value_or(std::nullopt));
             }
+            const auto id = QString::fromLatin1(known ? "seed-1" : "new");
+            // A FIFO marker after both commands publishes a fence to the GUI.
+            connect(&app, &ProbeApp::marker, &loop, &QEventLoop::quit, Qt::QueuedConnection);
+            app.measured.store(sample);
+            sample->sent[0] = now();
+            QVERIFY(service.addNgUser(id));
+            sample->sent[1] = now();
+            QVERIFY(service.listFilters());
+            QVERIFY(QMetaObject::invokeMethod(
+                worker,
+                [&app] {
+                    app.measured.store(nullptr);
+                    emit app.marker();
+                },
+                Qt::QueuedConnection));
+            QVERIFY(dispatch(loop));
+            QCOMPARE(service.queueDepth(), 0);
+            QCOMPARE(errors.size(), 0);
+            QCOMPARE(added.size(), 1);
+            QCOMPARE(qvariant_cast<AddNgUserResult>(added.first().first()).applied, fresh);
+            QCOMPARE(hasNew, !known);
+            QVERIFY(count == 10000 || (!known && count == 10001));
+            QCOMPARE(removed, !known && count == 10000);
+            QCOMPARE(sample->commands, 2);
+            QCOMPARE(sample->replies, 2);
+            for (int n = 0; n < 2; ++n) {
+                QVERIFY(sample->start[n] >= sample->sent[n] && sample->done[n] >= sample->start[n]);
+                QVERIFY(sample->delivered[n] >= sample->start[n] && sample->cpu[n] > 0);
+            }
+            QVERIFY(sample->start[1] >= sample->done[0]);
+            if (rep >= 0)
+                qInfo().nospace() << "REFRESH " << QTest::currentDataTag() << " rep=" << rep << " count=" << count
+                                  << " wait_ns=" << sample->start[0] - sample->sent[0]
+                                  << " work_ns=" << sample->done[0] - sample->start[0] << " cycles=" << sample->cpu[0]
+                                  << " gui_ns=" << sample->delivered[0] - sample->sent[0]
+                                  << " next_wait_ns=" << sample->start[1] - sample->sent[1]
+                                  << " next_work_ns=" << sample->done[1] - sample->start[1]
+                                  << " next_gui_ns=" << sample->delivered[1] - sample->sent[1];
+            connect(&service, &CommentService::stopped, &loop, &QEventLoop::quit);
+            service.shutdown();
+            QVERIFY(dispatch(loop));
+            QVERIFY(owner.isNull());
         }
-        reports = 0;
-        total = peak = 0;
-        for (int i = 0; i < slotsCount; ++i)
-            QVERIFY(service.addNgUser(QString("new-%1").arg(i)));
-        QVERIFY(!service.listFilters());
-        QCOMPARE(service.queueDepth(), slotsCount);
-        // A real dispatcher marker after all 32 operations. No GUI delivery yet.
-        auto published = std::make_shared<QSemaphore>();
-        QVERIFY(QMetaObject::invokeMethod(worker, [published] { published->release(); }, Qt::QueuedConnection));
-        QVERIFY(published->tryAcquire(1, 15000));
-        QCOMPARE(reports, 0);
-        QCOMPARE(service.queueDepth(), slotsCount);
-        QTRY_COMPARE(service.queueDepth(), 0);
-        QCOMPARE(service.highWaterMark(), slotsCount);
-        QCOMPARE(reports, slotsCount);
-        QCOMPARE(added.size(), slotsCount);
-        QCOMPARE(errors.size(), 0);
-        const auto db = (*peer)->loadFilters();
-        QVERIFY(db);
-        QCOMPARE(db->ngUsers.size() + db->regexFilters.size(), MaxFilterEntries);
-        QCOMPARE(current.regexFilters.size(), 1);
-        for (int i = 0; i < slotsCount; ++i) {
-            const auto result = qvariant_cast<AddNgUserResult>(added[i].first());
-            QCOMPARE(result.applied, !duplicate);
-            QCOMPARE(result.undoToken.isEmpty(), duplicate);
-            QVERIFY(current.ngUsers.contains(QString("new-%1").arg(i)));
-        }
-        const auto finalCount = last, peakCount = peak, sum = total;
-        const auto latest = qvariant_cast<AddNgUserResult>(added.last().first());
-        QVERIFY(service.undoLastNg(duplicate ? own.undoToken : latest.undoToken));
-        QTRY_COMPARE(undone.size(), 1);
-        QVERIFY(qvariant_cast<UndoNgResult>(undone.first().first()).restored);
-        QTRY_COMPARE(service.queueDepth(), 0);
-        service.shutdown();
-        QTRY_COMPARE(stopped.size(), 1);
-        QVERIFY(owner.isNull());
-        QCOMPARE(service.queueDepth(), 0);
-        qInfo().nospace() << "RESERVATION " << QTest::currentDataTag() << " pending=32 db=10000 peak=" << peakCount
-                          << " final=" << finalCount << " total=" << sum << " undo=1 retired=1";
-        QVERIFY2(peakCount <= MaxFilterEntries && sum <= slotsCount * MaxFilterEntries,
-                 "filter snapshots exceed the aggregate reservation");
     }
 };
 

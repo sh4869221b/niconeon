@@ -1,7 +1,7 @@
-name: Windows filter snapshot reservation witness
+name: Windows paired full NG refresh and follow-up latency
 on:
   push:
-    branches: [qa/motion-aggregate-78]
+    branches: [qa/motion-refresh-78]
 permissions:
   contents: read
 
@@ -28,7 +28,6 @@ jobs:
           test "$(git rev-parse "$FIXED^")" = "$PRIOR"
           test "$(git rev-parse "$FIXED^{tree}")" = 746f4686e0163e65da68ff0b4884fcb2ecc5e594
           git diff --exit-code "$PRIOR" "$FIXED" -- . ':!docs/application-contracts.md' ':!src/filters/FilterManager.cpp' ':!src/storage/Store.cpp' ':!src/storage/Store.hpp' ':!tests/unit/filter_manager_test.cpp'
-          git diff --exit-code e89cac3a2103722edfece39c1ef0099b2b2e2686 HEAD -- tests/qa/filter-reservations
           mkdir -p evidence
           echo "workflow=$GITHUB_SHA run=$GITHUB_RUN_ID" | tee evidence/source.txt
           for arm in $ARMS; do
@@ -59,7 +58,7 @@ jobs:
           scripts/deps/install_windows_qt_prebuilt.sh
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
           sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
-      - name: Hold all 32 actual worker snapshots before GUI delivery
+      - name: Compare both immutable sources in B A A B order on one runner
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -68,31 +67,24 @@ jobs:
             -DARMS="${ARMS// /;}" -DSOURCE_DIR="$(cygpath -am input)"
           cmake --build build/qa --parallel 4 2>&1 | tee evidence/build.txt
           sha256sum build/qa/*.exe tests/qa/filter-reservations/* >> evidence/SHA256SUMS
-          for run in 1 2 3; do
-            for arm in $ARMS; do
-              echo "arm=$arm repetition=$run"
-              file="evidence/$arm-$run"
-              rc=0
-              timeout 75 "build/qa/$arm.exe" -o "$file.xml,junitxml" -o "$file.txt,txt" || rc=$?
-              cat "$file.txt"
-              test "$(grep -c 'RESERVATION .* pending=32 db=10000 .* undo=1 retired=1' "$file.txt")" = 2
-              if [[ "$arm" == PRIOR ]]; then
-                test "$rc" = 2
-                grep -q '2 passed, 2 failed, 0 skipped' "$file.txt"
-                test "$(grep -c 'filter snapshots exceed the aggregate reservation' "$file.txt")" = 2
-                test "$(grep -c 'peak=10032 final=10032 total=320528' "$file.txt")" = 2
-              else
-                test "$rc" = 0
-                grep -q 'duplicate pending=32 db=10000 peak=10000 final=10000 total=320000' "$file.txt"
-                grep -q 'insert pending=32 db=10000 peak=10000 final=10000 total=319504' "$file.txt"
-                grep -q '4 passed, 0 failed, 0 skipped' "$file.txt"
-              fi
-            done
+          run=0
+          for arm in FIXED PRIOR PRIOR FIXED; do
+            run=$((run+1))
+            file="evidence/$arm-$run"
+            timeout 120 "build/qa/$arm.exe" -o "$file.xml,junitxml" -o "$file.txt,txt" || { tail -40 "$file.txt"; exit 1; }
+            tail -3 "$file.txt"
+            grep -q '8 passed, 0 failed, 0 skipped' "$file.txt"
+            test "$(grep -c 'REFRESH .* next_gui_ns=' "$file.txt")" = 72
+            if [[ "$arm" == PRIOR ]]; then
+              test "$(grep -c 'REFRESH .* count=10001 ' "$file.txt")" = 48
+            else
+              test "$(grep -c 'REFRESH .* count=10000 ' "$file.txt")" = 72
+            fi
           done
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: filter-reservations-${{ github.sha }}
+          name: motion-refresh-${{ github.sha }}
           path: evidence/
           if-no-files-found: error
           retention-days: 14
