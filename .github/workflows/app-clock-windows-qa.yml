@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   app-clock-windows:
+    if: ${{ !contains(github.event.head_commit.message, '[kit-recheck]') }}
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -171,3 +172,74 @@ jobs:
           $zips = "$env:RUNNER_TEMP/process-loopback-runtime"
           pwsh -NoProfile -File qa-package/run-app-clock.ps1 -PlayerSmoke -RuntimeArchive "$zips/runtime.zip" -ClockArchive "$zips/clock.zip" -OutputDirectory "$env:RUNNER_TEMP/playback-check"
           if ($LASTEXITCODE) { throw 'Expected guard rejection and real media progression' }
+  playback-recheck:
+    if: contains(github.event.head_commit.message, '[kit-recheck]')
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recover the exact app and observer, clock controls and runtime
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $previous = 'c4a3d7d72ff97c18c5545b2b52e7be174b69b236'
+          git diff --exit-code $previous HEAD -- . ':!tests/qa/app-clock/run-app-clock.ps1' ':!tests/qa/app-clock/README.md' ':!tests/qa/app-clock/analyze_app.py' ':!tests/qa/app-clock/test_app.py' ':!.github/workflows/app-clock-windows-qa.yml'
+          if ($LASTEXITCODE) { throw 'Unexpected binary inputs changed' }
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          function Fetch([string]$Id, [string]$Name, [string]$Digest) {
+            $dest = Join-Path $env:RUNNER_TEMP "$Name.zip"
+            Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$Id/zip" -Headers $headers -OutFile $dest
+            if ((Get-FileHash $dest).Hash -ine $Digest) { throw "Hash mismatch on $Name" }
+          }
+          Fetch 16591868109 app 82884d2012ed4a026542e644e6b1b1ea277003208e08dc580d9fb5711fb64000
+          Fetch 16591721216 clock f3fc2a6afdc01193aa8f6719c3c20960c61571bfce435043e08513972ea54ebe
+          Fetch 16543439574 runtime 2d618338dc2234b399932fb301949d31787eb7ae411557c82cd64c33805f1522
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/app.zip" -DestinationPath qa-package
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/clock.zip" -DestinationPath "$env:RUNNER_TEMP/scripts"
+          $archive = "$env:RUNNER_TEMP/harness.tar"
+          git archive f8a663a19531ba92c5e387d4bc1048c8a167d5c4 --output=$archive tests/qa/process-loopback-clock tests/qa/process-loopback-app-sequence
+          if ($LASTEXITCODE) { throw 'Missing harness' }
+          tar -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Missing tests' }
+      - name: Verify the updated runner with unchanged binaries and live argument boundaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = (Resolve-Path qa-package).Path
+          $tools = "$env:RUNNER_TEMP/tests/qa"
+          $qa = 'tests/qa/app-clock'
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong head' }
+          @{ head=$env:GITHUB_SHA; tree=$tree; run=$env:GITHUB_RUN_ID; binaries='16591868109' } |
+             ConvertTo-Json | Set-Content "$out/runner.json" -Encoding utf8
+          Copy-Item "$qa/README.md","$qa/run-app-clock.ps1","$qa/analyze_app.py" -Destination $out -Force
+          Get-ChildItem $out -File | Where-Object Name -ne 'SHA256SUMS' | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content "$out/SHA256SUMS" -Encoding ascii
+          (Get-Content -Raw "$tools/process-loopback-clock/test_clock_args.ps1").Replace('analyze_clock.py','analyze_app.py') |
+            Set-Content "$env:RUNNER_TEMP/test-args.ps1" -Encoding utf8
+          & "$env:RUNNER_TEMP/test-args.ps1" -Runner "$out/run-app-clock.ps1"
+          $proof = "$env:RUNNER_TEMP/digital evidence"
+          pwsh -NoProfile -File "$out/run-app-clock.ps1" -ClockArchive "$env:RUNNER_TEMP/clock.zip" -OutputDirectory $proof -OfflineOnly
+          if ($LASTEXITCODE) { throw 'Packaged digital trial failed' }
+          $env:PYTHONDONTWRITEBYTECODE = '1'
+          $env:PYTHONPATH = "$out;$env:RUNNER_TEMP/scripts;$tools/process-loopback-app-sequence"
+          python tests/qa/app-clock/test_app.py "$proof/digital" -v
+          if ($LASTEXITCODE) { throw 'App receipt mutation failure' }
+      - name: Guard failures and media progression using the normal Windows graphics selection
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File qa-package/run-app-clock.ps1 -PlayerSmoke -RuntimeArchive "$env:RUNNER_TEMP/runtime.zip" -ClockArchive "$env:RUNNER_TEMP/clock.zip" -OutputDirectory "$env:RUNNER_TEMP/playback-check"
+          if ($LASTEXITCODE) { throw 'Expected guard rejection and real media progression' }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qa-app-clocks-verified-${{ github.sha }}
+          path: qa-package/
+          if-no-files-found: error
+          retention-days: 14

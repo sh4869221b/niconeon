@@ -36,7 +36,9 @@ function Invoke-Child([string]$Dir, [string]$Exe, [string]$Clip) {
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.Environment.Clear()
-    foreach ($key in 'SystemRoot','WINDIR','SystemDrive','ProgramData','ProgramFiles','ProgramFiles(x86)','ComSpec') {
+    foreach ($key in 'SystemRoot','WINDIR','SystemDrive','ProgramData','ProgramFiles','ProgramFiles(x86)','ComSpec',
+                      'OS','ProgramW6432','CommonProgramFiles','CommonProgramFiles(x86)',
+                      'NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PATHEXT','PROCESSOR_LEVEL') {
         $value = [Environment]::GetEnvironmentVariable($key)
         if ($value) { $start.Environment[$key] = $value }
     }
@@ -54,14 +56,36 @@ function Invoke-Child([string]$Dir, [string]$Exe, [string]$Clip) {
         $start.Environment['QML_DISK_CACHE'] = 'aot'
         $start.Environment['QML_DISK_CACHE_PATH'] = $Dir
         $start.Environment['MESA_SHADER_CACHE_DISABLE'] = 'true'
-        if ($PlayerSmoke) { $start.Environment['QT_OPENGL'] = 'software' }
+        if ($PlayerSmoke) {
+            # Same native backend selection as the live arm. Inspect only startup milestones.
+            $start.Environment['QT_QPA_PLATFORM'] = 'windows'
+            $start.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
+            $start.Environment['QSG_INFO'] = '1'
+            $start.Environment['QT_LOGGING_RULES'] = 'qt.qpa.gl=true;qt.scenegraph.general=true'
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+        }
     }
     $child = [Diagnostics.Process]::Start($start)
     try {
+        if ($start.RedirectStandardError) {
+            $stdout = $child.StandardOutput.ReadToEndAsync()
+            $stderr = $child.StandardError.ReadToEndAsync()
+        }
         $done = $child.WaitForExit(36000)
         if (!$done) {
             $child.Kill()
             if (!$child.WaitForExit(3000)) { throw 'Child termination unconfirmed' }
+        }
+        if ($start.RedirectStandardError) {
+            $text = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+            $milestones = @{}
+            foreach ($pattern in 'Creating QRhi','Created QRhi','Failed to create','Failed to load','qrc:',
+                     'OpenGL','wasapi','Qt platform plugin','Could not','Unable to','libmpv','opengl32sw',
+                     'QSettings','QStandardPaths','mpv','render context','settings','llvmpipe') {
+                $milestones[$pattern] = [regex]::Matches($text, $pattern, 'IgnoreCase').Count
+            }
+            Write-Host ("smoke startup counts " + ($milestones | ConvertTo-Json -Compress))
         }
         return @{ observer_pid = $child.Id; exit_code = $child.ExitCode; watchdog = !$done }
     } finally { $child.Dispose() }
@@ -93,6 +117,7 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot/analyze_app.py" -Destination $work
     Confirm-File "$work/analyze_app.py" $hashes['analyze_app.py']
     Copy-Item -LiteralPath "$PSScriptRoot/source.json","$PSScriptRoot/SHA256SUMS" -Destination $OutputDirectory
+    if (Test-Path "$PSScriptRoot/runner.json") { Copy-Item -LiteralPath "$PSScriptRoot/runner.json" -Destination $OutputDirectory }
     $proof = Invoke-Child "$work/clock" "$work/clock/offline.exe" ''
     if ($proof.exit_code -or $proof.watchdog) { throw 'Digital controls failed' }
     Move-Item -LiteralPath "$work/clock/digital" -Destination "$OutputDirectory/digital"
@@ -124,16 +149,21 @@ try {
             if ($reject.watchdog -or $reject.exit_code -ne 65) { throw 'Mislabelled fixture accepted' }
             Remove-Item -LiteralPath $wrong
             $smoke = Invoke-Child $private "$bundle/niconeon-audio-qa.exe" $clip
-            if ($smoke.watchdog -or $smoke.exit_code -ne 0) { throw "Playback smoke exit $($smoke.exit_code)" }
-            $events = @(Get-Content -LiteralPath "$private/playback.log" | ForEach-Object {
+            $init = @()
+            if (Test-Path "$private/audio-init.log") { $init = @(Get-Content "$private/audio-init.log") }
+            $rows = @()
+            if (Test-Path "$private/playback.log") { $rows = @(Get-Content "$private/playback.log") }
+            $events = @($rows | ForEach-Object {
                 $fields = $_ -split "\t"
                 if ([int]$fields[0] -ne $smoke.observer_pid) { throw 'Wrong player PID' }
                 [int]$fields[1]
             })
-            $last = ($events | Measure-Object -Maximum).Maximum
+            $last = if ($events.Count) { ($events | Measure-Object -Maximum).Maximum } else { -1 }
             $ini = @(Get-ChildItem -LiteralPath $private -Recurse -Filter '*.ini').Count
             $db = @(Get-ChildItem -LiteralPath $private -Recurse -Filter '*.db').Count
             "Guard exits 64/65. Media events $($events.Count) max_ms=$last private_ini=$ini DB=$db. No audio assertion."
+            "audio_init_count=$($init.Count) watchdog=$($smoke.watchdog) exit=$($smoke.exit_code)"
+            if ($smoke.watchdog -or $smoke.exit_code -ne 0) { throw "Playback smoke exit $($smoke.exit_code)" }
             if ($last -lt 10863 -or !$ini -or $db) { throw 'Hosted media or private settings evidence missing' }
             return
         }
