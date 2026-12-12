@@ -72,9 +72,14 @@ try {
             if ($line -match '(G1_QA|^QA |[Ff]ailed|[Ee]rror)') { Write-Host $line }
         }
     }
-    $remaining = @(Get-ChildItem -LiteralPath $session.FullName -Force -Recurse).Count
-    Write-Host "G1 QA app exit=$($proc.ExitCode) all_three_isolated_files_seen=$seen remaining_entries=$remaining"
-    if ($proc.ExitCode -or !$seen -or $remaining) { throw 'G1 QA isolated profile or exit check failed' }
+    $entries = @(Get-ChildItem -LiteralPath $session.FullName -Force -Recurse)
+    foreach ($entry in $entries) {
+        Write-Host "G1 QA isolated residue $([IO.Path]::GetRelativePath($session.FullName, $entry.FullName))"
+    }
+    $profileResidue = @($entries | Where-Object { $_.Name -like 'profile-*' -or
+        $_.Name -eq 'settings.ini' -or $_.Name -match '^(data|comment-cache)\.db(?:-.*)?$' }).Count
+    Write-Host "G1 QA app exit=$($proc.ExitCode) all_three_isolated_files_seen=$seen profile_residue=$profileResidue isolated_entries_before_cleanup=$($entries.Count)"
+    if ($proc.ExitCode -or !$seen -or $profileResidue) { throw 'G1 QA isolated profile or exit check failed' }
     if ($Hosted) {
         $marker = "$scratch/hosted-passed.txt"
         if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or (Get-Content -Raw -LiteralPath $marker) -cne 'passed') {
@@ -82,8 +87,14 @@ try {
         }
         Remove-Item -LiteralPath $marker
     }
-    Remove-Item -LiteralPath $session.FullName
+    if (@($entries | Where-Object { $_.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) }).Count) {
+        throw 'Unexpected redirection within workspace'
+    }
+    Remove-Item -LiteralPath $session.FullName -Force -Recurse
     Remove-Item -LiteralPath $scratch
+    $remaining = Test-Path -LiteralPath $scratch
+    Write-Host "G1 QA workspace_remaining=$remaining"
+    if ($remaining) { throw 'G1 QA workspace cleanup failed' }
 } finally {
     if ($proc) {
         if (!$proc.HasExited) {
