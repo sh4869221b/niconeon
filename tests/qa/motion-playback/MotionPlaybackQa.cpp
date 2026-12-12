@@ -533,7 +533,7 @@ int motionqa::writeReport(int applicationStatus) {
 #else
         {"arm", "baseline"},
 #endif
-        {"fixture_sha256", fixtureSha}, {"rate", inputRate}, {"feed_seconds", inputSeconds}, {"hosted", smoke},
+        {"product_sha", "@PRODUCT_SHA@"}, {"fixture_sha256", fixtureSha}, {"rate", inputRate}, {"feed_seconds", inputSeconds}, {"hosted", smoke},
         {"feed_start_ms", feedStartMs},
         {"controlled_cap", capReplay}, {"cap_rows", rowsAtCap}, {"manual", manual}, {"cap_witness_faded", gui.capWitnessFaded},
         {"viewport", QJsonArray{render.viewport.width(), render.viewport.height(), render.dpr}},

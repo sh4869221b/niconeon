@@ -25,11 +25,14 @@ def main():
     fixture = sys.argv[3]
     if len(fixture) != 64 or any(c not in "0123456789abcdef" for c in fixture):
         raise ValueError("invalid fixture SHA-256")
-    candidate = sys.argv[2] == "candidate"
+    revision = sys.argv[4]
+    if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+        raise ValueError("invalid product commit")
+    candidate = sys.argv[2] in ("previous", "candidate")
     for name in ("MotionPlaybackQa.hpp", "MotionPlaybackQa.cpp"):
         shutil.copyfile(Path(__file__).parent / name, root / "src/app" / name)
     diag = root / "src/app/MotionPlaybackQa.cpp"
-    diag.write_text(diag.read_text(encoding="utf-8").replace("@FIXTURE_SHA@", fixture), encoding="utf-8")
+    diag.write_text(diag.read_text(encoding="utf-8").replace("@FIXTURE_SHA@", fixture).replace("@PRODUCT_SHA@", revision), encoding="utf-8")
     cmake = root / "CMakeLists.txt"
     suffix = "\ntarget_sources(niconeon PRIVATE src/app/MotionPlaybackQa.cpp)\n"
     if candidate:

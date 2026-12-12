@@ -32,6 +32,10 @@ def load(path):
     record = data["launch"]
     if record.get("order") not in ("AB", "BA") or record.get("arm") != data["arm"] or record.get("rate") != data["rate"]:
         raise SystemExit(f"launcher and playback metadata mismatch: {path}")
+    candidate = "878b802f06f8bdb6d48045e5fd65e2ca8c5b7b2e" if record["previous"] else "ca6f3d4a935b7f8bcca53fa1d42c8f6f0ca8fe16"
+    expected = "03c080b5b08caac9446f4648b16967850efe7db4" if data["arm"] == "baseline" else candidate
+    if data["product_sha"] != expected or data["fixture_sha256"] != "4ffd83d6efacc4c0c89e31057bd5c274a0f54fe1780dd70568319646c919dea6":
+        raise SystemExit(f"unexpected source or clip: {path}")
     return data
 
 
@@ -95,7 +99,7 @@ def compare(b, c):
     visual_match = b["gl"]["ids"] == c["gl"]["ids"]
     admitted_match = b["activated"]["ids"] == c["activated"]["ids"]
     viewport_match = b["viewport"] == c["viewport"]
-    runtime_match = all(b.get(k) == c.get(k) for k in ("fixture_sha256", "rate", "feed_seconds", "feed_start_ms", "audio", "qt_version", "renderer", "vendor", "hosted", "profile", "controlled_cap", "cap_rows"))
+    runtime_match = b["launch"]["previous"] == c["launch"]["previous"] and all(b.get(k) == c.get(k) for k in ("fixture_sha256", "rate", "feed_seconds", "feed_start_ms", "audio", "qt_version", "renderer", "vendor", "hosted", "profile", "controlled_cap", "cap_rows"))
     for row in (b, c):
         errors, undrawn = verify(row)
         phase = {label: series(row[key]) for label, key in (
@@ -111,7 +115,7 @@ def compare(b, c):
             if startup["first_move_path"] != expected_path:
                 errors.append("unexpected motion path during first movement")
         results.append({
-            "entry": startup, "gui_reply_duration": series(row["gui_reply"]),
+            "product_sha": row["product_sha"], "entry": startup, "gui_reply_duration": series(row["gui_reply"]),
             "gui_local_duration": series(row["gui_local"]),
             "gui_tick_plus_reply_total_us": sum(row["gui_frame"]["us"]) + sum(row["gui_reply"]["us"]),
             "arm": row["arm"], "errors": errors, "expected": row["offered"], "admitted": len(row["activated"]["ids"]),
@@ -172,7 +176,7 @@ def main():
             print(json.dumps(result))
     if args.physical:
         pairs = {(r["cap_rows"], r["order"]) for r in comparisons}
-        shared = {(tuple(r["viewport"]), r["vendor"], r["renderer"], r["fixture_sha256"]) for r in comparisons}
+        shared = {(tuple(r["viewport"]), r["vendor"], r["renderer"], r["fixture_sha256"], r["arms"][1]["product_sha"]) for r in comparisons}
         if len(shared) != 1 or pairs != {(n, order) for n in (4608, 4609) for order in ("AB", "BA")} or len(comparisons) != 4 or any(
                 r["hosted"] or not r["matched_input_and_ids"] or not r["timing_observed"] for r in comparisons):
             raise SystemExit("incomplete or unmatched physical pairs")

@@ -4,6 +4,7 @@ param(
     [ValidateSet('AB','BA')] [string] $Order = 'AB',
     [switch] $Smoke,
     [ValidateSet(0,4608,4609)] [int] $CapRows = 0,
+    [switch] $Previous,
     [switch] $Manual
 )
 $ErrorActionPreference = 'Stop'
@@ -76,7 +77,7 @@ function Invoke-Trial([string] $Name, [string] $Arm, [int] $Cps, [int] $Seconds,
         [IO.File]::WriteAllText((Join-Path $OutputDirectory "$Name.stdout.log"), $stdout.GetAwaiter().GetResult())
         [IO.File]::WriteAllText((Join-Path $OutputDirectory "$Name.stderr.log"), $stderr.GetAwaiter().GetResult())
         $launch = @{
-            order = $Order; arm = $Arm; rate = $Cps; elapsed_ms = $clock.Elapsed.TotalMilliseconds
+            previous = [bool]$Previous; order = $Order; arm = $Arm; rate = $Cps; elapsed_ms = $clock.Elapsed.TotalMilliseconds
             outer_timeout = (-not $finished); process_exit = $child.ExitCode
             private_ini_count = @(Get-ChildItem -LiteralPath $private -Recurse -Filter '*.ini').Count
             private_db_count = @(Get-ChildItem -LiteralPath $private -Recurse -Filter '*.db').Count
@@ -117,7 +118,9 @@ try {
     Expand-Archive -LiteralPath (Join-Path $work 'outer/niconeon-windows-x86_64-binaries.zip') -DestinationPath (Join-Path $work 'runtime')
     $bundle = Join-Path $work 'runtime/niconeon-windows-x86_64'
     Confirm-Manifest $bundle 'runtime-sha256.txt'
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'baseline.exe'), (Join-Path $PSScriptRoot 'candidate.exe') -Destination $bundle
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'baseline.exe') -Destination $bundle
+    $binary = if ($Previous) {'previous.exe'} else {'candidate.exe'}
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $binary) -Destination (Join-Path $bundle 'candidate.exe')
     $arms = if ($Order -eq 'AB') { @('baseline','candidate') } else { @('candidate','baseline') }
     $mode = if ($Manual) {'manual'} elseif ($CapRows -and $Smoke) {'cap-replay-hosted'} elseif ($CapRows) {'cap-replay'} elseif ($Smoke) {'hosted'} else { throw 'Select -CapRows 4608 or 4609 for physical performance trials' }
     $cps = if ($CapRows) {0} else {100}

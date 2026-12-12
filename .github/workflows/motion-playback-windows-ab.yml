@@ -12,8 +12,10 @@ jobs:
     env:
       BASELINE: 03c080b5b08caac9446f4648b16967850efe7db4
       BASELINE_TREE: 2ae1d420804f79167bc4b0e494cf17ed77120672
-      CANDIDATE: 878b802f06f8bdb6d48045e5fd65e2ca8c5b7b2e
-      CANDIDATE_TREE: fd2f44b221a33ec7919e4eb187a6c79c2ec5d049
+      PREVIOUS: 878b802f06f8bdb6d48045e5fd65e2ca8c5b7b2e
+      PREVIOUS_TREE: fd2f44b221a33ec7919e4eb187a6c79c2ec5d049
+      CANDIDATE: ca6f3d4a935b7f8bcca53fa1d42c8f6f0ca8fe16
+      CANDIDATE_TREE: 4df87408a66921714bfd18e9cd8fff468d624b65
       EXPECTED_CLIP_SHA: 4ffd83d6efacc4c0c89e31057bd5c274a0f54fe1780dd70568319646c919dea6
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
@@ -44,7 +46,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse "${BASELINE}^{tree}")" = "$BASELINE_TREE"
           test "$(git rev-parse "${CANDIDATE}^{tree}")" = "$CANDIDATE_TREE"
-          git diff --exit-code "$CANDIDATE" HEAD -- src cmake CMakeLists.txt scripts/deps
+          test "$(git rev-parse "${PREVIOUS}^{tree}")" = "$PREVIOUS_TREE"
+          git merge-base --is-ancestor "$PREVIOUS" "$CANDIDATE"
+          git diff --exit-code "$PREVIOUS" "$CANDIDATE" -- src ':!src/danmaku/DanmakuController.cpp'
+          git diff --exit-code "$PREVIOUS" HEAD -- src cmake CMakeLists.txt scripts/deps
           scripts/deps/install_windows_qt_prebuilt.sh
           test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = 'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
       - name: Verify the pinned Windows runtime and generate the shared 1080p60 fixture
@@ -91,12 +96,13 @@ jobs:
           printf '%s  %s\n' bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd "$media/mpv-0.42.0.tar.gz" | sha256sum -c
           tar -xzf "$media/mpv-0.42.0.tar.gz" -C "$media"
           mkdir -p motion-artifact
-          for arm in baseline candidate; do
-            if [[ "$arm" == baseline ]]; then rev="$BASELINE"; else rev="$CANDIDATE"; fi
+          for arm in baseline previous candidate; do
+            key="${arm^^}"
+            rev="${!key}"
             src="$temp/motion-playback-$arm"
             git worktree add --detach "$src" "$rev"
             git -C "$src" archive --format=tar "$rev" | sha256sum > "motion-artifact/archive-$arm.sha256"
-            python tests/qa/motion-playback/instrument.py "$src" "$arm" "$CLIP_SHA"
+            python tests/qa/motion-playback/instrument.py "$src" "$arm" "$CLIP_SHA" "$rev"
             test "$(git -C "$src" diff --name-only | tr '\n' ' ')" =               'CMakeLists.txt src/app/ApplicationController.cpp src/app/main.cpp src/comments/SyntheticComments.cpp src/danmaku/DanmakuController.cpp src/danmaku/DanmakuRenderNodeItem.cpp src/danmaku/DanmakuUpdateWorker.cpp src/playback/MpvItem.cpp src/ui/qml/Main.qml '
             (cd "$src" && sha256sum CMakeLists.txt src/app/{ApplicationController,main,MotionPlaybackQa}.cpp               src/app/MotionPlaybackQa.hpp src/comments/SyntheticComments.cpp src/danmaku/Danmaku{Controller,RenderNodeItem,UpdateWorker}.cpp               src/playback/MpvItem.cpp src/ui/qml/Main.qml) > "motion-artifact/source-$arm.sha256"
             cmake -S "$src" -B "build/motion-$arm" -G Ninja -DCMAKE_BUILD_TYPE=Release               -DBUILD_TESTING=OFF -DNICONEON_BUILD_APP=ON -DNICONEON_BUILD_UI_E2E=OFF               -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")"               -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
@@ -107,10 +113,10 @@ jobs:
           (cd "$runtime" && sha256sum libmpv-2.dll) >> motion-artifact/runtime-sha256.txt
           (cd "$runtime" && sha256sum -c "$top/motion-artifact/runtime-sha256.txt")
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative} > motion-artifact/toolchain.txt
-          printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE"             "candidate=$CANDIDATE" "candidate_tree=$CANDIDATE_TREE" "runtime_artifact=$RUNTIME_ID"             "runtime_sha256=$RUNTIME_SHA" "clip_sha256=$CLIP_SHA" > motion-artifact/source.txt
+          printf '%s\n' "workflow=$GITHUB_SHA" "baseline=$BASELINE" "baseline_tree=$BASELINE_TREE"             "previous=$PREVIOUS" "previous_tree=$PREVIOUS_TREE" "candidate=$CANDIDATE" "candidate_tree=$CANDIDATE_TREE" "runtime_artifact=$RUNTIME_ID"             "runtime_sha256=$RUNTIME_SHA" "clip_sha256=$CLIP_SHA" > motion-artifact/source.txt
           cp "$media/clip/"{sm90001.mp4,frames.txt} motion-artifact/
           cp scripts/qa/run_windows_motion_ab.ps1 tests/qa/motion-playback/{summarize.py,entry.py,README.md}             LICENSE COPYING SOURCE_CODE.md THIRD_PARTY_NOTICES.txt motion-artifact/
-          (cd motion-artifact && sha256sum baseline.exe candidate.exe sm90001.mp4 README.md run_windows_motion_ab.ps1 summarize.py entry.py source.txt > SHA256SUMS)
+          (cd motion-artifact && sha256sum baseline.exe previous.exe candidate.exe sm90001.mp4 README.md run_windows_motion_ab.ps1 summarize.py entry.py source.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v7.0.2
         id: package
         with:
@@ -163,6 +169,17 @@ jobs:
           set -euo pipefail
           python tests/qa/motion-playback/summarize.py --cap-smoke motion-cap-smoke | tee motion-cap-summary.jsonl
           python tests/qa/motion-playback/summarize.py --cap-smoke motion-under-smoke | tee motion-under-summary.jsonl
+      - name: Verify previous candidate with identical taps on both starting loads
+        if: always() && steps.package.outcome == 'success'
+        shell: pwsh
+        run: |
+          foreach ($rows in 4608,4609) {
+            $order = if ($rows -eq 4608) {'BA'} else {'AB'}
+            motion-artifact/run_windows_motion_ab.ps1 -Smoke -Previous -CapRows $rows -Order $order `
+              -RuntimeArchive "$env:RUNNER_TEMP/motion-playback-media/runtime.zip" -OutputDirectory "./motion-previous-$rows"
+            python -B motion-artifact/summarize.py --cap-smoke "./motion-previous-$rows" | Tee-Object -FilePath "motion-previous-$rows.jsonl"
+            if ($LASTEXITCODE) { throw "Previous candidate comparison failed at $rows" }
+          }
       - name: Gate hardware path rejection and hosted isolation
         if: always() && steps.package.outcome == 'success'
         shell: pwsh
@@ -196,5 +213,7 @@ jobs:
             motion-cap-summary.jsonl
             motion-under-smoke/
             motion-under-summary.jsonl
+            motion-previous-*/
+            motion-previous-*.jsonl
           if-no-files-found: error
           retention-days: 14
