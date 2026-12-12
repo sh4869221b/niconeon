@@ -1,4 +1,4 @@
-name: Windows motion candidate and paired controls
+name: Windows exact product regression for motion and comment shutdown
 on:
   push:
     branches: [qa/motion-candidate-03c]
@@ -13,8 +13,8 @@ jobs:
     timeout-minutes: 26
     env:
       BASE: 03c080b5b08caac9446f4648b16967850efe7db4
-      CANDIDATE: d691e229cdb524298630bea318c3ccc11c99f721
-      QA: a220e6ba1e142151f07c18dae418f5a2dcb37616
+      CANDIDATE: f7593b206882c32d9efb6017b2dc0361c788554c
+      PRIOR: d691e229cdb524298630bea318c3ccc11c99f721
       RUNTIME_ID: '16598159981'
       RUNTIME_SHA: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
     steps:
@@ -23,23 +23,22 @@ jobs:
           ref: ${{ env.CANDIDATE }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify candidate, unchanged control and exact probe
+      - name: Verify the unmodified product tree and accepted parent
         shell: bash
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$BASE" "$CANDIDATE"
-          git merge-base --is-ancestor "$BASE" HEAD
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = 53a544acad6ac9fe450be8f7787ddb8267c47b1f
+          test "$(git rev-parse HEAD^)" = "$PRIOR"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = 30d4c097b1ab6fb39cdd5f21863bbe6be05d2da7
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          git diff --exit-code "$CANDIDATE" HEAD
-          git diff --exit-code "$BASE" "$QA" -- src
+          git diff --exit-code HEAD
+          git diff --check "$BASE" HEAD
+          git diff --exit-code "$PRIOR" HEAD -- . ':!src/app/CommentService.cpp' ':!tests/unit/comment_service_test.cpp' ':!docs/architecture.md'
           git diff --exit-code "$BASE" "$CANDIDATE" -- src/danmaku/DanmakuTextSpriteCache.* src/danmaku/DanmakuRenderNodeItem.* src/ui
-          test "$(git rev-parse "$QA:tests/qa/motion-ownership/motion_probe.cpp")" = d385e0ba75e3db0c9e18fc60df605e346ec47fe2
-          mkdir -p evidence control
-          git archive "$QA" src/danmaku tests/qa/motion-ownership | tar -xf - -C control
-          printf 'workflow=%s\nbase=%s\nreference_arm=%s\nprobe=%s\nrun=%s\nattempt=%s\nruntime=%s\nsha256=%s\n' \
-            "$GITHUB_SHA" "$BASE" "$CANDIDATE" "$QA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RUNTIME_ID" "$RUNTIME_SHA" | tee evidence/source.txt
-          git log --format='%H %T %s' "$BASE..$CANDIDATE" | tee -a evidence/source.txt
+          mkdir -p evidence
+          printf 'workflow=%s\nbase=%s\nproduct=%s\nprior=%s\nrun=%s\nattempt=%s\nruntime=%s\nsha256=%s\n' \
+            "$GITHUB_SHA" "$BASE" "$CANDIDATE" "$PRIOR" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RUNTIME_ID" "$RUNTIME_SHA" | tee evidence/source.txt
+          git log --reverse --format='%H %T %s' "$BASE..$CANDIDATE" | tee -a evidence/source.txt
       - uses: msys2/setup-msys2@v2.33.0
         with:
           msystem: UCRT64
@@ -53,8 +52,7 @@ jobs:
         with:
           path: C:/nqt-prebuilt
           key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
-      - name: Build unchanged probe using current for main and reference for the new candidate
-        id: build_pair
+      - name: Use the pinned Qt SDK
         shell: msys2 {0}
         env:
           NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
@@ -62,34 +60,9 @@ jobs:
           set -euo pipefail
           scripts/deps/install_windows_qt_prebuilt.sh
           pacman -Q mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base} > evidence/toolchain.txt
-          cmake -S control/tests/qa/motion-ownership -B build/pair -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DREFERENCE_ROOT="$(cygpath -am .)"
-          cmake --build build/pair --parallel 4 2>&1 | tee evidence/pair-build.txt
-          sha256sum build/pair/*.exe /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
-      - name: Repeat original negative and positive controls and the candidate queue tests
-        shell: msys2 {0}
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          set -euo pipefail
-          failed=0
-          for run in 1 2 3; do
-            for arm in current reference reference_suite; do
-              name="evidence/$arm-$run"
-              echo "Run $run $arm"
-              if ! "build/pair/$arm.exe" -o "$name.txt,txt" -o "$name.xml,junitxml"; then failed=1; fi
-              cat "$name.txt"
-              grep -q '0 failed, 0 skipped' "$name.txt" || failed=1
-              if [[ $arm != reference_suite ]]; then
-                test "$(grep -c 'MOTION ' "$name.txt")" = 7 || failed=1
-                grep 'MOTION ' "$name.txt" | sed "s/^/$arm $run /" >> evidence/observations.txt || failed=1
-              fi
-            done
-          done
-          exit "$failed"
+          sha256sum /ucrt64/bin/Qt6{Core,Test,Gui}.dll > evidence/SHA256SUMS
       - name: Verify pinned Windows runtime
         id: media
-        if: "!cancelled() && steps.build_pair.outcome == 'success'"
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,7 +92,10 @@ jobs:
             -DMPV_INCLUDE_DIR="$(cygpath -am "$media/mpv-0.42.0/include")" \
             -DMPV_LIBRARY="$(cygpath -am "$runtime/libmpv-2.dll")"
           cmake --build build/candidate --parallel 4 2>&1 | tee evidence/candidate-build.txt
+          git diff --exit-code HEAD
+          test -f build/candidate/niconeon.exe
           sha256sum build/candidate/*.exe "$runtime/libmpv-2.dll" >> evidence/SHA256SUMS
+          grep "niconeon.exe" evidence/SHA256SUMS
           export PATH="$PATH:$runtime"
           ctest --test-dir build/candidate --output-on-failure --no-tests=error \
             --output-junit "$(cygpath -am evidence)/all.xml" | tee evidence/all.txt
