@@ -77,7 +77,11 @@ jobs:
               timeout 40 "build/qa/$arm.exe" "measured:$mode" -o "$file.xml,junitxml" -o "$file.txt,txt" || { cat "$file.txt"; exit 1; }
               grep "MEM $mode " "$file.txt"
               grep -q '3 passed, 0 failed, 0 skipped' "$file.txt"
-              grep -q 'depth=0 gone=1' "$file.txt"
+              if [[ "$mode" == invalid ]]; then
+                grep -q 'admitted=32 lists=31 rows=310000 vectors=62 .*rollback=1 depth=0 gone=1' "$file.txt"
+              else
+                grep -q 'admitted=32 lists=32 rows=320000 vectors=64 .*rollback=0 depth=0 gone=1' "$file.txt"
+              fi
             done
           done
       - uses: actions/upload-artifact@v7.0.2
