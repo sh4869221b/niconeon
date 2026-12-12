@@ -59,6 +59,40 @@ class Control(unittest.TestCase):
         d['pixels']=True
         self.assertEqual(read(d)['unproven_pixels'],IDS[1:])
 
+    def test_omitted_pose_and_replaced_sync(self):
+        d=data()
+        d['events']=[e for e in d['events'] if not (e[1] in ('pose','gl') and e[3]==2)]
+        with self.assertRaisesRegex(ValueError,'incomplete draw pose'):
+            read(d)
+        d=data()
+        extra=next(e for e in d['events'] if e[1]=='sync' and e[2]==1).copy()
+        extra[0]-=1
+        extra[3]=0
+        d['events'] += [extra,[extra[0],'view',0,0,640,480,1,0]]
+        self.assertEqual(read(d)['first_visible_sync_replaced'],[1])
+
+    def test_proposal_is_not_issue_or_claim(self):
+        d=data()
+        d['arm']='confirmed'
+        def trial():
+            return inspect(d,'fresh','confirmed','timing',True)
+        t=next(e[0] for e in d['events'] if e[1]=='admit')
+        d['events'] += [[t,'proposal',1,-2,0,0,0,0],[t,'work',1,0,0,0,0,0]]
+        self.assertTrue(trial()['activation_unobserved'])
+        d['events'][-2][3]=1
+        with self.assertRaisesRegex(ValueError,'reservation'):
+            trial()
+        d['events']+=[[t,'preview',1,0,0,0,0,0]]
+        self.assertFalse(trial()['confirmed_issues'][0]['full_claim'])
+        d['events'] += [[t,'work',1,1,0,0,0,0],[t,'publish',1,1,0,0,0,0],[t,'hits',1,0,0,0,0,0]]
+        self.assertTrue(trial()['confirmed_issues'][0]['full_claim'])
+
+    def test_stale_generation(self):
+        d=data()
+        d['events'].append([999,'snapshot',1,13,630,10,60,2])
+        with self.assertRaisesRegex(ValueError,'stale pre-seek'):
+            read(d)
+
     def test_missing_or_corrupt(self):
         for k in ['emit','admit','landed','video','end']:
             d=data()

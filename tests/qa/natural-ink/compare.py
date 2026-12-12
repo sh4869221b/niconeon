@@ -67,6 +67,7 @@ def inspect(data, scenario, arm, mode, hosted):
     ordered = data['oracle']
     check([o[0] for o in ordered]==IDS and [o[1] for o in ordered]==TIMES, 'oracle IDs')
     views = {e[2]:tuple(e[4:7]) for e in log['view']}
+    views_media = {e[2]:e[3] for e in log['view']}
     poses = {e[2]:e for e in log['draw']}
     check(len(poses)==len(log['draw']) and len(views)==len(log['view']), 'frame sequence')
     active_views = {views[e[3]] for e in log['sync']}
@@ -86,11 +87,51 @@ def inspect(data, scenario, arm, mode, hosted):
                 check(('pose',e[2],e[3]) in by_key and 0<=e[4]<8, 'spurious draw')
             if name=='pixels':
                 check(('gl',e[2],e[3]) in by_key, 'pixel with no draw')
+    # The last issued old frame may finish during the seek. Once the first
+    # restored generation is seen at each boundary, old IDs are outside the
+    # entire 15 s reconstruction interval and must never reappear there.
+    for stage in ('snapshot','sync','pose'):
+        generation=min((e[3] for e in log[stage] if e[2] in (12,13)),default=math.inf)
+        check(not any(e[3]>=generation and e[2]<12 for e in log[stage]), 'stale pre-seek ID at '+stage)
+    synced, drawn = defaultdict(set), defaultdict(set)
+    for e in log['sync']:
+        synced[e[3]].add(e[2])
+    for e in log['pose']:
+        drawn[e[3]].add(e[2])
+    for frame,e in poses.items():
+        check(synced[e[3]] == drawn[frame], 'incomplete draw pose '+str(frame))
     check(not log['pixels'] or mode=='pixels', 'readback in timing run')
     check(all(e[0]>=available for name in ['preview','work','admit','emit','width'] for e in log[name]), 'fake lead')
     check(bool(log['work'])==(arm!='gui') and bool(log['proposal'])==(arm=='confirmed'), 'worker/gate not observed')
     check(all(0<e[2]<=8 for e in log['work']), 'worker overflow')
+    # One preview per call to prepareUpcoming. A proposal is bracketed by
+    # the admission and the append, before the normal service preview path.
+    opportunities = []
+    for proposal in log['proposal']:
+        first_id, code = proposal[2:4]
+        admission = log['admit'][first_id-1]
+        batch = [e[2] for e in log['admit'] if e[0]==admission[0]]
+        offers = [e for e in log['preview'] if admission[0]<=e[0]<=proposal[0]]
+        check(len(offers)==int(code>0) and (code<=0 or offers[0][2]==code), 'proposal/reservation mismatch')
+        if code<=0:
+            continue
+        stamp=offers[0][0]
+        boundary=next((e[0] for e in log['preview'] if e[0]>proposal[0]),math.inf)
+        activity=[e for e in sorted(log['hits']+log['preempt']+log['publish']+log['work'],key=lambda e:e[0])
+                  if stamp<=e[0]<boundary]
+        # Only a single complete claim can be attributed. Zero or incomplete
+        # receipts, cancellation and re-dispatch remain separately visible.
+        hits=sum(e[2] for e in activity if e[1]=='hits')
+        pub=[e for e in activity if e[1]=='publish' and e[3]]
+        jobs=[e for e in activity if e[1]=='work' and e[3]]
+        preempt=any(e[1]=='preempt' for e in activity)
+        adopted=len(jobs)==len(pub)==1 and pub[0][2]>=hits==code and not preempt
+        opportunities.append(dict(ids=batch,keys=code,work=len(jobs),published=[e[2] for e in pub],
+                 preempt=preempt,hits=hits,full_claim=adopted,request_ms=ms(stamp-start),
+                 publish_after_request_ms=ms(pub[0][0]-stamp) if pub else None))
     by_id = {}
+    superseded = []
+    skipped_gui = []
     absent, no_pixel, no_sync, missed = [], [], [], []
     for o, admission in zip(ordered,log['admit']):
         i = o[0]
@@ -113,6 +154,10 @@ def inspect(data, scenario, arm, mode, hosted):
         if not any(e[4]>0 for e in events('pixels')) and mode=='pixels':
             no_pixel.append(i)
         first = vis['pose'][0]
+        if poses[first[3]][3] != vis['sync'][0][3]:
+            superseded.append(i)
+        if vis['snapshot'][0][4:6]!=vis['sync'][0][4:6]:
+            skipped_gui.append(i)
         if first!=actual[0]:
             missed.append(i)
         if receipts[0][3]>vis['sync'][0][3]:
@@ -121,6 +166,9 @@ def inspect(data, scenario, arm, mode, hosted):
         first_gl = by_key['gl',i,actual[0][3]][0]
         by_id[i] = dict(sprite=sprite, at=o[1], target_media=admission[3], gui_media=admission[4],
             admit_ms=ms(a-start), available_lead_ms=ms(a-available), admit_to_node_ms=ms(receipts[0][0]-a),
+            eligible_gui_pose_replaced=vis['snapshot'][0][4:6]!=vis['sync'][0][4:6],
+            first_ink_sync=vis['sync'][0][3], first_ink_sync_media=views_media[vis['sync'][0][3]],
+            first_draw_sync=poses[first[3]][3], receipt_sync=receipts[0][3],
             snapshot_ink_ms=ms(vis['snapshot'][0][0]-a), sync_ink_ms=ms(vis['sync'][0][0]-a),
             draw_ink_ms=ms(first[0]-a), draw_media=poses[first[3]][4],
             gl_ms=ms(first_gl-a), missed_poses=len(vis['pose'])-len(actual),
@@ -132,7 +180,15 @@ def inspect(data, scenario, arm, mode, hosted):
     for name, group in GROUPS.items():
         measured = [by_id[i] for i in group if i in by_id]
         groups[name] = [sum(x['first_pose']==x['first_gl'] for x in measured),len(measured),len(group)]
+    progress = next((e[0] for e in log['pos'] if e[2]>0), None)
+    media_draw = next((e[0] for e in log['video'] if 0<e[2]<10000), None)
+    initial_swaps = [e[0] for e in updates if e[0] <= log['seek'][0][0]]
+    first_three = [e[0] for e in log['pos'] if 3000<=e[2]<10000]
     return dict(device=device, viewport=viewport, video_callback_ms=ms(log['video'][0][0]-start),
+                first_progress_ms=ms(progress-start) if progress else None,
+                video_after_progress_ms=ms(media_draw-start) if media_draw else None,
+                three_seconds_ms=ms(first_three[0]-start) if first_three else None,
+                first_phase_intervals=summary([b-a for a,b in zip(initial_swaps,initial_swaps[1:])]),
                 first_swap_ms=ms(updates[0][0]-start), availability_ms=ms(available-start),
                 availability_media=log['available'][0][3], total_ms=ms(log['end'][0][0]-start),
                 swap_intervals=summary([b[0]-a[0] for a,b in zip(updates,updates[1:])]),
@@ -140,8 +196,11 @@ def inspect(data, scenario, arm, mode, hosted):
                 worker_width=summary([e[4] for e in log['width'] if e[2]]),
                 append=summary([e[4] for e in log['appendEnd']]),
                 first_append_ms=ms(log['appendEnd'][0][4]), landing=log['landed'][0][2],
+                startup_previews_ms=[ms(e[0]-log['admit'][0][0]) for e in log['preview'] if e[0]<log['admit'][0][0]],
                 proposals=[e[2:4] for e in log['proposal']], preview=len(log['preview']),
                 hits=sum(e[2] for e in log['hits']), preempt=len(log['preempt']),
+                confirmed_issues=opportunities, activation_unobserved=(arm=='confirmed' and not opportunities),
+                first_visible_sync_replaced=superseded, gui_pose_changed_before_first_sync=skipped_gui,
                 first_miss=missed, sync_miss=no_sync, unobserved=absent, unproven_pixels=no_pixel,
                 later_holes=[i for i,v in by_id.items() if v['missed_poses'] and i not in missed],
                 groups=groups, ids=by_id)
@@ -166,7 +225,8 @@ def main():
                     if equal is None:
                         equal=basis
                     check(basis==equal, 'paired backend/viewport/oracle differ')
-                    if any(result[k] for k in ['first_miss','sync_miss','later_holes','unobserved','unproven_pixels']):
+                    if any(result[k] for k in ['first_miss','sync_miss','later_holes','unobserved','unproven_pixels',
+                                                'first_visible_sync_replaced','activation_unobserved']):
                         rejected.append(label)
                     print(label,json.dumps({k:v for k,v in result.items() if k!='ids'}))
                 except (IndexError,KeyError,ValueError,TypeError,OSError) as exc:

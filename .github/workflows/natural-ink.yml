@@ -13,11 +13,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     env:
-      ORIGINAL_KIT_ID: '16595353677'
-      ORIGINAL_KIT_SHA256: 0e87309b0719c580a361522ce13ee4c6736205a443bab84868f267db278123fc
-      NICONEON_TEST_SOURCE: dd545b3a39386024b74552ab0ff55e27b3ebdae0
-      STANDARD_RUNTIME_ID: '16598159981'
-      STANDARD_RUNTIME_SHA256: 98c4769418822036ace740e22b3354fa0dc4f4c31b84d2f7068bc976cd8bac43
+      ORIGINAL_KIT_ID: '16609157600'
+      ORIGINAL_KIT_SHA256: 2517f889b2cea283485683154b7c4933862c0cc81bb887b7c86bbd9cb1546177
+      ORIGINAL_DATA_ID: '16609805210'
+      ORIGINAL_DATA_SHA256: 64bb04338a324572e8068d2d20b9a88dcac3e3abe45430f892b81ccb14153bcb
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -27,7 +26,7 @@ jobs:
       - name: Stage source-checked GUI and worker trees
         shell: pwsh
         run: |
-          git diff --exit-code dd545b3a39386024b74552ab0ff55e27b3ebdae0 HEAD -- . ':!tests/qa/natural-ink' ':!.github/workflows/natural-ink.yml'
+          git diff --exit-code b87f1924808dbe006489f0bf9f3ce91651f759bd HEAD -- . ':!tests/qa/natural-ink/compare.py' ':!tests/qa/natural-ink/test_compare.py' ':!tests/qa/natural-ink/README.md' ':!.github/workflows/natural-ink.yml'
           if ($LASTEXITCODE) { throw 'Non-QA change' }
           python -B tests/qa/first-ink/test_check.py
           if ($LASTEXITCODE) { throw 'Parser regression' }
@@ -45,93 +44,55 @@ jobs:
           if ($LASTEXITCODE) { throw 'Natural app staging failed' }
           python -B tests/qa/natural-ink/test_compare.py
           if ($LASTEXITCODE) { throw 'Observer control failed' }
-      - name: Extract just the approved G1 synthetic clip
+      - name: Verify immutable Windows binaries, build inputs and observations
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'original-ink.zip'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ORIGINAL_KIT_ID/zip" -Headers $headers -OutFile $archive
-          if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:ORIGINAL_KIT_SHA256) { throw 'Prior test kit hash mismatch' }
-          New-Item -ItemType Directory -Path kit/media -Force | Out-Null
-          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-          try {
-              $entry = $zip.GetEntry('media/sm90001.mp4')
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$pwd/kit/media/sm90001.mp4")
-          } finally { $zip.Dispose() }
-          if ((Get-FileHash kit/media/sm90001.mp4).Hash -ine '6515210c9021160ae19f65e3237d092bee684a9a9247b68f55a5a61965227af4') { throw 'Wrong clip' }
-      - uses: msys2/setup-msys2@v2.33.0
-        with:
-          msystem: UCRT64
-          update: true
-          cache: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-qt6-base
-            mingw-w64-ucrt-x86_64-qt6-declarative
-            mingw-w64-ucrt-x86_64-qt6-tools
-            base-devel git python curl unzip patch
-      - name: Restore pinned Windows Qt downloads
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: C:/nqt-prebuilt
-          key: windows-ucrt64-qt-prebuilt-inputs-v1-${{ hashFiles('scripts/deps/windows-qt-prebuilt.sha256', 'scripts/deps/windows-qt-recipe.sha256', 'scripts/deps/windows-qt-sources.sha256') }}
-      - name: Verify prebuilt Qt and build the exact test source
-        shell: msys2 {0}
-        env:
-          NICONEON_WINDOWS_QT_DOWNLOADS_DIR: /c/nqt-prebuilt
-        run: |
-          set -euo pipefail
-          git merge-base --is-ancestor "$NICONEON_TEST_SOURCE" HEAD
-          scripts/deps/install_windows_qt_prebuilt.sh
-          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
-          test "$(pacman -Q mingw-w64-ucrt-x86_64-qt6-declarative)" = \
-            'mingw-w64-ucrt-x86_64-qt6-declarative 6.12.1-1'
-          for arm in gui worker; do
-            (
-              cd "/d/ink/$arm"
-              cmake --preset windows-release -DNICONEON_BUILD_APP=ON -DBUILD_TESTING=OFF
-              cmake --build --preset windows-release --target niconeon --parallel 4
-              test -s build/windows-release/niconeon.exe
-            )
-            cp "/d/ink/$arm/build/windows-release/niconeon.exe" "kit/$arm.exe"
-          done
-          cp /d/ink/{early.json,natural.json} tests/qa/natural-ink/{run.ps1,child.ps1,compare.py,test_compare.py,README.md} kit/
-          git rev-parse HEAD 'HEAD^{tree}' > kit/revision.txt
-          pacman -Q mingw-w64-ucrt-x86_64-{gcc,qt6-base,qt6-declarative,mpv} > kit/build.txt
-          (cd kit && sha256sum gui.exe worker.exe media/sm90001.mp4 run.ps1 child.ps1 compare.py test_compare.py README.md early.json natural.json revision.txt build.txt > SHA256SUMS)
-      - name: Download verified project runtime for the test executables
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip'
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:STANDARD_RUNTIME_ID/zip" -Headers $headers -OutFile $archive
-          if ((Get-FileHash -LiteralPath $archive).Hash -ine $env:STANDARD_RUNTIME_SHA256) { throw 'Project runtime archive hash mismatch' }
+          function Get-Pinned([string]$Artifact,[string]$Digest,[string]$Path) {
+              $archive = Join-Path $env:RUNNER_TEMP "$Artifact.zip"
+              Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$Artifact/zip" -Headers $headers -OutFile $archive
+              if ((Get-FileHash -LiteralPath $archive).Hash -ine $Digest) { throw 'Changed archive' }
+              Expand-Archive -LiteralPath $archive -DestinationPath $Path
+          }
+          Get-Pinned $env:ORIGINAL_KIT_ID $env:ORIGINAL_KIT_SHA256 kit
+          Get-Pinned $env:ORIGINAL_DATA_ID $env:ORIGINAL_DATA_SHA256 raw
+          if ((Get-Content kit/revision.txt)[0] -cne 'b87f1924808dbe006489f0bf9f3ce91651f759bd') { throw 'Unexpected binary source' }
+          if ((Get-FileHash kit/natural.json).Hash -ne (Get-FileHash D:/ink/natural.json).Hash) { throw 'Generated code differs' }
+          foreach ($line in Get-Content kit/SHA256SUMS) {
+              if ($line -cnotmatch '^([a-f0-9]{64}) [ *]([A-Za-z0-9_./-]+)$') { throw 'Missing checksum' }
+              if ((Get-FileHash "kit/$($Matches[2])").Hash -ine $Matches[1]) { throw 'Old kit changed' }
+          }
+          foreach ($file in 'README.md','test_compare.py','compare.py') {
+              Copy-Item -LiteralPath "tests/qa/natural-ink/$file" -Destination "kit/$file" -Force
+          }
+          Copy-Item -Path LICENSE,COPYING,SOURCE_CODE.md,THIRD_PARTY_NOTICES.txt -Destination kit/
+          git rev-parse HEAD 'HEAD^{tree}' | Set-Content -Encoding ascii kit/analyzer-revision.txt
+          Remove-Item -LiteralPath kit/SHA256SUMS
+          $dir = (Get-Item kit).FullName
+          Get-ChildItem -LiteralPath $dir -Recurse -File | Sort-Object FullName | ForEach-Object {
+              $relative = [IO.Path]::GetRelativePath($dir,$_.FullName).Replace('\','/')
+              "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $relative"
+          } | Set-Content -Encoding ascii kit/SHA256SUMS
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: qa-natural-ink-only
+          name: qa-natural-ink-verified
           path: kit/
           if-no-files-found: error
           retention-days: 14
-      - name: Native Windows QML with hosted software GL and synthetic media only
+      - name: Apply stronger comparison to the exact hosted launches without replaying them
         shell: pwsh
         run: |
-          kit/run.ps1 -RuntimeArchive (Join-Path $env:RUNNER_TEMP 'node-rehydration-runtime.zip') -Hosted
-      - name: Check natural timing, exact identities and visible pixel witnesses
-        if: always() && hashFiles('kit/results-*/*.json') != ''
-        shell: pwsh
-        run: |
-          $dir = Get-ChildItem -Path kit -Directory -Filter 'results-*'
-          python -B kit/compare.py "$($dir.FullName)" --hosted
+          $file = @(Get-ChildItem -LiteralPath raw -Recurse -File -Filter fresh-gui-timing.json)
+          if ($file.Count -ne 1) { throw 'Missing observations' }
+          $folder = $file[0].DirectoryName
+          Remove-Item -LiteralPath "$folder/summary.json"
+          python -B kit/compare.py "$folder" --hosted
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7.0.2
-        if: always() && hashFiles('kit/results-*/*.json') != ''
+        if: always() && hashFiles('raw/**/summary.json') != ''
         with:
-          name: qa-natural-ink-evidence
-          path: kit/results-*/
+          name: qa-natural-ink-checked-evidence
+          path: raw/
           retention-days: 14
