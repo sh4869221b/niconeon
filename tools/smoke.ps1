@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Use the Windows workflow for this packaged application test.'
 }
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 
 function Wait-ForControl([scriptblock]$Find, [string]$Description) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -63,11 +63,24 @@ function Test-PlaybackSpeed([string]$Stage, [double]$Rate) {
 # handles, checking both the parent dialog and this test's process first.
 Add-Type -TypeDefinition @'
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Threading;
 
 public static class TrialPicker {
+    // A blocked UI Automation or OLE call can outlive Wait-ForControl.
+    public static Timer Watch(Process player) {
+        return new Timer(_ => {
+            try {
+                if (!player.HasExited) {
+                    Console.Error.WriteLine("Timed out waiting for test player " + player.Id);
+                    player.Kill();
+                }
+            } catch (InvalidOperationException) { }
+        }, null, 60000, Timeout.Infinite);
+    }
+
     [DllImport("user32.dll")]
     static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll")]
@@ -103,6 +116,11 @@ public interface IDropSource {
     [PreserveSig] int GiveFeedback(uint effect);
 }
 
+[ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellItem {
+    void BindToHandler(IntPtr context, ref Guid handler, ref Guid iid, out IntPtr data);
+}
+
 [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
 public sealed class TrialDrop : IDropSource {
     [DllImport("ole32.dll")]
@@ -110,7 +128,11 @@ public sealed class TrialDrop : IDropSource {
     [DllImport("ole32.dll")]
     static extern void OleUninitialize();
     [DllImport("ole32.dll")]
-    static extern int DoDragDrop(IDataObject data, IDropSource source, uint allowed, out uint effect);
+    static extern int DoDragDrop(IntPtr data, IDropSource source, uint allowed, out uint effect);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IShellItem item);
+    [DllImport("user32.dll")]
+    static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     static extern bool GetCursorPos(out long point);
     [DllImport("user32.dll")]
@@ -142,19 +164,33 @@ public sealed class TrialDrop : IDropSource {
         return 0;
     }
 
-    public static void Send(uint appId, IDataObject data) {
+    public static void Send(uint appId, string path, int x, int y) {
         Exception failure = null;
         var thread = new Thread(() => {
             try {
                 Marshal.ThrowExceptionForHR(OleInitialize(IntPtr.Zero));
+                IShellItem item = null;
+                IntPtr data = IntPtr.Zero;
                 try {
-                    if (!OverPlayer(appId)) throw new InvalidOperationException("Unexpected drop target");
+                    // Ask the Shell for the same file object that Explorer
+                    // exposes, on the thread where the drag will run.
+                    var shellId = typeof(IShellItem).GUID;
+                    var handler = new Guid("B8C0BD9F-ED24-455C-83E6-D5390C4FE8C4"); // BHID_DataObject
+                    var dataId = typeof(IDataObject).GUID;
+                    SHCreateItemFromParsingName(path, IntPtr.Zero, ref shellId, out item);
+                    item.BindToHandler(IntPtr.Zero, ref handler, ref dataId, out data);
+                    if (!SetCursorPos(x, y) || !OverPlayer(appId)) throw new InvalidOperationException("Unexpected drop target");
                     var source = new TrialDrop(appId);
+                    Console.WriteLine("Starting Shell file drop");
                     int hr = DoDragDrop(data, source, Copy, out uint effect);
                     if (hr != Drop || effect != Copy) {
                         throw new InvalidOperationException($"DoDragDrop 0x{hr:X8}, effect={effect}, accepted={source.accepted}");
                     }
-                } finally { OleUninitialize(); }
+                } finally {
+                    if (data != IntPtr.Zero) Marshal.Release(data);
+                    if (item != null) Marshal.ReleaseComObject(item);
+                    OleUninitialize();
+                }
             } catch (Exception e) { failure = e; }
         });
         thread.IsBackground = true;
@@ -192,10 +228,7 @@ function Send-LocalDrop([string]$Path) {
     # MyGo registers an OLE drop target. Send an actual FileDrop data
     # object, with copy as the only allowed effect, to our own EXE.
     $bounds = $window.Current.BoundingRectangle
-    $data = [Windows.Forms.DataObject]::new()
-    $data.SetData([Windows.Forms.DataFormats]::FileDrop, [string[]]@($Path))
-    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
-    [TrialDrop]::Send($app.Id, $data)
+    [TrialDrop]::Send($app.Id, $Path, $bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
     Write-Output "OLE drop accepted: $([IO.Path]::GetFileName($Path))"
 }
 
@@ -246,6 +279,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
     if ($mode -eq 'local') { $start.ArgumentList = ('"{0}"' -f $clip) }
     if ($mode -eq 'demo') { $start.ArgumentList = ('--demo "{0}"' -f $clip) }
     $app = Start-Process @start
+    $watch = [TrialPicker]::Watch($app)
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
@@ -302,7 +336,8 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
             throw 'Application did not close cleanly'
         }
     } finally {
-        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+        $watch.Dispose()
+        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
         $app.Dispose()
     }
 }
