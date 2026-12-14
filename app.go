@@ -24,12 +24,13 @@ type application struct {
 	demoPath             string
 	volume               float64
 	muted                bool
+	preferredRate        float64
 	fetch                fetchComments
 	post                 func(func())
 }
 
 func newApplication() *application {
-	return &application{volume: 0.5, fetch: commentSource{}.fetch}
+	return &application{volume: 0.5, preferredRate: 1, fetch: commentSource{}.fetch}
 }
 
 func (a *application) start(args []string) {
@@ -129,6 +130,9 @@ func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
 	p := &playback{stream: stream, visible: true}
 	a.current, a.file, a.message, a.title = p, name, "", ""
 	stream.SetVolume(a.volume).SetMuted(a.muted)
+	if a.preferredRate != stream.Rate() {
+		p.pendingRate = a.preferredRate
+	}
 	stream.PrepareStart(0)
 	if demo {
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
@@ -260,7 +264,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 			at = time.Duration(preview * float64(time.Second))
 		}
 		ui.Text(c, formatPlaybackTime(at)+" / "+formatPlaybackDuration(duration))
-		drawRate(c, p)
+		a.drawRate(c)
 		label := "消音"
 		if s.Muted() {
 			label = "消音解除"
@@ -276,7 +280,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		}
 	})
 	if p.rateNotice != "" {
-		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12)
+		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()
 	}
 	a.drawComments(c, p)
 	if !c.FocusTakesText() {
@@ -331,15 +335,17 @@ var (
 	rateLabels = []string{"0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×"}
 )
 
-func drawRate(c *ui.Context, p *playback) {
-	index := slices.Index(rates, p.stream.Rate())
-	if index < 0 {
-		index = 2
+func (a *application) selectRate(rate float64) {
+	if a.current.setRate(rate) {
+		a.preferredRate = rate
 	}
-	label := rateLabels[index]
+}
+
+func (a *application) drawRate(c *ui.Context) {
+	label := strconv.FormatFloat(a.current.stream.Rate(), 'f', -1, 64) + "×"
 	if ui.Select(c, &label, rateLabels).Width(88).Label("再生速度").Tooltip("再生速度").Changed() {
 		if i := slices.Index(rateLabels, label); i >= 0 {
-			p.setRate(rates[i])
+			a.selectRate(rates[i])
 			c.Invalidate()
 		}
 	}

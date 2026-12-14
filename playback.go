@@ -20,6 +20,7 @@ type commentJob struct {
 // publishes a complete immutable cue slice through Window.Update.
 type playback struct {
 	startDeadline                 time.Duration
+	pendingRate                   float64
 	failure                       string
 	stream                        *ui.VideoPlayer
 	scrub                         ui.SliderScrub
@@ -123,16 +124,17 @@ func (p *playback) toggle() {
 	}
 }
 
-func (p *playback) setRate(rate float64) {
+func (p *playback) setRate(rate float64) bool {
 	if err := p.stream.TrySetRate(rate); err != nil {
-		p.rateNotice = fmt.Sprintf("%g× は使用できません。%g× を維持します", rate, p.stream.Rate())
-		return
+		p.rateNotice = fmt.Sprintf("この動画では Windows が %g× を受け付けませんでした。現在は %g× です。", rate, p.stream.Rate())
+		return false
 	}
 	// Media Foundation resumes at the engine's default rate. In this
 	// MyGo version TrySetRate checks and changes only the current rate.
 	// SetRate also sets the default, but must only see accepted values.
 	p.stream.SetRate(rate)
 	p.rateNotice = ""
+	return true
 }
 
 func (p *playback) setVisible(visible bool) {
@@ -147,6 +149,13 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 	var current time.Duration
 	ui.Box(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
 		view := ui.Video(c, s).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))
+		// Video advances loading. The first ready picture is still paused
+		// until Present releases PrepareStart. Try the preference once, before
+		// playback and the first selector, even if this source rejects it.
+		if p.pendingRate != 0 && s.Ready() && s.Err() == nil {
+			p.setRate(p.pendingRate)
+			p.pendingRate = 0
+		}
 		current = s.Position()
 		vw, vh := s.Size()
 		if !s.Ready() || s.Preparing() || s.Err() != nil || vw <= 0 || vh <= 0 {
