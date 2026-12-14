@@ -11,10 +11,11 @@ import (
 
 // Leave the envelope and thread metadata to encoding/json. Their two arrays
 // share a retention budget, even when a thread has many filtered rows.
-func (parts commentBlocks) decode(expected map[threadTarget]bool) (fetchedComments, error) {
+func (parts commentBlocks) decode(expected map[threadTarget]bool, video string, key posterKey) (fetchedComments, error) {
 	var envelope streamEnvelope[struct{ Threads commentThreads }]
 	threads := &envelope.Data.Threads
 	threads.expected = expected
+	threads.video, threads.key = video, key
 	threads.incomplete = len(expected) == 0
 	// A brace count is only a capacity hint. Bound it for deeply nested
 	// metadata and strings containing braces. The decoder enforces the cap.
@@ -35,6 +36,9 @@ func (parts commentBlocks) decode(expected map[threadTarget]bool) (fetchedCommen
 		}
 		err = jsonv2.UnmarshalRead(io.MultiReader(readers...), &envelope, guestJSON)
 	}
+	if threads.keyError {
+		return fetchedComments{}, errPosterData
+	}
 	if err != nil || !threads.seen {
 		return fetchedComments{}, errInvalidStreamJSON
 	}
@@ -47,6 +51,9 @@ func (parts commentBlocks) decode(expected map[threadTarget]bool) (fetchedCommen
 }
 
 type commentThreads struct {
+	video      string
+	key        posterKey
+	keyError   bool
 	commands   []string
 	rows       []timedComment
 	expected   map[threadTarget]bool
@@ -156,7 +163,8 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 	if first.Kind() != '{' {
 		return errInvalidStreamJSON
 	}
-	var body, vpos, commands bool
+	var body, vpos, commands, user bool
+	var userID string
 	for {
 		t, err := d.ReadToken()
 		if err != nil {
@@ -168,7 +176,22 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 		if t.Kind() != '"' {
 			return errInvalidStreamJSON
 		}
-		switch commentField(t.String()) {
+		field := t.String()
+		switch commentField(field) {
+		case "userId":
+			// A missing, non-string, noncanonical or ambiguous identity
+			// cannot identify an author. Keep the comment itself.
+			userID = ""
+			if keep && !user && field == "userId" && d.PeekKind() == '"' {
+				var value jsontext.Token
+				value, err = d.ReadToken()
+				if err == nil {
+					userID = value.String()
+				}
+			} else {
+				err = d.SkipValue()
+			}
+			user = true
 		case "body":
 			kind := d.PeekKind()
 			if body || kind != '"' && kind != 'n' {
@@ -218,6 +241,13 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 	if !body || !vpos {
 		threads.incomplete = true
 		row.Body = ""
+	} else if keep && userID != "" {
+		// Commands can follow userId in the response.
+		row.poster, err = threads.key.identify(threads.video, userID, row.Commands)
+		if err != nil {
+			threads.keyError = true
+			return err
+		}
 	}
 	return nil
 }
@@ -236,7 +266,7 @@ func commentField(key string) string {
 	if key == "" {
 		return ""
 	}
-	// The three initials have only ASCII case equivalents. Select one
+	// The recognized initials have only ASCII case equivalents. Select one
 	// candidate before comparing the whole key, including Unicode folds.
 	var name string
 	switch key[0] {
@@ -244,6 +274,8 @@ func commentField(key string) string {
 		name = "body"
 	case 'c', 'C':
 		name = "commands"
+	case 'u', 'U':
+		name = "userId"
 	case 'v', 'V':
 		name = "vposMs"
 	default:

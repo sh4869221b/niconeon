@@ -41,7 +41,7 @@ func TestPublicComments(t *testing.T) {
 	watch, threads := response(200, testWatch), response(200, testThreads)
 	watch.Header.Set("Set-Cookie", "test=ignore; Domain=nicovideo.jp; Path=/")
 	threads.ContentLength = -1
-	source := commentSource{transportFunc(func(r *http.Request) (*http.Response, error) {
+	source := commentSource{transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		requests++
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" ||
 			r.Header.Get("X-Frontend-ID") != "6" || r.Header.Get("X-Niconico-Language") != "ja-jp" ||
@@ -97,7 +97,7 @@ func TestGuestOverlayUsesCurrentPlaybackTime(t *testing.T) {
 	defer app.close()
 	updates := make(chan func(), 1)
 	app.post = func(f func()) { updates <- f }
-	app.fetch = (commentSource{transportFunc(func(r *http.Request) (*http.Response, error) {
+	app.fetch = (commentSource{transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
 		case "/api/watch/v3_guest/sm9":
 			return response(200, testWatch), nil
@@ -167,7 +167,7 @@ func TestCommentsFailClosed(t *testing.T) {
 				queue = append(queue, tc.second)
 			}
 			requests := 0
-			source := commentSource{transportFunc(func(r *http.Request) (*http.Response, error) {
+			source := commentSource{transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 				if requests >= len(queue) {
 					t.Fatal("followed redirect or made extra request")
 				}
@@ -196,7 +196,7 @@ func TestFetchCancellation(t *testing.T) {
 			defer cancel()
 			started := make(chan struct{})
 			result := make(chan error, 1)
-			source := commentSource{transportFunc(func(r *http.Request) (*http.Response, error) {
+			source := commentSource{transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method != phase {
 					return response(200, testWatch), nil
 				}
@@ -241,7 +241,7 @@ func TestCommentsReadLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result, err := blocks.decode(nil); err != nil || len(result.rows) != 3 {
+		if result, err := blocks.decode(nil, "sm9", posterKey{}); err != nil || len(result.rows) != 3 {
 			t.Fatalf("chunked decode: %v, rows=%d", err, len(result.rows))
 		}
 		broken := io.MultiReader(strings.NewReader(testThreads), iotest.ErrReader(io.ErrUnexpectedEOF))
@@ -253,7 +253,7 @@ func TestCommentsReadLimits(t *testing.T) {
 		t.Fatal("accepted oversized response")
 	}
 	for i := 0; i <= len(testThreads); i++ {
-		result, err := (commentBlocks{[]byte(testThreads[:i]), []byte(testThreads[i:])}).decode(nil)
+		result, err := (commentBlocks{[]byte(testThreads[:i]), []byte(testThreads[i:])}).decode(nil, "sm9", posterKey{})
 		if err != nil || len(result.rows) != 3 {
 			t.Fatalf("split at byte %d: %v", i, err)
 		}
@@ -268,7 +268,7 @@ func TestCommentsReadLimits(t *testing.T) {
 	}
 	b.WriteString(`]}]}}`)
 	expected := map[threadTarget]bool{{"1", "main"}: true}
-	result, err := (commentBlocks{[]byte(b.String())}).decode(expected)
+	result, err := (commentBlocks{[]byte(b.String())}).decode(expected, "sm9", posterKey{})
 	rows := result.rows
 	if err != nil || len(rows) != nativeCommentLimit || result.cacheable {
 		t.Fatalf("row limit %d, %v", len(rows), err)
@@ -282,7 +282,7 @@ func TestCommentsReadLimits(t *testing.T) {
 }
 
 func TestNoRequestForInvalidID(t *testing.T) {
-	source := commentSource{transportFunc(func(*http.Request) (*http.Response, error) { t.Fatal("invalid ID left device"); return nil, nil })}
+	source := commentSource{transport: transportFunc(func(*http.Request) (*http.Response, error) { t.Fatal("invalid ID left device"); return nil, nil })}
 	for _, id := range []string{"", "sm9?x", "http://example.invalid", "sm9/../../sm10", "12345", "sm01"} {
 		if _, err := source.fetch(t.Context(), id); !errors.Is(err, errInvalidID) {
 			t.Errorf("%q: %v", id, err)

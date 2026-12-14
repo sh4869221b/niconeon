@@ -18,7 +18,7 @@ func fallbackPlayer(t *testing.T, store commentCache) (*application, <-chan func
 	t.Cleanup(a.close)
 	updates := make(chan func(), 4)
 	a.post = func(update func()) { updates <- update }
-	a.fetch = (commentSource{transportFunc(func(*http.Request) (*http.Response, error) {
+	a.fetch = (commentSource{transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("synthetic transport failure")
 	})}).fetch
 	a.cache.load, a.cache.save = store.load, store.write
@@ -89,7 +89,7 @@ func TestCommentFallbackEligibility(t *testing.T) {
 			return fetchedComments{}, context.DeadlineExceeded
 		}, true},
 		{"other video in watch", syntheticGuest(strings.Replace(testWatch, "sm9", "nm9", 1), testThreads), true},
-		{"canceled transport", (commentSource{transportFunc(func(*http.Request) (*http.Response, error) {
+		{"canceled transport", (commentSource{transport: transportFunc(func(*http.Request) (*http.Response, error) {
 			return nil, context.Canceled
 		})}).fetch, false},
 		{"invalid request", func(context.Context, string) (fetchedComments, error) {

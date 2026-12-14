@@ -17,7 +17,11 @@ import (
 const emptyThreads = `{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[],"commentCount":0},{"id":"1","fork":"owner","comments":[]}]}}`
 
 func syntheticGuest(watch, threads string) fetchComments {
-	return (commentSource{transportFunc(func(r *http.Request) (*http.Response, error) {
+	return syntheticGuestWithKey(watch, threads, posterKey{})
+}
+
+func syntheticGuestWithKey(watch, threads string, key posterKey) fetchComments {
+	return (commentSource{key: key, transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
 			return nil, errors.New("unexpected credentials")
 		}

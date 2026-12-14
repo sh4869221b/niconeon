@@ -99,6 +99,7 @@ type danmakuCue struct {
 	start, end int64
 	style      commentStyle
 	row        uint16 // index in the original time-sorted rows
+	poster     posterToken
 }
 
 // makeDanmakuCues consumes rows normalized by nativeComments.
@@ -132,7 +133,7 @@ func makeDanmakuCues(comments []timedComment) []danmakuCue {
 		if len(cues) > 0 && cues[len(cues)-1].start > start {
 			ordered = false
 		}
-		cues = append(cues, danmakuCue{body, start, start + lifetime, style, uint16(i)})
+		cues = append(cues, danmakuCue{body, start, start + lifetime, style, uint16(i), c.poster})
 	}
 	if ordered {
 		return cues
