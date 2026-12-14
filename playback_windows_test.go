@@ -129,6 +129,40 @@ func TestWindowsPlayback(t *testing.T) {
 				t.Fatalf("backward seek did not restore fixed cue: yellow=%d cyan=%d", yellow, cyan)
 			}
 			t.Logf("readback: %d counter pixels and %d yellow cue pixels; overlay toggle and bidirectional paused seek passed", white, yellow)
+			// Read the picture independently of the player's clock. In
+			// generate_sample.py each lit block is a second and the gold
+			// marker advances one slot per frame (60 fps).
+			acquirePicture := func() time.Duration {
+				t.Helper()
+				frame()
+				pixel := func(x, y int) []byte {
+					i := 4 * (y*height/270*width + x*width/480)
+					return pixels[i : i+3] // BGR
+				}
+				seconds := -1
+				for i := range 16 {
+					c := pixel(88+20*i, 196)
+					if c[0] > 160 && c[1] > 160 && c[2] < 150 {
+						seconds = i
+					}
+				}
+				for i := range 60 {
+					c := pixel(63+6*i, 212)
+					if seconds >= 0 && c[0] < 145 && c[1] > 150 && c[2] > 205 {
+						return time.Duration(60*seconds+i) * time.Second / 60
+					}
+				}
+				t.Fatalf("no video time marker at %v", at)
+				return 0
+			}
+			readPicture := func() pictureSample {
+				t.Helper()
+				sample, ok := samplePicture(time.Now, acquirePicture)
+				if !ok {
+					t.Fatalf("no picture acquired within %v: spans=%v", maxPictureSpan, sample.spans)
+				}
+				return sample
+			}
 			// ConfirmedPosition reads IMFMediaEngine::GetCurrentTime and
 			// excludes pending seeks. Rate alone is just MyGo's cached value.
 			measure := func(label string, rate float64) {
@@ -138,22 +172,29 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 				from := at
 				poll("advancing media clock", func() bool { return at > from+200*time.Millisecond })
-				start, ok := s.ConfirmedPosition()
+				pictureStart := readPicture()
+				start, ok := sampleClock(time.Now, s.ConfirmedPosition)
 				if !ok {
 					t.Fatal("no confirmed start position")
 				}
-				begin := time.Now()
-				poll("rate sample", func() bool { return time.Since(begin) >= 800*time.Millisecond })
-				end, ok := s.ConfirmedPosition()
-				elapsed := time.Since(begin)
+				poll("rate sample", func() bool { return time.Since(start.wall) >= rateWindow })
+				pictureEnd := readPicture()
+				end, ok := sampleClock(time.Now, s.ConfirmedPosition)
+				elapsed := end.wall.Sub(start.wall)
 				if !ok || s.Ended() {
 					t.Fatal("lost the media clock during playback")
 				}
-				measured := float64(end-start) / float64(elapsed)
-				t.Logf("%s: selected %g×, measured %.2f× (%v media / %v elapsed), frame=%d ms, overlay=%d ms",
-					label, s.Rate(), measured, end-start, elapsed, at.Milliseconds(), p.danmaku.last)
+				delta := end.media - start.media
+				measured := float64(delta) / float64(elapsed)
+				pictureElapsed := pictureEnd.wall.Sub(pictureStart.wall)
+				rendered := float64(pictureEnd.media-pictureStart.media) / float64(pictureElapsed)
+				t.Logf("%s: selected %g×, measured %.2f× (%v media / %v elapsed), rendered %.2f× over %v, frame=%d ms, overlay=%d ms, read spans=%v/%v, picture spans=%v/%v (limit %v)",
+					label, s.Rate(), measured, delta, elapsed, rendered, pictureElapsed, at.Milliseconds(), p.danmaku.last, start.span, end.span, pictureStart.spans, pictureEnd.spans, maxPictureSpan)
 				if measured < rate-0.2 || measured > rate+0.2 {
 					t.Errorf("%s: requested %g×, got %.2f×", label, rate, measured)
+				}
+				if !(rendered >= rate-0.2 && rendered <= rate+0.2) {
+					t.Errorf("%s: requested %g×, picture advanced at %.2f×", label, rate, rendered)
 				}
 				if s.Muted() || s.Volume() != 0.1 {
 					t.Fatalf("%s: audio controls changed", label)

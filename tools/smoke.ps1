@@ -632,6 +632,12 @@ foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
                 Test-PlaybackSpeed 'B after resume' 2
                 Select-Speed '1.5×'
                 Test-PlaybackSpeed 'B after manual change' 1.5
+                # B is silent via the picker and has audio in the bundled case.
+                Select-Speed '1×'
+                Test-PlaybackSpeed 'B back to normal while playing' 1
+                Resume-Player
+                Test-PlaybackSpeed 'B back to normal after resume' 1
+                Select-Speed '1.5×'
                 if ($mode -eq 'picker') { Send-LocalDrop $third } else { Select-LocalSample '開く' $third }
                 Wait-ForSwitch $third
                 Test-PlaybackSpeed 'C after switch' 1.5
