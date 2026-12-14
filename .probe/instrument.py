@@ -11,32 +11,14 @@ def patch(src, before, after):
     return src.replace(before, after)
 
 mod = subprocess.check_output(['go','list','-mod=readonly','-m','-f','{{.Dir}}','github.com/egoist/mygo'],text=True).strip()
-copy = root.parent / 'trace-mygo-b'
+copy = root.parent / 'trace-mygo-e'
 shutil.copytree(mod, copy, copy_function=shutil.copyfile)
 shutil.copyfile('go.mod','trace.mod')
 shutil.copyfile('go.sum','trace.sum')
-subprocess.run(['go','mod','edit','-modfile=trace.mod','-replace=github.com/egoist/mygo=../trace-mygo-b'], check=True)
+subprocess.run(['go','mod','edit','-modfile=trace.mod','-replace=github.com/egoist/mygo=../trace-mygo-e'], check=True)
 mf = copy / 'ui/video/mf_windows.go'
 src = mf.read_text()
-src = patch(src, 'func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {',
-    '''func (e *mfEngine) event(event uint32, param1 uintptr, param2 uint32) {
-    if event==20 || event==8 || event==9 || event==13 || event==16 || event==17 || event==12 {
-        record53("event",float64(event),0)
-    }''')
 src = patch(src, 'e.pausedSeek.transferred(pts)', 'lastPTS53 = time.Duration(pts)*100\n            e.pausedSeek.transferred(pts)')
-src = patch(src, 'callSetDouble(e.engine, engineSetDefaultRate, r)\n\tcallSetDouble(e.engine, engineSetPlaybackRate, r)',
-    '''record53("default",r,callSetDouble(e.engine, engineSetDefaultRate, r))
-    record53("current",r,callSetDouble(e.engine, engineSetPlaybackRate, r))''')
-src = patch(src,'result := callSetDouble(e.engine, engineSetPlaybackRate, r)',
-    '''record53("request",r,0)
-    result := callSetDouble(e.engine, engineSetPlaybackRate, r)
-    record53("accepted",r,result)''')
-src = patch(src, 'traceMeasure58Playback(e.id, "play", started, call(e.engine, enginePlay))',
-    '''record53("play",0,0)
-    traceMeasure58Playback(e.id, "play", started, call(e.engine, enginePlay))''')
-src = patch(src, 'traceMeasure58Playback(e.id, "pause", started, call(e.engine, enginePause))',
-    '''record53("pause",0,0)
-    traceMeasure58Playback(e.id, "pause", started, call(e.engine, enginePause))''')
 src += (probe/'observe.txt').read_text()
 mf.write_text(src)
 test = root / 'playback_windows_test.go'

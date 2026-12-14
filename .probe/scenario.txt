@@ -1,58 +1,47 @@
-// Exercise the UI's sequence of accepted controls either side of the
-// native seek-complete and play notifications, without a fixed delay.
-for cycle=1;cycle<=48;cycle++{
+// No hooks in the setter or event handler. Alternate at live frame
+// boundaries to sample independent interleavings in the native decoder.
+// Short observations are a trigger for the full failed-rate diagnostic.
+counts:=map[float64]int{}
+alerts:=0
+for cycle=1;cycle<=24;cycle++{
     video.Reset53()
     p.setRate(1.5)
     seek(1250*time.Millisecond)
     p.toggle()
     from:=at
-    poll("prior 1.5x clock",func()bool{return at>from+250*time.Millisecond})
-    a:=snapshot()
-    poll("prior established rate",func()bool{return at>a.Frame+300*time.Millisecond})
-    b:=snapshot()
-    old:=(b.Clock-a.Clock)/(b.Wall-a.Wall).Seconds()
-    if old<1.3||old>1.7 { t.Errorf("prior %d got %gx",cycle,old) }
-    const target=2500*time.Millisecond
-    mode:=[]string{"seek-live","seek-frame","seek-confirmed","resume","resume-seek","resume-confirmed","seek-next","rapid"}[(cycle-1)%8]
-    switch mode {
-    case "seek-live":
-        p.seek(target)
-    case "seek-frame":
-        p.seek(target)
+    poll("previous rate advancing",func()bool{return at>from+250*time.Millisecond})
+    for j:=0; j<48 && at<9500*time.Millisecond; j++ {
+        speed:=[]float64{1,1.5}[j%2]
+        before:=time.Now()
+        if !p.setRate(speed) {t.Fatal(p.rateNotice)}
+        accepted:=time.Now()
         frame()
-    case "seek-confirmed":
-        p.seek(target)
-        poll("seek completed",func()bool{pos,ok:=s.ConfirmedPosition();return ok&&pos>=target})
-    case "resume":
-        p.toggle()
-        p.toggle()
-    case "resume-seek":
-        p.toggle()
-        p.seek(target)
-        p.toggle()
-    case "resume-confirmed":
-        p.toggle()
-        seek(target)
-        p.toggle()
-    case "rapid":
-        p.setRate(2)
-        p.setRate(1.5)
-    }
-    pre:=snapshot()
-    p.setRate(1)
-    setter=snapshot()
-    firstAt=at
-    if mode=="seek-next" { p.seek(target) }
-    poll("current position available",func()bool{_,ok:=s.ConfirmedPosition();return ok})
-    t.Logf("case %s %d %s prior %.4fx before %+v", name, cycle, mode, old, pre)
-    measure(mode,1)
-    if wrong {
-        measure("unchanged",1)
-        p.setRate(1)
-        measure("reissue",1)
-        p.toggle()
-        p.toggle()
-        measure("pauseplay",1)
+        pos,ok:=s.ConfirmedPosition()
+        if !ok{t.Fatal("unconfirmed first sample")}
+        base:=time.Now()
+        poll("frame cadence",func()bool{return time.Since(base)>=55*time.Millisecond})
+        end,ok:=s.ConfirmedPosition()
+        if !ok{t.Fatal("unconfirmed second sample")}
+        wall:=time.Since(base)
+        got:=float64(end-pos)/float64(wall)
+        counts[speed]++
+        if got>speed+.2 || got<speed-.2{
+            alerts++
+            firstAt=at
+            setter=snapshot()
+            t.Logf("alert %s #%d.%d target=%gx got=%.5fx read=%v/%v elapsed since set=%v set cost=%v state=%+v",name,cycle,j,speed,got,end-pos,wall,time.Since(accepted),accepted.Sub(before),setter)
+            measure("probe",speed)
+            if wrong {
+                measure("unchanged",speed)
+                p.setRate(speed)
+                measure("reissue",speed)
+                p.toggle()
+                p.toggle()
+                measure("pauseplay",speed)
+                break
+            }
+        }
     }
     p.toggle()
 }
+t.Logf("cadence results %s: %v alerts=%d", name, counts,alerts)
