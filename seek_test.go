@@ -41,7 +41,23 @@ func TestDanmakuToggleAtMediaTime(t *testing.T) {
 	a.replace(testStream(t), "clock.mp4", false)
 	p := a.current
 	p.cues = seekCues(5000)
-	view := ui.NewTester(a.draw, 900, 540)
+	// A click can cause several redraws. Check every visible frame so
+	// the first one cannot briefly show the pre-toggle rows.
+	view := ui.NewTester(func(c *ui.Context) {
+		a.draw(c)
+		if !p.visible || p.danmaku.width == 0 {
+			return
+		}
+		ms := p.stream.Position().Milliseconds()
+		if p.danmaku.last != ms {
+			t.Errorf("visible overlay at %d ms, media at %d ms", p.danmaku.last, ms)
+		}
+		for _, item := range p.danmaku.active {
+			if item.start > ms || item.end <= ms {
+				t.Errorf("stale row %d at %d ms", item.row, ms)
+			}
+		}
+	}, 900, 540)
 	view.Frame()
 	checkSeekRows(t, p, 0, 0)
 	click(t, view, "弾幕")
