@@ -225,7 +225,13 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		}
 		ms := current.Milliseconds()
 		r := p.viewport
-		p.danmaku.draw(c, danmakuBounds(r, videoBounds(r, vw, vh)), p.cues, ms)
+		picture := videoBounds(r, vw, vh)
+		canvas := danmakuBounds(r, picture)
+		p.danmaku.draw(c, canvas, p.cues, ms)
+		if p.allCues != nil && p.danmaku.dragSource(c, canvas, picture) {
+			p.toggle()
+			c.Invalidate()
+		}
 		revision, frame := p.danmaku.prewarm.revision, c.Now()
 		view.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			r.X, r.Y = 0, 0

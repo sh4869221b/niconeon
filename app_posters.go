@@ -10,12 +10,14 @@ import (
 )
 
 const (
-	posterLoadNotice = "NGユーザーを読み込めません。投稿者を識別できるコメントと保存を停止しました。"
-	posterSaveNotice = "NGユーザーを保存できませんでした。一覧は変更していません。"
+	posterLoadNotice  = "NGユーザーを読み込めません。投稿者を識別できるコメントと保存を停止しました。"
+	posterSaveNotice  = "NGユーザーを保存できませんでした。一覧は変更していません。"
+	posterLimitNotice = "登録上限に達しました。登録済み一覧から解除してください。"
 )
 
 type appPosters struct {
 	entries          []posterToken
+	undo             posterToken // last successful addition this session, never loaded from disk
 	save             func([]posterToken) error
 	done             chan error
 	writing          bool
@@ -60,6 +62,7 @@ func (a *application) changePoster(token posterToken, block bool) {
 	next := slices.Clone(e.entries)
 	if block {
 		if len(next) >= maxBlockedPosters {
+			e.notice = posterLimitNotice
 			return
 		}
 		next = append(next, token)
@@ -84,7 +87,10 @@ func (a *application) changePoster(token posterToken, block bool) {
 			e.entries = next
 			e.message = "NGユーザーを解除しました。"
 			if block {
+				e.undo = token
 				e.message = "NGユーザーを登録しました。"
+			} else if e.undo == token {
+				e.undo = ""
 			}
 			if p := a.current; p != nil {
 				p.filterPosters(next)
@@ -109,7 +115,32 @@ func (token posterToken) label() string {
 func (a *application) drawPosters(c *ui.Context) {
 	e := &a.posters
 	p := a.current
-	if ui.Button(c, "NGユーザー").Tooltip("コメントから投稿者を登録・解除").Disabled(e.save == nil).Clicked() {
+	label := "NGユーザー"
+	moving := p != nil && p.danmaku.drag.moving && p.danmaku.drag.token != ""
+	if e.writing {
+		label = "NG保存中…"
+	} else if moving {
+		label = "NGにドロップ"
+	}
+	target := ui.Button(c, label).Width(122).Label("NGユーザー").
+		Tooltip("弾幕をここにドラッグしてNG登録。クリックで一覧を開く").Disabled(e.save == nil || e.writing)
+	if p != nil && p.visible && c.WindowActive() && !e.open && !e.writing {
+		if moving {
+			target.BorderColor(c.Theme().Accent)
+			if _, over := ui.DragOver[*posterDrag](target); over {
+				target.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
+			}
+		}
+		if drag, ok := ui.Drop[*posterDrag](target); ok && drag == &p.danmaku.drag {
+			a.changePoster(drag.token, true)
+			c.Invalidate()
+		}
+	}
+	if ui.Button(c, "NG登録を取り消す").Hidden(e.undo == "").Disabled(e.writing).Clicked() {
+		a.changePoster(e.undo, false)
+		c.Invalidate()
+	}
+	if target.Clicked() {
 		e.open, e.message = true, ""
 		e.registered = p == nil || len(p.cues) == 0
 		e.list = ui.ListState{}
@@ -147,7 +178,7 @@ func (a *application) drawPosters(c *ui.Context) {
 		case e.registered:
 			hint = "登録順に表示しています。解除すると現在の動画にもすぐに反映されます。"
 		case len(e.entries) >= maxBlockedPosters:
-			hint = "登録上限に達しました。登録済み一覧から解除してください。"
+			hint = posterLimitNotice
 		case n == 0:
 			hint = "登録できるコメントがありません。"
 		}
