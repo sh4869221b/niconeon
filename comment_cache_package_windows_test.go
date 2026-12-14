@@ -125,8 +125,12 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	check := func(id, body string) commentSnapshot {
 		t.Helper()
 		s, err := store.load(id)
+		color := uint32(0xffff00)
+		if id == "nm9" {
+			color = 0x00ffff
+		}
 		if err != nil || len(s.rows) != 1 || s.rows[0].Body != body || s.rows[0].VposMs != 0 ||
-			parseCommentStyle(s.rows[0].Commands) != (commentStyle{topComment, 38, 0xffff00}) {
+			parseCommentStyle(s.rows[0].Commands) != (commentStyle{topComment, 38, color}) {
 			t.Fatalf("wrong cache after process exit for %s: %v", id, err)
 		}
 		if _, err := os.Lstat(filepath.Join(string(store), appName, "comments", id+".lock")); !errors.Is(err, os.ErrNotExist) {
@@ -142,25 +146,56 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	if _, err := store.load("nm9"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("different ID matched the first file")
 	}
-	run("manual", "nm9", strings.Replace(reply, "FIRST", "SECOND", 1), ok, "yellow")
-	check("nm9", "SECOND")
+	// Different colors make the actual pixels distinguish the two saved
+	// IDs, as well as a partial live result from the older saved one.
+	secondReply := strings.NewReplacer("FIRST", "SECOND", "yellow", "cyan").Replace(reply)
+	run("manual", "nm9", secondReply, ok, "cyan")
+	second := check("nm9", "SECOND")
 	for _, partial := range []string{
 		guestThreads(mainThread),
 		guestThreads(strings.Replace(mainThread, liveRow, liveRow+`,{"body":"no time"},{"vposMs":1}`, 1), ownerThread),
 	} {
-		run("filename", "sm9", partial, ok, "yellow")
+		run("filename", "sm9", strings.Replace(partial, "yellow", "cyan", 1), ok, "cyan")
 		if !check("sm9", "FIRST").fetchedAt.Equal(first.fetchedAt) {
 			t.Fatal("live display of a partial reply replaced the last complete snapshot")
 		}
 	}
-	run("filename", "sm9", "", "コメントを取得できませんでした（HTTP 503）", "hidden")
+	const saved = "保存済みコメント 1 件"
+	const unavailable = "コメントを取得できませんでした（HTTP 503）"
+	run("switch", "sm9", "", saved, "yellow")
+	run("manual", "nm9", "{", saved, "cyan")
+	run("filename", "sm9", strings.Replace(emptyThreads, `"commentCount":0`, `"commentCount":1`, 1), saved, "yellow")
+	run("filename", "so9", "", unavailable, "hidden")
+	if _, err := store.load("so9"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("missing entry was created on failure")
+	}
+	renamed, err := os.ReadFile(cacheFile(store, "nm9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, data := range map[string][]byte{"so10": []byte("{"), "so11": renamed} {
+		path := cacheFile(store, id)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		run("filename", id, "", unavailable, "hidden")
+		if after, err := os.ReadFile(path); err != nil || !bytes.Equal(data, after) {
+			t.Fatalf("modified corrupt or renamed cache for %s: %v", id, err)
+		}
+	}
+	if !check("nm9", "SECOND").fetchedAt.Equal(second.fetchedAt) {
+		t.Fatal("manual fallback changed the saved timestamp")
+	}
 	const noComments = "表示できるコメントはありません"
-	run("filename", "sm9", strings.Replace(emptyThreads, `"commentCount":0`, `"commentCount":1`, 1), noComments, "hidden")
-	run("filename", "so9", emptyThreads, noComments, "hidden")
-	if empty, err := store.load("so9"); err != nil || empty.rows == nil || len(empty.rows) != 0 {
+	run("filename", "nm9", emptyThreads, noComments, "hidden")
+	empty, err := store.load("nm9")
+	if err != nil || empty.rows == nil || len(empty.rows) != 0 || !empty.fetchedAt.After(second.fetchedAt) {
 		t.Fatalf("could not reopen explicit zero: %v", err)
 	}
-	t.Log("reopened so9 with an explicit empty comment list")
+	run("filename", "nm9", "", "保存済みコメント 0 件", "hidden")
+	if got, err := store.load("nm9"); err != nil || !got.fetchedAt.Equal(empty.fetchedAt) || len(got.rows) != 0 {
+		t.Fatal("fallback changed the authoritative empty snapshot")
+	}
 	run("demo", "sm9", "", "同期デモ（合成コメント・通信なし）", "yellow")
 	run("locked", "sm9", strings.Replace(reply, "FIRST", "BLOCKED", 1), ok+cacheSaveNotice, "yellow")
 	if !check("sm9", "FIRST").fetchedAt.Equal(first.fetchedAt) {
@@ -170,7 +205,6 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	if !check("sm9", "UPDATED").fetchedAt.After(first.fetchedAt) {
 		t.Fatal("normal refresh did not replace the old entry")
 	}
-	check("nm9", "SECOND")
 	if _, err := os.Stat(filepath.Join(config, appName, "settings.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unexpected settings write")
 	}

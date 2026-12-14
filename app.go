@@ -22,7 +22,7 @@ type application struct {
 	closed, picking    bool
 	message, title     string
 	settings           appSettings
-	cache              commentWriter
+	cache              appCommentCache
 	fontEditor         fontSizeEditor
 	demoPath           string
 	volume             float64
@@ -448,10 +448,13 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 				p.draft, p.editing = p.id, true
 				c.Invalidate()
 			}
-			if p.pending == nil && len(p.cues) == 0 && !p.autoFetch && ui.Button(c, "再取得").Clicked() {
+			if p.pending == nil && (len(p.cues) == 0 || p.savedNotice != "") && !p.autoFetch && ui.Button(c, "再取得").Clicked() {
 				p.request(p.id, a)
 				c.Invalidate()
 			}
+		}
+		if p.savedNotice != "" {
+			ui.Text(c, p.savedNotice).Role(ui.RoleStatus).Bold()
 		}
 		ui.Text(c, p.notice).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(160).Wrap()
 	})

@@ -91,6 +91,9 @@ func (s commentSource) request(ctx context.Context, target string, payload any) 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err, context.Canceled) {
+			return nil, context.Canceled
+		}
 		return nil, errors.New("ニコニコと通信できませんでした")
 	}
 	if res.StatusCode != http.StatusOK {
@@ -203,6 +206,11 @@ func (s commentSource) fetch(ctx context.Context, id string) (fetchedComments, e
 	}
 	if ctx.Err() != nil {
 		return fetchedComments{}, ctx.Err()
+	}
+	// A partial response still wins if it supplies usable comments. Only
+	// a complete response can establish that there really are none.
+	if len(result.rows) == 0 && !result.cacheable {
+		return fetchedComments{}, errInvalidStreamJSON
 	}
 	sortCommentRows(result.rows)
 	return result, nil
