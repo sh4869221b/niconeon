@@ -29,7 +29,9 @@ type playback struct {
 	scrub                         ui.SliderScrub
 	viewport                      ui.Rect
 	danmaku                       danmakuOverlay
-	cues, allCues                 []danmakuCue
+	cues, textCues, allCues       []danmakuCue
+	bodies                        []string
+	filtering                     context.CancelFunc
 	pending, saving               *commentJob
 	id, draft, notice, rateNotice string
 	savedNotice                   string
@@ -38,6 +40,11 @@ type playback struct {
 }
 
 func (p *playback) cancel() {
+	if p.filtering != nil {
+		p.filtering()
+		p.filtering = nil
+	}
+	p.bodies, p.textCues = nil, nil
 	p.saving = nil // Ignore notifications from a previous request.
 	if p.pending != nil {
 		p.pending.cancel()
@@ -109,6 +116,12 @@ func (p *playback) loadComments(a *application) {
 		defer cancel()
 		rows, snapshot, err := cache.lookup(ctx, id, offline, fetch)
 		cues := makeDanmakuCues(rows)
+		// Hold just the original text for future edits, without retaining
+		// the commands, metadata or the whole queued cache snapshot.
+		bodies := make([]string, len(rows))
+		for i := range rows {
+			bodies[i] = rows[i].Body
+		}
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
 			// the save queue closes but before the current file is released.
@@ -117,8 +130,8 @@ func (p *playback) loadComments(a *application) {
 			}
 			p.pending = nil
 			if rows != nil {
-				p.allCues = cues
-				p.filterPosters(a.posters.entries)
+				p.allCues, p.bodies = cues, bodies
+				p.filterText(a)
 			}
 			if offline || err != nil {
 				switch {
@@ -148,6 +161,42 @@ func (p *playback) loadComments(a *application) {
 			if snapshot != nil {
 				a.cache.enqueue(*snapshot, p, job, post)
 			}
+		})
+	}()
+}
+
+// All three sources and successful edits use the same path. Keep the last
+// complete overlay during an edit. A new source starts with no visible cues
+// until its text matches are known. Never run regexps in the frame loop.
+func (p *playback) filterText(a *application) {
+	if p.allCues == nil {
+		return // demo, local file or still waiting for a reply
+	}
+	if p.filtering != nil {
+		p.filtering()
+		p.filtering = nil
+	}
+	rules, cues, bodies, post := a.filters.rules, p.allCues, p.bodies, a.post
+	if len(rules) == 0 || len(cues) == 0 {
+		p.textCues = cues
+		p.filterPosters(a.posters.entries)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.filtering = cancel
+	go func() {
+		visible := rules.filter(ctx, cues, bodies)
+		if ctx.Err() != nil {
+			return
+		}
+		post(func() {
+			defer cancel()
+			if ctx.Err() != nil || a.closed || a.current != p {
+				return
+			}
+			p.filtering = nil
+			p.textCues = visible
+			p.filterPosters(a.posters.entries)
 		})
 	}()
 }

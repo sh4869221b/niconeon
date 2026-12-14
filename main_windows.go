@@ -37,8 +37,10 @@ func main() {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	settingsErr := a.settings.waitForSave(time.Until(deadline))
-	if err := waitForSave(a.posters.done, time.Until(deadline)); settingsErr == nil || err == errSettingsTimeout {
-		settingsErr = err
+	for _, done := range []<-chan error{a.posters.done, a.filters.done} {
+		if err := waitForSave(done, time.Until(deadline)); settingsErr == nil || err == errSettingsTimeout {
+			settingsErr = err
+		}
 	}
 	a.cache.wait(time.Until(deadline))
 	switch settingsErr {

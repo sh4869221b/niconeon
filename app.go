@@ -24,6 +24,7 @@ type application struct {
 	settings           appSettings
 	cache              appCommentCache
 	posters            appPosters
+	filters            appTextFilters
 	fontEditor         fontSizeEditor
 	demoPath           string
 	volume             float64
@@ -292,6 +293,7 @@ func (a *application) draw(c *ui.Context) {
 		// asynchronous save adds or clears the status above them.
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
 		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "" || a.posters.open)
+		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
 		if a.current != nil {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
@@ -309,6 +311,7 @@ func (a *application) draw(c *ui.Context) {
 					a.setDanmakuVisible(visible)
 				}
 				a.drawFontSize(c)
+				a.drawTextFilters(c)
 			})
 		}
 		if a.current == nil && a.message != "" {
@@ -329,6 +332,7 @@ func (a *application) draw(c *ui.Context) {
 						c.Invalidate()
 					}
 					a.drawPosters(c)
+					a.drawTextFilters(c)
 				})
 				a.drawOffline(c)
 				hint := "ファイル名に動画IDがあれば、公開コメントを自動取得します。"
@@ -504,7 +508,12 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 		if p.savedNotice != "" {
 			ui.Text(c, p.savedNotice).Role(ui.RoleStatus).Bold()
 		}
-		if hidden := len(p.allCues) - len(p.cues); hidden > 0 {
+		if p.filtering != nil {
+			ui.Text(c, "本文を照合中…").Role(ui.RoleStatus)
+		} else if hidden := len(p.allCues) - len(p.textCues); hidden > 0 {
+			ui.Text(c, fmt.Sprintf("本文で非表示 %d 件", hidden)).Role(ui.RoleStatus)
+		}
+		if hidden := len(p.textCues) - len(p.cues); hidden > 0 {
 			ui.Text(c, fmt.Sprintf("NG非表示 %d 件", hidden)).Role(ui.RoleStatus)
 		}
 		ui.Text(c, p.notice).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(160).Wrap()
