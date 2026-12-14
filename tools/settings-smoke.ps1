@@ -51,13 +51,18 @@ foreach ($case in @(
     }
     try {
         if ($case.Name -eq 'locked') { $lock = [IO.File]::Open($path, 'Open', 'Read', 'None') }
-        $app = Start-Process -FilePath $exe -ArgumentList ('--demo "{0}"' -f $clip) -WorkingDirectory $folder -PassThru
+        $app = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $clip) -WorkingDirectory $folder -PassThru
         $handle = Wait-ForPlayer { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'startup'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         $slider = Wait-ForPlayer { Find-Control '音量' } 'volume'
-        $volume = $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value
+        $range = $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+        $volume = $range.Current.Value
         if ($volume -ne $case.Volume -or [bool](Find-Control $notice) -ne [bool]$case.Warn) {
             throw "Unexpected volume or settings notice in $($case.Name)"
+        }
+        if ($case.Name -eq 'valid') {
+            $range.SetValue(36)
+            Wait-ForPlayer { if ($range.Current.Value -eq 36) { $true } } 'session volume change' | Out-Null
         }
         foreach ($label in @('一時停止', '再生')) {
             $button = Wait-ForPlayer { Find-Control $label } $label
