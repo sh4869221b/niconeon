@@ -1,0 +1,34 @@
+for cycle=1; cycle<=12; cycle++ {
+    video.Reset53()
+    p.setRate(1.5)
+    seek(1250*time.Millisecond)
+    p.toggle()
+    measure("prior",1.5)
+    for round:=1;round<=3;round++{
+        for _,speed:=range []float64{1,1.5}{
+            if at>11500*time.Millisecond { break }
+            video.Reset53()
+            p.setRate(speed)
+            setter=snapshot()
+            firstAt=at
+            measure("probe",speed)
+            if wrong {
+                // Keep the failed assertion. Distinguish a late transition from
+                // a stuck one, then check if reissuing an identical request helps.
+                measure("unchanged",speed)
+                if wrong {
+                    p.setRate(speed)
+                    measure("reissue",speed)
+                }
+                if wrong {
+                    p.toggle()
+                    p.toggle()
+                    measure("pauseplay",speed)
+                }
+                break
+            }
+        }
+        if at>10500*time.Millisecond { break }
+    }
+    pause()
+}
