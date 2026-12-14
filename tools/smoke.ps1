@@ -27,13 +27,23 @@ function Invoke-PlayerButton([string]$Name) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-function Find-DialogControl($Root, [string]$Id, $Type, $Capability) {
-    # The shell reuses numeric IDs across panes, even within a single dialog.
-    $byId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
-    $byType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, $Type)
-    $supports = [Windows.Automation.PropertyCondition]::new($Capability, $true)
-    $match = [Windows.Automation.AndCondition]::new($byId, $byType, $supports)
-    return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+function Get-PickerPattern($Dialog, [bool]$ForFileName) {
+    # Shell versions expose the file name as an editable combo box or as
+    # its child. Other panes can share its ID. Accept only writable values.
+    $all = $Dialog.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    foreach ($element in $all) {
+        $info = $element.Current
+        if (!$info.IsEnabled -or $info.IsOffscreen) { continue }
+        $pattern = $null
+        if ($ForFileName) {
+            if ($info.AutomationId -notin '1148', '1001' -and $info.Name -notmatch '^File name|^ファイル名') { continue }
+            if ($element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and !$pattern.Current.IsReadOnly) {
+                return $pattern
+            }
+        } elseif ($info.AutomationId -eq '1' -or $info.Name -in 'Open','開く') {
+            if ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { return $pattern }
+        }
+    }
 }
 
 function Select-LocalSample {
@@ -46,14 +56,20 @@ function Select-LocalSample {
         if ($null -ne $child) { return $child }
         [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $match)
     } 'native file dialog'
-    $fileName = Wait-ForControl {
-        Find-DialogControl $dialog '1001' ([Windows.Automation.ControlType]::Edit) ([Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty)
-    } 'file name edit'
-    $fileName.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($clip)
-    $confirm = Wait-ForControl {
-        Find-DialogControl $dialog '1' ([Windows.Automation.ControlType]::Button) ([Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty)
-    } 'file dialog confirmation'
-    $confirm.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    try {
+        $edit = Wait-ForControl { Get-PickerPattern $dialog $true } 'writable file name'
+        $edit.SetValue($clip)
+        if ($edit.Current.Value -ne $clip) { throw 'Picker did not accept the sample path' }
+        $open = Wait-ForControl { Get-PickerPattern $dialog $false } 'file dialog confirmation'
+        $open.Invoke()
+    } catch {
+        # Report only structural control metadata, never file names.
+        foreach ($element in $dialog.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+            $item = $element.Current
+            Write-Host "Picker control $($item.ControlType.ProgrammaticName) class=$($item.ClassName) id=$($item.AutomationId) enabled=$($item.IsEnabled) offscreen=$($item.IsOffscreen)"
+        }
+        throw
+    }
 }
 
 $zip = 'dist/NiconeonMyGo-win-x64.zip'
