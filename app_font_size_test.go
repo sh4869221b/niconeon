@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"slices"
 	"testing"
 	"time"
@@ -68,6 +69,30 @@ func TestFontSizeEditor(t *testing.T) {
 	}
 }
 
+// The three moving labels have the same text, each with its own solid
+// fill. Measure their actual device pixels independently of layout.
+func movingTextBounds(img *image.RGBA) [3]image.Rectangle {
+	var boxes [3]image.Rectangle
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			p := img.RGBAAt(x, y)
+			var i int
+			switch {
+			case p.R > 200 && p.G < 40 && p.B < 40:
+				i = 0
+			case p.R < 40 && p.G > 200 && p.B < 40:
+				i = 1
+			case p.R < 40 && p.G > 200 && p.B > 200:
+				i = 2
+			default:
+				continue
+			}
+			boxes[i] = boxes[i].Union(image.Rect(x, y, x+1, y+1))
+		}
+	}
+	return boxes
+}
+
 func TestFontSizeAtMediaTime(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		t.Run(fmt.Sprint(scale), func(t *testing.T) {
@@ -105,12 +130,20 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			view.Frame()
 			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
 			before := slices.Clone(d.active)
+			pixels := movingTextBounds(view.Image())
 			click(t, view, "文字サイズ 26")
 			view.Type("39")
 			view.Key(0, ui.KeyEnter)
 			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
 			if !p.stream.Paused() || p.stream.Position() != 5*time.Second || !view.Focused("文字サイズ 39") {
 				t.Fatal("edit moved or resumed the movie, or lost focus")
+			}
+			larger := movingTextBounds(view.Image())
+			t.Logf("device pixel bounds (normal, big, small) %v -> %v", pixels, larger)
+			for i, box := range larger {
+				if pixels[i].Empty() || box.Dx() <= pixels[i].Dx() || box.Dy() <= pixels[i].Dy() || i > 0 && box.Min.Y < larger[i-1].Max.Y {
+					t.Fatalf("label %d did not grow or overlaps another label", i)
+				}
 			}
 			for i, base := range []float32{26, 38, 15, 26} {
 				old, item := before[i], d.active[i]
@@ -128,7 +161,7 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			}
 			click(t, view, "文字サイズ 39")
 			click(t, view, "既定値に戻す（26）")
-			if !slices.Equal(d.active, before) || !p.stream.Paused() {
+			if !slices.Equal(d.active, before) || !p.stream.Paused() || movingTextBounds(view.Image()) != pixels {
 				t.Fatal("reset did not restore the paused geometry")
 			}
 			click(t, view, "再生")

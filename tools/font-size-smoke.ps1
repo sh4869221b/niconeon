@@ -59,19 +59,30 @@ function Get-CaptionBounds {
     }
 }
 
-function Measure-Caption([int]$At, [int]$Size, $Reference, [double]$Ratio = 1) {
+function Measure-Caption([int]$At, [int]$Size, $Reference, [double]$Ratio = 1, [switch]$Seek) {
     $position = Get-PlayerRange '再生位置'
     $kind = @{5='normal'; 10='big'; 15='small'}[$At]
-    $box = Wait-ForControl {
-        if (!$app.MainWindowTitle.Contains('一時停止') -or $position.Current.Value -ne $At) { return }
-        $picture = Get-PictureSamples
-        if ($picture.Counter -ne $At -or ($picture.Cyan -gt 0) -ne ($At -eq 5) -or ($picture.Yellow -gt 0) -ne ($At -eq 10)) { return }
-        $caption = Get-CaptionBounds
-        if (!$caption -or $caption.Width -lt 50 -or $caption.Height -lt 6 -or [Math]::Abs($caption.Center) -gt 12) { return }
-        if ($Reference -and ([Math]::Abs($caption.Width/$Reference.Width - $Ratio) -gt 0.08 -or
-            [Math]::Abs($caption.Height - $Reference.Height*$Ratio) -gt 4)) { return }
-        $caption
-    } "paused $kind caption at ${At}s size $Size, ratio $Ratio" 8
+    # Confirm the movie counter on each seek. Stay on that same paused
+    # frame for edits: at size 39 a white scrolling cue can cover part of 05.
+    if ($Seek) { $position.SetValue($At) }
+    $sample = @{}
+    try {
+        $box = Wait-ForControl {
+            $sample.Position = $position.Current.Value
+            if (!$app.MainWindowTitle.Contains('一時停止') -or [Math]::Abs($sample.Position - $At) -gt 0.02) { return }
+            $picture = $sample.Picture = Get-PictureSamples
+            $caption = $sample.Caption = Get-CaptionBounds
+            if (($Seek -and $picture.Counter -ne $At) -or $picture.White -lt 30 -or
+                ($picture.Cyan -gt 0) -ne ($At -eq 5) -or ($picture.Yellow -gt 0) -ne ($At -eq 10)) { return }
+            if (!$caption -or $caption.Width -lt 50 -or $caption.Height -lt 6 -or [Math]::Abs($caption.Center) -gt 12) { return }
+            if ($Reference -and ([Math]::Abs($caption.Width/$Reference.Width - $Ratio) -gt 0.08 -or
+                [Math]::Abs($caption.Height - $Reference.Height*$Ratio) -gt 4)) { return }
+            $caption
+        } "paused $kind caption at ${At}s size $Size, ratio $Ratio" 8
+    } catch {
+        Write-Host ("Last paused sample " + ($sample | ConvertTo-Json -Compress))
+        throw
+    }
     Write-Host ("PID {0} paused {1}s, size {2} {3}: {4}x{5} px, top={6}, offset from center={7}" -f
         $app.Id, $At, $Size, $kind, $box.Width, $box.Height, $box.Top, $box.Center)
     return $box
@@ -105,23 +116,20 @@ $legacy = '{"version":1,"volumePercent":37,"playbackRatePercent":100,"playbackRa
 [IO.File]::WriteAllText($path, $legacy)
 $samples = @{}
 Test-FontSession {
-    $pos = Pause-AtStart -Exact
+    Pause-AtStart -Exact | Out-Null
     Test-SeekPicture 0 'yellow'
     $samples.yellow = (Get-PictureSamples).Yellow
-    $pos.SetValue(5)
-    $samples.normal = Measure-Caption 5 26
+    $samples.normal = Measure-Caption 5 26 -Seek
     Set-CommentSize 26 '123' -Invalid
     Measure-Caption 5 26 $samples.normal | Out-Null
     if ([IO.File]::ReadAllText($path) -cne $legacy) { throw 'Invalid size changed the settings' }
     Set-CommentSize 26 '39'
     $samples.custom = Measure-Caption 5 39 $samples.normal 1.5
     if ($samples.custom.Top -ge $samples.normal.Top) { throw 'Larger bottom cue did not move up' }
-    $pos.SetValue(10)
-    Measure-Caption 10 39 $samples.custom (38/26) | Out-Null
+    Measure-Caption 10 39 $samples.custom (38/26) -Seek | Out-Null
     Set-CommentSize 39 'reset'
     Measure-Caption 10 26 $samples.normal (38/26) | Out-Null
-    $pos.SetValue(15)
-    Measure-Caption 15 26 $samples.normal (15/26) | Out-Null
+    Measure-Caption 15 26 $samples.normal (15/26) -Seek | Out-Null
     Set-CommentSize 26 '39'
     Measure-Caption 15 39 $samples.custom (15/26) | Out-Null
     Send-LocalDrop $replacement
@@ -171,12 +179,13 @@ if ($null -ne $saved.danmakuFontSize -or $saved.danmakuHidden -or $saved.playbac
 $lock = [IO.File]::Open($path, 'Open', 'Read', 'Read')
 try {
     Test-FontSession {
-        $pos = Pause-AtStart -Exact
-        $pos.SetValue(5)
-        Measure-Caption 5 26 $samples.normal | Out-Null
+        Pause-AtStart -Exact | Out-Null
+        Measure-Caption 5 26 $samples.normal -Seek | Out-Null
         Set-CommentSize 26 '39'
         Wait-ForControl { Find-NamedElement $window '設定を保存できませんでした。元の設定は変更していません。' } 'size save failure' | Out-Null
-        Test-SeekPicture 5 'cyan'
+        # The save notice takes some of the video height.
+        $session = Measure-Caption 5 39
+        if ($session.Width -le $samples.normal.Width) { throw 'Failed save reverted the size' }
         Invoke-PlayerButton '再生'
         Test-PlaybackSpeed 'Session after denied font save' 1.15 0.08
     } -ExitCode 2
