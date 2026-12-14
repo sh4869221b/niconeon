@@ -12,15 +12,28 @@ import (
 func main() {
 	mygo.App.SetName(appName)
 	a := newApplication()
+	var profileErr error
 	mygo.App.WhenReady(func() {
-		a.loadSettings()
-		dir, _ := os.UserCacheDir()
-		store := commentCache(dir)
-		a.cache.load, a.cache.save = store.load, store.write
-		a.start(os.Args[1:])
+		args, err := a.configureProfile(os.Args[1:])
+		if err != nil {
+			profileErr = err
+			go func() {
+				mygo.Dialog.Message(mygo.MessageOptions{
+					Type: mygo.MessageError, Title: appName + " - プロファイルエラー",
+					Message: "試用プロファイルを使用できないため、起動を中止しました。",
+					Detail:  err.Error(),
+				})
+				mygo.App.Quit()
+			}()
+			return
+		}
+		a.start(args)
 	})
 	if err := mygo.App.Run(); err != nil {
 		os.Exit(1)
+	}
+	if profileErr != nil {
+		os.Exit(2)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	settingsErr := a.settings.waitForSave(time.Until(deadline))

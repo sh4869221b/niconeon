@@ -39,7 +39,11 @@ func (a *application) loadSettings() {
 		a.settings.notice = settingsLoadNotice
 		return
 	}
-	a.settings.save = store.save
+	a.applySettings(store.save, values)
+}
+
+func (a *application) applySettings(save func(playerSettings) error, values playerSettings) {
+	a.settings.save = save
 	a.settings.values = values
 	a.volume = values.volume()
 }
