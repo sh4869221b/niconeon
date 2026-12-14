@@ -1,5 +1,7 @@
 # Only TestWindowsPackagedPosters supplies the disposable profile and loopback fixture.
-param([ValidateSet('block','separate','live','partial','fallback','offline','legacy','remove','restored','damaged')][string]$Mode,
+param([ValidateSet('block','separate','live','partial','fallback','offline','legacy','remove','restored',
+        'anonymous','other-video','anonymous-live','damaged')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('sm9','nm9','so9')][string]$VideoID,
     [Parameter(Mandatory)][string]$Trial)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
@@ -16,21 +18,25 @@ function Test-UnidentifiedPoster([int]$Index) {
     if ($row.Current.IsEnabled) { throw 'Unidentified comment can be blocked' }
 }
 
-function Test-PosterFrames([string]$First) {
-    Test-SeekPicture 0 $First
+function Switch-PosterSource {
+    $box = Wait-ForControl { Find-NamedElement $window 'オフラインモード' } 'offline switch'
+    $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+}
+
+function Test-PosterFrames([string]$PublicCue, [string]$AnonymousCue = 'cyan') {
+    Test-SeekPicture 0 $PublicCue
     # Opening the modal replaces the UIA tree. Never reuse a pre-dialog slider.
     (Get-PlayerRange '再生位置').SetValue(5)
-    Test-SeekPicture 5 $First
+    Test-SeekPicture 5 $PublicCue
     if ($Mode -ne 'partial') {
         (Get-PlayerRange '再生位置').SetValue(10)
-        Test-SeekPicture 10 'cyan'
+        Test-SeekPicture 10 $AnonymousCue
         (Get-PlayerRange '再生位置').SetValue(15)
         Test-SeekPicture 15 'yellow'
     }
 }
 
-$id = if ($Mode -eq 'legacy') { 'nm9' } else { 'sm9' }
-$sample = Join-Path $folder "NGの試験 [$id].mp4"
+$sample = Join-Path $folder "NGの試験 [$VideoID].mp4"
 Copy-Item -LiteralPath $clip -Destination $sample
 $arguments = '--profile-dir "{0}" "{1}"' -f $Trial, $sample
 $app = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $folder -PassThru
@@ -38,11 +44,15 @@ $watch = [TrialPicker]::Watch($app)
 try {
     $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+    if ($Mode -eq 'other-video') {
+        Wait-ForPosterText 'オフライン・動画のみ（保存分なし）'
+        Switch-PosterSource
+    }
     $notice = switch ($Mode) {
         'legacy' { '保存済みコメント 1 件' }
         'partial' { 'コメント 2 件' }
         'damaged' { 'オフライン・動画のみ（保存分を使えません）' }
-        { $_ -in 'block','separate','live' } { 'コメント 4 件' }
+        { $_ -in 'block','separate','live','other-video','anonymous-live' } { 'コメント 4 件' }
         default { '保存済みコメント 4 件' }
     }
     Wait-ForPosterText $notice
@@ -93,13 +103,29 @@ try {
         Wait-ForPosterText 'NGユーザーを解除しました。'
         Invoke-PlayerButton '閉じる'
         Test-PosterFrames 'yellow'
-    } elseif ($Mode -eq 'restored') {
+    } elseif ($Mode -in 'restored','other-video') {
         Test-PosterFrames 'yellow'
+    } elseif ($Mode -in 'anonymous','anonymous-live') {
+        if ($Mode -eq 'anonymous') {
+            Invoke-PlayerButton 'NGユーザー'
+            Invoke-PlayerButton 'コメント 3 の投稿者を登録'
+            Wait-ForPosterText 'NGユーザーを登録しました。'
+            Invoke-PlayerButton '閉じる'
+        }
+        Wait-ForPosterText 'NG非表示 1 件'
+        Test-PosterFrames 'yellow' 'hidden'
+        if ($Mode -eq 'anonymous-live') {
+            Switch-PosterSource
+            Wait-ForPosterText 'オフライン'
+            Wait-ForPosterText '保存済みコメント 4 件'
+            Wait-ForPosterText 'NG非表示 1 件'
+            (Get-PlayerRange '再生位置').SetValue(10)
+            Test-SeekPicture 10 'hidden'
+        }
     } else {
         if ($Mode -eq 'fallback') {
             Test-SeekPicture 0 'hidden'
-            $box = Wait-ForControl { Find-NamedElement $window 'オフラインモード' } 'offline switch'
-            $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Switch-PosterSource
             Wait-ForPosterText 'オフライン'
             Wait-ForPosterText '保存済みコメント 4 件'
             Wait-ForPosterText 'NG非表示 2 件'
