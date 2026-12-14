@@ -129,22 +129,66 @@ func TestWindowsPlayback(t *testing.T) {
 				t.Fatalf("backward seek did not restore fixed cue: yellow=%d cyan=%d", yellow, cyan)
 			}
 			t.Logf("readback: %d counter pixels and %d yellow cue pixels; overlay toggle and bidirectional paused seek passed", white, yellow)
-			p.toggle()
-			for _, rate := range []float64{1, 2, 1} {
-				p.setRate(rate)
-				if s.Rate() != rate || p.rateNotice != "" {
-					t.Fatal("rate rejected", rate, p.rateNotice)
+			// ConfirmedPosition reads IMFMediaEngine::GetCurrentTime and
+			// excludes pending seeks. Rate alone is just MyGo's cached value.
+			measure := func(label string, rate float64) {
+				t.Helper()
+				if !s.Playing() || s.Rate() != rate || p.rateNotice != "" {
+					t.Fatalf("%s: want %g×, playing=%t selected=%g× %s", label, rate, s.Playing(), s.Rate(), p.rateNotice)
 				}
 				from := at
 				poll("advancing media clock", func() bool { return at > from+200*time.Millisecond })
-				begin, pos := time.Now(), at
-				poll("rate sample", func() bool { return time.Since(begin) >= 750*time.Millisecond })
-				measured := float64(at-pos) / float64(time.Since(begin))
-				if measured < rate*0.78 || measured > rate*1.22 {
-					t.Fatalf("requested %g×, got %.2f×", rate, measured)
+				start, ok := s.ConfirmedPosition()
+				if !ok {
+					t.Fatal("no confirmed start position")
 				}
-				t.Logf("requested %g×, measured %.2f×; media=%d ms, overlay=%d ms", rate, measured, at.Milliseconds(), p.danmaku.last)
+				begin := time.Now()
+				poll("rate sample", func() bool { return time.Since(begin) >= 800*time.Millisecond })
+				end, ok := s.ConfirmedPosition()
+				elapsed := time.Since(begin)
+				if !ok || s.Ended() {
+					t.Fatal("lost the media clock during playback")
+				}
+				measured := float64(end-start) / float64(elapsed)
+				t.Logf("%s: selected %g×, measured %.2f× (%v media / %v elapsed), frame=%d ms, overlay=%d ms",
+					label, s.Rate(), measured, end-start, elapsed, at.Milliseconds(), p.danmaku.last)
+				if measured < rate-0.2 || measured > rate+0.2 {
+					t.Errorf("%s: requested %g×, got %.2f×", label, rate, measured)
+				}
+				if s.Muted() || s.Volume() != 0.1 {
+					t.Fatalf("%s: audio controls changed", label)
+				}
 			}
+			pause := func() {
+				t.Helper()
+				p.toggle()
+				frame()
+				before := at
+				time.Sleep(200 * time.Millisecond)
+				frame()
+				if !s.Paused() || (at-before).Abs() > 50*time.Millisecond {
+					t.Fatalf("media did not pause: %v -> %v", before, at)
+				}
+			}
+			p.toggle()
+			for _, rate := range []float64{2, 1.5, 1} {
+				p.setRate(rate)
+				measure("continuous", rate)
+				pause()
+				p.toggle()
+				measure("resume", rate)
+				pause()
+				seek(1250 * time.Millisecond)
+				p.toggle()
+				measure("second resume after paused seek", rate)
+			}
+			pause()
+			p.setRate(2)
+			if !s.Paused() {
+				t.Fatal("rate change resumed playback")
+			}
+			p.toggle()
+			measure("selected while paused", 2)
 		})
 	}
 }

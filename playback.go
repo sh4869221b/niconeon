@@ -128,6 +128,10 @@ func (p *playback) setRate(rate float64) {
 		p.rateNotice = fmt.Sprintf("%g× は使用できません。%g× を維持します", rate, p.stream.Rate())
 		return
 	}
+	// Media Foundation resumes at the engine's default rate. In this
+	// MyGo version TrySetRate checks and changes only the current rate.
+	// SetRate also sets the default, but must only see accepted values.
+	p.stream.SetRate(rate)
 	p.rateNotice = ""
 }
 
