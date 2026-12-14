@@ -5,17 +5,14 @@ on:
 permissions:
   contents: read
 jobs:
-  integrated:
+  paired:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     env:
       CGO_ENABLED: '0'
       GOARCH: amd64
-      BASE: '866ce32f0fc9a6e979c7c71464308e11e3b83db2'
-      RATE: '40c70970daff7111cc11df3392eb29fa6e0c9a8e'
-      FONT: 'b8c9680f44704367a4af191fd4005e24bdc45c93'
-      COMBINED_TREE: 'a211acae1d2cd92f0ed275fc76cddf2132b25b4e'
-      COMBINED_COMMIT: 'dd05f8e0ec7dfec7cf0d77b85b20faa49448e7be'
+      BASE: '437b36e3479872fd8961b2ff103cb8db6ba3989e'
+      HEAD53: '479656d4b4255383f3cabe8e72e2f1b033d170a6'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,55 +21,44 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - name: Verify a local-only integration of the exact independent patches
+      - name: Prepare unmodified post-font main and PR 55
         run: |
-          foreach ($tip in $env:RATE, $env:FONT) {
-            git merge-base --is-ancestor $env:BASE $tip
-            if ($LASTEXITCODE) { throw 'Not a descendant of the checked base' }
-            git log -1 --format='%H %T %s' $tip
+          git merge-base --is-ancestor $env:BASE $env:HEAD53
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --stat $env:BASE $env:HEAD53
+          foreach ($source in $env:BASE, $env:HEAD53) {
+            git worktree add --detach "$env:RUNNER_TEMP/$source" $source
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Push-Location "$env:RUNNER_TEMP/$source"
+            if ((git rev-parse HEAD) -ne $source -or (git status --porcelain)) { throw 'Unexpected tree' }
+            git log -1 --format="%H %T %s"
+            git ls-files -s playback.go testdata
+            go mod download
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            go mod verify
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if (git status --porcelain) { throw 'Source changed' }
+            Pop-Location
           }
-          git -c 'core.autocrlf=false' worktree add --detach combined $env:FONT
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git diff --binary "--output=$env:RUNNER_TEMP/rate53.patch" $env:BASE $env:RATE
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Set-Location combined
-          git -c 'core.autocrlf=false' apply --index "$env:RUNNER_TEMP/rate53.patch"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git diff --cached --stat
-          $tree = git write-tree
-          if ($tree -ne $env:COMBINED_TREE) { throw "Unexpected combined tree $tree" }
-          $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = '2026-12-14T18:49:49Z'
-          $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Integration check'
-          $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'check@example.invalid'
-          $candidate = git commit-tree $tree -p $env:FONT -m "Validate $env:RATE on $env:FONT"
-          if ($candidate -ne $env:COMBINED_COMMIT) { throw "Unexpected local commit $candidate" }
-          git -c 'core.autocrlf=false' checkout --detach $candidate
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ((git rev-parse HEAD) -ne $candidate -or (git -c 'core.autocrlf=false' status --porcelain)) { throw 'Unexpected worktree' }
-          git log -1 --format='%H %T %s'
-      - name: Verify dependencies
-        working-directory: combined
+      - name: Compare packaged executable bytes on the same Windows runner
         run: |
-          go mod download
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          go mod verify
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git diff --exit-code -- go.mod go.sum
-      - name: Test player, Media Foundation and Direct3D 11
-        working-directory: combined
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
-      - name: Vet
-        working-directory: combined
-        run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
-      - name: Build portable ZIP and SHA-256
-        working-directory: combined
-        run: ./tools/package.ps1
-      - name: Test playback rate across extracted EXE restarts
-        working-directory: combined
-        run: ./tools/rate-smoke.ps1
-      - name: Test the extracted EXE
-        working-directory: combined
-        run: ./tools/smoke.ps1
-      - name: Test isolated settings in the extracted EXE
-        working-directory: combined
-        run: ./tools/settings-smoke.ps1
+          foreach ($source in $env:BASE, $env:HEAD53) {
+            Push-Location "$env:RUNNER_TEMP/$source"
+            ./tools/package.ps1
+            $destination = "$env:RUNNER_TEMP/zip-$source"
+            Expand-Archive -LiteralPath dist/NiconeonMyGo-win-x64.zip -DestinationPath $destination
+            if ((Get-Content "$destination/SOURCE.txt" -Raw).Trim() -ne $source) { throw 'Wrong source revision' }
+            $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath "$destination/NiconeonMyGo.exe").Hash
+            Write-Output "$source NiconeonMyGo.exe SHA256 $digest"
+            if ($source -eq $env:BASE) { $baseDigest = $digest }
+            elseif ($baseDigest -ne $digest) { throw 'Production executable changed' }
+            Pop-Location
+          }
+      - name: Check current main with the matched silent and audio selector sequence
+        run: |
+          Set-Location "$env:RUNNER_TEMP/$env:BASE"
+          & "$env:GITHUB_WORKSPACE/.probe/exe.ps1"
+      - name: Check the exact integrated PR with the same silent and audio selector sequence
+        run: |
+          Set-Location "$env:RUNNER_TEMP/$env:HEAD53"
+          & "$env:GITHUB_WORKSPACE/.probe/exe.ps1"
