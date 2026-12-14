@@ -9,7 +9,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
-public enum PresetKey { Tab = 9, Enter = 13, Escape = 27, Space = 32, End = 35, Home = 36 }
+public enum PresetKey { Tab = 9, Enter = 13, Escape = 27, Space = 32, End = 35, Home = 36, Up = 38, Down = 40 }
 
 public static class PresetKeys {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -42,6 +42,22 @@ function Wait-PresetFocus([string]$Name) {
     Wait-ForControl { if ((Find-NamedElement $window $Name).Current.HasKeyboardFocus) { $true } } "focus on $Name" | Out-Null
 }
 
+# Win32 message delivery can finish before MyGo builds the next frame.
+# Wait for the popup's selection, distinct from the committed trigger value.
+$optionType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [Windows.Automation.ControlType]::ListItem)
+function Wait-PresetHighlight([string]$Label) {
+    $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label)
+    $match = [Windows.Automation.AndCondition]::new($optionType, $name)
+    Wait-ForControl {
+        $option = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+        if ($option -and $option.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) {
+            return $true
+        }
+    } "highlight on $Label" | Out-Null
+    Write-Output "Keyboard highlight $Label"
+}
+
 function Wait-PresetValue([string]$Name, [string]$Expected) {
     Wait-ForControl {
         $item = Find-NamedElement $window $Name
@@ -56,16 +72,16 @@ function Test-PresetMenu([string]$Current, [string]$Expected, [switch]$ChooseEnd
     $selector.SetFocus()
     Wait-PresetFocus '再生速度'
     Send-PresetKey Space
-    $listItem = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [Windows.Automation.ControlType]::ListItem)
     $options = Wait-ForControl {
-        $items = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $listItem)
+        $items = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $optionType)
         if ($items.Count) { return ($items | ForEach-Object { $_.Current.Name }) -join ' ' }
     } 'speed options'
     Write-Output "Keyboard selector $Current, ordered options [$options]"
     if ($options -cne $Expected) { throw "Expected [$Expected]" }
     if ($ChooseEnd) {
         Send-PresetKey End
+        Wait-PresetHighlight '2×'
+        Wait-PresetValue '再生速度' $Current | Out-Null
         Send-PresetKey Enter
         Wait-PresetValue '再生速度' '2×' | Out-Null
     } else {
@@ -168,10 +184,18 @@ Test-PresetPlayer {
     Invoke-PlayerButton '速度を編集'
     Wait-PresetFocus '追加する速度'
     Send-PresetKey Tab
+    Wait-PresetFocus '追加して適用'
     Send-PresetKey Tab
     Wait-PresetFocus '削除する速度'
     Send-PresetKey Space
+    Wait-PresetHighlight '1.15×'
     Send-PresetKey Home
+    Wait-PresetHighlight '0.5×'
+    Send-PresetKey Down
+    Wait-PresetHighlight '0.75×'
+    Send-PresetKey Up
+    Wait-PresetHighlight '0.5×'
+    Wait-PresetValue '削除する速度' '1.15×' | Out-Null
     Send-PresetKey Enter
     Wait-PresetValue '削除する速度' '0.5×' | Out-Null
     Send-PresetKey Tab
