@@ -109,7 +109,11 @@ foreach ($invalid in @(
     @{Name='corrupt'; Body='{"version":1,'}
     @{Name='future'; Body='{"version":2,"playbackRatePercent":150}'}
     @{Name='invalid rate'; Body='{"version":1,"playbackRatePercent":155}'}
+    @{Name='duplicate presets'; Body='{"version":1,"playbackRatePresetsPercent":[100,115,100]}'}
 )) {
     $path = New-RateProfile $invalid.Name $invalid.Body
     Test-RateProcess local 1 -Choose 2 -ReadError
 }
+
+# Run against the same verified ZIP, synthetic clips and isolated profiles.
+. "$PSScriptRoot/preset-smoke.ps1"

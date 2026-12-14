@@ -137,6 +137,7 @@ func TestWindowsRateSwitch(t *testing.T) {
 				t.Fatalf("no confirmed frame: %+v", s)
 				return sample{}
 			}
+			const custom = 1.15
 			measure := func(label string, rate float64, from time.Duration) {
 				t.Helper()
 				start := wait(func(s sample) bool { return !s.paused && s.media > from+150*time.Millisecond })
@@ -145,7 +146,11 @@ func TestWindowsRateSwitch(t *testing.T) {
 				got := float64(delta) / float64(elapsed)
 				t.Logf("%s: before Present %g×, selected %g×, measured %.2f× (%v media / %v elapsed), frame=%d ms, overlay=%d ms",
 					label, start.initial, end.rate, got, delta, elapsed, end.media.Milliseconds(), end.overlay)
-				if start.initial != rate || start.rate != rate || end.rate != rate || math.Abs(got-rate) > 0.2 ||
+				tolerance := 0.2
+				if rate == custom {
+					tolerance = 0.08 // Neither 1× nor 1.25× can pass as 1.15×.
+				}
+				if start.initial != rate || start.rate != rate || end.rate != rate || math.Abs(got-rate) > tolerance ||
 					(time.Duration(end.overlay)*time.Millisecond-end.media).Abs() > 100*time.Millisecond {
 					t.Fatalf("%s: expected %g× with synced overlay, got %+v", label, rate, end)
 				}
@@ -154,7 +159,7 @@ func TestWindowsRateSwitch(t *testing.T) {
 			// for an out-of-range positive rate to exercise actual refusal.
 			const unsupported = 1000
 			// A receives its 2× preference solely from the loaded file.
-			for i, choice := range []float64{2, 1, 2, 1.5, 1, unsupported, 1.5} {
+			for i, choice := range []float64{2, 1, 2, 1.5, 1, unsupported, 1.5, custom} {
 				name := fmt.Sprintf("%c.mp4", 'A'+i)
 				path := filepath.Join(dir, name)
 				if err := os.WriteFile(path, clip, 0600); err != nil {
@@ -164,7 +169,7 @@ func TestWindowsRateSwitch(t *testing.T) {
 					latest = sample{}
 					if choice == unsupported {
 						app.settings.values.PlaybackRatePercent = int(choice * 100)
-					} else if i != 0 {
+					} else if i != 0 && choice != custom {
 						app.selectRate(choice)
 					}
 					prev := app.current
@@ -176,6 +181,14 @@ func TestWindowsRateSwitch(t *testing.T) {
 					if target == nil || target.file != name || prev != nil && app.current != prev {
 						latest.failure = "unexpected switch owner: " + app.message
 						return
+					}
+					if choice == custom {
+						// Add while the candidate still holds the previous preference.
+						next, err := app.settings.values.addRate("1.15")
+						if err != nil || !app.commitRates(next, false) || target.pendingRate != custom {
+							latest.failure = "custom speed did not reach preparing file"
+							return
+						}
 					}
 					target.cues = demoCues()
 				})

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -93,7 +94,7 @@ func TestWindowsSettingsWriteFailure(t *testing.T) {
 	mygo.RunOnMain(func() { a.saveSettings(defaultSettings()) })
 	after := wait(before, "")
 	_, reloaded, err := openSettings(filepath.Dir(dir))
-	if err != nil || reloaded != defaultSettings() {
+	if err != nil || !reflect.DeepEqual(reloaded, defaultSettings()) {
 		t.Fatalf("retry after unlocking: %+v, %v", reloaded, err)
 	}
 	t.Logf("saved after unlocking: %v -> %v, active volume unchanged", before, after)

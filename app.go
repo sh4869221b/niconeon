@@ -439,31 +439,6 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 	})
 }
 
-var (
-	rates      = []float64{0.5, 0.75, 1, 1.25, 1.5, 1.75, 2}
-	rateLabels = []string{"0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×"}
-)
-
-func (a *application) selectRate(rate float64) {
-	if a.current.setRate(rate) {
-		a.settings.values.PlaybackRatePercent = int(rate * 100)
-		if a.candidate != nil {
-			a.candidate.pendingRate = rate
-		}
-		a.saveSettings(a.settings.values)
-	}
-}
-
-func (a *application) drawRate(c *ui.Context) {
-	label := strconv.FormatFloat(a.current.stream.Rate(), 'f', -1, 64) + "×"
-	if ui.Select(c, &label, rateLabels).Width(88).Label("再生速度").Tooltip("再生速度").Changed() {
-		if i := slices.Index(rateLabels, label); i >= 0 {
-			a.selectRate(rates[i])
-			c.Invalidate()
-		}
-	}
-}
-
 // The sample's counter and short tone mark each whole media second.
 // Only the explicit offline demo uses these in-memory cues.
 func demoCues() []danmakuCue {

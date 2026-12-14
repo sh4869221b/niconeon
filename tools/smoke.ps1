@@ -40,7 +40,7 @@ function Select-Speed([string]$Label) {
     } "$Label selection" | Out-Null
 }
 
-function Test-PlaybackSpeed([string]$Stage, [double]$Rate) {
+function Test-PlaybackSpeed([string]$Stage, [double]$Rate, [double]$Tolerance = 0.22) {
     $selector = Wait-ForControl { Find-NamedElement $window '再生速度' } 'rate selector'
     $value = $selector.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $label = $Rate.ToString([CultureInfo]::InvariantCulture) + '×'
@@ -58,7 +58,7 @@ function Test-PlaybackSpeed([string]$Stage, [double]$Rate) {
     $elapsed = $timer.Elapsed.TotalSeconds
     $speed = $delta / $elapsed
     Write-Output ('{0} ({1}) selected {2}, measured {3:F2}× ({4:F3}s media / {5:F3}s elapsed)' -f $Stage, $mode, $value.Current.Value, $speed, $delta, $elapsed)
-    if ($value.Current.Value -ne $label -or [Math]::Abs($speed - $Rate) -gt 0.22) { throw "Wrong rate at $Stage" }
+    if ($value.Current.Value -ne $label -or [Math]::Abs($speed - $Rate) -gt $Tolerance) { throw "Wrong rate at $Stage" }
 }
 
 # On Server runners the standard dialog exposes its edit and button as
