@@ -38,7 +38,7 @@ jobs:
           go mod verify
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python "$env:GITHUB_WORKSPACE/.probe/instrument.py"
-      - name: Compare the first live return to normal across fresh decoder instances
+      - name: Distinguish observer delay from a genuinely wrong native clock with matched controls
         run: |
           Set-Location "$env:RUNNER_TEMP/rate-source"
-          go test -mod=readonly '-modfile=trace.mod' '-overlay=trace.json' -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -run '^TestWindowsPlayback$/^${{ matrix.clip }}[.]mp4$' -count=10 -v .
+          go test -mod=readonly '-modfile=trace.mod' '-overlay=trace.json' -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -run '^TestWindowsPlayback$/^${{ matrix.clip }}[.]mp4$' -count=1 -v .

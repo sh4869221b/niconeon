@@ -1,0 +1,58 @@
+for _,control:=range []string{"normal","observer-gap","native-mismatch"} {
+    p.setRate(1.5)
+    seek(1250*time.Millisecond)
+    p.toggle()
+    measure("prior",1.5)
+    p.setRate(1)
+    if control=="native-mismatch" {
+        // Intentional negative control, external to the actual player.
+        // Override only native current. Keep default and the UI selection at 1.
+        if !video.OverrideCurrent53(1.5) { t.Fatal("native control rejected") }
+    }
+    from:=at
+    poll("clock progress",func()bool{return at>from+200*time.Millisecond})
+    var legacyPos time.Duration
+    var legacyWall time.Time
+    position:=func()(time.Duration,bool){
+        pos,ok:=s.ConfirmedPosition()
+        if legacyWall.IsZero(){
+            legacyPos=pos
+            if control=="observer-gap"{
+                // Schedule the observer again after the unexplained media
+                // delta in the original report. Real frames continue to draw.
+                const progress=1218005999*time.Nanosecond-812155600*time.Nanosecond
+                poll("delayed observer",func()bool{return at>=pos+progress})
+            }
+            legacyWall=time.Now()
+        }
+        return pos,ok
+    }
+    head,ok:=sampleClock(time.Now,position)
+    if !ok {t.Fatal("unconfirmed head")}
+    left:=snapshot()
+    poll("sample",func()bool{return time.Since(legacyWall)>=800*time.Millisecond})
+    tail,ok:=sampleClock(time.Now,s.ConfirmedPosition)
+    if !ok {t.Fatal("unconfirmed tail")}
+    right:=snapshot()
+    legacy:=float64(tail.media-legacyPos)/float64(tail.wall.Sub(legacyWall))
+    current:=float64(tail.media-head.media)/float64(tail.wall.Sub(head.wall))
+    decoded:=float64(right.PTS-left.PTS)/float64(right.Wall-left.Wall)
+    shown:=float64(right.RGB-left.RGB)/float64(right.Wall-left.Wall)
+    t.Logf("CONTROL %s %s: cached=%g current=%g default=%g old=%.5fx corrected=%.5fx decoded=%.5fx rendered=%.5fx firstSpan=%v lastSpan=%v media=%v/%v wall=%v/%v paused=%t seeking=%t",
+        name,control,s.Rate(),right.Current,right.Default,legacy,current,decoded,shown,head.span,tail.span,tail.media-legacyPos,tail.media-head.media,tail.wall.Sub(legacyWall),tail.wall.Sub(head.wall),right.Paused,right.Seeking)
+    // Test both observers against known clocks. Never discard a sample
+    // because it fails. The real negative control MUST exceed 1.2x.
+    want:=1.0
+    if control=="native-mismatch"{want=1.5}
+    expectedLegacy:=want
+    if control=="observer-gap"{expectedLegacy=1.5}
+    if s.Rate()!=1 || right.Current!=want || right.Default!=1 || right.Paused || right.Seeking ||
+        legacy<expectedLegacy-.2 || legacy>expectedLegacy+.2 || current<want-.2 || current>want+.2 ||
+        decoded<want-.2 || decoded>want+.2 || shown<want-.2 || shown>want+.2 {
+        t.Errorf("%s: wrong observer or native control response",control)
+    }
+    pause()
+    p.toggle()
+    measure("control resume",1)
+    pause()
+}
