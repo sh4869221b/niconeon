@@ -1,0 +1,46 @@
+name: Compare Windows rate transitions for issue 53
+on:
+  push:
+    branches: [codex/53-windows-rate-probe]
+permissions:
+  contents: read
+jobs:
+  rate:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        source:
+          - '11bd41945be707cb8c12c1a071b5ed0d8b21fc54'
+          - '866ce32f0fc9a6e979c7c71464308e11e3b83db2'
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+      SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Verify exact source and modules
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP/rate-source" $env:SOURCE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location "$env:RUNNER_TEMP/rate-source"
+          if ((git rev-parse HEAD) -ne $env:SOURCE -or (git status --porcelain)) { throw 'Unexpected tree' }
+          git log -1 --format="%H %T %s"
+          git ls-files -s playback.go playback_windows_test.go testdata
+          go version
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python "$env:GITHUB_WORKSPACE/.probe/instrument.py"
+      - name: Observe matched silent and audio frames in the original test and focused transitions
+        run: |
+          Set-Location "$env:RUNNER_TEMP/rate-source"
+          go test -mod=readonly -modfile=trace.mod -overlay=trace.json -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -run '^TestWindowsPlayback$' -count=1 -v .

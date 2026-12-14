@@ -1,0 +1,25 @@
+type sample53 struct {
+    Wall, PTS, RGB, Frame time.Duration
+    Cached, Current, Default, Clock float64
+    Paused, Seeking bool
+    Overlay int64
+}
+snapshot := func() sample53 {
+    wall,pts,current,def,clock,paused,seeking:=video.Probe53()
+    // Read the fixture's whole-second progress blocks and 60 Hz moving marker.
+    seconds, sub := -1, -1
+    for j:=0;j<16;j++ {
+        idx:=4*(326*width+(88+j*20)*width/480)
+        if pixels[idx]>160 && pixels[idx+1]>160 && pixels[idx+2]<150 {seconds=j}
+    }
+    for j:=0;j<60;j++ {
+        idx:=4*(352*width+105+10*j)
+        if pixels[idx]<145 && pixels[idx+1]>150 && pixels[idx+2]>205 {sub=j;break}
+    }
+    rgb:=time.Duration(seconds)*time.Second+time.Duration(sub)*time.Second/60
+    if seconds<0 || sub<0 {rgb=-1}
+    return sample53{wall,pts,rgb,at,s.Rate(),current,def,clock,paused,seeking,int64(p.danmaku.last)}
+}
+var setter sample53
+var cycle int
+var firstAt time.Duration

@@ -1,0 +1,31 @@
+
+type event53 struct { elapsed time.Duration; op string; v float64; hr uintptr }
+var mu53 sync.Mutex
+var history53 []event53
+var origin53 = time.Now()
+var lastPTS53 time.Duration
+func record53(op string, value float64, result uintptr) {
+    mu53.Lock()
+    history53 = append(history53,event53{time.Since(origin53),op,value,result})
+    mu53.Unlock()
+}
+func Reset53(){
+    mu53.Lock()
+    history53=history53[:0]
+    origin53=time.Now()
+    mu53.Unlock()
+}
+func History53() string {
+    mu53.Lock()
+    defer mu53.Unlock()
+    s:=""
+    for _,e:=range history53 {
+        s+=fmt.Sprintf(" %dus:%s(%g)=%x",e.elapsed.Microseconds(),e.op,e.v,uint32(e.hr))
+    }
+    return s
+}
+func Probe53() (elapsed,pts time.Duration,current,def,clock float64,paused,seeking bool) {
+    engine,_:=engines.Load(lastEngine.Load())
+    e:=engine.(*mfEngine)
+    return time.Since(origin53), lastPTS53, callGetDouble(e.engine,23),callGetDouble(e.engine,21),callGetDouble(e.engine,16),call(e.engine,20)!=0,call(e.engine,15)!=0
+}
