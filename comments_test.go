@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -84,6 +86,47 @@ func TestPublicComments(t *testing.T) {
 	if len(cues) != 3 || cues[0].body != "早い" || cues[0].start != -500 || cues[1].body != "同時" ||
 		cues[1].style.rgb != 0xffff || cues[2].body != "遅い" || cues[2].style.position != topComment || cues[2].start != 2000 {
 		t.Fatal("wrong order, timestamps or retained styles")
+	}
+}
+
+// Exercise the entire guest path through the player without contacting a
+// server. Delay UI delivery until the user has sought and paused the file.
+func TestGuestOverlayUsesCurrentPlaybackTime(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	updates := make(chan func(), 1)
+	app.post = func(f func()) { updates <- f }
+	app.fetch = (commentSource{transportFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/watch/v3_guest/sm9":
+			return response(200, testWatch), nil
+		case "/v1/threads":
+			return response(200, testThreads), nil
+		default:
+			return response(404, ""), nil
+		}
+	})}).fetch
+	app.replace(testStream(t), "試験 [sm9].mp4", false)
+	p := app.current
+	view := ui.NewTesterWith(app.draw, 800, 500, ui.TesterOptions{Now: time.Unix(1, 0)})
+	deliver := waitFor(t, updates)
+	p.toggle()
+	p.seek(4200 * time.Millisecond)
+	view.Frame()
+	deliver()
+	view.Frame()
+	if !p.stream.Paused() || p.danmaku.last != 4200 || len(p.danmaku.active) != 1 ||
+		p.danmaku.active[0].body != "遅い" || !view.HasText("コメント 3 件") {
+		t.Fatalf("late result at pause: %v %d %+v", p.notice, p.danmaku.last, p.danmaku.active)
+	}
+	p.seek(750 * time.Millisecond)
+	p.setRate(2)
+	p.toggle()
+	view.Frame()
+	view.Advance(750 * time.Millisecond)
+	view.Frame()
+	if p.danmaku.last != 2250 || len(p.danmaku.active) != 3 || p.danmaku.active[1].body != "同時" {
+		t.Fatalf("2× after backward seek: %d %+v", p.danmaku.last, p.danmaku.active)
 	}
 }
 

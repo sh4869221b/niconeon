@@ -70,8 +70,8 @@ function Find-PickerControl($Root, [string]$Id, [string]$ClassName) {
     return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
 }
 
-function Select-LocalSample {
-    Invoke-PlayerButton '動画を開く'
+function Select-LocalSample([string]$Trigger, [string]$Path) {
+    Invoke-PlayerButton $Trigger
     $sameProcess = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
     $class = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
     $match = [Windows.Automation.AndCondition]::new($sameProcess, $class)
@@ -82,7 +82,7 @@ function Select-LocalSample {
     } 'native file dialog'
     $edit = Wait-ForControl { Find-PickerControl $dialog '1148' 'Edit' } 'file name edit'
     $open = Wait-ForControl { Find-PickerControl $dialog '1' 'Button' } 'open button'
-    [TrialPicker]::SelectFile($app.Id, $dialog.Current.NativeWindowHandle, $edit.Current.NativeWindowHandle, $open.Current.NativeWindowHandle, $clip)
+    [TrialPicker]::SelectFile($app.Id, $dialog.Current.NativeWindowHandle, $edit.Current.NativeWindowHandle, $open.Current.NativeWindowHandle, $Path)
 }
 
 $zip = 'dist/NiconeonMyGo-win-x64.zip'
@@ -96,6 +96,8 @@ if ((Get-FileHash "$folder/sync.mp4").Hash -ne (Get-FileHash testdata/sync.mp4).
 if (!(Test-Path "$folder/third_party/mygo-LICENSE")) { throw 'Missing notices' }
 $clip = Join-Path $folder '動作確認 #01.mp4'
 Copy-Item testdata/silent.mp4 $clip
+$replacement = Join-Path $folder '切替先 02.mp4'
+Copy-Item testdata/silent.mp4 $replacement
 $profileDir = Join-Path $folder 'profile'
 New-Item -ItemType Directory $profileDir | Out-Null
 $env:APPDATA = $env:LOCALAPPDATA = $profileDir
@@ -108,7 +110,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-        if ($mode -eq 'picker') { Select-LocalSample }
+        if ($mode -eq 'picker') { Select-LocalSample '動画を開く' $clip }
         if ($mode -eq 'bundled') { Invoke-PlayerButton '同期デモ' }
         $state = Wait-ForControl {
             if ($app.MainWindowTitle.Contains('再生中')) { return 'playing' }
@@ -124,6 +126,17 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input' | Out-Null
             } else {
                 Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
+            }
+            if ($mode -eq 'demo') {
+                # Replace a live player through the same window. A second
+                # process would not exercise disposal of the first session.
+                Select-LocalSample '開く' $replacement
+                Wait-ForControl {
+                    if ($app.MainWindowTitle.Contains('切替先 02.mp4') -and $app.MainWindowTitle.Contains('再生中')) { $true }
+                } 'playing replacement file' | Out-Null
+                Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input after switch' | Out-Null
+                if (Find-NamedElement $window '同期デモ（合成コメント・通信なし）') { throw 'Demo state leaked into next file' }
+                Write-Output 'In-window switch from demo to local file passed'
             }
             Invoke-PlayerButton '一時停止'
             Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
