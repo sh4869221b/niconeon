@@ -1,36 +1,58 @@
-// Visit a variety of real frame boundaries following a paused seek.
-// The early samples only trigger a diagnostic. Every suspected mismatch
-// gets the unmodified 800 ms assertion, plus measurements without another
-// call, a repeated request, and a pause/resume for comparison.
-for cycle=1;cycle<=96;cycle++{
+// Exercise the UI's sequence of accepted controls either side of the
+// native seek-complete and play notifications, without a fixed delay.
+for cycle=1;cycle<=48;cycle++{
     video.Reset53()
     p.setRate(1.5)
     seek(1250*time.Millisecond)
     p.toggle()
-    frames:=[]int{1,2,3,4,8,16,24,32,40,48,56,64}
-    n:=frames[(cycle-1)%len(frames)]
-    poll("resume",func()bool{pos,ok:=s.ConfirmedPosition();return ok&&pos>1250*time.Millisecond})
-    for j:=1;j<n;j++ { frame() }
+    from:=at
+    poll("prior 1.5x clock",func()bool{return at>from+250*time.Millisecond})
+    a:=snapshot()
+    poll("prior established rate",func()bool{return at>a.Frame+300*time.Millisecond})
+    b:=snapshot()
+    old:=(b.Clock-a.Clock)/(b.Wall-a.Wall).Seconds()
+    if old<1.3||old>1.7 { t.Errorf("prior %d got %gx",cycle,old) }
+    const target=2500*time.Millisecond
+    mode:=[]string{"seek-live","seek-frame","seek-confirmed","resume","resume-seek","resume-confirmed","seek-next","rapid"}[(cycle-1)%8]
+    switch mode {
+    case "seek-live":
+        p.seek(target)
+    case "seek-frame":
+        p.seek(target)
+        frame()
+    case "seek-confirmed":
+        p.seek(target)
+        poll("seek completed",func()bool{pos,ok:=s.ConfirmedPosition();return ok&&pos>=target})
+    case "resume":
+        p.toggle()
+        p.toggle()
+    case "resume-seek":
+        p.toggle()
+        p.seek(target)
+        p.toggle()
+    case "resume-confirmed":
+        p.toggle()
+        seek(target)
+        p.toggle()
+    case "rapid":
+        p.setRate(2)
+        p.setRate(1.5)
+    }
     pre:=snapshot()
     p.setRate(1)
     setter=snapshot()
     firstAt=at
-    poll("first changed frames",func()bool{return at>firstAt+100*time.Millisecond})
-    a:=snapshot()
-    poll("scan clock",func()bool{return snapshot().Wall-a.Wall>=160*time.Millisecond})
-    b:=snapshot()
-    got:=(b.Clock-a.Clock)/(b.Wall-a.Wall).Seconds()
-    t.Logf("scan %s cycle=%d frames=%d prior=%+v setter=%+v clock=%.5fx pts=%.4fx rgb=%.4fx",name,cycle,n,pre,setter,got,float64(b.PTS-a.PTS)/float64(b.Wall-a.Wall),float64(b.RGB-a.RGB)/float64(b.Wall-a.Wall))
-    if got>1.2 || got<0.8 || b.Current!=1 || cycle%12==0 {
-        measure("probe",1)
-        if wrong {
-            measure("unchanged",1)
-            p.setRate(1)
-            measure("reissue",1)
-            p.toggle()
-            p.toggle()
-            measure("pauseplay",1)
-        }
+    if mode=="seek-next" { p.seek(target) }
+    poll("current position available",func()bool{_,ok:=s.ConfirmedPosition();return ok})
+    t.Logf("case %s %d %s prior %.4fx before %+v", name, cycle, mode, old, pre)
+    measure(mode,1)
+    if wrong {
+        measure("unchanged",1)
+        p.setRate(1)
+        measure("reissue",1)
+        p.toggle()
+        p.toggle()
+        measure("pauseplay",1)
     }
     p.toggle()
 }
