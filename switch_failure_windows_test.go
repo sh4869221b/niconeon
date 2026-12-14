@@ -237,6 +237,9 @@ func TestWindowsCandidateLifetime(t *testing.T) {
 	old.seek(1250 * time.Millisecond)
 	view := ui.NewTester(app.draw, 640, 400)
 	original := old.viewport
+	if original.W <= 0 || original.H <= 0 {
+		t.Fatal("original movie was not laid out")
+	}
 	path := filepath.Join("testdata", "silent.mp4")
 	start := func() *ui.VideoPlayer {
 		t.Helper()
@@ -271,6 +274,8 @@ func TestWindowsCandidateLifetime(t *testing.T) {
 		old.danmaku.last != 1250 || !old.stream.Paused() {
 		t.Fatal("timeout failed to release only the candidate", app.message)
 	}
+	t.Logf("unpresented frame timed out after %s visible, 1m hidden; original viewport %.0f×%.0f at %d ms",
+		nativeStartTimeout, original.W, original.H, old.danmaku.last)
 	for _, paths := range [][]string{{"unsupported.txt"}, {"one.mp4", "two.mp4"}} {
 		q = start()
 		app.openSelection(nil)
