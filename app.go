@@ -17,16 +17,17 @@ import (
 const appName = "NiconeonMyGo"
 
 type application struct {
-	win                  *mygo.Window
-	current              *playback
-	closed, picking      bool
-	file, message, title string
-	demoPath             string
-	volume               float64
-	muted                bool
-	preferredRate        float64
-	fetch                fetchComments
-	post                 func(func())
+	win                *mygo.Window
+	current, candidate *playback
+	closed, picking    bool
+	message, title     string
+	demoPath           string
+	volume             float64
+	muted              bool
+	reduceMotion       bool
+	preferredRate      float64
+	fetch              fetchComments
+	post               func(func())
 }
 
 func newApplication() *application {
@@ -64,6 +65,7 @@ func (a *application) start(args []string) {
 
 func (a *application) close() {
 	a.closed = true
+	a.discardCandidate()
 	if a.current != nil {
 		a.current.close()
 		a.current = nil
@@ -88,6 +90,7 @@ func (a *application) choose() {
 				return
 			}
 			if err != nil {
+				a.discardCandidate()
 				a.message = "ファイル選択画面を開けませんでした"
 			} else {
 				a.openSelection(paths)
@@ -102,6 +105,7 @@ func (a *application) openSelection(paths []string) {
 	case 1:
 		a.open(paths[0], false)
 	default:
+		a.discardCandidate()
 		a.message = "動画を 1 本だけ選んでください"
 	}
 }
@@ -110,6 +114,8 @@ func (a *application) open(path string, demo bool) {
 	if a.closed {
 		return
 	}
+	// Even a rejected selection supersedes an earlier, still loading file.
+	a.discardCandidate()
 	abs, err := localVideo(path)
 	if err != nil {
 		a.message = err.Error()
@@ -124,16 +130,10 @@ func (a *application) open(path string, demo bool) {
 }
 
 func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
-	if a.current != nil {
-		a.current.close()
-	}
-	p := &playback{stream: stream, visible: true}
-	a.current, a.file, a.message, a.title = p, name, "", ""
-	stream.SetVolume(a.volume).SetMuted(a.muted)
+	p := &playback{file: name, stream: stream, visible: true}
 	if a.preferredRate != stream.Rate() {
 		p.pendingRate = a.preferredRate
 	}
-	stream.PrepareStart(0)
 	if demo {
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
 	} else if id := detectID(name); id != "" {
@@ -141,12 +141,57 @@ func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
 	} else {
 		p.notice, p.editing = "ID なし・ローカル再生", true
 	}
+	stream.PrepareStart(0)
+	if a.current != nil && a.current.stream != nil && !stream.Ready() {
+		stream.Pause()
+		stream.SetMuted(true)
+		a.candidate, a.message = p, ""
+		return
+	}
+	a.activate(p)
+}
+
+func (a *application) discardCandidate() {
+	if a.candidate != nil {
+		a.candidate.close()
+		a.candidate = nil
+	}
+}
+
+func (a *application) activate(p *playback) {
+	if a.current != nil {
+		p.visible = a.current.visible
+		a.current.close()
+	}
+	a.current, a.message, a.title = p, "", ""
+	a.applyAudio(p.stream)
+}
+
+// Video advances the native decoder even when hidden. drawPlayer will submit
+// the first decoded picture for Present. Keep the candidate paused and muted
+// until the frame after that acknowledgement. Late decoder wakes only request
+// a redraw, so they can never commit an earlier selection.
+func (a *application) prepareSwitch(c *ui.Context, p *playback) {
+	s := p.stream
+	ui.Video(c, s).Hidden(true)
+	if failure := p.startFailure(c); failure != "" {
+		a.discardCandidate()
+		a.message = failure
+		return
+	}
+	p.applyPendingRate()
+	if !s.Ready() || s.Preparing() {
+		return
+	}
+	a.candidate = nil
+	a.activate(p)
+	s.Play()
 }
 
 func (a *application) setTitle(state string) {
 	if a.win != nil && a.title != state {
 		a.title = state
-		a.win.SetTitle(a.file + "  ・  " + state + "  |  " + appName)
+		a.win.SetTitle(a.current.file + "  ・  " + state + "  |  " + appName)
 	}
 }
 
@@ -158,25 +203,54 @@ func playbackFailure(err error) string {
 			return "音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）"
 		}
 	}
-	return "動画を再生できません。H.264 / AAC の MP4 と音声出力先を確認してください。"
+	return "動画を再生できません。ファイルの破損や対応形式を確認してください。"
+}
+
+func (p *playback) startFailure(c *ui.Context) string {
+	if err := p.stream.Err(); err != nil {
+		return playbackFailure(err)
+	}
+	if !p.stream.Ready() || p.stream.Preparing() {
+		if p.stream.Ended() {
+			return "動画の最初のフレームを読み取れません"
+		}
+		if p.startExpired(c) {
+			return "動画の準備がタイムアウトしました。別の動画を開いてください。"
+		}
+	}
+	return ""
 }
 
 func (a *application) draw(c *ui.Context) {
+	if reduced := c.Preferences().ReduceMotion; reduced != a.reduceMotion {
+		a.reduceMotion = reduced
+		if p := a.current; p != nil && p.stream != nil {
+			a.applyAudio(p.stream)
+		}
+	}
+	if a.candidate != nil {
+		a.prepareSwitch(c, a.candidate)
+	}
 	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c.Key(a)).Fill().Background(t.Background).Children(func() {
 		if a.current != nil {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
 					a.choose()
 				}
-				ui.Text(c, a.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(a.file)
 				p := a.current
+				if a.message != "" {
+					ui.Text(c, a.message).Role(ui.RoleStatus).Wrap()
+				} else if a.candidate != nil {
+					ui.Text(c, "次の動画を準備中…").Role(ui.RoleStatus)
+				}
+				ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
 				if ui.Checkbox(c, &p.visible, "弾幕").Changed() {
 					p.setVisible(p.visible)
 				}
 			})
 		}
-		if a.message != "" {
+		if a.current == nil && a.message != "" {
 			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap()
 		}
 		if p := a.current; p != nil {
@@ -206,12 +280,7 @@ func (a *application) draw(c *ui.Context) {
 func (a *application) drawPlayer(c *ui.Context, p *playback) {
 	s := p.stream
 	if p.failure == "" {
-		switch {
-		case s.Err() != nil:
-			p.failure = playbackFailure(s.Err())
-		case (!s.Ready() || s.Preparing()) && p.startExpired(c):
-			p.failure = "動画の準備がタイムアウトしました。別の動画を開いてください。"
-		}
+		p.failure = p.startFailure(c)
 		if p.failure != "" {
 			p.cancel()
 			s.Close()
@@ -219,12 +288,23 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 			p.cues, p.danmaku = nil, danmakuOverlay{}
 		}
 	}
-	if p.failure != "" {
+	// A completely covered image is culled by D3D11 and never gets a
+	// Present. Use the normal video slot for the prepared still, without
+	// painting the previous video's comments over it.
+	var at time.Duration
+	if next := a.candidate; next != nil && next.stream.Ready() {
+		next.drawVideo(c)
+		if p.failure != "" {
+			return
+		}
+		at = s.Position()
+	} else if p.failure != "" {
 		a.setTitle("再生エラー")
 		ui.Text(c, p.failure).Role(ui.RoleStatus).Padding(10, 12).Wrap()
 		return
+	} else {
+		at = p.drawVideo(c)
 	}
-	at := p.drawVideo(c)
 	if s.Err() != nil {
 		// Release the failed player before submitting another picture.
 		c.Invalidate()
@@ -266,7 +346,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		ui.Text(c, formatPlaybackTime(at)+" / "+formatPlaybackDuration(duration))
 		a.drawRate(c)
 		label := "消音"
-		if s.Muted() {
+		if a.muted {
 			label = "消音解除"
 		}
 		if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
@@ -276,7 +356,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		volume := a.volume * 100
 		if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
 			a.volume = volume / 100
-			s.SetVolume(a.volume)
+			a.applyAudio(s)
 		}
 	})
 	if p.rateNotice != "" {
@@ -302,8 +382,19 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 }
 
 func (a *application) toggleMute(s *ui.VideoPlayer) {
-	a.muted = !s.Muted()
-	s.SetMuted(a.muted)
+	a.muted = !a.muted
+	a.applyAudio(s)
+}
+
+// MyGo holds muted videos still when Windows animation effects are off.
+// For a user-started movie silence only the output in that mode. Always
+// apply the new mute before raising the volume, or zero it before unmuting.
+func (a *application) applyAudio(s *ui.VideoPlayer) {
+	if a.muted && a.reduceMotion {
+		s.SetVolume(0).SetMuted(false)
+	} else {
+		s.SetMuted(a.muted).SetVolume(a.volume)
+	}
 }
 
 func (a *application) drawComments(c *ui.Context, p *playback) {
@@ -338,6 +429,9 @@ var (
 func (a *application) selectRate(rate float64) {
 	if a.current.setRate(rate) {
 		a.preferredRate = rate
+		if a.candidate != nil {
+			a.candidate.pendingRate = rate
+		}
 	}
 }
 

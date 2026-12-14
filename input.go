@@ -13,6 +13,7 @@ var (
 	fileID          = regexp.MustCompile(`(?:[sS][mM]|[nN][mM]|[sS][oO])[0-9]+`)
 	errInvalidID    = errors.New("sm・nm・so で始まる動画IDを入力してください")
 	errInvalidFile  = errors.New("ローカルの MP4・M4V・MOV ファイルを選んでください")
+	errUnreadable   = errors.New("動画ファイルを読み取れません")
 	videoExtensions = []string{"mp4", "m4v", "mov"}
 )
 
@@ -57,8 +58,14 @@ func localVideo(path string) (string, error) {
 		if strings.EqualFold(filepath.Ext(abs), "."+ext) {
 			info, err := os.Stat(abs)
 			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-				return "", errors.New("動画ファイルを読み取れません")
+				return "", errUnreadable
 			}
+			// Stat can succeed even when a writer denies read sharing.
+			f, err := os.Open(abs)
+			if err != nil {
+				return "", errUnreadable
+			}
+			f.Close()
 			return abs, nil
 		}
 	}

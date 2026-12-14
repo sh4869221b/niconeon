@@ -133,6 +133,14 @@ func TestPlayerClockAndControls(t *testing.T) {
 	if !s.Muted() {
 		t.Fatal("mute was not applied")
 	}
+	view.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !app.muted || s.Muted() || s.Volume() != 0 || app.volume != 0.5 {
+		t.Fatal("reduced motion should silence the output without holding the video")
+	}
+	view.SetPreferences(ui.Preferences{})
+	if !app.muted || !s.Muted() || s.Volume() != 0.5 {
+		t.Fatal("returning to normal motion lost mute or volume")
+	}
 	click(t, view, "消音解除")
 	if s.Muted() {
 		t.Fatal("unmute failed")
@@ -244,6 +252,29 @@ func TestVideoSwitchAndLateReplies(t *testing.T) {
 	}
 }
 
+func TestSwitchWithHiddenComments(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	updates := make(chan func(), 1)
+	app.post = func(f func()) { updates <- f }
+	app.fetch = func(_ context.Context, id string) ([]danmakuCue, error) {
+		return []danmakuCue{{body: id}}, nil
+	}
+	app.replace(testStream(t), "デモ.mp4", true)
+	view := ui.NewTester(app.draw, 800, 500)
+	click(t, view, "弾幕")
+	app.replace(testStream(t), "非表示 [sm42].mp4", false)
+	view.Frame()
+	if app.current.visible || app.current.pending != nil || !app.current.autoFetch {
+		t.Fatal("switch re-enabled hidden comments or started a lookup")
+	}
+	click(t, view, "弾幕")
+	waitFor(t, updates)()
+	if len(app.current.cues) != 1 || app.current.cues[0].body != "sm42" {
+		t.Fatal("showing comments did not load the new file's ID")
+	}
+}
+
 func TestCloseCancelsPending(t *testing.T) {
 	app := newApplication()
 	updates := make(chan func(), 1)
@@ -348,12 +379,12 @@ func TestPlaybackRateAcrossVideos(t *testing.T) {
 		p := app.current
 		selector, ok := view.Access("再生速度")
 		if !ok || selector.Value != label || p.stream.Rate() != rate || p.rateNotice != "" {
-			t.Fatalf("%s: first selector %q, rate %g×, notice %q", app.file, selector.Value, p.stream.Rate(), p.rateNotice)
+			t.Fatalf("%s: first selector %q, rate %g×, notice %q", p.file, selector.Value, p.stream.Rate(), p.rateNotice)
 		}
 		view.Advance(500 * time.Millisecond)
 		view.Frame()
 		if p.stream.Position() != advance || p.danmaku.last != advance.Milliseconds() {
-			t.Fatalf("%s: want %v, video=%v overlay=%d ms", app.file, advance, p.stream.Position(), p.danmaku.last)
+			t.Fatalf("%s: want %v, video=%v overlay=%d ms", p.file, advance, p.stream.Position(), p.danmaku.last)
 		}
 	}
 	check(1, "1×", 500*time.Millisecond)

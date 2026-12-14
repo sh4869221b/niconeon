@@ -19,6 +19,7 @@ type commentJob struct {
 // One owner per open file. Every field is UI-thread only. The worker
 // publishes a complete immutable cue slice through Window.Update.
 type playback struct {
+	file                          string
 	startDeadline                 time.Duration
 	pendingRate                   float64
 	failure                       string
@@ -142,6 +143,15 @@ func (p *playback) setVisible(visible bool) {
 	p.danmaku.invalidateLayout()
 }
 
+// The first ready picture is still paused until Present releases PrepareStart.
+// Try the preference once before playback, even if this source rejects it.
+func (p *playback) applyPendingRate() {
+	if p.pendingRate != 0 && p.stream.Ready() && p.stream.Err() == nil {
+		p.setRate(p.pendingRate)
+		p.pendingRate = 0
+	}
+}
+
 // Draw the local picture first. The overlay and the slider use the same
 // media position, including while paused. The media engine applies speed.
 func (p *playback) drawVideo(c *ui.Context) time.Duration {
@@ -149,13 +159,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 	var current time.Duration
 	ui.Box(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
 		view := ui.Video(c, s).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))
-		// Video advances loading. The first ready picture is still paused
-		// until Present releases PrepareStart. Try the preference once, before
-		// playback and the first selector, even if this source rejects it.
-		if p.pendingRate != 0 && s.Ready() && s.Err() == nil {
-			p.setRate(p.pendingRate)
-			p.pendingRate = 0
-		}
+		p.applyPendingRate()
 		current = s.Position()
 		vw, vh := s.Size()
 		if !s.Ready() || s.Preparing() || s.Err() != nil || vw <= 0 || vh <= 0 {
