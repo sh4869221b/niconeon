@@ -338,6 +338,87 @@ func TestNativePlayerStartupTimeout(t *testing.T) {
 	})
 }
 
+func TestPlaybackRateAcrossVideos(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	app.replace(testStream(t), "A.mp4", true)
+	view := ui.NewTester(app.draw, 1060, 720)
+	check := func(rate float64, label string, advance time.Duration) {
+		t.Helper()
+		p := app.current
+		selector, ok := view.Access("再生速度")
+		if !ok || selector.Value != label || p.stream.Rate() != rate || p.rateNotice != "" {
+			t.Fatalf("%s: first selector %q, rate %g×, notice %q", app.file, selector.Value, p.stream.Rate(), p.rateNotice)
+		}
+		view.Advance(500 * time.Millisecond)
+		view.Frame()
+		if p.stream.Position() != advance || p.danmaku.last != advance.Milliseconds() {
+			t.Fatalf("%s: want %v, video=%v overlay=%d ms", app.file, advance, p.stream.Position(), p.danmaku.last)
+		}
+	}
+	check(1, "1×", 500*time.Millisecond)
+	click(t, view, "再生速度")
+	click(t, view, "2×")
+	click(t, view, "消音")
+	app.openSelection(nil)
+	app.openSelection([]string{"a.mp4", "b.mp4"})
+	app.openSelection([]string{"https://example.invalid/b.mp4"})
+	// Even a file replaced before its first frame must not reset the choice.
+	app.replace(testStream(t), "skipped.mp4", false)
+	app.replace(testStream(t), "B.mp4", true)
+	view.Frame()
+	check(2, "2×", time.Second)
+	if !app.current.stream.Muted() || app.current.stream.Volume() != 0.5 {
+		t.Fatal("switch lost the audio settings")
+	}
+	click(t, view, "一時停止")
+	click(t, view, "再生速度")
+	click(t, view, "1.5×")
+	if !app.current.stream.Paused() || app.current.stream.Rate() != 1.5 {
+		t.Fatal("could not change the inherited rate while paused")
+	}
+	app.replace(testStream(t), "C.mp4", true)
+	view.Frame()
+	check(1.5, "1.5×", 750*time.Millisecond)
+	if newApplication().preferredRate != 1 {
+		t.Fatal("the preference escaped the application instance")
+	}
+	click(t, view, "再生速度")
+	click(t, view, "1×")
+	app.replace(testStream(t), "D.mp4", true)
+	view.Frame()
+	check(1, "1×", 500*time.Millisecond)
+}
+
+func TestRejectedInitialRate(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	// A Go decoder accepts every positive finite rate. Force TrySetRate
+	// to reject an initial request without requiring a particular codec.
+	app.preferredRate = -1
+	app.replace(testStream(t), "B.mp4", false)
+	p := app.current
+	view := ui.NewTester(app.draw, 800, 500)
+	selector, ok := view.Access("再生速度")
+	if !ok || selector.Value != "1×" || p.stream.Rate() != 1 || p.pendingRate != 0 ||
+		!strings.Contains(p.rateNotice, "Windows") || !strings.Contains(p.rateNotice, "現在は 1×") ||
+		!view.HasText(p.rateNotice) || app.preferredRate != -1 {
+		t.Fatalf("rejection: selector %q, rate %g×, notice %q", selector.Value, p.stream.Rate(), p.rateNotice)
+	}
+	click(t, view, "再生速度")
+	click(t, view, "1.5×")
+	view.Advance(time.Second)
+	view.Frame()
+	if p.rateNotice != "" || p.stream.Position() != 1500*time.Millisecond {
+		t.Fatalf("manual recovery: %q, position %v", p.rateNotice, p.stream.Position())
+	}
+	app.replace(testStream(t), "C.mp4", false)
+	view.Frame()
+	if app.current.stream.Rate() != 1.5 || app.current.rateNotice != "" {
+		t.Fatal("manual choice did not reach the next video")
+	}
+}
+
 func TestRateControlAndPausedSlider(t *testing.T) {
 	app := newApplication()
 	defer app.close()
@@ -360,10 +441,10 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	if p.stream.Rate() != 2 || !p.stream.Paused() {
 		t.Fatalf("selected %g×, paused=%t", p.stream.Rate(), p.stream.Paused())
 	}
-	p.setRate(-1)
+	app.selectRate(-1)
 	view.Frame()
 	selector, ok := view.Access("再生速度")
-	if !ok || selector.Value != "2×" || p.stream.Rate() != 2 || p.rateNotice == "" || !view.HasText(p.rateNotice) {
+	if !ok || selector.Value != "2×" || p.stream.Rate() != 2 || app.preferredRate != 2 || p.rateNotice == "" || !view.HasText(p.rateNotice) {
 		t.Fatal("rejected rate not shown or previous rate lost")
 	}
 	p.setRate(2)
