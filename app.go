@@ -240,9 +240,9 @@ func (a *application) draw(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Column(c.Key(a)).Fill().Background(t.Background).Children(func() {
-		if a.settings.notice != "" {
-			ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap()
-		}
+		// Keep the controls' identities and keyboard focus when an
+		// asynchronous save adds or clears the status above them.
+		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
 		if a.current != nil {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {

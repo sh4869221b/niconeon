@@ -91,10 +91,16 @@ func TestSettingsSaveCompletion(t *testing.T) {
 	writeSettingsFixture(t, path, unexpected)
 	a.saveSettings(defaultSettings())
 	click(t, view, "一時停止")
+	for i := 0; i < 20 && !view.Focused("再生速度"); i++ {
+		view.Key(0, ui.KeyTab)
+	}
+	if !view.Focused("再生速度") {
+		t.Fatal("could not focus the rate selector")
+	}
 	waitFor(t, updates)()
 	view.Frame()
-	if !a.current.stream.Paused() || !view.HasText(settingsSaveNotice) {
-		t.Fatalf("write failure changed pause state or hid notification: %q", view.Texts())
+	if !a.current.stream.Paused() || !view.HasText(settingsSaveNotice) || !view.Focused("再生速度") {
+		t.Fatalf("write failure lost pause, notification or keyboard focus: %q", view.Texts())
 	}
 	click(t, view, "再生")
 	checkSettingsFile(t, path, unexpected)

@@ -3,6 +3,7 @@
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 
 function New-RateProfile([string]$Name, [string]$Body) {
+    Write-Host "Temporary settings case: $Name"
     $env:APPDATA = Join-Path $folder "速度 $Name"
     $env:LOCALAPPDATA = Join-Path $env:APPDATA 'Local'
     New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
@@ -104,7 +105,11 @@ Test-RateProcess local 1 -Volume 37 -ChangeVolume -Choose 2
 Test-RateProcess picker 2 -Volume 37 -Choose 1.5 -WriteError
 Test-RateProcess local 2 -Volume 37
 
-foreach ($invalid in @('{"version":1,', '{"version":2,"playbackRatePercent":150}', '{"version":1,"playbackRatePercent":155}')) {
-    $path = New-RateProfile ([Guid]::NewGuid()) $invalid
+foreach ($invalid in @(
+    @{Name='corrupt'; Body='{"version":1,'}
+    @{Name='future'; Body='{"version":2,"playbackRatePercent":150}'}
+    @{Name='invalid rate'; Body='{"version":1,"playbackRatePercent":155}'}
+)) {
+    $path = New-RateProfile $invalid.Name $invalid.Body
     Test-RateProcess local 1 -Choose 2 -ReadError
 }
