@@ -228,6 +228,7 @@ func TestWindowsCandidateLifetime(t *testing.T) {
 		t.Fatal("timeout counted hidden time or changed playback")
 	}
 	view.Advance(time.Millisecond)
+	view.Frame() // Evaluate at the exact deadline between native video ticks.
 	if app.candidate != nil || !q.Ended() || !strings.Contains(app.message, "タイムアウト") ||
 		!view.HasText(app.message) || app.current != old || old.danmaku.last != 1250 || !old.stream.Paused() {
 		t.Fatal("timeout failed to release only the candidate", app.message)

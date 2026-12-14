@@ -166,15 +166,14 @@ func (a *application) activate(p *playback) {
 	p.stream.SetVolume(a.volume).SetMuted(a.muted)
 }
 
-// Video advances the native decoder. Its first picture needs a real Present
-// to finish PrepareStart, so draw it behind the opaque player, out of layout
-// and input. Keep it paused and muted even after Present. Only this UI frame
-// can commit the current candidate. Late decoder wakes just request a redraw.
+// Video advances the native decoder even when hidden. drawPlayer will submit
+// the first decoded picture for Present. Keep the candidate paused and muted
+// until the frame after that acknowledgement. Late decoder wakes only request
+// a redraw, so they can never commit an earlier selection.
 func (a *application) prepareSwitch(c *ui.Context, p *playback) {
 	s := p.stream
-	probe := ui.Video(c, s).Absolute().Fill().ZIndex(-1).PassThrough()
+	ui.Video(c, s).Hidden(true)
 	if failure := p.startFailure(c); failure != "" {
-		probe.Hidden(true)
 		a.discardCandidate()
 		a.message = failure
 		return
@@ -183,7 +182,6 @@ func (a *application) prepareSwitch(c *ui.Context, p *playback) {
 	if !s.Ready() || s.Preparing() {
 		return
 	}
-	probe.Hidden(true)
 	a.candidate = nil
 	a.activate(p)
 	s.Play()
@@ -283,12 +281,23 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 			p.cues, p.danmaku = nil, danmakuOverlay{}
 		}
 	}
-	if p.failure != "" {
+	// A completely covered image is culled by D3D11 and never gets a
+	// Present. Use the normal video slot for the prepared still, without
+	// painting the previous video's comments over it.
+	var at time.Duration
+	if next := a.candidate; next != nil && next.stream.Ready() {
+		next.drawVideo(c)
+		if p.failure != "" {
+			return
+		}
+		at = s.Position()
+	} else if p.failure != "" {
 		a.setTitle("再生エラー")
 		ui.Text(c, p.failure).Role(ui.RoleStatus).Padding(10, 12).Wrap()
 		return
+	} else {
+		at = p.drawVideo(c)
 	}
-	at := p.drawVideo(c)
 	if s.Err() != nil {
 		// Release the failed player before submitting another picture.
 		c.Invalidate()
