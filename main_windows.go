@@ -11,7 +11,9 @@ import (
 func main() {
 	mygo.App.SetName(appName)
 	mygo.App.WhenReady(func() {
-		newApplication().start(os.Args[1:])
+		a := newApplication()
+		a.loadSettings()
+		a.start(os.Args[1:])
 	})
 	if err := mygo.App.Run(); err != nil {
 		os.Exit(1)

@@ -38,6 +38,8 @@ jobs:
         run: ./tools/package.ps1
       - name: Test the extracted EXE
         run: ./tools/smoke.ps1
+      - name: Test isolated settings in the extracted EXE
+        run: ./tools/settings-smoke.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NiconeonMyGo-win-x64

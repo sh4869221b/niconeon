@@ -21,6 +21,7 @@ type application struct {
 	current, candidate *playback
 	closed, picking    bool
 	message, title     string
+	settings           appSettings
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -31,7 +32,7 @@ type application struct {
 }
 
 func newApplication() *application {
-	return &application{volume: 0.5, preferredRate: 1, fetch: commentSource{}.fetch}
+	return &application{volume: defaultSettings().volume(), preferredRate: 1, fetch: commentSource{}.fetch}
 }
 
 func (a *application) start(args []string) {
@@ -233,6 +234,9 @@ func (a *application) draw(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Column(c.Key(a)).Fill().Background(t.Background).Children(func() {
+		if a.settings.notice != "" {
+			ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap()
+		}
 		if a.current != nil {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
