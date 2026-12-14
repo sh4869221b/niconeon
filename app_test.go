@@ -244,6 +244,29 @@ func TestVideoSwitchAndLateReplies(t *testing.T) {
 	}
 }
 
+func TestSwitchWithHiddenComments(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	updates := make(chan func(), 1)
+	app.post = func(f func()) { updates <- f }
+	app.fetch = func(_ context.Context, id string) ([]danmakuCue, error) {
+		return []danmakuCue{{body: id}}, nil
+	}
+	app.replace(testStream(t), "デモ.mp4", true)
+	view := ui.NewTester(app.draw, 800, 500)
+	click(t, view, "弾幕")
+	app.replace(testStream(t), "非表示 [sm42].mp4", false)
+	view.Frame()
+	if app.current.visible || app.current.pending != nil || !app.current.autoFetch {
+		t.Fatal("switch re-enabled hidden comments or started a lookup")
+	}
+	click(t, view, "弾幕")
+	waitFor(t, updates)()
+	if len(app.current.cues) != 1 || app.current.cues[0].body != "sm42" {
+		t.Fatal("showing comments did not load the new file's ID")
+	}
+}
+
 func TestCloseCancelsPending(t *testing.T) {
 	app := newApplication()
 	updates := make(chan func(), 1)

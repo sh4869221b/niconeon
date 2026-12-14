@@ -34,10 +34,18 @@ func TestWindowsSwitchFailure(t *testing.T) {
 	empty := write("empty.mp4", nil)
 	badHeader := write("header [sm10].mp4", []byte("not an MP4"))
 	first, last := write("B [sm11].mp4", clip), write("C [sm12].mp4", clip)
+	// Change only the sample description's codec, not the file-type brand.
+	unknown := bytes.Clone(clip)
+	codec := bytes.LastIndex(unknown, []byte("avc1"))
+	if codec < 16 || string(unknown[codec-16:codec-12]) != "stsd" {
+		t.Fatal("expected an AVC sample description")
+	}
+	copy(unknown[codec:], "zzzz")
+	badCodec := write("codec [sm14].mp4", unknown)
 	// The fast-start fixture stores its track, timestamps and sample tables
 	// before mdat. Preserve all that metadata, but no decodable H.264 frame.
-	mdat := bytes.Index(clip, []byte("mdat"))
-	if mdat <= bytes.Index(clip, []byte("moov")) || mdat < 0 {
+	moov, mdat := bytes.Index(clip, []byte("moov")), bytes.Index(clip, []byte("mdat"))
+	if moov < 0 || mdat <= moov {
 		t.Fatal("expected a fast-start fixture")
 	}
 	clear(clip[mdat+4:])
@@ -119,7 +127,7 @@ func TestWindowsSwitchFailure(t *testing.T) {
 							t.Error("candidate escaped preparation")
 						}
 					}
-					if (candidate == nil) != (reason != "") {
+					if (candidate == nil) != (path == unsupported || path == empty) {
 						t.Errorf("%s: unexpected rejection stage: %q", filepath.Base(path), app.message)
 					}
 				})
@@ -149,9 +157,15 @@ func TestWindowsSwitchFailure(t *testing.T) {
 					t.Logf("%s paused=%v: %v -> %v, overlay=%d ms, %g×, muted=%v, volume=%g, %s", filepath.Base(path), paused, before, at, old.danmaku.last, s.Rate(), s.Muted(), s.Volume(), app.message)
 				})
 			}
-			reject(unsupported, errInvalidFile.Error(), false)
-			reject(empty, errUnreadable.Error(), false)
-			reject(badHeader, "", false)
+			checkFailures := func(paused bool) {
+				t.Helper()
+				reject(unsupported, errInvalidFile.Error(), paused)
+				reject(empty, errUnreadable.Error(), paused)
+				reject(badHeader, "破損", paused)
+				reject(badCodec, "対応形式", paused)
+				reject(badFrames, "最初のフレーム", paused)
+			}
+			checkFailures(false)
 			change(func() {
 				old.toggle()
 				app.toggleMute(old.stream)
@@ -159,16 +173,20 @@ func TestWindowsSwitchFailure(t *testing.T) {
 			})
 			wait("paused seek", func() bool {
 				at, ok := old.stream.ConfirmedPosition()
-				return ok && (at-4250*time.Millisecond).Abs() < 50*time.Millisecond && old.danmaku.last == 4250
+				return ok && (at-4250*time.Millisecond).Abs() < 50*time.Millisecond &&
+					(time.Duration(old.danmaku.last)*time.Millisecond-at).Abs() < 50*time.Millisecond
 			})
-			reject(badFrames, "", true)
-			reject(badHeader, "", true)
+			checkFailures(true)
 
 			// Overlap both native loads in a single UI turn. No earlier decoder
 			// can publish a result or start fetching comments after the last drop.
 			var target *playback
 			change(func() {
 				app.openSelection([]string{first})
+				if app.candidate == nil {
+					t.Error("first drop did not queue a candidate", app.message)
+					return
+				}
 				stale := app.candidate.stream
 				app.openSelection([]string{last})
 				target = app.candidate

@@ -263,7 +263,7 @@ function Get-PlayerRange([string]$Name) {
     return $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
 }
 
-# The fixture is dark with a white counter. At 1.25s only the demo has
+# The fixture is dark with a white counter. At 1–2s only the demo has
 # yellow in the top strip. Sample the player's picture on the hosted runner
 # in memory, without writing any desktop captures to disk.
 function Test-PausedPicture([bool]$Demo) {
@@ -298,8 +298,17 @@ function Pause-Sample {
     Invoke-PlayerButton '一時停止'
     Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
     $position = Get-PlayerRange '再生位置'
-    $position.SetValue(1.25)
-    Wait-ForControl { if ([Math]::Abs($position.Current.Value - 1.25) -lt 0.05) { $true } } 'paused seek' | Out-Null
+    # MyGo's UIA SetValue moves one keyboard step towards the target.
+    # Rewind, then pause at a nonzero position inside the first fixed cue.
+    Wait-ForControl {
+        if ($position.Current.Value -lt 0.05) { return $true }
+        $position.SetValue(0)
+    } 'rewind' | Out-Null
+    Invoke-PlayerButton '再生'
+    Wait-ForControl { if ($position.Current.Value -gt 1) { $true } } 'first second' | Out-Null
+    Invoke-PlayerButton '一時停止'
+    Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause on counter' | Out-Null
+    if ($position.Current.Value -ge 3) { throw 'Missed the first demo cue' }
 }
 
 function Test-RejectedSwitch([string]$Path, [string[]]$Reasons, [switch]$Picker, [switch]$Paused) {
@@ -409,8 +418,10 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Test-RejectedSwitch $unsupported 'ローカルの MP4・M4V・MOV ファイルを選んでください'
                 Pause-Sample
                 $volume = Get-PlayerRange '音量'
-                $volume.SetValue(37)
-                Wait-ForControl { if ($volume.Current.Value -eq 37) { $true } } 'custom volume' | Out-Null
+                Wait-ForControl {
+                    if ($volume.Current.Value -eq 37) { return $true }
+                    $volume.SetValue(37)
+                } 'custom volume' | Out-Null
                 Invoke-PlayerButton '消音'
                 Wait-ForControl { Find-NamedElement $window '消音解除' } 'muted demo' | Out-Null
                 $lock = [IO.File]::Open($locked, 'Open', 'Read', 'None')
