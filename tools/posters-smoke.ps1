@@ -137,6 +137,9 @@ function Test-PosterDrag {
     Wait-ForSwitch $replacement
     Test-PlaybackSpeed 'External file drop after NG drag' 1.5
     Switch-PosterSource
+    # UIA queues the toggle. On the dropped file without a video ID, the
+    # submit button changes when the player has actually entered offline mode.
+    Wait-ForPosterText '保存分を表示'
     Test-PosterList $first $false
     if ((Get-FileHash -LiteralPath $cache).Hash -ne $original) { throw 'Modified the full snapshot' }
 }

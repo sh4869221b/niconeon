@@ -32,6 +32,7 @@ import (
 // via Go 1.27's SSL_CERT_FILE. Do not change the Windows trust store.
 type guestFixture struct {
 	hold                  int32
+	beforeThreads         func(string) error
 	connections, requests atomic.Int32
 }
 
@@ -95,6 +96,12 @@ func (f *guestFixture) start(t *testing.T, store commentCache, configDir, id, th
 			}
 			if threads == "" {
 				status = "503 Service Unavailable"
+			}
+			if f.beforeThreads != nil {
+				if err := f.beforeThreads(certPath); err != nil {
+					t.Error(err)
+					return
+				}
 			}
 		default:
 			t.Error("unexpected request")

@@ -240,6 +240,7 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 }
 
 func (a *application) configureComments(cache commentCache, current func() bool) {
+	a.loadTextFilters(cache)
 	store, users, err := openPosterStore(cache)
 	access := cacheAccess{allowed: singleProfileFile}
 	if err != nil {

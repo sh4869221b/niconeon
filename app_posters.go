@@ -29,11 +29,11 @@ type appPosters struct {
 // The original cues and the queued snapshot stay immutable. Apply the
 // current rules on UI delivery and after each successful list edit only.
 func (p *playback) filterPosters(entries []posterToken) {
-	if p.allCues == nil {
-		return // local file, pending request or demo
+	if p.textCues == nil {
+		return // local file, pending request or text filter, or demo
 	}
 	p.danmaku = danmakuOverlay{}
-	p.cues = p.allCues
+	p.cues = p.textCues
 	if len(entries) == 0 {
 		return
 	}
@@ -43,7 +43,7 @@ func (p *playback) filterPosters(entries []posterToken) {
 			blocked[token] = true
 		}
 	}
-	p.cues = slices.DeleteFunc(slices.Clone(p.allCues), func(c danmakuCue) bool {
+	p.cues = slices.DeleteFunc(slices.Clone(p.textCues), func(c danmakuCue) bool {
 		return blocked[c.poster]
 	})
 }

@@ -42,6 +42,8 @@ jobs:
         run: ./tools/smoke.ps1
       - name: Test isolated settings in the extracted EXE
         run: ./tools/settings-smoke.ps1
+      - name: Test regex filters, failed writes and cached playback in the extracted EXE
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedTextFilters$' .
       - name: Test public comment storage across extracted EXE restarts
         run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedCommentCache$' .
       - name: Test offline playback and guest cancellation in the extracted EXE
