@@ -189,6 +189,72 @@ func TestWindowsPlayback(t *testing.T) {
 			}
 			p.toggle()
 			measure("selected while paused", 2)
+
+			// Use the same boundary cases as the slider test, this time on
+			// the native clock and the D3D11 image of the actual player.
+			p.toggle()
+			const target = 5 * time.Second
+			p.cues = seekCues(target.Milliseconds())
+			check := func(stage string, wantYellow, wantCyan bool, rows ...uint16) {
+				t.Helper()
+				pos, ok := s.ConfirmedPosition()
+				yellow, cyan, white := count()
+				t.Logf("%s: confirmed=%v frame=%v paused=%t visible=%t yellow=%d cyan=%d counter=%d",
+					stage, pos, at, s.Paused(), p.visible, yellow, cyan, white)
+				if !ok || (pos-at).Abs() > 100*time.Millisecond || s.Rate() != 2 {
+					t.Fatalf("%s: lost media clock or rate", stage)
+				}
+				if white < 100 || wantYellow && yellow < 20 || !wantYellow && yellow != 0 ||
+					wantCyan && cyan < 20 || !wantCyan && cyan != 0 {
+					t.Fatalf("%s: unexpected video or overlay pixels", stage)
+				}
+				if len(rows) > 0 {
+					checkSeekRows(t, p, at, rows...)
+				}
+			}
+			land := func(to time.Duration) {
+				t.Helper()
+				seek(to)
+				if pos, ok := s.ConfirmedPosition(); !ok || pos != to || at != to {
+					t.Fatalf("paused seek to %v: confirmed=%v (%t), frame=%v", to, pos, ok, at)
+				}
+			}
+			resume := func() {
+				t.Helper()
+				from := at
+				p.toggle()
+				poll("resume after landing", func() bool {
+					pos, ok := s.ConfirmedPosition()
+					return ok && s.Playing() && pos > from+200*time.Millisecond && at > from+200*time.Millisecond
+				})
+			}
+			land(target)
+			check("exact start", true, true, 2, 3, 4, 5)
+			land(target)
+			check("same time", true, true, 2, 3, 4, 5)
+			p.setVisible(false)
+			land(0)
+			check("hidden rewind", false, false)
+			p.setVisible(true)
+			frame()
+			check("shown at zero", true, false, 0)
+			resume()
+			check("resume from zero", true, false, 0)
+
+			p.toggle()
+			// No frames or waits between requests: only the last may win.
+			p.seek(10 * time.Second)
+			p.seek(2 * time.Second)
+			land(target)
+			check("last of three seeks", true, true, 2, 3, 4, 5)
+			p.setVisible(false)
+			frame()
+			check("hidden at landing", false, false)
+			resume()
+			check("hidden after resume", false, false)
+			p.setVisible(true)
+			frame()
+			check("shown after resume", true, true, 2, 3, 4, 5, 6)
 		})
 	}
 }

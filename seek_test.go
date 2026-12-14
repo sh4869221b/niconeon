@@ -1,0 +1,89 @@
+package main
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// Compare source rows in draw order. Two comments can have the same time,
+// style and even text without being the same row.
+func checkSeekRows(t *testing.T, p *playback, at time.Duration, want ...uint16) {
+	t.Helper()
+	d := &p.danmaku
+	var rows []uint16
+	for _, item := range d.active {
+		rows = append(rows, item.row)
+	}
+	if !p.visible || d.last != at.Milliseconds() || !slices.Equal(rows, want) {
+		t.Fatalf("media=%v overlay=%d ms visible=%t rows=%v, want %v", at, d.last, p.visible, rows, want)
+	}
+}
+
+func seekCues(ms int64) []danmakuCue {
+	return makeDanmakuCues([]timedComment{
+		{Body: "zero", Commands: []string{"ue", "yellow"}},
+		{Body: "ending", VposMs: ms - 3000, Commands: []string{"ue"}},
+		{Body: "moving", VposMs: ms, Commands: []string{"cyan"}},
+		{Body: "A", VposMs: ms, Commands: []string{"ue", "yellow"}},
+		{Body: "B", VposMs: ms, Commands: []string{"ue", "yellow"}},
+		{Body: "A", VposMs: ms, Commands: []string{"ue", "yellow"}},
+		{Body: "next", VposMs: ms + 1, Commands: []string{"shita"}},
+	})
+}
+
+func TestPausedSeekSliderRows(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	app.replace(testStream(t), "seek.mp4", false)
+	p := app.current
+	p.cues = seekCues(30000)
+	view := ui.NewTester(app.draw, 900, 540)
+	click(t, view, "一時停止")
+	check := func(ms int64, paused bool, rows ...uint16) {
+		t.Helper()
+		at := p.stream.Position()
+		if at != time.Duration(ms)*time.Millisecond || p.stream.Paused() != paused {
+			t.Fatalf("want %d ms paused=%t, got %v paused=%t", ms, paused, at, p.stream.Paused())
+		}
+		checkSeekRows(t, p, at, rows...)
+	}
+	check(0, true, 0)
+	p.seek(29999 * time.Millisecond)
+	view.Frame()
+	check(29999, true, 1, 2)
+
+	// The middle of the one-minute test stream is exactly 30 seconds.
+	// Releasing there must commit once, including on a repeated drag.
+	for range 3 {
+		slider, ok := view.Access("再生位置")
+		if !ok {
+			t.Fatal("missing seek slider")
+		}
+		r := slider.Bounds
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		before := p.stream.Position()
+		view.Press(r.X+r.W/4, y)
+		view.Move(x, y)
+		if p.stream.Position() != before {
+			t.Fatal("drag preview sought before release")
+		}
+		view.Release(x, y)
+		check(30000, true, 2, 3, 4, 5)
+	}
+	view.Key(0, ui.KeyHome)
+	check(0, true, 0)
+	view.Key(0, ui.KeyPageUp)
+	check(30000, true, 2, 3, 4, 5)
+	view.Advance(time.Second)
+	check(30000, true, 2, 3, 4, 5)
+	click(t, view, "再生")
+	view.Advance(time.Millisecond)
+	view.Frame()
+	check(30001, false, 2, 3, 4, 5, 6)
+	view.Advance(2999 * time.Millisecond)
+	view.Frame()
+	check(33000, false, 6)
+}
