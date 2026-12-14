@@ -27,23 +27,47 @@ function Invoke-PlayerButton([string]$Name) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-function Get-PickerPattern($Dialog, [bool]$ForFileName) {
-    # Shell versions expose the file name as an editable combo box or as
-    # its child. Other panes can share its ID. Accept only writable values.
-    $all = $Dialog.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
-    foreach ($element in $all) {
-        $info = $element.Current
-        if (!$info.IsEnabled -or $info.IsOffscreen) { continue }
-        $pattern = $null
-        if ($ForFileName) {
-            if ($info.AutomationId -notin '1148', '1001' -and $info.Name -notmatch '^File name|^ファイル名') { continue }
-            if ($element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and !$pattern.Current.IsReadOnly) {
-                return $pattern
+# On Server runners the standard dialog exposes its edit and button as
+# generic panes without UIA ValuePattern or InvokePattern. Use their native
+# handles, checking both the parent dialog and this test's process first.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class TrialPicker {
+    [DllImport("user32.dll")]
+    static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, IntPtr wParam,
+        string value, uint flags, uint timeoutMs, out IntPtr result);
+    [DllImport("user32.dll")]
+    static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    public static void SelectFile(uint appId, IntPtr dialog, IntPtr edit, IntPtr button, string path) {
+        foreach (var handle in new[] {edit, button}) {
+            uint owner;
+            GetWindowThreadProcessId(handle, out owner);
+            if (owner != appId || !IsChild(dialog, handle)) {
+                throw new InvalidOperationException("Unexpected file picker owner");
             }
-        } elseif ($info.AutomationId -eq '1' -or $info.Name -in 'Open','開く') {
-            if ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { return $pattern }
+        }
+        const uint WM_SETTEXT = 0x000C, BM_CLICK = 0x00F5, SMTO_ABORTIFHUNG = 2;
+        IntPtr result;
+        if (SendMessageTimeoutW(edit, WM_SETTEXT, IntPtr.Zero, path, SMTO_ABORTIFHUNG, 3000, out result) == IntPtr.Zero ||
+            result == IntPtr.Zero || !PostMessageW(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero)) {
+            throw new InvalidOperationException("The native file picker did not accept the sample");
         }
     }
+}
+'@
+
+function Find-PickerControl($Root, [string]$Id, [string]$ClassName) {
+    $byId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    $byClass = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, $ClassName)
+    $match = [Windows.Automation.AndCondition]::new($byId, $byClass)
+    return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
 }
 
 function Select-LocalSample {
@@ -56,20 +80,9 @@ function Select-LocalSample {
         if ($null -ne $child) { return $child }
         [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $match)
     } 'native file dialog'
-    try {
-        $edit = Wait-ForControl { Get-PickerPattern $dialog $true } 'writable file name'
-        $edit.SetValue($clip)
-        if ($edit.Current.Value -ne $clip) { throw 'Picker did not accept the sample path' }
-        $open = Wait-ForControl { Get-PickerPattern $dialog $false } 'file dialog confirmation'
-        $open.Invoke()
-    } catch {
-        # Report only structural control metadata, never file names.
-        foreach ($element in $dialog.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
-            $item = $element.Current
-            Write-Host "Picker control $($item.ControlType.ProgrammaticName) class=$($item.ClassName) id=$($item.AutomationId) enabled=$($item.IsEnabled) offscreen=$($item.IsOffscreen)"
-        }
-        throw
-    }
+    $edit = Wait-ForControl { Find-PickerControl $dialog '1148' 'Edit' } 'file name edit'
+    $open = Wait-ForControl { Find-PickerControl $dialog '1' 'Button' } 'open button'
+    [TrialPicker]::SelectFile($app.Id, $dialog.Current.NativeWindowHandle, $edit.Current.NativeWindowHandle, $open.Current.NativeWindowHandle, $clip)
 }
 
 $zip = 'dist/NiconeonMyGo-win-x64.zip'
@@ -107,6 +120,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
             Write-Warning 'No audio endpoint on the runner. Skipping only the bundled AV playback case.'
         } else {
             if ($mode -eq 'local' -or $mode -eq 'picker') {
+                if (!$app.MainWindowTitle.Contains('動作確認 #01.mp4')) { throw 'Different file selected' }
                 Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input' | Out-Null
             } else {
                 Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
