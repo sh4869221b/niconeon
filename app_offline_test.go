@@ -48,7 +48,8 @@ func TestOfflineCacheOnly(t *testing.T) {
 		view.Frame()
 		p := a.current
 		box, ok := view.Access(offlineControl)
-		if !ok || !box.Checked || box.Offscreen || !p.stream.Playing() || p.id != id || p.pending != nil ||
+		if !ok || !box.Checked || box.Offscreen || box.Bounds.Y+box.Bounds.H > 400 ||
+			!p.stream.Playing() || p.id != id || p.pending != nil ||
 			!view.HasText(notice) || !view.HasText("再読み込み") || view.HasText("再取得") || a.cache.queue != nil {
 			t.Fatalf("unexpected offline result for %s: %q", id, view.Texts())
 		}
@@ -120,7 +121,13 @@ func TestOfflineToggleRejectsStaleResults(t *testing.T) {
 	click(t, view, "再生速度")
 	click(t, view, "1.5×")
 	view.Advance(time.Second)
-	click(t, view, offlineControl)
+	for i := 0; i < 20 && !view.Focused(offlineControl); i++ {
+		view.Key(0, ui.KeyTab)
+	}
+	if !view.Focused(offlineControl) {
+		t.Fatal("offline checkbox not keyboard accessible")
+	}
+	view.Key(0, ui.KeySpace) // must not also pause the film
 	offline := waitFor(t, updates)
 	offline()
 	online()
@@ -216,6 +223,7 @@ func TestOfflineRetiresPendingSaves(t *testing.T) {
 	waitFor(t, started)
 	a.current.request("nm9", a)
 	waitFor(t, updates)() // queued behind sm9
+	view.Frame()
 	click(t, view, offlineControl)
 	waitFor(t, updates)()
 	view.Frame()
@@ -229,6 +237,7 @@ func TestOfflineRetiresPendingSaves(t *testing.T) {
 	}
 	a.current.request("so9", a)
 	waitFor(t, updates)()
+	view.Frame()
 	click(t, view, offlineControl)
 	waitFor(t, updates)() // new session, allowed to save
 	release <- struct{}{}

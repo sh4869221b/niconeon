@@ -228,6 +228,9 @@ func (base commentCache) write(s commentSnapshot, session *commentWrites) error 
 	if err != nil {
 		return err
 	}
+	if !session.active() {
+		return context.Canceled
+	}
 	root, err := base.open(s.id, true)
 	if err != nil {
 		return err

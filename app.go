@@ -301,7 +301,6 @@ func (a *application) draw(c *ui.Context) {
 					ui.Text(c, "次の動画を準備中…").Role(ui.RoleStatus)
 				}
 				ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
-				a.drawOffline(c)
 				visible := p.visible
 				if ui.Checkbox(c, &visible, "弾幕").Changed() {
 					a.setDanmakuVisible(visible)
@@ -364,7 +363,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		at = s.Position()
 	} else if p.failure != "" {
 		a.setTitle("再生エラー")
-		ui.Text(c, p.failure).Role(ui.RoleStatus).Padding(10, 12).Wrap()
+		a.drawPlayerStatus(c, p.failure)
 		return
 	} else {
 		// A new file or comment request replaces the overlay. Use the
@@ -379,11 +378,8 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 	}
 	if !s.Ready() || s.Preparing() {
 		a.setTitle("準備中")
-		ui.Text(c, "動画を準備中…").Role(ui.RoleStatus).Padding(10, 12)
+		a.drawPlayerStatus(c, "動画を準備中…")
 		return
-	}
-	if p.autoFetch && (p.visible || a.settings.values.Offline) {
-		p.loadComments(a)
 	}
 	switch {
 	case s.Ended():
@@ -464,12 +460,24 @@ func (a *application) applyAudio(s *ui.VideoPlayer) {
 	}
 }
 
+func (a *application) drawPlayerStatus(c *ui.Context, notice string) {
+	ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		a.drawOffline(c)
+		ui.Text(c, notice).Role(ui.RoleStatus).Wrap()
+	})
+}
+
 func (a *application) drawComments(c *ui.Context, p *playback) {
-	submit, retry := "コメント取得", "再取得"
-	if a.settings.values.Offline {
-		submit, retry = "保存分を表示", "再読み込み"
-	}
 	ui.Row(c).FillWidth().Padding(6, 12, 10, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		// Apply a toggle before choosing the source for the first ready frame.
+		a.drawOffline(c)
+		if p.autoFetch && (p.visible || a.settings.values.Offline) {
+			p.loadComments(a)
+		}
+		submit, retry := "コメント取得", "再取得"
+		if a.settings.values.Offline {
+			submit, retry = "保存分を表示", "再読み込み"
+		}
 		if p.editing {
 			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(64).Width(150)
 			clicked := ui.Button(c, submit).Clicked()
