@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 const (
@@ -15,16 +16,22 @@ const (
 )
 
 type playerSettings struct {
-	Version       int `json:"version"`
-	VolumePercent int `json:"volumePercent"`
+	Version             int `json:"version"`
+	VolumePercent       int `json:"volumePercent"`
+	PlaybackRatePercent int `json:"playbackRatePercent"`
 }
 
 func defaultSettings() playerSettings {
-	return playerSettings{Version: settingsVersion, VolumePercent: 50}
+	return playerSettings{Version: settingsVersion, VolumePercent: 50, PlaybackRatePercent: 100}
+}
+
+func (s playerSettings) rate() float64 {
+	return float64(s.PlaybackRatePercent) / 100
 }
 
 func (s playerSettings) valid() bool {
-	return s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100
+	return s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
+		slices.Contains(rates, s.rate())
 }
 
 var (
@@ -107,8 +114,8 @@ func decodeSettings(data []byte) (playerSettings, error) {
 	if first, _ := d.Token(); first != json.Delim('{') {
 		return s, errInvalidSettings
 	}
-	s.VolumePercent = defaultSettings().VolumePercent
-	var haveVersion, haveVolume bool
+	s = defaultSettings()
+	var haveVersion, haveVolume, haveRate bool
 	for d.More() {
 		key, _ := d.Token()
 		var n *int // JSON null is not a valid setting.
@@ -120,11 +127,13 @@ func decodeSettings(data []byte) (playerSettings, error) {
 			s.Version, haveVersion = *n, true
 		case key == "volumePercent" && !haveVolume:
 			s.VolumePercent, haveVolume = *n, true
+		case key == "playbackRatePercent" && !haveRate:
+			s.PlaybackRatePercent, haveRate = *n, true
 		default:
 			return s, errInvalidSettings
 		}
 	}
-	if !s.valid() {
+	if !haveVersion || !s.valid() {
 		return s, errInvalidSettings
 	}
 	return s, nil

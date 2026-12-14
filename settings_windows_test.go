@@ -34,7 +34,7 @@ func TestWindowsSettingsWriteFailure(t *testing.T) {
 			var ok bool
 			mygo.RunOnMain(func() {
 				p := a.current
-				if p == nil || p.stream == nil || a.settings.writing || a.settings.notice != notice {
+				if p == nil || p.stream == nil || a.settings.writing != nil || a.settings.notice != notice {
 					return
 				}
 				if player == nil {

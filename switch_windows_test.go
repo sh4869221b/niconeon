@@ -53,8 +53,10 @@ func TestWindowsRateSwitch(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := t.TempDir()
+			settingsPath := isolatedSettingsPath(t)
+			writeSettingsFixture(t, settingsPath, `{"version":1,"volumePercent":10,"playbackRatePercent":200}`)
 			app := newApplication()
-			app.volume = 0.1
+			app.loadSettings()
 			type sample struct {
 				wall            time.Time
 				media           time.Duration
@@ -100,9 +102,15 @@ func TestWindowsRateSwitch(t *testing.T) {
 				app.win = mygo.NewWindow(mygo.WindowOptions{
 					Title: "Rate switch", Width: 900, Height: 540, Content: ui.View(view),
 				})
+				app.post = app.win.Update
 				app.win.OnClosed(app.close)
 			})
-			defer app.win.Close()
+			defer func() {
+				app.win.Close()
+				if err := app.settings.waitForSave(5 * time.Second); err != nil {
+					t.Error(err)
+				}
+			}()
 			change := func(fn func()) {
 				mygo.RunOnMain(func() {
 					latest.wall = time.Time{}
@@ -145,7 +153,8 @@ func TestWindowsRateSwitch(t *testing.T) {
 			// The fixtures support the whole menu. Ask the native source
 			// for an out-of-range positive rate to exercise actual refusal.
 			const unsupported = 1000
-			for i, choice := range []float64{1, 2, 1.5, 1, unsupported, 1.5} {
+			// A receives its 2× preference solely from the loaded file.
+			for i, choice := range []float64{2, 1, 2, 1.5, 1, unsupported, 1.5} {
 				name := fmt.Sprintf("%c.mp4", 'A'+i)
 				path := filepath.Join(dir, name)
 				if err := os.WriteFile(path, clip, 0600); err != nil {
@@ -154,7 +163,7 @@ func TestWindowsRateSwitch(t *testing.T) {
 				change(func() {
 					latest = sample{}
 					if choice == unsupported {
-						app.preferredRate = choice
+						app.settings.values.PlaybackRatePercent = int(choice * 100)
 					} else if i != 0 {
 						app.selectRate(choice)
 					}

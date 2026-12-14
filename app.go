@@ -26,13 +26,13 @@ type application struct {
 	volume             float64
 	muted              bool
 	reduceMotion       bool
-	preferredRate      float64
 	fetch              fetchComments
 	post               func(func())
 }
 
 func newApplication() *application {
-	return &application{volume: defaultSettings().volume(), preferredRate: 1, fetch: commentSource{}.fetch}
+	values := defaultSettings()
+	return &application{settings: appSettings{values: values}, volume: values.volume(), fetch: commentSource{}.fetch}
 }
 
 func (a *application) start(args []string) {
@@ -65,7 +65,13 @@ func (a *application) start(args []string) {
 }
 
 func (a *application) close() {
+	if a.closed {
+		return
+	}
 	a.closed = true
+	if a.settings.queue != nil {
+		close(a.settings.queue)
+	}
 	a.discardCandidate()
 	if a.current != nil {
 		a.current.close()
@@ -132,8 +138,8 @@ func (a *application) open(path string, demo bool) {
 
 func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
 	p := &playback{file: name, stream: stream, visible: true}
-	if a.preferredRate != stream.Rate() {
-		p.pendingRate = a.preferredRate
+	if rate := a.settings.values.rate(); rate != stream.Rate() {
+		p.pendingRate = rate
 	}
 	if demo {
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
@@ -432,10 +438,11 @@ var (
 
 func (a *application) selectRate(rate float64) {
 	if a.current.setRate(rate) {
-		a.preferredRate = rate
+		a.settings.values.PlaybackRatePercent = int(rate * 100)
 		if a.candidate != nil {
 			a.candidate.pendingRate = rate
 		}
+		a.saveSettings(a.settings.values)
 	}
 }
 
