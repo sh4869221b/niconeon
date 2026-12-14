@@ -94,8 +94,9 @@ func (p *playback) request(raw string, a *application) {
 			err = ctx.Err()
 		}
 		post(func() {
-			// Cancellation alone cannot retract an already queued response.
-			if p.pending != job {
+			// A decoder can pump queued UI updates during shutdown, after
+			// the save queue closes but before the current file is released.
+			if a.closed || a.current != p || p.pending != job {
 				return
 			}
 			p.pending = nil

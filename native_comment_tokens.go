@@ -40,20 +40,20 @@ func (parts commentBlocks) decode(expected map[threadTarget]bool) ([]timedCommen
 	if _, err := envelope.result(); err != nil {
 		return nil, err
 	}
-	// A non-nil empty slice denotes explicit empty comment arrays. A
-	// nonempty response filtered down to zero rows cannot replace a cache.
-	if threads.hasRow && len(threads.rows) == 0 {
+	// An explicit empty result is authoritative only when no thread
+	// reports comments and no received rows were lost to filtering.
+	if threads.nonempty && len(threads.rows) == 0 {
 		return nil, nil
 	}
 	return threads.rows, nil
 }
 
 type commentThreads struct {
-	commands          []string
-	rows              []timedComment
-	expected          map[threadTarget]bool
-	seen              bool
-	hasThread, hasRow bool
+	commands            []string
+	rows                []timedComment
+	expected            map[threadTarget]bool
+	seen                bool
+	hasThread, nonempty bool
 }
 
 type boundedThreadRows struct {
@@ -94,8 +94,9 @@ func commentContainer(d *jsontext.Decoder, open, close jsontext.Kind, read func(
 func (threads *commentThreads) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 	return commentArray(d, &threads.seen, func() error {
 		var thread struct {
-			ID, Fork string
-			Comments boundedThreadRows
+			ID, Fork     string
+			CommentCount int64
+			Comments     boundedThreadRows
 		}
 		thread.Comments = boundedThreadRows{parent: threads}
 		if err := jsonv2.UnmarshalDecode(d, &thread); err != nil || !thread.Comments.seen {
@@ -109,6 +110,7 @@ func (threads *commentThreads) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			delete(threads.expected, target)
 		}
 		threads.hasThread = true
+		threads.nonempty = threads.nonempty || thread.CommentCount != 0
 		return nil
 	})
 }
@@ -117,7 +119,7 @@ func (comments *boundedThreadRows) UnmarshalJSONFrom(d *jsontext.Decoder) error 
 	parent := comments.parent
 	var row timedComment
 	return commentArray(d, &comments.seen, func() error {
-		parent.hasRow = true
+		parent.nonempty = true
 		keep := len(parent.rows) < nativeCommentLimit
 		row = timedComment{}
 		if err := parent.readCommentRow(d, &row, keep); err != nil {

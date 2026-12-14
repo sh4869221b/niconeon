@@ -224,6 +224,18 @@ func TestFetchCancellation(t *testing.T) {
 }
 
 func TestCommentsReadLimits(t *testing.T) {
+	var targets strings.Builder
+	targets.WriteByte('[')
+	for i := range nativeCommentLimit + 1 {
+		if i != 0 {
+			targets.WriteByte(',')
+		}
+		fmt.Fprintf(&targets, `{"id":"%d","fork":"main"}`, i+1)
+	}
+	targets.WriteByte(']')
+	if _, err := threadTargets(json.RawMessage(targets.String())); !errors.Is(err, errNoThread) {
+		t.Fatal("accepted excessive thread metadata")
+	}
 	for _, length := range []int64{-1, 4, int64(len(testThreads))} {
 		blocks, err := readCommentBlocks(iotest.HalfReader(strings.NewReader(testThreads)), length)
 		if err != nil {

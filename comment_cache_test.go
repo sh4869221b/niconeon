@@ -71,6 +71,13 @@ func TestCommentCacheRoundTrip(t *testing.T) {
 	if err != nil || bytes.Contains(body, []byte("private")) || !bytes.Contains(body, []byte(`"version":1`)) {
 		t.Fatal("wrong shape or non-display data stored")
 	}
+	// A byte-for-byte copy has a correct digest for a different ID.
+	if err := os.WriteFile(cacheFile(store, "so9"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.load("so9"); !errors.Is(err, errInvalidCommentCache) {
+		t.Fatal("loaded a different video's cache under a new filename")
+	}
 	empty := fixtureSnapshot("sm9", 3, "")
 	empty.rows = []timedComment{}
 	if err := store.save(empty); err != nil {

@@ -142,6 +142,13 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	run("manual", "nm9", strings.Replace(reply, "FIRST", "SECOND", 1), ok, "yellow")
 	check("nm9", "SECOND")
 	run("filename", "sm9", "", "コメントを取得できませんでした（HTTP 503）", "hidden")
+	const noComments = "表示できるコメントはありません"
+	run("filename", "sm9", strings.Replace(emptyThreads, `"commentCount":0`, `"commentCount":1`, 1), noComments, "hidden")
+	run("filename", "so9", emptyThreads, noComments, "hidden")
+	if empty, err := store.load("so9"); err != nil || empty.rows == nil || len(empty.rows) != 0 {
+		t.Fatalf("could not reopen explicit zero: %v", err)
+	}
+	t.Log("reopened so9 with an explicit empty comment list")
 	run("demo", "sm9", "", "同期デモ（合成コメント・通信なし）", "yellow")
 	run("locked", "sm9", strings.Replace(reply, "FIRST", "BLOCKED", 1), ok+cacheSaveNotice, "yellow")
 	if !check("sm9", "FIRST").fetchedAt.Equal(first.fetchedAt) {

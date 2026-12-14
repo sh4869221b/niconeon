@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -92,9 +93,13 @@ func (s commentSource) request(ctx context.Context, target string, payload any) 
 		}
 		return nil, errors.New("ニコニコと通信できませんでした")
 	}
-	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Range") != "" {
+	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
 		return nil, fmt.Errorf("コメントを取得できませんでした（HTTP %d）", res.StatusCode)
+	}
+	if res.Header.Get("Content-Range") != "" {
+		res.Body.Close()
+		return nil, errInvalidStreamJSON
 	}
 	return res, nil
 }
@@ -129,6 +134,27 @@ var guestJSON = jsonv2.JoinOptions(jsonv2.MatchCaseInsensitiveNames(true), json.
 
 type threadTarget struct{ ID, Fork string }
 
+// Read targets one at a time. Even malformed watch metadata made of
+// millions of tiny elements must fit the same retention limit as rows.
+func threadTargets(raw json.RawMessage) (map[threadTarget]bool, error) {
+	d := jsontext.NewDecoder(bytes.NewReader(raw))
+	targets := make(map[threadTarget]bool)
+	var seen bool
+	err := commentArray(d, &seen, func() error {
+		var t threadTarget
+		if len(targets) >= nativeCommentLimit || jsonv2.UnmarshalDecode(d, &t, guestJSON) != nil ||
+			t.ID == "" || t.Fork == "" || targets[t] {
+			return errNoThread
+		}
+		targets[t] = true
+		return nil
+	})
+	if err != nil || len(targets) == 0 {
+		return nil, errNoThread
+	}
+	return targets, nil
+}
+
 func (s commentSource) fetch(ctx context.Context, id string) ([]timedComment, error) {
 	w, err := s.watch(ctx, id)
 	if err != nil {
@@ -142,16 +168,9 @@ func (s commentSource) fetch(ctx context.Context, id string) ([]timedComment, er
 		len(n.Params) == 0 || n.ThreadKey == "" {
 		return nil, errNoThread
 	}
-	var targets []threadTarget
-	if jsonv2.Unmarshal(n.Params["targets"], &targets, guestJSON) != nil || len(targets) == 0 {
-		return nil, errNoThread
-	}
-	expected := make(map[threadTarget]bool, len(targets))
-	for _, target := range targets {
-		if target.ID == "" || target.Fork == "" || expected[target] {
-			return nil, errNoThread
-		}
-		expected[target] = true
+	expected, err := threadTargets(n.Params["targets"])
+	if err != nil {
+		return nil, err
 	}
 	n.Params["language"] = json.RawMessage(`"ja-jp"`)
 	u.Path = "/v1/threads"

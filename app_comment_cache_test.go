@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const emptyThreads = `{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[]},{"id":"1","fork":"owner","comments":[]}]}}`
+const emptyThreads = `{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[],"commentCount":0},{"id":"1","fork":"owner","comments":[]}]}}`
 
 func syntheticGuest(watch, threads string) fetchComments {
 	return (commentSource{transportFunc(func(r *http.Request) (*http.Response, error) {
@@ -73,20 +73,21 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 	}
 	for name, threads := range map[string]string{
 		"not JSON": "bad", "interrupted": testThreads[:len(testThreads)-2],
-		"no threads":       `{"meta":{"status":200},"data":{"threads":[]}}`,
-		"missing comments": strings.Replace(emptyThreads, `,"comments":[]`, "", 1),
-		"null thread":      strings.Replace(emptyThreads, `{"id":"1","fork":"main","comments":[]}`, "null", 1),
-		"null comments":    strings.Replace(emptyThreads, `"comments":[]`, `"comments":null`, 1),
-		"unknown thread":   strings.Replace(testThreads, `"id":"1"`, `"id":"2"`, 1),
-		"missing fork":     strings.Replace(testThreads, `,"fork":"main"`, "", 1),
-		"duplicate thread": strings.Replace(testThreads, `"owner"`, `"main"`, 1),
-		"partial response": strings.Replace(emptyThreads, `,{"id":"1","fork":"owner","comments":[]}`, "", 1),
-		"duplicate body":   strings.Replace(testThreads, `"body":"早い"`, `"body":"x","BODY":"早い"`, 1),
-		"missing time":     strings.Replace(testThreads, `"vposMs":500,`, "", 1),
-		"null time":        strings.Replace(testThreads, `"vposMs":500`, `"vposMs":null`, 1),
-		"partial status":   strings.Replace(testThreads, `"status":200`, `"status":206`, 1),
-		"invalid UTF8":     strings.Replace(testThreads, "早い", "\xff", 1),
-		"filtered":         strings.Replace(emptyThreads, `"comments":[]`, `"comments":[{"vposMs":-1,"body":"ignored"}]`, 1),
+		"no threads":                `{"meta":{"status":200},"data":{"threads":[]}}`,
+		"missing comments":          strings.Replace(emptyThreads, `,"comments":[]`, "", 1),
+		"null thread":               strings.Replace(emptyThreads, `{"id":"1","fork":"owner","comments":[]}`, "null", 1),
+		"reported comments missing": strings.Replace(emptyThreads, `"commentCount":0`, `"commentCount":1`, 1),
+		"null comments":             strings.Replace(emptyThreads, `"comments":[]`, `"comments":null`, 1),
+		"unknown thread":            strings.Replace(testThreads, `"id":"1"`, `"id":"2"`, 1),
+		"missing fork":              strings.Replace(testThreads, `,"fork":"main"`, "", 1),
+		"duplicate thread":          strings.Replace(testThreads, `"owner"`, `"main"`, 1),
+		"partial response":          strings.Replace(emptyThreads, `,{"id":"1","fork":"owner","comments":[]}`, "", 1),
+		"duplicate body":            strings.Replace(testThreads, `"body":"早い"`, `"body":"x","BODY":"早い"`, 1),
+		"missing time":              strings.Replace(testThreads, `"vposMs":500,`, "", 1),
+		"null time":                 strings.Replace(testThreads, `"vposMs":500`, `"vposMs":null`, 1),
+		"partial status":            strings.Replace(testThreads, `"status":200`, `"status":206`, 1),
+		"invalid UTF8":              strings.Replace(testThreads, "早い", "\xff", 1),
+		"filtered":                  strings.Replace(emptyThreads, `"comments":[]`, `"comments":[{"vposMs":-1,"body":"ignored"}]`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newApplication()
@@ -201,4 +202,24 @@ func TestCommentCacheFailureDoesNotChangePlayback(t *testing.T) {
 	}
 	app.close()
 	waitFor(t, app.cache.done)
+}
+
+func TestCommentCacheReplyDuringClose(t *testing.T) {
+	a := newApplication()
+	updates := make(chan func(), 1)
+	a.post = func(update func()) { updates <- update }
+	a.fetch = syntheticGuest(testWatch, testThreads)
+	a.cache.save = func(commentSnapshot) error { return nil }
+	a.current = &playback{}
+	a.current.request("sm9", a)
+	reply := waitFor(t, updates)
+	// Model delivery from a nested event loop in discardCandidate,
+	// while a.close has marked the window closed but p.pending is live.
+	a.closed = true
+	reply()
+	if a.cache.queue != nil || a.current.pending == nil || len(a.current.cues) != 0 {
+		t.Error("accepted a reply after shutdown began")
+	}
+	a.closed = false
+	a.close()
 }
