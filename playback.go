@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ type playback struct {
 	cues                          []danmakuCue
 	pending, saving               *commentJob
 	id, draft, notice, rateNotice string
+	savedNotice                   string
 	editor                        rateEditor
 	editing, visible, autoFetch   bool
 }
@@ -80,38 +82,56 @@ func (p *playback) request(raw string, a *application) {
 	p.cancel()
 	p.autoFetch, p.editing = false, false
 	p.id, p.draft, p.notice = id, id, "取得中…"
-	p.cues, p.danmaku = nil, danmakuOverlay{}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	p.cues, p.danmaku, p.savedNotice = nil, danmakuOverlay{}, ""
+	ctx, cancel := context.WithCancel(context.Background())
 	job := &commentJob{cancel: cancel}
 	p.pending = job
-	fetch, post := a.fetch, a.post
+	fetch, cache, post := a.fetch, a.cache.reader(id), a.post
 	go func() {
 		defer cancel()
-		result, err := fetch(ctx, id)
+		// A network timeout can use the cache. Closing or superseding the
+		// request cancels both the online and saved paths.
+		online, stop := context.WithTimeout(ctx, 25*time.Second)
+		result, err := fetch(online, id)
 		fetchedAt := time.Now().UTC()
-		cues := makeDanmakuCues(result.rows)
-		if ctx.Err() != nil {
-			err = ctx.Err()
+		if online.Err() != nil {
+			err = online.Err()
 		}
+		stop()
+		rows := result.rows
+		if err != nil {
+			rows = cache.fallback(ctx, id, err)
+		}
+		cues := makeDanmakuCues(rows)
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
 			// the save queue closes but before the current file is released.
-			if a.closed || a.current != p || p.pending != job {
+			if a.closed || a.current != p || p.pending != job || p.id != id {
 				return
 			}
 			p.pending = nil
-			switch {
-			case err == context.DeadlineExceeded:
-				p.notice = "コメント取得がタイムアウトしました"
-			case err != nil:
-				p.notice = err.Error()
-			case len(cues) == 0:
+			if err != nil {
+				switch {
+				case errors.Is(err, context.DeadlineExceeded):
+					p.notice = "コメント取得がタイムアウトしました"
+				case errors.Is(err, context.Canceled):
+					p.notice = "コメント取得をキャンセルしました"
+				default:
+					p.notice = err.Error()
+				}
+				if rows != nil {
+					p.cues = cues
+					p.savedNotice = fmt.Sprintf("保存済みコメント %d 件", len(cues))
+				}
+				return
+			}
+			if len(cues) == 0 {
 				p.notice = "表示できるコメントはありません"
-			default:
+			} else {
 				p.cues = cues
 				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
 			}
-			if err == nil && result.cacheable {
+			if result.cacheable {
 				a.cache.enqueue(commentSnapshot{id, fetchedAt, result.rows}, p, job, post)
 			}
 		})

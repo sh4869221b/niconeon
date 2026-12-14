@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func fallbackPlayer(t *testing.T, store commentCache) (*application, <-chan func()) {
+	t.Helper()
+	a := newApplication()
+	t.Cleanup(a.close)
+	updates := make(chan func(), 4)
+	a.post = func(update func()) { updates <- update }
+	a.fetch = (commentSource{transportFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("synthetic transport failure")
+	})}).fetch
+	a.cache.load, a.cache.save = store.load, store.save
+	return a, updates
+}
+
+func TestCommentFallbackByVideoID(t *testing.T) {
+	store := commentCache(t.TempDir())
+	for _, id := range []string{"sm9", "nm9"} {
+		if err := store.save(fixtureSnapshot(id, 0, id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other, err := os.ReadFile(cacheFile(store, "nm9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheFile(store, "sm10"), other, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheFile(store, "sm11"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, id string
+		hit      bool
+	}{
+		{"valid", "sm9", true}, {"same number, other prefix", "nm9", true},
+		{"absent", "so9", false}, {"renamed", "sm10", false}, {"corrupt", "sm11", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, updates := fallbackPlayer(t, store)
+			a.replace(testStream(t), "["+tc.id+"].mp4", false)
+			view := ui.NewTester(a.draw, 640, 400)
+			reply := waitFor(t, updates)
+			view.Advance(500 * time.Millisecond)
+			reply()
+			view.Frame()
+			view.Advance(time.Second)
+			view.Frame()
+			p := a.current
+			if !p.stream.Playing() || p.stream.Position() != 1500*time.Millisecond || a.cache.queue != nil ||
+				!view.HasText("ニコニコと通信できませんでした") || !view.HasText("再取得") {
+				t.Fatalf("unexpected playback or save after network failure: %q, %v", view.Texts(), p.stream.Position())
+			}
+			if tc.hit {
+				if !view.HasText("保存済みコメント 1 件") || len(p.danmaku.active) != 1 || p.danmaku.active[0].body != tc.id {
+					t.Fatalf("wrong saved source or cue: %q, %+v", view.Texts(), p.danmaku.active)
+				}
+			} else if p.savedNotice != "" || len(p.cues) != 0 || len(p.danmaku.active) != 0 {
+				t.Fatal("displayed an invalid or unrelated cache")
+			}
+		})
+	}
+}
+
+func TestCommentFallbackEligibility(t *testing.T) {
+	store := commentCache(t.TempDir())
+	if err := store.save(fixtureSnapshot("sm9", 0, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		fetch fetchComments
+		hit   bool
+	}{
+		{"timeout", func(context.Context, string) (fetchedComments, error) {
+			return fetchedComments{}, context.DeadlineExceeded
+		}, true},
+		{"other video in watch", syntheticGuest(strings.Replace(testWatch, "sm9", "nm9", 1), testThreads), true},
+		{"canceled transport", (commentSource{transportFunc(func(*http.Request) (*http.Response, error) {
+			return nil, context.Canceled
+		})}).fetch, false},
+		{"invalid request", func(context.Context, string) (fetchedComments, error) {
+			return fetchedComments{}, errInvalidID
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, updates := fallbackPlayer(t, store)
+			a.fetch = tc.fetch
+			a.cache.load = func(id string) (commentSnapshot, error) {
+				if !tc.hit || id != "sm9" {
+					t.Errorf("unexpected lookup for %q", id)
+				}
+				return store.load(id)
+			}
+			a.replace(testStream(t), "[sm9].mp4", false)
+			view := ui.NewTester(a.draw, 800, 500)
+			waitFor(t, updates)()
+			view.Frame()
+			p := a.current
+			if !p.stream.Playing() || a.cache.queue != nil || view.HasText("保存済みコメント 1 件") != tc.hit ||
+				(tc.hit && (len(p.cues) != 1 || p.cues[0].body != "saved")) || (!tc.hit && len(p.cues) != 0) {
+				t.Fatalf("unexpected source or cues: %q, %+v", view.Texts(), p.cues)
+			}
+		})
+	}
+}
+
+func TestCommentFallbackRetryDuringEmptySave(t *testing.T) {
+	store := commentCache(t.TempDir())
+	if err := store.save(fixtureSnapshot("sm9", 0, "old")); err != nil {
+		t.Fatal(err)
+	}
+	a, updates := fallbackPlayer(t, store)
+	fail := a.fetch
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	a.cache.save = func(s commentSnapshot) error {
+		close(started)
+		<-release
+		return store.save(s)
+	}
+	a.replace(testStream(t), "[sm9].mp4", false)
+	view := ui.NewTester(a.draw, 800, 500)
+	waitFor(t, updates)()
+	view.Frame()
+	if !view.HasText("保存済みコメント 1 件") || a.cache.queue != nil {
+		t.Fatal("expected a read-only fallback")
+	}
+	a.fetch = syntheticGuest(testWatch, emptyThreads)
+	click(t, view, "再取得")
+	waitFor(t, updates)()
+	view.Frame()
+	waitFor(t, started)
+	if !view.HasText("表示できるコメントはありません") || a.current.savedNotice != "" || len(a.current.cues) != 0 {
+		t.Fatal("retry did not respect an authoritative empty response")
+	}
+	// A different video must not wait for the blocked sm9 write.
+	a.fetch = fail
+	a.current.request("nm9", a)
+	waitFor(t, updates)()
+	if a.current.savedNotice != "" || a.current.id != "nm9" {
+		t.Fatal("an unrelated save affected the next ID")
+	}
+	failed := make(chan struct{})
+	a.fetch = func(ctx context.Context, id string) (fetchedComments, error) {
+		defer close(failed)
+		return fail(ctx, id)
+	}
+	a.current.request("sm9", a)
+	waitFor(t, failed)
+	view.Advance(time.Second)
+	view.Frame()
+	if !a.current.stream.Playing() || a.current.stream.Position() != time.Second {
+		t.Fatal("slow cache publication stalled the video")
+	}
+	release <- struct{}{}
+	waitFor(t, updates)()
+	view.Frame()
+	if !view.HasText("保存済みコメント 0 件") || len(a.current.cues) != 0 || a.current.saving != nil {
+		t.Fatalf("revived obsolete comments or re-saved the fallback: %q", view.Texts())
+	}
+	a.close()
+	waitFor(t, a.cache.done)
+}
+
+func TestCommentFallbackLateResults(t *testing.T) {
+	store := commentCache(t.TempDir())
+	if err := store.save(fixtureSnapshot("sm9", 0, "old")); err != nil {
+		t.Fatal(err)
+	}
+	a, updates := fallbackPlayer(t, store)
+	fail := a.fetch
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	a.cache.load = func(id string) (commentSnapshot, error) {
+		close(started)
+		<-release
+		return store.load(id)
+	}
+	a.replace(testStream(t), "[sm9].mp4", false)
+	view := ui.NewTester(a.draw, 800, 500)
+	waitFor(t, started)
+	view.Advance(time.Second)
+	view.Frame()
+	if a.current.stream.Position() != time.Second {
+		t.Fatal("slow cache read stalled the video")
+	}
+	// A newer request for the very same ID wins, even if it is partial.
+	a.fetch = syntheticGuest(testWatch, guestThreads(mainThread))
+	a.cache.load = store.load
+	click(t, view, "ID 変更")
+	click(t, view, "コメント取得")
+	waitFor(t, updates)()
+	release <- struct{}{}
+	waitFor(t, updates)()
+	view.Frame()
+	if !view.HasText("コメント 1 件") || a.current.savedNotice != "" || len(a.current.danmaku.active) != 1 ||
+		a.current.danmaku.active[0].body != "LIVE" || a.cache.queue != nil {
+		t.Fatal("a late cache hit replaced a newer live result")
+	}
+	a.fetch = fail
+	a.current.request("sm9", a)
+	stale := waitFor(t, updates)
+	a.replace(testStream(t), "new.mp4", false)
+	view.Frame()
+	stale()
+	view.Frame()
+	if !a.current.stream.Playing() || a.current.savedNotice != "" || len(a.current.cues) != 0 || !view.HasText("ID なし・ローカル再生") {
+		t.Fatal("a queued fallback crossed a video switch")
+	}
+	requested := make(chan struct{})
+	a.fetch = func(ctx context.Context, id string) (fetchedComments, error) {
+		close(requested)
+		<-ctx.Done()
+		return fetchedComments{}, errStreamRead
+	}
+	a.cache.load = func(string) (commentSnapshot, error) {
+		t.Error("a superseded request read the cache")
+		return commentSnapshot{}, os.ErrNotExist
+	}
+	a.current.request("sm9", a)
+	waitFor(t, requested)
+	a.replace(testStream(t), "last.mp4", false)
+	waitFor(t, updates)()
+	view.Frame()
+	if !a.current.stream.Playing() || a.current.id != "" || len(a.current.cues) != 0 || a.cache.queue != nil {
+		t.Fatal("canceled fetch affected the next video")
+	}
+}

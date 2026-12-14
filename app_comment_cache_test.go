@@ -41,7 +41,7 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 	updates := make(chan func(), 2)
 	app.post = func(f func()) { updates <- f }
 	app.fetch = syntheticGuest(testWatch, strings.Replace(testThreads, `"cyan"`, `"cyan","discard-me"`, 1))
-	app.cache.save = store.save
+	app.cache.load, app.cache.save = store.load, store.save
 	app.replace(testStream(t), "個人名 [SM9].mp4", false)
 	view := ui.NewTester(app.draw, 800, 500)
 	reply := waitFor(t, updates)
@@ -89,13 +89,15 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := newApplication()
 			defer a.close()
-			a.cache.save = store.save
+			a.cache.load, a.cache.save = store.load, store.save
 			a.fetch, a.post = syntheticGuest(testWatch, threads), app.post
 			a.replace(testStream(t), "same [sm9].mp4", false)
-			ui.NewTester(a.draw, 800, 500)
+			view := ui.NewTester(a.draw, 800, 500)
 			waitFor(t, updates)()
-			if a.cache.queue != nil || !a.current.stream.Playing() || len(a.current.cues) != 0 {
-				t.Fatal("unusable response scheduled a save, interrupted playback or caused a fallback")
+			view.Frame()
+			if a.cache.queue != nil || !a.current.stream.Playing() || !slices.Equal(a.current.cues, cues) ||
+				!view.HasText("保存済みコメント 3 件") || !view.HasText("再取得") {
+				t.Fatalf("unusable response did not preserve and show the saved cues: %q", view.Texts())
 			}
 		})
 	}
@@ -103,11 +105,15 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 		t.Fatal("lost original cache")
 	}
 	a := newApplication()
-	a.cache.save = store.save
+	a.cache.load, a.cache.save = store.load, store.save
 	a.fetch, a.post = syntheticGuest(testWatch, emptyThreads), app.post
 	a.replace(testStream(t), "same [sm9].mp4", false)
-	ui.NewTester(a.draw, 800, 500)
+	view = ui.NewTester(a.draw, 800, 500)
 	waitFor(t, updates)()
+	view.Frame()
+	if !view.HasText("表示できるコメントはありません") || len(a.current.cues) != 0 || a.current.savedNotice != "" {
+		t.Fatal("a successful zero revived previous comments")
+	}
 	a.close()
 	waitFor(t, a.cache.done)
 	if empty, err := store.load("sm9"); err != nil || empty.rows == nil || len(empty.rows) != 0 || !empty.fetchedAt.After(got.fetchedAt) {
@@ -137,6 +143,10 @@ func TestCommentCachePartialLiveDisplay(t *testing.T) {
 		defer a.close()
 		updates := make(chan func(), 2)
 		a.post = func(update func()) { updates <- update }
+		a.cache.load = func(string) (commentSnapshot, error) {
+			t.Error("consulted the cache despite a usable live reply")
+			return previous, nil
+		}
 		a.cache.save = store.save
 		a.fetch = syntheticGuest(testWatch, threads)
 		a.replace(testStream(t), "[sm9].mp4", false)
@@ -144,7 +154,7 @@ func TestCommentCachePartialLiveDisplay(t *testing.T) {
 		waitFor(t, updates)()
 		view.Frame()
 		p := a.current
-		if !p.stream.Playing() || !view.HasText("コメント 1 件") || len(p.cues) != 1 || p.cues[0].body != "LIVE" {
+		if !p.stream.Playing() || !view.HasText("コメント 1 件") || p.savedNotice != "" || len(p.cues) != 1 || p.cues[0].body != "LIVE" {
 			t.Fatalf("lost usable live comment or showed bad data: %s", p.notice)
 		}
 		if (a.cache.queue != nil) != wantSave {
