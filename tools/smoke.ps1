@@ -27,17 +27,21 @@ function Invoke-PlayerButton([string]$Name) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-function Select-DoubleSpeed {
+function Select-Speed([string]$Label) {
     $selector = Wait-ForControl { Find-NamedElement $window '再生速度' } 'rate selector'
     $selector.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    $option = Wait-ForControl { Find-NamedElement $window '2×' } 'double speed option'
+    $option = Wait-ForControl { Find-NamedElement $window $Label } "$Label option"
     $option.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Wait-ForControl {
-        if ($selector.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq '2×') { $true }
-    } '2× selection' | Out-Null
+        if ($selector.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq $Label) { $true }
+    } "$Label selection" | Out-Null
 }
 
-function Test-ResumedSpeed {
+function Test-PlaybackSpeed([string]$Stage, [double]$Rate) {
+    $selector = Wait-ForControl { Find-NamedElement $window '再生速度' } 'rate selector'
+    $value = $selector.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $label = $Rate.ToString([CultureInfo]::InvariantCulture) + '×'
+    if ($value.Current.Value -ne $label) { throw "$Stage first selector was $($value.Current.Value), expected $label" }
     # The slider's numeric value is the media position in seconds, with
     # sub-second precision even though its visible label shows whole seconds.
     $slider = Wait-ForControl { Find-NamedElement $window '再生位置' } 'seek slider'
@@ -48,11 +52,10 @@ function Test-ResumedSpeed {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Milliseconds 1200
     $delta = $position.Current.Value - $from
-    $speed = $delta / $timer.Elapsed.TotalSeconds
-    $selector = Find-NamedElement $window '再生速度'
-    $label = $selector.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-    Write-Output ('After resume ({0}) selected {1}, measured {2:F2}×' -f $mode, $label, $speed)
-    if ($label -ne '2×' -or [Math]::Abs($speed - 2) -gt 0.3) { throw 'Wrong rate after resume' }
+    $elapsed = $timer.Elapsed.TotalSeconds
+    $speed = $delta / $elapsed
+    Write-Output ('{0} ({1}) selected {2}, measured {3:F2}× ({4:F3}s media / {5:F3}s elapsed)' -f $Stage, $mode, $value.Current.Value, $speed, $delta, $elapsed)
+    if ($value.Current.Value -ne $label -or [Math]::Abs($speed - $Rate) -gt 0.22) { throw "Wrong rate at $Stage" }
 }
 
 # On Server runners the standard dialog exposes its edit and button as
@@ -60,13 +63,28 @@ function Test-ResumedSpeed {
 # handles, checking both the parent dialog and this test's process first.
 Add-Type -TypeDefinition @'
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Threading;
 
 public static class TrialPicker {
+    // A blocked UI Automation or OLE call can outlive Wait-ForControl.
+    public static Timer Watch(Process player) {
+        return new Timer(_ => {
+            try {
+                if (!player.HasExited) {
+                    Console.Error.WriteLine("Timed out waiting for test player " + player.Id);
+                    player.Kill();
+                }
+            } catch (InvalidOperationException) { }
+        }, null, 60000, Timeout.Infinite);
+    }
+
     [DllImport("user32.dll")]
     static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll")]
-    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, IntPtr wParam,
         string value, uint flags, uint timeoutMs, out IntPtr result);
@@ -87,6 +105,112 @@ public static class TrialPicker {
             result == IntPtr.Zero || !PostMessageW(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero)) {
             throw new InvalidOperationException("The native file picker did not accept the sample");
         }
+    }
+}
+
+// Shell-style OLE source for the synthetic local file. A private STA
+// keeps the drag loop independent of the PowerShell host's COM mode.
+[ComVisible(true), Guid("00000121-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IDropSource {
+    [PreserveSig] int QueryContinueDrag(int escape, uint keys);
+    [PreserveSig] int GiveFeedback(uint effect);
+}
+
+[ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellItem {
+    void BindToHandler(IntPtr context, ref Guid handler, ref Guid iid, out IntPtr data);
+}
+
+[ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+public sealed class TrialDrop : IDropSource {
+    [DllImport("ole32.dll")]
+    static extern int OleInitialize(IntPtr reserved);
+    [DllImport("ole32.dll")]
+    static extern void OleUninitialize();
+    [DllImport("ole32.dll")]
+    static extern int DoDragDrop(IntPtr data, IDropSource source, uint allowed, out uint effect);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IShellItem item);
+    [DllImport("user32.dll")]
+    static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    static extern bool GetCursorPos(out long point);
+    [DllImport("user32.dll")]
+    static extern IntPtr WindowFromPoint(long point);
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    static extern bool PostThreadMessageW(uint thread, uint msg, IntPtr keys, IntPtr pos);
+
+    static bool OverPlayer(uint appId) {
+        return GetCursorPos(out long point) &&
+            TrialPicker.GetWindowThreadProcessId(WindowFromPoint(point), out uint owner) != 0 && owner == appId;
+    }
+
+    const uint Copy = 1;
+    const int Drop = 0x40100, Cancel = 0x40101;
+    readonly uint owner;
+    readonly long deadline = Environment.TickCount64 + 5000;
+    volatile bool accepted;
+
+    TrialDrop(uint appId) { owner = appId; }
+
+    public int QueryContinueDrag(int escape, uint keys) {
+        if (escape != 0 || Environment.TickCount64 > deadline || !OverPlayer(owner)) return Cancel;
+        return accepted ? Drop : 0;
+    }
+
+    public int GiveFeedback(uint effect) {
+        bool ready = (effect & Copy) != 0;
+        if (ready != accepted) Console.WriteLine($"OLE target accepts copy: {ready}");
+        accepted = ready;
+        return 0;
+    }
+
+    public static void Send(uint appId, string path, int x, int y) {
+        Exception failure = null;
+        var source = new TrialDrop(appId);
+        var thread = new Thread(() => {
+            try {
+                Marshal.ThrowExceptionForHR(OleInitialize(IntPtr.Zero));
+                IShellItem item = null;
+                IntPtr data = IntPtr.Zero;
+                try {
+                    // Ask the Shell for the same file object that Explorer
+                    // exposes, on the thread where the drag will run.
+                    var shellId = typeof(IShellItem).GUID;
+                    var handler = new Guid("B8C0BD9F-ED24-455C-83E6-D5390C4FE8C4"); // BHID_DataObject
+                    var dataId = typeof(IDataObject).GUID;
+                    SHCreateItemFromParsingName(path, IntPtr.Zero, ref shellId, out item);
+                    item.BindToHandler(IntPtr.Zero, ref handler, ref dataId, out data);
+                    if (!SetCursorPos(x, y) || !OverPlayer(appId)) throw new InvalidOperationException("Unexpected drop target");
+                    // Keep both mouse messages at the same point over
+                    // the player, on this test thread's queue only.
+                    uint threadId = GetCurrentThreadId();
+                    var point = new IntPtr((y << 16) | (x & 0xffff));
+                    const uint WM_MOUSEMOVE = 0x0200, WM_LBUTTONUP = 0x0202;
+                    using var input = new Timer(_ => {
+                        bool down = !source.accepted;
+                        PostThreadMessageW(threadId, down ? WM_MOUSEMOVE : WM_LBUTTONUP, new IntPtr(down ? 1 : 0), point);
+                    }, null, 50, 100);
+                    Console.WriteLine("Starting Shell file drop");
+                    int hr = DoDragDrop(data, source, Copy, out uint effect);
+                    Console.WriteLine($"OLE result 0x{hr:X8}, effect={effect}");
+                    if (hr != Drop || effect != Copy) {
+                        throw new InvalidOperationException($"DoDragDrop 0x{hr:X8}, effect={effect}, accepted={source.accepted}");
+                    }
+                } finally {
+                    if (data != IntPtr.Zero) Marshal.Release(data);
+                    if (item != null) Marshal.ReleaseComObject(item);
+                    OleUninitialize();
+                }
+            } catch (Exception e) { failure = e; }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(10000)) throw new TimeoutException($"OLE file drop timed out, accepted={source.accepted}");
+        if (failure != null) throw failure;
     }
 }
 '@
@@ -113,6 +237,30 @@ function Select-LocalSample([string]$Trigger, [string]$Path) {
     [TrialPicker]::SelectFile($app.Id, $dialog.Current.NativeWindowHandle, $edit.Current.NativeWindowHandle, $open.Current.NativeWindowHandle, $Path)
 }
 
+function Send-LocalDrop([string]$Path) {
+    # MyGo registers an OLE drop target. Send an actual FileDrop data
+    # object, with copy as the only allowed effect, to our own EXE.
+    $bounds = $window.Current.BoundingRectangle
+    [TrialDrop]::Send($app.Id, $Path, $bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
+    Write-Output "OLE drop accepted: $([IO.Path]::GetFileName($Path))"
+}
+
+function Wait-ForSwitch([string]$Path) {
+    $name = [IO.Path]::GetFileName($Path)
+    Wait-ForControl {
+        if ($app.MainWindowTitle.Contains($name) -and $app.MainWindowTitle.Contains('再生中')) { $true }
+    } "playing $name" | Out-Null
+    Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input after switch' | Out-Null
+    if (Find-NamedElement $window '同期デモ（合成コメント・通信なし）') { throw 'Demo state leaked into next file' }
+}
+
+function Resume-Player {
+    Invoke-PlayerButton '一時停止'
+    Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
+    Invoke-PlayerButton '再生'
+    Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
+}
+
 $zip = 'dist/NiconeonMyGo-win-x64.zip'
 $expected = ((Get-Content dist/SHA256SUMS.txt -Raw).Trim() -split '  ')[0]
 if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Bad checksum' }
@@ -121,11 +269,20 @@ Expand-Archive -LiteralPath $zip -DestinationPath $folder
 $exe = Join-Path $folder 'NiconeonMyGo.exe'
 if ((Get-Content "$folder/SOURCE.txt" -Raw).Trim() -ne (git rev-parse HEAD)) { throw 'Wrong source revision' }
 if ((Get-FileHash "$folder/sync.mp4").Hash -ne (Get-FileHash testdata/sync.mp4).Hash) { throw 'Wrong AV sample' }
-if (!(Test-Path "$folder/third_party/mygo-LICENSE")) { throw 'Missing notices' }
+foreach ($credit in Get-ChildItem -File -Path 'NOTICES.md','third_party/*') {
+    $relative = Resolve-Path -Relative -LiteralPath $credit.FullName
+    if ((Get-FileHash (Join-Path $folder $relative)).Hash -ne (Get-FileHash $credit.FullName).Hash) {
+        throw "Missing or changed credit $relative"
+    }
+}
 $clip = Join-Path $folder '動作確認 #01.mp4'
 Copy-Item testdata/silent.mp4 $clip
 $replacement = Join-Path $folder '切替先 02.mp4'
 Copy-Item testdata/silent.mp4 $replacement
+$avReplacement = Join-Path $folder '音声付き 02.mp4'
+Copy-Item "$folder/sync.mp4" $avReplacement
+$third = Join-Path $folder '切替先 03.mp4'
+Copy-Item testdata/silent.mp4 $third
 $profileDir = Join-Path $folder 'profile'
 New-Item -ItemType Directory $profileDir | Out-Null
 $env:APPDATA = $env:LOCALAPPDATA = $profileDir
@@ -135,6 +292,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
     if ($mode -eq 'local') { $start.ArgumentList = ('"{0}"' -f $clip) }
     if ($mode -eq 'demo') { $start.ArgumentList = ('--demo "{0}"' -f $clip) }
     $app = Start-Process @start
+    $watch = [TrialPicker]::Watch($app)
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
@@ -159,27 +317,40 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 # Replace a live player through the same window. A second
                 # process would not exercise disposal of the first session.
                 Select-LocalSample '開く' $replacement
-                Wait-ForControl {
-                    if ($app.MainWindowTitle.Contains('切替先 02.mp4') -and $app.MainWindowTitle.Contains('再生中')) { $true }
-                } 'playing replacement file' | Out-Null
-                Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input after switch' | Out-Null
-                if (Find-NamedElement $window '同期デモ（合成コメント・通信なし）') { throw 'Demo state leaked into next file' }
-                Write-Output 'In-window switch from demo to local file passed'
+                Wait-ForSwitch $replacement
+                Test-PlaybackSpeed 'Default after picker' 1
             }
-            $checkSpeed = $mode -in @('picker', 'bundled')
-            if ($checkSpeed) { Select-DoubleSpeed }
-            Invoke-PlayerButton '一時停止'
-            Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
-            Invoke-PlayerButton '再生'
-            Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
-            if ($checkSpeed) { Test-ResumedSpeed }
+            if ($mode -eq 'local') { Test-PlaybackSpeed 'New process' 1 }
+            if ($mode -in @('picker', 'bundled')) {
+                Select-Speed '2×'
+                Resume-Player
+                Test-PlaybackSpeed 'A after resume' 2
+                if ($mode -eq 'picker') {
+                    Select-LocalSample '開く' $replacement
+                    Wait-ForSwitch $replacement
+                } else {
+                    Send-LocalDrop $avReplacement
+                    Wait-ForSwitch $avReplacement
+                }
+                Test-PlaybackSpeed 'B after switch' 2
+                Resume-Player
+                Test-PlaybackSpeed 'B after resume' 2
+                Select-Speed '1.5×'
+                Test-PlaybackSpeed 'B after manual change' 1.5
+                if ($mode -eq 'picker') { Send-LocalDrop $third } else { Select-LocalSample '開く' $third }
+                Wait-ForSwitch $third
+                Test-PlaybackSpeed 'C after switch' 1.5
+            } else {
+                Resume-Player
+            }
             Write-Output "Packaged EXE passed ($mode) $($app.MainWindowTitle)"
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw 'Application did not close cleanly'
         }
     } finally {
-        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+        $watch.Dispose()
+        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
         $app.Dispose()
     }
 }
