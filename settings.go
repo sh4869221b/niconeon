@@ -16,13 +16,14 @@ const (
 )
 
 type playerSettings struct {
-	Version             int `json:"version"`
-	VolumePercent       int `json:"volumePercent"`
-	PlaybackRatePercent int `json:"playbackRatePercent"`
+	Version             int   `json:"version"`
+	VolumePercent       int   `json:"volumePercent"`
+	PlaybackRatePercent int   `json:"playbackRatePercent"`
+	RatePresets         []int `json:"playbackRatePresetsPercent,omitempty"`
 }
 
 func defaultSettings() playerSettings {
-	return playerSettings{Version: settingsVersion, VolumePercent: 50, PlaybackRatePercent: 100}
+	return playerSettings{Version: settingsVersion, VolumePercent: 50, PlaybackRatePercent: 100, RatePresets: defaultRatePresets()}
 }
 
 func (s playerSettings) rate() float64 {
@@ -30,8 +31,13 @@ func (s playerSettings) rate() float64 {
 }
 
 func (s playerSettings) valid() bool {
+	for i, percent := range s.RatePresets {
+		if !validRate(percent) || i > 0 && percent <= s.RatePresets[i-1] {
+			return false
+		}
+	}
 	return s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
-		slices.Contains(rates, s.rate())
+		slices.Contains(s.RatePresets, s.PlaybackRatePercent)
 }
 
 var (
@@ -116,8 +122,16 @@ func decodeSettings(data []byte) (playerSettings, error) {
 	}
 	s = defaultSettings()
 	var haveVersion, haveVolume, haveRate bool
+	var presets []int
 	for d.More() {
 		key, _ := d.Token()
+		if key == "playbackRatePresetsPercent" {
+			if presets != nil || d.Decode(&presets) != nil || len(presets) == 0 {
+				return s, errInvalidSettings
+			}
+			slices.Sort(presets)
+			continue
+		}
 		var n *int // JSON null is not a valid setting.
 		if d.Decode(&n) != nil || n == nil {
 			return s, errInvalidSettings
@@ -133,6 +147,13 @@ func decodeSettings(data []byte) (playerSettings, error) {
 			return s, errInvalidSettings
 		}
 	}
+	if presets != nil {
+		if haveRate {
+			s.RatePresets = presets // An explicit preference must be in the list.
+		} else {
+			s = s.withPresets(presets)
+		}
+	}
 	if !haveVersion || !s.valid() {
 		return s, errInvalidSettings
 	}
@@ -145,6 +166,10 @@ func (s *settingsStore) save(values playerSettings) error {
 	}
 	if !values.valid() {
 		return errInvalidSettings
+	}
+	// Keep the previous v1 document shape when using factory presets.
+	if slices.Equal(values.RatePresets, defaultRatePresets()) {
+		values.RatePresets = nil
 	}
 	data, err := json.Marshal(values)
 	if err != nil {

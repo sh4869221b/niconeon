@@ -30,6 +30,7 @@ type playback struct {
 	cues                          []danmakuCue
 	pending                       *commentJob
 	id, draft, notice, rateNotice string
+	editor                        rateEditor
 	editing, visible, autoFetch   bool
 }
 

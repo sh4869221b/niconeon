@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -51,7 +52,7 @@ func TestSettingsFirstRunAndReload(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, reloaded, err := openSettings(root)
-		if err != nil || reloaded != values {
+		if err != nil || !reflect.DeepEqual(reloaded, values) {
 			t.Fatalf("reload: %+v, want %+v (%v)", reloaded, values, err)
 		}
 	}
@@ -61,7 +62,7 @@ func TestSettingsFirstRunAndReload(t *testing.T) {
 	const minimal = " { \"version\" : 1 }\r\n"
 	writeSettingsFixture(t, path, minimal)
 	_, values, err = openSettings(root)
-	if err != nil || values != defaultSettings() {
+	if err != nil || !reflect.DeepEqual(values, defaultSettings()) {
 		t.Fatalf("missing optional settings: %+v, %v", values, err)
 	}
 	checkSettingsFile(t, path, minimal)
@@ -75,7 +76,7 @@ func TestSettingsRateRoundTrip(t *testing.T) {
 	if err != nil || values.rate() != 1 || values.VolumePercent != 37 {
 		t.Fatalf("preference missing: %+v, %v", values, err)
 	}
-	for _, rate := range rates {
+	for _, rate := range []float64{0.5, 0.75, 1, 1.25, 1.5, 1.75, 2} {
 		values.PlaybackRatePercent = int(rate * 100)
 		if err := store.save(values); err != nil {
 			t.Fatal(err)
@@ -116,7 +117,7 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 			path := filepath.Join(root, appName, "settings.json")
 			writeSettingsFixture(t, path, body)
 			store, values, err := openSettings(root)
-			if !errors.Is(err, errInvalidSettings) || values != defaultSettings() {
+			if !errors.Is(err, errInvalidSettings) || !reflect.DeepEqual(values, defaultSettings()) {
 				t.Fatalf("expected safe defaults and error, got %+v, %v", values, err)
 			}
 			if err := store.save(values); !errors.Is(err, os.ErrPermission) {
@@ -147,7 +148,9 @@ func TestSettingsInterruptedOrStaleWrite(t *testing.T) {
 		t.Fatalf("interrupted write: %v", err)
 	}
 	checkSettingsFile(t, store.path, original)
-	if err := store.save(playerSettings{Version: 1, VolumePercent: 120, PlaybackRatePercent: 100}); !errors.Is(err, errInvalidSettings) {
+	invalid := defaultSettings()
+	invalid.VolumePercent = 120
+	if err := store.save(invalid); !errors.Is(err, errInvalidSettings) {
 		t.Fatalf("invalid update: %v", err)
 	}
 	checkSettingsFile(t, store.path, original)
@@ -164,7 +167,7 @@ func TestSettingsInvalidDirectory(t *testing.T) {
 	writeSettingsFixture(t, filepath.Join(root, appName), "blocked")
 	for _, dir := range []string{"", "relative", root} {
 		store, values, err := openSettings(dir)
-		if err == nil || values != defaultSettings() || store.save(values) == nil {
+		if err == nil || !reflect.DeepEqual(values, defaultSettings()) || store.save(values) == nil {
 			t.Fatalf("invalid directory accepted: %q", dir)
 		}
 	}
