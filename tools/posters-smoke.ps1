@@ -18,12 +18,13 @@ function Test-UnidentifiedPoster([int]$Index) {
 
 function Test-PosterFrames([string]$First) {
     Test-SeekPicture 0 $First
-    $position.SetValue(5)
+    # Opening the modal replaces the UIA tree. Never reuse a pre-dialog slider.
+    (Get-PlayerRange '再生位置').SetValue(5)
     Test-SeekPicture 5 $First
     if ($Mode -ne 'partial') {
-        $position.SetValue(10)
+        (Get-PlayerRange '再生位置').SetValue(10)
         Test-SeekPicture 10 'cyan'
-        $position.SetValue(15)
+        (Get-PlayerRange '再生位置').SetValue(15)
         Test-SeekPicture 15 'yellow'
     }
 }
@@ -50,7 +51,7 @@ try {
     if ($Mode -eq 'block') { Select-Speed '1.5×' }
     $rate = if ($Mode -eq 'separate') { 1 } else { 1.5 }
     if ($Mode -in 'block','live','offline','restored') { Test-PlaybackSpeed $Mode $rate }
-    $position = Pause-AtStart -Exact
+    Pause-AtStart -Exact | Out-Null
     Write-Output "PID $($app.Id) $Mode $notice"
     if ($Mode -in 'block','separate') {
         Test-SeekPicture 0 'yellow'
