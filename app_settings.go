@@ -93,11 +93,15 @@ func (a *application) writeSettings(post func(func())) {
 // Called once after the window and the event loop have closed. An I/O
 // timeout leaves the outcome unknown, unlike a reported write failure.
 func (s *appSettings) waitForSave(timeout time.Duration) error {
-	if s.done == nil {
+	return waitForSave(s.done, timeout)
+}
+
+func waitForSave(done <-chan error, timeout time.Duration) error {
+	if done == nil {
 		return nil
 	}
 	select {
-	case err := <-s.done:
+	case err := <-done:
 		return err
 	case <-time.After(timeout):
 		return errSettingsTimeout

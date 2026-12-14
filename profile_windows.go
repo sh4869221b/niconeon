@@ -198,8 +198,7 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 	if dir == "" {
 		a.loadSettings()
 		dir, _ = os.UserCacheDir()
-		cache := commentCache(dir)
-		a.cache.load, a.cache.save = cache.load, cache.write
+		a.configureComments(commentCache(dir), func() bool { return true })
 		return rest, nil
 	}
 	if err := prepareProfile(dir); err != nil {
@@ -236,18 +235,37 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 		}
 		return store.save(values)
 	}, values)
-	cache := commentCache(dir)
+	a.configureComments(commentCache(dir), current)
+	return rest, nil
+}
+
+func (a *application) configureComments(cache commentCache, current func() bool) {
+	store, users, err := openPosterStore(cache)
+	access := cacheAccess{allowed: singleProfileFile}
+	if err != nil {
+		a.posters.notice = posterLoadNotice
+	} else {
+		access.key, access.prepare = store.key, store.prepare
+		a.posters.entries, a.posters.save = users, store.save
+	}
+	a.fetch = (commentSource{key: access.key}).fetch
 	a.cache.load = func(id string) (commentSnapshot, error) {
 		if !current() {
 			return commentSnapshot{}, errProfileDir
 		}
-		return cache.loadChecked(id, singleProfileFile)
+		s, err := cache.loadChecked(id, access)
+		if err == nil && s.hasPosters() && (store == nil || store.prepare(false) != nil) {
+			return commentSnapshot{}, errPosterData
+		}
+		return s, err
 	}
 	a.cache.save = func(s commentSnapshot, session *commentWrites) error {
 		if !current() {
 			return errProfileDir
 		}
-		return cache.writeChecked(s, session, singleProfileFile)
+		if store == nil {
+			return errPosterData
+		}
+		return cache.writeChecked(s, session, access)
 	}
-	return rest, nil
 }

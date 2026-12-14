@@ -29,7 +29,7 @@ type playback struct {
 	scrub                         ui.SliderScrub
 	viewport                      ui.Rect
 	danmaku                       danmakuOverlay
-	cues                          []danmakuCue
+	cues, allCues                 []danmakuCue
 	pending, saving               *commentJob
 	id, draft, notice, rateNotice string
 	savedNotice                   string
@@ -87,7 +87,7 @@ func (p *playback) request(raw string, a *application) {
 func (p *playback) clearComments() {
 	p.cancel()
 	p.notice = ""
-	p.cues, p.danmaku, p.savedNotice = nil, danmakuOverlay{}, ""
+	p.cues, p.allCues, p.danmaku, p.savedNotice = nil, nil, danmakuOverlay{}, ""
 }
 
 // All entry points select the source here, including manual IDs and retry.
@@ -116,6 +116,10 @@ func (p *playback) loadComments(a *application) {
 				return
 			}
 			p.pending = nil
+			if rows != nil {
+				p.allCues = cues
+				p.filterPosters(a.posters.entries)
+			}
 			if offline || err != nil {
 				switch {
 				case offline && errors.Is(err, os.ErrNotExist):
@@ -132,7 +136,6 @@ func (p *playback) loadComments(a *application) {
 					p.notice = err.Error()
 				}
 				if rows != nil {
-					p.cues = cues
 					p.savedNotice = fmt.Sprintf("保存済みコメント %d 件", len(cues))
 				}
 				return
@@ -140,7 +143,6 @@ func (p *playback) loadComments(a *application) {
 			if len(cues) == 0 {
 				p.notice = "表示できるコメントはありません"
 			} else {
-				p.cues = cues
 				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
 			}
 			if snapshot != nil {

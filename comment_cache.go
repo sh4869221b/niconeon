@@ -20,6 +20,7 @@ import (
 
 const (
 	commentCacheVersion = 1
+	posterCacheVersion  = 2
 	// Allow room for the schema and normalized commands in addition to
 	// the text from the bounded guest response.
 	maxCommentCacheSize = 2 * streamResponseLimit
@@ -41,14 +42,16 @@ type cacheDocument struct {
 	FetchedAt time.Time `json:"fetchedAt"`
 	Comments  cacheRows `json:"comments"`
 	SHA256    string    `json:"sha256,omitzero"`
+	PosterMAC string    `json:"hmacSha256,omitzero"`
 }
 
 type cacheRows []cacheRow
 
 type cacheRow struct {
-	Body     string    `json:"body"`
-	VposMs   int64     `json:"vposMs"`
-	Commands [3]string `json:"commands"`
+	Body     string      `json:"body"`
+	VposMs   int64       `json:"vposMs"`
+	Commands [3]string   `json:"commands"`
+	Poster   posterToken `json:"poster,omitzero"`
 }
 
 // Bound the row count during decoding, including for a file full of tiny
@@ -82,7 +85,16 @@ func cacheCommands(commands []string) [3]string {
 	return [3]string{position, size, fmt.Sprintf("#%06x", style.rgb)}
 }
 
-func (s commentSnapshot) encode() ([]byte, error) {
+func (s commentSnapshot) hasPosters() bool {
+	for i := range s.rows {
+		if s.rows[i].poster != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
 	if !validID.MatchString(s.id) || s.fetchedAt.Unix() <= 0 || s.fetchedAt.After(time.Now()) ||
 		s.rows == nil || len(s.rows) > nativeCommentLimit {
 		return nil, errInvalidCommentCache
@@ -101,13 +113,25 @@ func (s commentSnapshot) encode() ([]byte, error) {
 		}
 		previous = row.VposMs
 		c := &doc.Comments[i]
+		if row.poster != "" {
+			if key == (posterKey{}) || !validPosterToken.MatchString(string(row.poster)) {
+				return nil, errInvalidCommentCache
+			}
+			doc.Version, c.Poster = posterCacheVersion, row.poster
+		}
 		c.Body, c.VposMs, c.Commands = row.Body, row.VposMs, cacheCommands(row.Commands)
 	}
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return nil, errInvalidCommentCache
 	}
-	doc.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	if doc.Version == posterCacheVersion {
+		// Bind both the tokens and their rows to this profile. A missing
+		// or different key must never reinterpret or replace a v2 file.
+		doc.PosterMAC = key.mac("comments/v2", data)
+	} else {
+		doc.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
 	data, err = json.Marshal(doc)
 	if err != nil || len(data) > maxCommentCacheSize {
 		return nil, errInvalidCommentCache
@@ -115,19 +139,19 @@ func (s commentSnapshot) encode() ([]byte, error) {
 	return data, nil
 }
 
-func decodeCommentCache(id string, data []byte) (commentSnapshot, error) {
+func decodeCommentCache(id string, data []byte, key posterKey) (commentSnapshot, error) {
 	var doc cacheDocument
 	if len(data) > maxCommentCacheSize || json.Unmarshal(data, &doc, json.RejectUnknownMembers(true)) != nil ||
-		doc.Version != commentCacheVersion || doc.VideoID != id || doc.Comments == nil {
+		(doc.Version != commentCacheVersion && doc.Version != posterCacheVersion) || doc.VideoID != id || doc.Comments == nil {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
 	s := commentSnapshot{id, doc.FetchedAt, make([]timedComment, len(doc.Comments))}
 	for i, c := range doc.Comments {
-		s.rows[i] = timedComment{Body: c.Body, VposMs: c.VposMs, Commands: c.Commands[:]}
+		s.rows[i] = timedComment{Body: c.Body, VposMs: c.VposMs, Commands: c.Commands[:], poster: c.Poster}
 	}
-	// Only accept our exact v1 encoding. This checks the digest and catches
+	// Recreate the exact v1 or v2 encoding. This checks the digest and catches
 	// missing or null scalar fields that would otherwise decode as zero.
-	want, err := s.encode()
+	want, err := s.encode(key)
 	if err != nil || !bytes.Equal(data, want) {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
@@ -137,11 +161,21 @@ func decodeCommentCache(id string, data []byte) (commentSnapshot, error) {
 // The base is os.UserCacheDir by default, or the explicit trial directory.
 type commentCache string
 
+type cacheAccess struct {
+	key     posterKey
+	allowed func(*os.File) bool
+	prepare func(bool) error // verify profile and persist its key before publishing
+}
+
 func (base commentCache) open(id string, create bool) (*os.Root, error) {
-	path := string(base)
 	if !validID.MatchString(id) {
 		return nil, errInvalidID
 	}
+	return base.openDirs(create, appName, "comments")
+}
+
+func (base commentCache) openDirs(create bool, dirs ...string) (*os.Root, error) {
+	path := string(base)
 	if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") ||
 		strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
 		return nil, os.ErrInvalid
@@ -150,7 +184,7 @@ func (base commentCache) open(id string, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, dir := range []string{appName, "comments"} {
+	for _, dir := range dirs {
 		if create {
 			if err := root.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 				root.Close()
@@ -176,19 +210,19 @@ func (base commentCache) open(id string, create bool) (*os.Root, error) {
 }
 
 func (base commentCache) load(id string) (commentSnapshot, error) {
-	return base.loadChecked(id, nil)
+	return base.loadChecked(id, cacheAccess{})
 }
 
-func (base commentCache) loadChecked(id string, allowed func(*os.File) bool) (commentSnapshot, error) {
+func (base commentCache) loadChecked(id string, access cacheAccess) (commentSnapshot, error) {
 	root, err := base.open(id, false)
 	if err != nil {
 		return commentSnapshot{}, err
 	}
 	defer root.Close()
-	return readCommentCache(root, id, allowed)
+	return readCommentCache(root, id, access)
 }
 
-func readCommentCache(root *os.Root, id string, allowed func(*os.File) bool) (commentSnapshot, error) {
+func readCommentCache(root *os.Root, id string, access cacheAccess) (commentSnapshot, error) {
 	name := id + ".json"
 	info, err := root.Lstat(name)
 	if err != nil {
@@ -202,7 +236,7 @@ func readCommentCache(root *os.Root, id string, allowed func(*os.File) bool) (co
 		return commentSnapshot{}, err
 	}
 	defer f.Close()
-	if allowed != nil && !allowed(f) {
+	if access.allowed != nil && !access.allowed(f) {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
 	// Another player may have replaced the old entry between Lstat and
@@ -215,7 +249,7 @@ func readCommentCache(root *os.Root, id string, allowed func(*os.File) bool) (co
 	if err != nil || int64(len(data)) != info.Size() {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
-	return decodeCommentCache(id, data)
+	return decodeCommentCache(id, data, access.key)
 }
 
 func openCommentCacheLock(root *os.Root, name string) (*os.File, error) {
@@ -229,12 +263,33 @@ func openCommentCacheLock(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, flags, 0600)
 }
 
-func (base commentCache) write(s commentSnapshot, session *commentWrites) error {
-	return base.writeChecked(s, session, nil)
+// Stage in the destination directory and sync before publication.
+func stageProfileFile(root *os.Root, data []byte) (string, error) {
+	tmp := "." + rand.Text() + ".tmp"
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		root.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
 }
 
-func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites, allowed func(*os.File) bool) error {
-	data, err := s.encode()
+func (base commentCache) write(s commentSnapshot, session *commentWrites) error {
+	return base.writeChecked(s, session, cacheAccess{})
+}
+
+func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites, access cacheAccess) error {
+	data, err := s.encode(access.key)
 	if err != nil {
 		return err
 	}
@@ -248,22 +303,11 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 	defer root.Close()
 
 	name := s.id + ".json"
-	tmp := "." + rand.Text() + ".tmp"
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	tmp, err := stageProfileFile(root, data)
 	if err != nil {
 		return err
 	}
 	defer root.Remove(tmp)
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
 
 	// Serialize the check and publication across player instances.
 	lockName := s.id + ".lock"
@@ -286,20 +330,28 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 	defer lock.Close()
 	defer root.Remove(lockName)
 
-	old, err := readCommentCache(root, s.id, allowed)
+	old, err := readCommentCache(root, s.id, access)
+	missing := errors.Is(err, os.ErrNotExist)
+	if !missing {
+		if err != nil {
+			return err
+		}
+		if !s.fetchedAt.After(old.fetchedAt) {
+			return errors.New("newer or equal comment cache already present")
+		}
+	}
+	if access.prepare != nil {
+		if err := access.prepare(s.hasPosters()); err != nil {
+			return err
+		}
+	}
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	if session.stopped {
 		return context.Canceled
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	if missing {
 		return root.Link(tmp, name) // Never clobber a file that just appeared.
-	}
-	if err != nil {
-		return err
-	}
-	if !s.fetchedAt.After(old.fetchedAt) {
-		return errors.New("newer or equal comment cache already present")
 	}
 	return root.Rename(tmp, name)
 }

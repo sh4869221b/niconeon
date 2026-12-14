@@ -7,7 +7,8 @@
 | 元のパス | この試作での利用 |
 | --- | --- |
 | `native_stream.go`, `catalog.go` | `comments.go` のゲスト動画情報・コメント要求、応答検証と `input.go` の ID 検証。認証、配信許可、動画配信処理を除外 |
-| `bounded_read.go`, `native_comment_decode.go`, `native_comment_tokens.go` | 同名の読み取り上限、ブロック単位の解析、時刻順の安定ソート。投稿者 ID の処理を除外し、配列の重複は拒否 |
+| `bounded_read.go`, `native_comment_decode.go`, `native_comment_tokens.go` | 同名の読み取り上限、ブロック単位の解析、時刻順の安定ソート。配列の重複は拒否 |
+| `comment_ng.go`, `native_comment_tokens.go` | 公開アカウントと動画別の匿名識別子の判定を参照。投稿者 ID は保持せず、`poster.go` でプロファイルごとの照合値に変換 |
 | `internal/commenttext/text.go` | 同名の改行・空白・制御文字・表示長の処理 |
 | `native_danmaku.go`, `native_danmaku_prewarm.go`, `native_display.go` | 同名の弾幕描画と先読み、文字サイズの定義。ローカル映像をコメント待ちにしないため、配信開始時の待機と専用計測バッチを除外 |
 | `native_player.go`, `native_playback_rate.go`, `main.go` | `playback.go`, `app.go`, `main_windows.go` の MyGo ウィンドウ、動画の配置、描画、シーク、時刻表示、音量、速度、キー操作の一部 |

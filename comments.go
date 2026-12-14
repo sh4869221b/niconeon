@@ -53,7 +53,10 @@ type watchData struct {
 
 // commentSource exists to let the tests exercise both real HTTP requests
 // with a synthetic transport, without overriding any process-wide client.
-type commentSource struct{ transport http.RoundTripper }
+type commentSource struct {
+	transport http.RoundTripper
+	key       posterKey
+}
 
 func (s commentSource) request(ctx context.Context, target string, payload any) (*http.Response, error) {
 	method := http.MethodGet
@@ -203,7 +206,7 @@ func (s commentSource) fetch(ctx context.Context, id string) (fetchedComments, e
 	if err != nil {
 		return fetchedComments{}, err
 	}
-	result, err := blocks.decode(expected)
+	result, err := blocks.decode(expected, id, s.key)
 	if err != nil {
 		return fetchedComments{}, err
 	}

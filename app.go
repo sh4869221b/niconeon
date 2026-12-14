@@ -23,6 +23,7 @@ type application struct {
 	message, title     string
 	settings           appSettings
 	cache              appCommentCache
+	posters            appPosters
 	fontEditor         fontSizeEditor
 	demoPath           string
 	volume             float64
@@ -186,6 +187,7 @@ func (a *application) activate(p *playback) {
 	// preference here, including any toggle made while it was loading.
 	p.visible = !a.settings.values.DanmakuHidden
 	a.current, a.message, a.title = p, "", ""
+	a.posters.open = false
 	a.applyAudio(p.stream)
 }
 
@@ -289,6 +291,7 @@ func (a *application) draw(c *ui.Context) {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
+		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "" || a.posters.open)
 		if a.current != nil {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
@@ -325,6 +328,7 @@ func (a *application) draw(c *ui.Context) {
 						a.open(a.demoPath, true)
 						c.Invalidate()
 					}
+					a.drawPosters(c)
 				})
 				a.drawOffline(c)
 				hint := "ファイル名に動画IDがあれば、公開コメントを自動取得します。"
@@ -348,7 +352,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 			p.cancel()
 			s.Close()
 			p.stream = nil
-			p.cues, p.danmaku = nil, danmakuOverlay{}
+			p.cues, p.allCues, p.danmaku = nil, nil, danmakuOverlay{}
 		}
 	}
 	// A completely covered image is culled by D3D11 and never gets a
@@ -471,6 +475,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 	ui.Row(c).FillWidth().Padding(6, 12, 10, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		// Apply a toggle before choosing the source for the first ready frame.
 		a.drawOffline(c)
+		a.drawPosters(c)
 		if p.autoFetch && (p.visible || a.settings.values.Offline) {
 			p.loadComments(a)
 		}
@@ -491,13 +496,16 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 				p.draft, p.editing = p.id, true
 				c.Invalidate()
 			}
-			if p.pending == nil && (len(p.cues) == 0 || p.savedNotice != "") && !p.autoFetch && ui.Button(c, retry).Clicked() {
+			if p.pending == nil && (len(p.allCues) == 0 || p.savedNotice != "") && !p.autoFetch && ui.Button(c, retry).Clicked() {
 				p.request(p.id, a)
 				c.Invalidate()
 			}
 		}
 		if p.savedNotice != "" {
 			ui.Text(c, p.savedNotice).Role(ui.RoleStatus).Bold()
+		}
+		if hidden := len(p.allCues) - len(p.cues); hidden > 0 {
+			ui.Text(c, fmt.Sprintf("NG非表示 %d 件", hidden)).Role(ui.RoleStatus)
 		}
 		ui.Text(c, p.notice).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(160).Wrap()
 	})

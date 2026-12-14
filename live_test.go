@@ -10,7 +10,7 @@ func TestGuestLive(t *testing.T) {
 	if os.Getenv("NICONEON_CHECK_PUBLIC") != "1" {
 		t.Skip("set NICONEON_CHECK_PUBLIC=1 to check a public video once")
 	}
-	result, err := (commentSource{}).fetch(t.Context(), "sm9")
+	result, err := (commentSource{key: newPosterKey()}).fetch(t.Context(), "sm9")
 	if err != nil {
 		t.Fatal(err)
 	}
