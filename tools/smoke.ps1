@@ -310,6 +310,7 @@ function Read-SeekCounter([Drawing.Bitmap]$Image) {
         '1111 1111 0' { return 0 }
         '1110 1101 1' { return 5 }
         '0111 0111 0' { return 10 }
+        '0110 0101 1' { return 15 }
         default { return -1 }
     }
 }
@@ -657,3 +658,5 @@ foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
 }
 if (Test-Path "$profileDir/*/NiconicoDesktopMyGo") { throw 'Unexpected legacy profile' }
 if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequested save in local playback' }
+
+. "$PSScriptRoot/font-size-smoke.ps1"

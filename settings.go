@@ -16,15 +16,19 @@ const (
 )
 
 type playerSettings struct {
-	Version             int   `json:"version"`
-	VolumePercent       int   `json:"volumePercent"`
-	PlaybackRatePercent int   `json:"playbackRatePercent"`
-	RatePresets         []int `json:"playbackRatePresetsPercent,omitempty"`
-	DanmakuHidden       bool  `json:"danmakuHidden,omitempty"`
+	Version             int             `json:"version"`
+	VolumePercent       int             `json:"volumePercent"`
+	PlaybackRatePercent int             `json:"playbackRatePercent"`
+	RatePresets         []int           `json:"playbackRatePresetsPercent,omitempty"`
+	DanmakuHidden       bool            `json:"danmakuHidden,omitempty"`
+	DanmakuFontSize     danmakuFontSize `json:"danmakuFontSize,omitempty"`
 }
 
 func defaultSettings() playerSettings {
-	return playerSettings{Version: settingsVersion, VolumePercent: 50, PlaybackRatePercent: 100, RatePresets: defaultRatePresets()}
+	return playerSettings{
+		Version: settingsVersion, VolumePercent: 50, PlaybackRatePercent: 100,
+		RatePresets: defaultRatePresets(), DanmakuFontSize: defaultDanmakuFontSize,
+	}
 }
 
 func (s playerSettings) rate() float64 {
@@ -38,7 +42,7 @@ func (s playerSettings) valid() bool {
 		}
 	}
 	return s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
-		slices.Contains(s.RatePresets, s.PlaybackRatePercent)
+		slices.Contains(s.RatePresets, s.PlaybackRatePercent) && s.DanmakuFontSize.valid()
 }
 
 var (
@@ -122,7 +126,7 @@ func decodeSettings(data []byte) (playerSettings, error) {
 		return s, errInvalidSettings
 	}
 	s = defaultSettings()
-	var haveVersion, haveVolume, haveRate bool
+	var haveVersion, haveVolume, haveRate, haveFontSize bool
 	var presets []int
 	var hidden *bool
 	for d.More() {
@@ -152,6 +156,8 @@ func decodeSettings(data []byte) (playerSettings, error) {
 			s.VolumePercent, haveVolume = *n, true
 		case key == "playbackRatePercent" && !haveRate:
 			s.PlaybackRatePercent, haveRate = *n, true
+		case key == "danmakuFontSize" && !haveFontSize:
+			s.DanmakuFontSize, haveFontSize = danmakuFontSize(*n), true
 		default:
 			return s, errInvalidSettings
 		}
@@ -179,6 +185,9 @@ func (s *settingsStore) save(values playerSettings) error {
 	// Keep the previous v1 document shape for default preferences.
 	if slices.Equal(values.RatePresets, defaultRatePresets()) {
 		values.RatePresets = nil
+	}
+	if values.DanmakuFontSize == defaultDanmakuFontSize {
+		values.DanmakuFontSize = 0
 	}
 	data, err := json.Marshal(values)
 	if err != nil {

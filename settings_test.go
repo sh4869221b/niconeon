@@ -117,6 +117,15 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 		"string visibility":    `{"version":1,"danmakuHidden":"true"}`,
 		"visibility case":      `{"version":1,"DanmakuHidden":true}`,
 		"duplicate visibility": `{"version":1,"danmakuHidden":false,"danmakuHidden":true}`,
+
+		"null size":       `{"version":1,"danmakuFontSize":null}`,
+		"zero size":       `{"version":1,"danmakuFontSize":0}`,
+		"below range":     `{"version":1,"danmakuFontSize":11}`,
+		"above range":     `{"version":1,"danmakuFontSize":73}`,
+		"fractional size": `{"version":1,"danmakuFontSize":26.5}`,
+		"string size":     `{"version":1,"danmakuFontSize":"26"}`,
+		"size case":       `{"version":1,"DanmakuFontSize":26}`,
+		"duplicate size":  `{"version":1,"danmakuFontSize":26,"danmakuFontSize":42}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -132,6 +141,34 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 			checkSettingsFile(t, path, body)
 		})
 	}
+}
+
+func TestSettingsFontSize(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, appName, "settings.json")
+	const legacy = `{"version":1,"volumePercent":37,"playbackRatePercent":115,"playbackRatePresetsPercent":[75,115,200],"danmakuHidden":true}`
+	writeSettingsFixture(t, path, legacy)
+	store, values, err := openSettings(root)
+	if err != nil || values.DanmakuFontSize != 26 {
+		t.Fatalf("legacy settings: %+v, %v", values, err)
+	}
+	for _, size := range []danmakuFontSize{12, 39, 72, 26} {
+		values.DanmakuFontSize = size
+		if err := store.save(values); err != nil {
+			t.Fatal(err)
+		}
+		_, got, err := openSettings(root)
+		if err != nil || !reflect.DeepEqual(got, values) {
+			t.Fatalf("reload: %+v, want %+v (%v)", got, values, err)
+		}
+	}
+	for _, size := range []danmakuFontSize{-1, 0, 11, 73} {
+		values.DanmakuFontSize = size
+		if err := store.save(values); !errors.Is(err, errInvalidSettings) {
+			t.Fatalf("saved invalid font size %d: %v", size, err)
+		}
+	}
+	checkSettingsFile(t, path, legacy)
 }
 
 func TestSettingsDanmakuVisibility(t *testing.T) {
