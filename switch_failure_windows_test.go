@@ -55,9 +55,9 @@ func TestWindowsSwitchFailure(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			app := newApplication()
 			calls := make(chan string, 8)
-			app.fetch = func(_ context.Context, id string) ([]danmakuCue, error) {
+			app.fetch = func(_ context.Context, id string) ([]timedComment, error) {
 				calls <- id
-				return makeDanmakuCues([]timedComment{{Body: id, VposMs: 1000}}), nil
+				return []timedComment{{Body: id, VposMs: 1000}}, nil
 			}
 			mygo.RunOnMain(func() {
 				app.volume = 0.25

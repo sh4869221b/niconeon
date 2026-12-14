@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type fetchComments func(context.Context, string) ([]danmakuCue, error)
+type fetchComments func(context.Context, string) ([]timedComment, error)
 
 type commentJob struct {
 	cancel context.CancelFunc
@@ -28,13 +28,14 @@ type playback struct {
 	viewport                      ui.Rect
 	danmaku                       danmakuOverlay
 	cues                          []danmakuCue
-	pending                       *commentJob
+	pending, saving               *commentJob
 	id, draft, notice, rateNotice string
 	editor                        rateEditor
 	editing, visible, autoFetch   bool
 }
 
 func (p *playback) cancel() {
+	p.saving = nil // Ignore notifications from a previous request.
 	if p.pending != nil {
 		p.pending.cancel()
 		p.pending = nil
@@ -70,7 +71,7 @@ func (p *playback) startExpired(c *ui.Context) bool {
 	return false
 }
 
-func (p *playback) request(raw string, fetch fetchComments, post func(func())) {
+func (p *playback) request(raw string, a *application) {
 	id := strings.ToLower(strings.TrimSpace(raw))
 	if !validID.MatchString(id) {
 		p.notice = errInvalidID.Error()
@@ -83,9 +84,12 @@ func (p *playback) request(raw string, fetch fetchComments, post func(func())) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	job := &commentJob{cancel: cancel}
 	p.pending = job
+	fetch, post := a.fetch, a.post
 	go func() {
 		defer cancel()
-		cues, err := fetch(ctx, id)
+		rows, err := fetch(ctx, id)
+		fetchedAt := time.Now().UTC()
+		cues := makeDanmakuCues(rows)
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -105,6 +109,9 @@ func (p *playback) request(raw string, fetch fetchComments, post func(func())) {
 			default:
 				p.cues = cues
 				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
+			}
+			if err == nil && rows != nil {
+				a.cache.enqueue(commentSnapshot{id, fetchedAt, rows}, p, job, post)
 			}
 		})
 	}()

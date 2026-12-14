@@ -153,7 +153,7 @@ func TestManualIDAndOfflineRetry(t *testing.T) {
 	updates := make(chan func(), 2)
 	app.post = func(f func()) { updates <- f }
 	calls := make(chan string, 2)
-	app.fetch = func(ctx context.Context, id string) ([]danmakuCue, error) {
+	app.fetch = func(ctx context.Context, id string) ([]timedComment, error) {
 		calls <- id
 		return nil, errors.New("オフライン")
 	}
@@ -185,8 +185,8 @@ func TestManualIDAndOfflineRetry(t *testing.T) {
 	if !view.HasText("オフライン") || !view.HasText("再取得") || p.pending != nil || p.autoFetch || len(calls) != 0 {
 		t.Fatal("a visibility change retried or cleared the failed lookup")
 	}
-	app.fetch = func(ctx context.Context, id string) ([]danmakuCue, error) {
-		return demoCues(), nil
+	app.fetch = func(ctx context.Context, id string) ([]timedComment, error) {
+		return []timedComment{{Body: "retry", VposMs: 1000}}, nil
 	}
 	click(t, view, "再取得")
 	waitFor(t, updates)()
@@ -203,13 +203,13 @@ func TestVideoSwitchAndLateReplies(t *testing.T) {
 	app.post = func(f func()) { updates <- f }
 	started := make(chan string, 2)
 	cancelled := make(chan struct{})
-	app.fetch = func(ctx context.Context, id string) ([]danmakuCue, error) {
+	app.fetch = func(ctx context.Context, id string) ([]timedComment, error) {
 		started <- id
 		if id == "so12" {
 			<-ctx.Done()
 			close(cancelled)
 		}
-		return []danmakuCue{{body: id, start: 0, end: 10000, style: parseCommentStyle(nil)}}, nil
+		return []timedComment{{Body: id, VposMs: 1000}}, nil
 	}
 	app.replace(testStream(t), "前 [sm9].mp4", false)
 	old := app.current
@@ -235,9 +235,9 @@ func TestVideoSwitchAndLateReplies(t *testing.T) {
 	if current.pending != nil || current.id != "" || len(current.cues) != 0 || !current.stream.Playing() {
 		t.Fatal("cancelled result contaminated the next video")
 	}
-	current.request("sm1", app.fetch, app.post)
+	current.request("sm1", app)
 	stale = waitFor(t, updates)
-	current.request("nm2", app.fetch, app.post)
+	current.request("nm2", app)
 	waitFor(t, updates)()
 	stale()
 	view.Frame()
@@ -262,11 +262,11 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	defer app.close()
 	updates := make(chan func(), 1)
 	app.post = func(f func()) { updates <- f }
-	app.fetch = func(_ context.Context, id string) ([]danmakuCue, error) {
-		return makeDanmakuCues([]timedComment{
+	app.fetch = func(_ context.Context, id string) ([]timedComment, error) {
+		return []timedComment{
 			{Body: "expired", Commands: []string{"ue"}},
 			{Body: id, VposMs: 5000, Commands: []string{"ue"}},
-		}), nil
+		}, nil
 	}
 	app.replace(testStream(t), "デモ.mp4", true)
 	view := ui.NewTester(app.draw, 800, 500)
@@ -311,7 +311,7 @@ func TestCloseCancelsPending(t *testing.T) {
 	updates := make(chan func(), 1)
 	app.post = func(f func()) { updates <- f }
 	started := make(chan struct{})
-	app.fetch = func(ctx context.Context, id string) ([]danmakuCue, error) {
+	app.fetch = func(ctx context.Context, id string) ([]timedComment, error) {
 		close(started)
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -583,8 +583,8 @@ func TestChangeIDWhilePaused(t *testing.T) {
 	defer app.close()
 	updates := make(chan func(), 2)
 	app.post = func(f func()) { updates <- f }
-	app.fetch = func(ctx context.Context, id string) ([]danmakuCue, error) {
-		return makeDanmakuCues([]timedComment{{Body: id, VposMs: 1000, Commands: []string{"ue"}}}), nil
+	app.fetch = func(ctx context.Context, id string) ([]timedComment, error) {
+		return []timedComment{{Body: id, VposMs: 1000, Commands: []string{"ue"}}}, nil
 	}
 	app.replace(testStream(t), "[SM9].mp4", false)
 	view := ui.NewTester(app.draw, 800, 500)

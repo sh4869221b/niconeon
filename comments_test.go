@@ -32,8 +32,8 @@ func response(code int, data string) *http.Response {
 }
 
 const (
-	testWatch   = `{"meta":{"status":200},"data":{"video":{"id":"sm9"},"comment":{"nvComment":{"server":"https://public.nvcomment.nicovideo.jp/","threadKey":"synthetic","params":{"targets":[{"id":"1","fork":"main"}],"language":"en-us"}}}}}`
-	testThreads = `{"meta":{"status":200},"data":{"threads":[{"comments":[{"vposMs":2000,"body":"遅い","commands":["ue","red"]},{"vposMs":500,"body":"早い","userId":"ignored"},{"vposMs":-1,"body":"除外"}]},{"comments":[{"vposMs":500,"body":"同時","commands":["cyan"]},{"vposMs":3000,"body":"  "},{"vposMs":86400001,"body":"除外"}]}]}}`
+	testWatch   = `{"meta":{"status":200},"data":{"video":{"id":"sm9"},"comment":{"nvComment":{"server":"https://public.nvcomment.nicovideo.jp/","threadKey":"synthetic","params":{"targets":[{"id":"1","fork":"main"},{"id":"1","fork":"owner"}],"language":"en-us"}}}}}`
+	testThreads = `{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[{"vposMs":2000,"body":"遅い","commands":["ue","red"]},{"vposMs":500,"body":"早い","userId":"ignored"},{"vposMs":-1,"body":"除外"}]},{"id":"1","fork":"owner","comments":[{"vposMs":500,"body":"同時","commands":["cyan"]},{"vposMs":3000,"body":"  "},{"vposMs":86400001,"body":"除外"}]}]}}`
 )
 
 func TestPublicComments(t *testing.T) {
@@ -69,7 +69,7 @@ func TestPublicComments(t *testing.T) {
 				}
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ThreadKey != "synthetic" ||
-				body.Params.Language != "ja-jp" || len(body.Params.Targets) != 1 || body.Params.Targets[0].ID != "1" {
+				body.Params.Language != "ja-jp" || len(body.Params.Targets) != 2 || body.Params.Targets[0].ID != "1" {
 				t.Fatal("invalid guest comment payload")
 			}
 			res := *threads
@@ -79,7 +79,8 @@ func TestPublicComments(t *testing.T) {
 			return nil, nil
 		}
 	})}
-	cues, err := source.fetch(t.Context(), "sm9")
+	rows, err := source.fetch(t.Context(), "sm9")
+	cues := makeDanmakuCues(rows)
 	if err != nil || requests != 2 || !watch.Body.(*observedBody).closed || !threads.Body.(*observedBody).closed {
 		t.Fatalf("got %d requests, %v", requests, err)
 	}
@@ -137,6 +138,11 @@ func TestCommentsFailClosed(t *testing.T) {
 		want          error
 	}{
 		{"bad video", response(200, strings.Replace(testWatch, "sm9", "sm10", 1)), nil, errInvalidStreamJSON},
+		{"duplicate video", response(200, strings.Replace(testWatch, `"id":"sm9"`, `"id":"sm10","ID":"sm9"`, 1)), nil, errInvalidStreamJSON},
+		{"no targets", response(200, strings.Replace(testWatch, `"targets"`, `"other"`, 1)), nil, errNoThread},
+		{"duplicate target", response(200, strings.Replace(testWatch, "owner", "main", 1)), nil, errNoThread},
+		{"partial watch", response(206, testWatch), nil, nil},
+		{"partial threads", response(200, testWatch), response(206, testThreads), nil},
 		{"invalid host", response(200, strings.Replace(testWatch, ".jp/", ".jp.example.invalid/", 1)), nil, errNoThread},
 		{"plain HTTP", response(200, strings.Replace(testWatch, "https", "http", 1)), nil, errNoThread},
 		{"query", response(200, strings.Replace(testWatch, ".jp/", ".jp/?key=x", 1)), nil, errNoThread},
@@ -223,7 +229,7 @@ func TestCommentsReadLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rows, err := blocks.decode(); err != nil || len(rows) != 3 {
+		if rows, err := blocks.decode(nil); err != nil || len(rows) != 3 {
 			t.Fatalf("chunked decode: %v, rows=%d", err, len(rows))
 		}
 		broken := io.MultiReader(strings.NewReader(testThreads), iotest.ErrReader(io.ErrUnexpectedEOF))
@@ -235,7 +241,7 @@ func TestCommentsReadLimits(t *testing.T) {
 		t.Fatal("accepted oversized response")
 	}
 	for i := 0; i <= len(testThreads); i++ {
-		rows, err := (commentBlocks{[]byte(testThreads[:i]), []byte(testThreads[i:])}).decode()
+		rows, err := (commentBlocks{[]byte(testThreads[:i]), []byte(testThreads[i:])}).decode(nil)
 		if err != nil || len(rows) != 3 {
 			t.Fatalf("split at byte %d: %v", i, err)
 		}
@@ -249,7 +255,7 @@ func TestCommentsReadLimits(t *testing.T) {
 		fmt.Fprintf(&b, `{"vposMs":%d,"body":"%d","commands":["ue"]}`, (nativeCommentLimit-i+10)%99, i)
 	}
 	b.WriteString(`]}]}}`)
-	rows, err := (commentBlocks{[]byte(b.String())}).decode()
+	rows, err := (commentBlocks{[]byte(b.String())}).decode(nil)
 	if err != nil || len(rows) != nativeCommentLimit {
 		t.Fatalf("row limit %d, %v", len(rows), err)
 	}

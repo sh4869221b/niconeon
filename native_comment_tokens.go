@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"io"
@@ -12,9 +11,10 @@ import (
 
 // Leave the envelope and thread metadata to encoding/json. Their two arrays
 // share a retention budget, even when a thread has many filtered rows.
-func (parts commentBlocks) decode() ([]timedComment, error) {
+func (parts commentBlocks) decode(expected map[threadTarget]bool) ([]timedComment, error) {
 	var envelope streamEnvelope[struct{ Threads commentThreads }]
 	threads := &envelope.Data.Threads
+	threads.expected = expected
 	// A brace count is only a capacity hint. Bound it for deeply nested
 	// metadata and strings containing braces. The decoder enforces the cap.
 	var n, braces int
@@ -24,32 +24,36 @@ func (parts commentBlocks) decode() ([]timedComment, error) {
 	}
 	hint := min(nativeCommentLimit, n/32, braces)
 	threads.rows = make([]timedComment, 0, hint)
-	// We discard the entire result on error. Validate as we consume it
-	// instead of pre-scanning the document and each nested array solely
-	// to report a v1 syntax error before any type error.
 	var err error
 	if len(parts) == 1 {
-		err = jsonv2.Unmarshal(parts[0], &envelope, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+		err = jsonv2.Unmarshal(parts[0], &envelope, guestJSON)
 	} else {
 		readers := make([]io.Reader, len(parts))
 		for i, part := range parts {
 			readers[i] = bytes.NewReader(part)
 		}
-		err = jsonv2.UnmarshalRead(io.MultiReader(readers...), &envelope, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+		err = jsonv2.UnmarshalRead(io.MultiReader(readers...), &envelope, guestJSON)
 	}
-	if err != nil || !threads.seen {
+	if err != nil || !threads.seen || !threads.hasThread || len(expected) != 0 {
 		return nil, errInvalidStreamJSON
 	}
 	if _, err := envelope.result(); err != nil {
 		return nil, err
 	}
+	// A non-nil empty slice denotes explicit empty comment arrays. A
+	// nonempty response filtered down to zero rows cannot replace a cache.
+	if threads.hasRow && len(threads.rows) == 0 {
+		return nil, nil
+	}
 	return threads.rows, nil
 }
 
 type commentThreads struct {
-	commands []string
-	rows     []timedComment
-	seen     bool
+	commands          []string
+	rows              []timedComment
+	expected          map[threadTarget]bool
+	seen              bool
+	hasThread, hasRow bool
 }
 
 type boundedThreadRows struct {
@@ -88,10 +92,24 @@ func commentContainer(d *jsontext.Decoder, open, close jsontext.Kind, read func(
 }
 
 func (threads *commentThreads) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	var thread struct{ Comments boundedThreadRows }
 	return commentArray(d, &threads.seen, func() error {
+		var thread struct {
+			ID, Fork string
+			Comments boundedThreadRows
+		}
 		thread.Comments = boundedThreadRows{parent: threads}
-		return jsonv2.UnmarshalDecode(d, &thread)
+		if err := jsonv2.UnmarshalDecode(d, &thread); err != nil || !thread.Comments.seen {
+			return errInvalidStreamJSON
+		}
+		if threads.expected != nil {
+			target := threadTarget{thread.ID, thread.Fork}
+			if !threads.expected[target] {
+				return errInvalidStreamJSON
+			}
+			delete(threads.expected, target)
+		}
+		threads.hasThread = true
+		return nil
 	})
 }
 
@@ -99,6 +117,7 @@ func (comments *boundedThreadRows) UnmarshalJSONFrom(d *jsontext.Decoder) error 
 	parent := comments.parent
 	var row timedComment
 	return commentArray(d, &comments.seen, func() error {
+		parent.hasRow = true
 		keep := len(parent.rows) < nativeCommentLimit
 		row = timedComment{}
 		if err := parent.readCommentRow(d, &row, keep); err != nil {
@@ -112,18 +131,15 @@ func (comments *boundedThreadRows) UnmarshalJSONFrom(d *jsontext.Decoder) error 
 }
 
 func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedComment, keep bool) error {
-	// Read the closing brace in the same pass as the field names. A
-	// null array element leaves the zero-valued row for normal filtering.
+	// A missing or null timestamp is not a comment at the start of the video.
 	first, err := d.ReadToken()
 	if err != nil {
 		return err
 	}
-	if first.Kind() == 'n' {
-		return nil
-	}
 	if first.Kind() != '{' {
 		return errInvalidStreamJSON
 	}
+	var body, vpos, commands bool
 	for {
 		t, err := d.ReadToken()
 		if err != nil {
@@ -137,27 +153,30 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 		}
 		switch commentField(t.String()) {
 		case "body":
-			// Decode kept strings directly with the envelope's v1 options.
-			// Discarded rows still have to pass the same type checks.
+			if body || d.PeekKind() != '"' {
+				return errInvalidStreamJSON
+			}
+			body = true
 			if keep {
 				err = jsonv2.UnmarshalDecode(d, &row.Body)
 			} else {
-				if k := d.PeekKind(); k != '"' && k != 'n' {
-					return errInvalidStreamJSON
-				}
 				err = d.SkipValue()
 			}
 		case "vposMs":
-			// ReadValue checks the JSON syntax. ParseInt also rejects any
-			// non-integer type. In v1 a repeated null leaves the value alone.
+			if vpos {
+				return errInvalidStreamJSON
+			}
+			vpos = true
 			v, e := d.ReadValue()
 			if e != nil {
 				return e
 			}
-			if v[0] != 'n' {
-				row.VposMs, err = strconv.ParseInt(string(v), 10, 64)
-			}
+			row.VposMs, err = strconv.ParseInt(string(v), 10, 64)
 		case "commands":
+			if commands {
+				return errInvalidStreamJSON
+			}
+			commands = true
 			if keep {
 				err = threads.readCommands(d, &row.Commands)
 			} else {
@@ -169,6 +188,9 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 		if err != nil {
 			return err
 		}
+	}
+	if !body || !vpos {
+		return errInvalidStreamJSON
 	}
 	return nil
 }
@@ -208,12 +230,7 @@ func commentField(key string) string {
 
 // Decode the first array directly into a small shared block. Clip each
 // result to its length so appending to one row can never affect another.
-// A repeated commands field must merge into the row under the usual v1
-// rules, including null elements that leave earlier values in place.
 func (threads *commentThreads) readCommands(d *jsontext.Decoder, dst *[]string) error {
-	if *dst != nil {
-		return jsonv2.UnmarshalDecode(d, dst)
-	}
 	const common = 4
 	if len(threads.commands) < common {
 		threads.commands = make([]string, 128)

@@ -22,6 +22,7 @@ type application struct {
 	closed, picking    bool
 	message, title     string
 	settings           appSettings
+	cache              commentWriter
 	fontEditor         fontSizeEditor
 	demoPath           string
 	volume             float64
@@ -78,6 +79,9 @@ func (a *application) close() {
 		return
 	}
 	a.closed = true
+	if a.cache.queue != nil {
+		close(a.cache.queue)
+	}
 	if a.settings.queue != nil {
 		close(a.settings.queue)
 	}
@@ -348,7 +352,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		return
 	}
 	if p.autoFetch && p.visible {
-		p.request(p.id, a.fetch, a.post)
+		p.request(p.id, a)
 	}
 	switch {
 	case s.Ended():
@@ -435,7 +439,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(64).Width(150)
 			clicked := ui.Button(c, "コメント取得").Clicked()
 			if input.Submitted() || clicked {
-				p.request(p.draft, a.fetch, a.post)
+				p.request(p.draft, a)
 				c.Invalidate()
 			}
 		} else if p.id != "" {
@@ -445,7 +449,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 				c.Invalidate()
 			}
 			if p.pending == nil && len(p.cues) == 0 && !p.autoFetch && ui.Button(c, "再取得").Clicked() {
-				p.request(p.id, a.fetch, a.post)
+				p.request(p.id, a)
 				c.Invalidate()
 			}
 		}

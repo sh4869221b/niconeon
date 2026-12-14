@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +33,7 @@ type streamEnvelope[T any] struct {
 }
 
 func (out *streamEnvelope[T]) result() (T, error) {
-	if out.Meta.Status < 200 || out.Meta.Status >= 300 {
+	if out.Meta.Status != http.StatusOK {
 		var zero T
 		return zero, errInvalidStreamJSON
 	}
@@ -91,7 +92,7 @@ func (s commentSource) request(ctx context.Context, target string, payload any) 
 		}
 		return nil, errors.New("ニコニコと通信できませんでした")
 	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Range") != "" {
 		res.Body.Close()
 		return nil, fmt.Errorf("コメントを取得できませんでした（HTTP %d）", res.StatusCode)
 	}
@@ -116,13 +117,19 @@ func (s commentSource) watch(ctx context.Context, id string) (watchData, error) 
 		return watchData{}, errStreamRead
 	}
 	var out streamEnvelope[watchData]
-	if json.Unmarshal(data, &out) != nil || out.Data.Video.ID != id {
+	if jsonv2.Unmarshal(data, &out, guestJSON) != nil || out.Data.Video.ID != id {
 		return watchData{}, errInvalidStreamJSON
 	}
 	return out.result()
 }
 
-func (s commentSource) fetch(ctx context.Context, id string) ([]danmakuCue, error) {
+// Keep the existing field name matching, but reject ambiguous duplicate
+// members and malformed UTF-8 before treating a response as authoritative.
+var guestJSON = jsonv2.JoinOptions(jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true))
+
+type threadTarget struct{ ID, Fork string }
+
+func (s commentSource) fetch(ctx context.Context, id string) ([]timedComment, error) {
 	w, err := s.watch(ctx, id)
 	if err != nil {
 		return nil, err
@@ -134,6 +141,17 @@ func (s commentSource) fetch(ctx context.Context, id string) ([]danmakuCue, erro
 		(u.Host != "public.nvcomment.nicovideo.jp" && u.Host != "nvcomment.nicovideo.jp" && u.Host != "nv-comment.nicovideo.jp") ||
 		len(n.Params) == 0 || n.ThreadKey == "" {
 		return nil, errNoThread
+	}
+	var targets []threadTarget
+	if jsonv2.Unmarshal(n.Params["targets"], &targets, guestJSON) != nil || len(targets) == 0 {
+		return nil, errNoThread
+	}
+	expected := make(map[threadTarget]bool, len(targets))
+	for _, target := range targets {
+		if target.ID == "" || target.Fork == "" || expected[target] {
+			return nil, errNoThread
+		}
+		expected[target] = true
 	}
 	n.Params["language"] = json.RawMessage(`"ja-jp"`)
 	u.Path = "/v1/threads"
@@ -153,7 +171,7 @@ func (s commentSource) fetch(ctx context.Context, id string) ([]danmakuCue, erro
 	if err != nil {
 		return nil, err
 	}
-	rows, err := blocks.decode()
+	rows, err := blocks.decode(expected)
 	if err != nil {
 		return nil, err
 	}
@@ -161,5 +179,5 @@ func (s commentSource) fetch(ctx context.Context, id string) ([]danmakuCue, erro
 		return nil, ctx.Err()
 	}
 	sortCommentRows(rows)
-	return makeDanmakuCues(rows), nil
+	return rows, nil
 }

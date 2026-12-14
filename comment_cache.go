@@ -1,0 +1,277 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/commenttext"
+)
+
+const (
+	commentCacheVersion = 1
+	// Allow room for the schema and normalized commands in addition to
+	// the text from the bounded guest response.
+	maxCommentCacheSize = 2 * streamResponseLimit
+)
+
+var errInvalidCommentCache = errors.New("invalid or unsupported comment cache")
+
+// This is the entire handoff to disk. No video path, headers, watch data,
+// thread keys, user IDs, or unrecognized commands belong in a cache file.
+type commentSnapshot struct {
+	id        string
+	fetchedAt time.Time
+	rows      []timedComment
+}
+
+type cacheDocument struct {
+	Version   int       `json:"version"`
+	VideoID   string    `json:"videoId"`
+	FetchedAt time.Time `json:"fetchedAt"`
+	Comments  cacheRows `json:"comments"`
+	SHA256    string    `json:"sha256,omitzero"`
+}
+
+type cacheRows []cacheRow
+
+type cacheRow struct {
+	Body     string    `json:"body"`
+	VposMs   int64     `json:"vposMs"`
+	Commands [3]string `json:"commands"`
+}
+
+// Bound the row count during decoding, including for a file full of tiny
+// invalid records. An explicit [] is different from null or a missing field.
+func (rows *cacheRows) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	seen := *rows != nil
+	*rows = cacheRows{}
+	return commentArray(d, &seen, func() error {
+		if len(*rows) >= nativeCommentLimit {
+			return errInvalidCommentCache
+		}
+		var row cacheRow
+		if err := json.UnmarshalDecode(d, &row); err != nil {
+			return err
+		}
+		*rows = append(*rows, row)
+		return nil
+	})
+}
+
+func cacheCommands(commands []string) [3]string {
+	style := parseCommentStyle(commands)
+	position := [...]string{"naka", "ue", "shita"}[style.position]
+	size := "medium"
+	switch style.size {
+	case 15:
+		size = "small"
+	case 38:
+		size = "big"
+	}
+	return [3]string{position, size, fmt.Sprintf("#%06x", style.rgb)}
+}
+
+func (s commentSnapshot) encode() ([]byte, error) {
+	if !validID.MatchString(s.id) || s.fetchedAt.Unix() <= 0 || s.fetchedAt.After(time.Now()) ||
+		s.rows == nil || len(s.rows) > nativeCommentLimit {
+		return nil, errInvalidCommentCache
+	}
+	doc := cacheDocument{
+		Version: commentCacheVersion, VideoID: s.id, FetchedAt: s.fetchedAt.UTC(),
+		Comments: make(cacheRows, len(s.rows)),
+	}
+	var previous int64
+	var size int
+	for i, row := range s.rows {
+		size += len(row.Body)
+		if size > maxCommentCacheSize || row.Body == "" || commenttext.List(row.Body) != row.Body ||
+			row.VposMs < previous || row.VposMs > 86_400_000 {
+			return nil, errInvalidCommentCache
+		}
+		previous = row.VposMs
+		c := &doc.Comments[i]
+		c.Body, c.VposMs, c.Commands = row.Body, row.VposMs, cacheCommands(row.Commands)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return nil, errInvalidCommentCache
+	}
+	doc.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	data, err = json.Marshal(doc)
+	if err != nil || len(data) > maxCommentCacheSize {
+		return nil, errInvalidCommentCache
+	}
+	return data, nil
+}
+
+func decodeCommentCache(id string, data []byte) (commentSnapshot, error) {
+	var doc cacheDocument
+	if len(data) > maxCommentCacheSize || json.Unmarshal(data, &doc, json.RejectUnknownMembers(true)) != nil ||
+		doc.Version != commentCacheVersion || doc.VideoID != id || doc.Comments == nil {
+		return commentSnapshot{}, errInvalidCommentCache
+	}
+	s := commentSnapshot{id, doc.FetchedAt, make([]timedComment, len(doc.Comments))}
+	for i, c := range doc.Comments {
+		s.rows[i] = timedComment{Body: c.Body, VposMs: c.VposMs, Commands: c.Commands[:]}
+	}
+	// Only accept our exact v1 encoding. This checks the digest and catches
+	// missing or null scalar fields that would otherwise decode as zero.
+	want, err := s.encode()
+	if err != nil || !bytes.Equal(data, want) {
+		return commentSnapshot{}, errInvalidCommentCache
+	}
+	return s, nil
+}
+
+// The base is os.UserCacheDir (%LOCALAPPDATA% on Windows), never the
+// video's directory or the roaming settings directory.
+type commentCache string
+
+func (base commentCache) open(id string, create bool) (*os.Root, error) {
+	path := string(base)
+	if !validID.MatchString(id) {
+		return nil, errInvalidID
+	}
+	if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") ||
+		strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
+		return nil, os.ErrInvalid
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range []string{appName, "comments"} {
+		if create {
+			if err := root.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				root.Close()
+				return nil, err
+			}
+		}
+		info, err := root.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			root.Close()
+			if err == nil {
+				err = os.ErrInvalid
+			}
+			return nil, err
+		}
+		next, err := root.OpenRoot(dir)
+		root.Close()
+		if err != nil {
+			return nil, err
+		}
+		root = next
+	}
+	return root, nil
+}
+
+func (base commentCache) load(id string) (commentSnapshot, error) {
+	root, err := base.open(id, false)
+	if err != nil {
+		return commentSnapshot{}, err
+	}
+	defer root.Close()
+	return readCommentCache(root, id)
+}
+
+func readCommentCache(root *os.Root, id string) (commentSnapshot, error) {
+	name := id + ".json"
+	info, err := root.Lstat(name)
+	if err != nil {
+		return commentSnapshot{}, err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxCommentCacheSize {
+		return commentSnapshot{}, errInvalidCommentCache
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return commentSnapshot{}, err
+	}
+	defer f.Close()
+	// Another player may have replaced the old entry between Lstat and
+	// Open. Read the complete file referenced by this handle.
+	info, err = f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCommentCacheSize {
+		return commentSnapshot{}, errInvalidCommentCache
+	}
+	data, err := readBounded(f, info.Size(), maxCommentCacheSize)
+	if err != nil || int64(len(data)) != info.Size() {
+		return commentSnapshot{}, errInvalidCommentCache
+	}
+	return decodeCommentCache(id, data)
+}
+
+func (base commentCache) save(s commentSnapshot) error {
+	data, err := s.encode()
+	if err != nil {
+		return err
+	}
+	root, err := base.open(s.id, true)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	name := s.id + ".json"
+	tmp := "." + rand.Text() + ".tmp"
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+
+	// Serialize the check and publication across player instances. The
+	// Windows kernel also removes the lock if the process is terminated.
+	lockName := s.id + ".lock"
+	flags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
+	if runtime.GOOS == "windows" {
+		flags |= 0x04000000 // FILE_FLAG_DELETE_ON_CLOSE
+	}
+	var lock *os.File
+	for range 50 {
+		lock, err = root.OpenFile(lockName, flags, 0600)
+		if !errors.Is(err, os.ErrExist) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		defer root.Remove(lockName)
+	}
+	defer lock.Close()
+
+	old, err := readCommentCache(root, s.id)
+	if errors.Is(err, os.ErrNotExist) {
+		return root.Link(tmp, name) // Never clobber a file that just appeared.
+	}
+	if err != nil {
+		return err
+	}
+	if !s.fetchedAt.After(old.fetchedAt) {
+		return errors.New("newer or equal comment cache already present")
+	}
+	return root.Rename(tmp, name)
+}
