@@ -35,6 +35,64 @@ func seekCues(ms int64) []danmakuCue {
 	})
 }
 
+func TestDanmakuToggleAtMediaTime(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "clock.mp4", false)
+	p := a.current
+	p.cues = seekCues(5000)
+	// A click can cause several redraws. Check every visible frame so
+	// the first one cannot briefly show the pre-toggle rows.
+	view := ui.NewTester(func(c *ui.Context) {
+		a.draw(c)
+		if !p.visible || p.danmaku.width == 0 {
+			return
+		}
+		ms := p.stream.Position().Milliseconds()
+		if p.danmaku.last != ms {
+			t.Errorf("visible overlay at %d ms, media at %d ms", p.danmaku.last, ms)
+		}
+		for _, item := range p.danmaku.active {
+			if item.start > ms || item.end <= ms {
+				t.Errorf("stale row %d at %d ms", item.row, ms)
+			}
+		}
+	}, 900, 540)
+	view.Frame()
+	checkSeekRows(t, p, 0, 0)
+	click(t, view, "弾幕")
+	view.Advance(5 * time.Second)
+	if p.visible || !p.stream.Playing() || p.stream.Position() != 5*time.Second {
+		t.Fatal("hiding comments interrupted playback")
+	}
+	click(t, view, "弾幕")
+	checkSeekRows(t, p, p.stream.Position(), 2, 3, 4, 5)
+	if !p.stream.Playing() || p.stream.Position() != 5*time.Second {
+		t.Fatal("showing comments moved or paused the video")
+	}
+	view.Advance(time.Millisecond)
+	view.Frame()
+	checkSeekRows(t, p, 5001*time.Millisecond, 2, 3, 4, 5, 6)
+	click(t, view, "一時停止")
+	for i := 0; i < 20 && !view.Focused("弾幕"); i++ {
+		view.Key(0, ui.KeyTab)
+	}
+	if !view.Focused("弾幕") {
+		t.Fatal("could not focus the checkbox")
+	}
+	view.Key(0, ui.KeySpace)
+	if p.visible || !p.stream.Paused() || p.stream.Position() != 5001*time.Millisecond {
+		t.Fatal("checkbox Space changed playback")
+	}
+	p.seek(8 * time.Second)
+	view.Advance(time.Second)
+	view.Key(0, ui.KeySpace)
+	if !p.stream.Paused() || p.stream.Position() != 8*time.Second {
+		t.Fatal("showing comments after a hidden seek moved or resumed the video")
+	}
+	checkSeekRows(t, p, p.stream.Position(), 6)
+}
+
 func TestPausedSeekSliderRows(t *testing.T) {
 	app := newApplication()
 	defer app.close()

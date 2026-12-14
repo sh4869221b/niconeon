@@ -40,7 +40,7 @@ func TestSettingsFirstRunAndReload(t *testing.T) {
 		writeSettingsFixture(t, filepath.Join(root, name, "settings.json"), `{"version":1,"volumePercent":13}`)
 	}
 	store, values, err := openSettings(root)
-	if err != nil || store.path != path || values.Version != 1 || values.VolumePercent != 50 || values.rate() != 1 {
+	if err != nil || store.path != path || values.Version != 1 || values.VolumePercent != 50 || values.rate() != 1 || values.DanmakuHidden {
 		t.Fatalf("first run: %+v, %+v, %v", store, values, err)
 	}
 	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
@@ -111,6 +111,12 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 		"fractional rate": `{"version":1,"playbackRatePercent":150.1}`,
 		"string rate":     `{"version":1,"playbackRatePercent":"150"}`,
 		"duplicate rate":  `{"version":1,"playbackRatePercent":100,"playbackRatePercent":200}`,
+
+		"null visibility":      `{"version":1,"danmakuHidden":null}`,
+		"numeric visibility":   `{"version":1,"danmakuHidden":1}`,
+		"string visibility":    `{"version":1,"danmakuHidden":"true"}`,
+		"visibility case":      `{"version":1,"DanmakuHidden":true}`,
+		"duplicate visibility": `{"version":1,"danmakuHidden":false,"danmakuHidden":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -125,6 +131,32 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 			}
 			checkSettingsFile(t, path, body)
 		})
+	}
+}
+
+func TestSettingsDanmakuVisibility(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, appName, "settings.json")
+	const legacy = `{"version":1,"volumePercent":37,"playbackRatePercent":115,"playbackRatePresetsPercent":[75,115,200]}`
+	for _, body := range []string{legacy, `{"danmakuHidden":false,` + legacy[1:]} {
+		writeSettingsFixture(t, path, body)
+		store, values, err := openSettings(root)
+		if err != nil || values.DanmakuHidden || values.rate() != 1.15 || values.VolumePercent != 37 {
+			t.Fatalf("visible by default: %+v, %v", values, err)
+		}
+		checkSettingsFile(t, path, body)
+		for _, hidden := range []bool{true, false} {
+			values.DanmakuHidden = hidden
+			if err := store.save(values); err != nil {
+				t.Fatal(err)
+			}
+			var got playerSettings
+			store, got, err = openSettings(root)
+			if err != nil || !reflect.DeepEqual(got, values) {
+				t.Fatalf("reload: %+v, want %+v (%v)", got, values, err)
+			}
+		}
+		checkSettingsFile(t, path, legacy)
 	}
 }
 

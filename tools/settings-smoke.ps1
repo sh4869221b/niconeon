@@ -36,8 +36,9 @@ foreach ($case in @(
     @{Name='missing'; Volume=50}
     @{Name='valid'; Volume=37; Body=' { "version": 1, "volumePercent": 37 } '}
     @{Name='corrupt'; Volume=50; Body='{"version":1,'; Warn=$true}
+    @{Name='invalid visibility'; Volume=50; Body='{"version":1,"danmakuHidden":null}'; Warn=$true}
     @{Name='future'; Volume=50; Body='{"version":2,"volumePercent":92}'; Warn=$true}
-    @{Name='locked'; Volume=50; Body='{"version":1,"volumePercent":12}'; Warn=$true}
+    @{Name='locked'; Volume=50; Body='{"version":1,"volumePercent":12,"danmakuHidden":true}'; Warn=$true}
 )) {
     $env:APPDATA = Join-Path $folder ("設定 " + $case.Name)
     $env:LOCALAPPDATA = Join-Path $env:APPDATA 'Local'
@@ -59,6 +60,13 @@ foreach ($case in @(
         $volume = $range.Current.Value
         if ($volume -ne $case.Volume -or [bool](Find-Control $notice) -ne [bool]$case.Warn) {
             throw "Unexpected volume or settings notice in $($case.Name)"
+        }
+        $overlay = (Find-Control '弾幕').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if ($overlay.Current.ToggleState -ne 'On') { throw "Expected visible by default in $($case.Name)" }
+        if ($case.Warn) {
+            $overlay.Toggle()
+            Wait-ForPlayer { if ($overlay.Current.ToggleState -eq 'Off') { $true } } 'session-only toggle' | Out-Null
+            if (!(Find-Control $notice)) { throw 'Lost recovery notice' }
         }
         if ($case.Name -eq 'valid') {
             $range.SetValue(36)
@@ -86,5 +94,5 @@ foreach ($case in @(
     } elseif (Test-Path -LiteralPath $path) {
         throw 'First run wrote a settings file'
     }
-    Write-Output ('{0}: {1}%, notice={2}, resumed {3:F3}s -> {4:F3}s, no settings write' -f $case.Name, $volume, [bool]$case.Warn, $before, $after)
+    Write-Output ('{0}: {1}%, notice={2}, visible by default, resumed {3:F3}s -> {4:F3}s, no settings write' -f $case.Name, $volume, [bool]$case.Warn, $before, $after)
 }

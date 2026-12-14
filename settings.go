@@ -20,6 +20,7 @@ type playerSettings struct {
 	VolumePercent       int   `json:"volumePercent"`
 	PlaybackRatePercent int   `json:"playbackRatePercent"`
 	RatePresets         []int `json:"playbackRatePresetsPercent,omitempty"`
+	DanmakuHidden       bool  `json:"danmakuHidden,omitempty"`
 }
 
 func defaultSettings() playerSettings {
@@ -123,8 +124,16 @@ func decodeSettings(data []byte) (playerSettings, error) {
 	s = defaultSettings()
 	var haveVersion, haveVolume, haveRate bool
 	var presets []int
+	var hidden *bool
 	for d.More() {
 		key, _ := d.Token()
+		if key == "danmakuHidden" {
+			if hidden != nil || d.Decode(&hidden) != nil || hidden == nil {
+				return s, errInvalidSettings
+			}
+			s.DanmakuHidden = *hidden
+			continue
+		}
 		if key == "playbackRatePresetsPercent" {
 			if presets != nil || d.Decode(&presets) != nil || len(presets) == 0 {
 				return s, errInvalidSettings
@@ -167,7 +176,7 @@ func (s *settingsStore) save(values playerSettings) error {
 	if !values.valid() {
 		return errInvalidSettings
 	}
-	// Keep the previous v1 document shape when using factory presets.
+	// Keep the previous v1 document shape for default preferences.
 	if slices.Equal(values.RatePresets, defaultRatePresets()) {
 		values.RatePresets = nil
 	}

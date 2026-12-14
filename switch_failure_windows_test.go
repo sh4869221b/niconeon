@@ -201,11 +201,30 @@ func TestWindowsSwitchFailure(t *testing.T) {
 				target = app.candidate
 				if !stale.Ended() || stale.Preparing() || target == nil || app.current != old {
 					t.Error("superseded decoder survived or committed")
+					return
 				}
+				// The latest file is already preparing. Its first picture
+				// must honor a toggle on the outgoing player.
+				app.setDanmakuVisible(false)
 				app.selectRate(2)
 				app.toggleMute(old.stream)
 				app.volume = 0.4
 				app.applyAudio(old.stream)
+			})
+			wait("hidden last drop", func() bool {
+				if app.current != target {
+					return false
+				}
+				at, ok := target.stream.ConfirmedPosition()
+				return ok && at > 200*time.Millisecond
+			})
+			change(func() {
+				if target.visible || !target.autoFetch || target.pending != nil || len(calls) != 0 ||
+					len(target.danmaku.active) != 0 || !target.stream.Playing() || target.stream.Rate() != 2 {
+					t.Error("preparing file reverted visibility, fetched comments or changed playback")
+				}
+				t.Logf("toggled off during preparation: %s playing at 2× without fetching", target.file)
+				app.setDanmakuVisible(true)
 			})
 			wait("last drop", func() bool {
 				return app.current == target && len(target.danmaku.active) != 0 && target.danmaku.last > 200
