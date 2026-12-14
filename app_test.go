@@ -133,6 +133,14 @@ func TestPlayerClockAndControls(t *testing.T) {
 	if !s.Muted() {
 		t.Fatal("mute was not applied")
 	}
+	view.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !app.muted || s.Muted() || s.Volume() != 0 || app.volume != 0.5 {
+		t.Fatal("reduced motion should silence the output without holding the video")
+	}
+	view.SetPreferences(ui.Preferences{})
+	if !app.muted || !s.Muted() || s.Volume() != 0.5 {
+		t.Fatal("returning to normal motion lost mute or volume")
+	}
 	click(t, view, "消音解除")
 	if s.Muted() {
 		t.Fatal("unmute failed")

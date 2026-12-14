@@ -24,6 +24,7 @@ type application struct {
 	demoPath           string
 	volume             float64
 	muted              bool
+	reduceMotion       bool
 	preferredRate      float64
 	fetch              fetchComments
 	post               func(func())
@@ -163,7 +164,7 @@ func (a *application) activate(p *playback) {
 		a.current.close()
 	}
 	a.current, a.message, a.title = p, "", ""
-	p.stream.SetVolume(a.volume).SetMuted(a.muted)
+	a.applyAudio(p.stream)
 }
 
 // Video advances the native decoder even when hidden. drawPlayer will submit
@@ -221,6 +222,12 @@ func (p *playback) startFailure(c *ui.Context) string {
 }
 
 func (a *application) draw(c *ui.Context) {
+	if reduced := c.Preferences().ReduceMotion; reduced != a.reduceMotion {
+		a.reduceMotion = reduced
+		if p := a.current; p != nil && p.stream != nil {
+			a.applyAudio(p.stream)
+		}
+	}
 	if a.candidate != nil {
 		a.prepareSwitch(c, a.candidate)
 	}
@@ -339,7 +346,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		ui.Text(c, formatPlaybackTime(at)+" / "+formatPlaybackDuration(duration))
 		a.drawRate(c)
 		label := "消音"
-		if s.Muted() {
+		if a.muted {
 			label = "消音解除"
 		}
 		if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
@@ -349,7 +356,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		volume := a.volume * 100
 		if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
 			a.volume = volume / 100
-			s.SetVolume(a.volume)
+			a.applyAudio(s)
 		}
 	})
 	if p.rateNotice != "" {
@@ -375,8 +382,19 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 }
 
 func (a *application) toggleMute(s *ui.VideoPlayer) {
-	a.muted = !s.Muted()
-	s.SetMuted(a.muted)
+	a.muted = !a.muted
+	a.applyAudio(s)
+}
+
+// MyGo holds muted videos still when Windows animation effects are off.
+// For a user-started movie silence only the output in that mode. Always
+// apply the new mute before raising the volume, or zero it before unmuting.
+func (a *application) applyAudio(s *ui.VideoPlayer) {
+	if a.muted && a.reduceMotion {
+		s.SetVolume(0).SetMuted(false)
+	} else {
+		s.SetMuted(a.muted).SetVolume(a.volume)
+	}
 }
 
 func (a *application) drawComments(c *ui.Context, p *playback) {

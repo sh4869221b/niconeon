@@ -114,9 +114,11 @@ func TestWindowsSwitchFailure(t *testing.T) {
 			reject := func(path, reason string, paused bool) {
 				t.Helper()
 				var before time.Duration
+				var muted bool
 				var candidate *ui.VideoPlayer
 				change(func() {
 					before, _ = old.stream.ConfirmedPosition()
+					muted = app.muted
 					app.openSelection([]string{path})
 					if app.current != old {
 						t.Error("selection replaced the active file before validation")
@@ -145,7 +147,12 @@ func TestWindowsSwitchFailure(t *testing.T) {
 					}
 					s := old.stream
 					at, ok := s.ConfirmedPosition()
-					if !ok || s.Paused() != paused || s.Rate() != 1.5 || s.Muted() != paused || s.Volume() != 0.25 ||
+					volume := 0.25
+					if muted && app.reduceMotion {
+						volume = 0
+					}
+					if !ok || s.Paused() != paused || s.Rate() != 1.5 || app.muted != muted || app.volume != 0.25 ||
+						s.Muted() != (muted && !app.reduceMotion) || s.Volume() != volume ||
 						paused && at != before || !paused && at <= before || !old.visible || len(old.cues) != 12 ||
 						len(old.danmaku.active) == 0 || (time.Duration(old.danmaku.last)*time.Millisecond-at).Abs() > 150*time.Millisecond ||
 						len(calls) != 0 || app.candidate != nil {
@@ -154,7 +161,8 @@ func TestWindowsSwitchFailure(t *testing.T) {
 					if candidate != nil && (!candidate.Ended() || candidate.Preparing() || candidate.Ready()) {
 						t.Error("failed candidate was not released before producing a picture")
 					}
-					t.Logf("%s paused=%v: %v -> %v, overlay=%d ms, %g×, muted=%v, volume=%g, %s", filepath.Base(path), paused, before, at, old.danmaku.last, s.Rate(), s.Muted(), s.Volume(), app.message)
+					t.Logf("%s paused=%v: %v -> %v, overlay=%d ms, %g×, mute=%v, volume=%g, engine mute=%v volume=%g, ReduceMotion=%v, %s",
+						filepath.Base(path), paused, before, at, old.danmaku.last, s.Rate(), app.muted, app.volume, s.Muted(), s.Volume(), app.reduceMotion, app.message)
 				})
 			}
 			checkFailures := func(paused bool) {
@@ -166,9 +174,10 @@ func TestWindowsSwitchFailure(t *testing.T) {
 				reject(badFrames, "最初のフレーム", paused)
 			}
 			checkFailures(false)
+			change(func() { app.toggleMute(old.stream) })
+			reject(badFrames, "最初のフレーム", false)
 			change(func() {
 				old.toggle()
-				app.toggleMute(old.stream)
 				old.seek(4250 * time.Millisecond)
 			})
 			wait("paused seek", func() bool {
@@ -196,7 +205,7 @@ func TestWindowsSwitchFailure(t *testing.T) {
 				app.selectRate(2)
 				app.toggleMute(old.stream)
 				app.volume = 0.4
-				old.stream.SetVolume(app.volume)
+				app.applyAudio(old.stream)
 			})
 			wait("last drop", func() bool {
 				return app.current == target && len(target.danmaku.active) != 0 && target.danmaku.last > 200
@@ -227,6 +236,7 @@ func TestWindowsCandidateLifetime(t *testing.T) {
 	old.stream.Pause()
 	old.seek(1250 * time.Millisecond)
 	view := ui.NewTester(app.draw, 640, 400)
+	original := old.viewport
 	path := filepath.Join("testdata", "silent.mp4")
 	start := func() *ui.VideoPlayer {
 		t.Helper()
@@ -238,6 +248,15 @@ func TestWindowsCandidateLifetime(t *testing.T) {
 		return app.candidate.stream
 	}
 	q := start()
+	// Let MF finish decoding. A picture alone is insufficient when it
+	// has never reached a window surface.
+	for until := time.Now().Add(10 * time.Second); !q.Ready() && q.Err() == nil && time.Now().Before(until); {
+		time.Sleep(10 * time.Millisecond)
+		view.Frame()
+	}
+	if !q.Ready() || !q.Preparing() || app.current != old {
+		t.Fatalf("expected an unpresented picture, ready=%v preparing=%v err=%v", q.Ready(), q.Preparing(), q.Err())
+	}
 	view.SetWindowHidden(true)
 	view.Advance(time.Minute)
 	view.SetWindowHidden(false)
@@ -248,7 +267,8 @@ func TestWindowsCandidateLifetime(t *testing.T) {
 	view.Advance(time.Millisecond)
 	view.Frame() // Evaluate at the exact deadline between native video ticks.
 	if app.candidate != nil || !q.Ended() || !strings.Contains(app.message, "タイムアウト") ||
-		!view.HasText(app.message) || app.current != old || old.danmaku.last != 1250 || !old.stream.Paused() {
+		!view.HasText(app.message) || app.current != old || old.viewport != original ||
+		old.danmaku.last != 1250 || !old.stream.Paused() {
 		t.Fatal("timeout failed to release only the candidate", app.message)
 	}
 	for _, paths := range [][]string{{"unsupported.txt"}, {"one.mp4", "two.mp4"}} {
