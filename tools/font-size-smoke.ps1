@@ -64,7 +64,15 @@ function Measure-Caption([int]$At, [int]$Size, $Reference, [double]$Ratio = 1, [
     $kind = @{5='normal'; 10='big'; 15='small'}[$At]
     # Confirm the movie counter on each seek. Stay on that same paused
     # frame for edits: at size 39 a white scrolling cue can cover part of 05.
-    if ($Seek) { $position.SetValue($At) }
+    if ($Seek) {
+        $position.SetValue($At)
+        Wait-ForControl { if ([Math]::Abs($position.Current.Value - $At) -le 0.02) { $true } } "seek to ${At}s" | Out-Null
+    }
+    # UIA SetValue focuses the seek slider. Its white keyboard hint sits
+    # over the caption. Move focus to the checkbox without toggling it.
+    $toggle = Wait-ForControl { Find-NamedElement $window '弾幕' } 'overlay checkbox'
+    $toggle.SetFocus()
+    Wait-ForControl { if ($toggle.Current.HasKeyboardFocus) { $true } } 'focus away from the slider' | Out-Null
     $sample = @{}
     try {
         $box = Wait-ForControl {
