@@ -1,0 +1,254 @@
+//go:build windows && amd64 && mygo_danmaku_render
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestWindowsSwitchFailure(t *testing.T) {
+	clip, err := os.ReadFile(filepath.Join("testdata", "silent.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	unsupported := write("movie.webm", clip)
+	empty := write("empty.mp4", nil)
+	badHeader := write("header [sm10].mp4", []byte("not an MP4"))
+	first, last := write("B [sm11].mp4", clip), write("C [sm12].mp4", clip)
+	// The fast-start fixture stores its track, timestamps and sample tables
+	// before mdat. Preserve all that metadata, but no decodable H.264 frame.
+	mdat := bytes.Index(clip, []byte("mdat"))
+	if mdat <= bytes.Index(clip, []byte("moov")) || mdat < 0 {
+		t.Fatal("expected a fast-start fixture")
+	}
+	clear(clip[mdat+4:])
+	badFrames := write("frames [sm13].mp4", clip)
+
+	for _, source := range []string{"silent.mp4", "sync.mp4"} {
+		t.Run(source, func(t *testing.T) {
+			app := newApplication()
+			calls := make(chan string, 8)
+			app.fetch = func(_ context.Context, id string) ([]danmakuCue, error) {
+				calls <- id
+				return makeDanmakuCues([]timedComment{{Body: id, VposMs: 1000}}), nil
+			}
+			mygo.RunOnMain(func() {
+				app.volume = 0.25
+				app.start([]string{"--demo", filepath.Join("testdata", source)})
+			})
+			defer app.win.Close()
+			change := func(fn func()) {
+				t.Helper()
+				mygo.RunOnMain(func() {
+					fn()
+					app.win.Invalidate()
+				})
+				if t.Failed() {
+					t.FailNow()
+				}
+			}
+			wait := func(label string, ready func() bool) {
+				t.Helper()
+				var message string
+				for until := time.Now().Add(nativeStartTimeout + 5*time.Second); time.Now().Before(until); {
+					var ok bool
+					mygo.RunOnMain(func() {
+						p := app.current
+						switch {
+						case p == nil:
+							message = app.message
+						case p.failure != "":
+							message = p.failure
+						default:
+							ok = ready()
+						}
+					})
+					if message != "" {
+						if source == "sync.mp4" && label == "demo" && strings.Contains(message, "0xC00D36FA") {
+							t.Skip(message)
+						}
+						t.Fatalf("%s: %s", label, message)
+					}
+					if ok {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				mygo.RunOnMain(func() { message = app.message })
+				t.Fatalf("timed out waiting for %s (%s)", label, message)
+			}
+			var old *playback
+			wait("demo", func() bool {
+				old = app.current
+				return old.danmaku.last > 100 && len(old.danmaku.active) > 0
+			})
+			change(func() { app.selectRate(1.5) })
+
+			reject := func(path, reason string, paused bool) {
+				t.Helper()
+				var before time.Duration
+				var candidate *ui.VideoPlayer
+				change(func() {
+					before, _ = old.stream.ConfirmedPosition()
+					app.openSelection([]string{path})
+					if app.current != old {
+						t.Error("selection replaced the active file before validation")
+					}
+					if q := app.candidate; q != nil {
+						candidate = q.stream
+						if !candidate.Preparing() || !candidate.Paused() || !candidate.Muted() || q.pending != nil {
+							t.Error("candidate escaped preparation")
+						}
+					}
+					if (candidate == nil) != (reason != "") {
+						t.Errorf("%s: unexpected rejection stage: %q", filepath.Base(path), app.message)
+					}
+				})
+				wait("rejection of "+filepath.Base(path), func() bool {
+					if app.current != old {
+						return true
+					}
+					pos, ok := old.stream.ConfirmedPosition()
+					return app.candidate == nil && app.message != "" && ok && (paused || pos > before+150*time.Millisecond)
+				})
+				change(func() {
+					if app.current != old || old.stream == nil || old.file != source || !strings.Contains(app.message, reason) {
+						t.Errorf("%s lost original playback or reason %q: %q", filepath.Base(path), reason, app.message)
+						return
+					}
+					s := old.stream
+					at, ok := s.ConfirmedPosition()
+					if !ok || s.Paused() != paused || s.Rate() != 1.5 || s.Muted() != paused || s.Volume() != 0.25 ||
+						paused && at != before || !paused && at <= before || !old.visible || len(old.cues) != 12 ||
+						len(old.danmaku.active) == 0 || (time.Duration(old.danmaku.last)*time.Millisecond-at).Abs() > 150*time.Millisecond ||
+						len(calls) != 0 || app.candidate != nil {
+						t.Errorf("changed playback, overlay or unexpected network request (%d)", len(calls))
+					}
+					if candidate != nil && (!candidate.Ended() || candidate.Preparing() || candidate.Ready()) {
+						t.Error("failed candidate was not released before producing a picture")
+					}
+					t.Logf("%s paused=%v: %v -> %v, overlay=%d ms, %g×, muted=%v, volume=%g, %s", filepath.Base(path), paused, before, at, old.danmaku.last, s.Rate(), s.Muted(), s.Volume(), app.message)
+				})
+			}
+			reject(unsupported, errInvalidFile.Error(), false)
+			reject(empty, errUnreadable.Error(), false)
+			reject(badHeader, "", false)
+			change(func() {
+				old.toggle()
+				app.toggleMute(old.stream)
+				old.seek(4250 * time.Millisecond)
+			})
+			wait("paused seek", func() bool {
+				at, ok := old.stream.ConfirmedPosition()
+				return ok && (at-4250*time.Millisecond).Abs() < 50*time.Millisecond && old.danmaku.last == 4250
+			})
+			reject(badFrames, "", true)
+			reject(badHeader, "", true)
+
+			// Overlap both native loads in a single UI turn. No earlier decoder
+			// can publish a result or start fetching comments after the last drop.
+			var target *playback
+			change(func() {
+				app.openSelection([]string{first})
+				stale := app.candidate.stream
+				app.openSelection([]string{last})
+				target = app.candidate
+				if !stale.Ended() || stale.Preparing() || target == nil || app.current != old {
+					t.Error("superseded decoder survived or committed")
+				}
+				app.selectRate(2)
+				app.toggleMute(old.stream)
+				app.volume = 0.4
+				old.stream.SetVolume(app.volume)
+			})
+			wait("last drop", func() bool {
+				return app.current == target && len(target.danmaku.active) != 0 && target.danmaku.last > 200
+			})
+			change(func() {
+				s := target.stream
+				if app.candidate != nil || old.stream != nil || len(old.cues) != 0 || len(old.danmaku.active) != 0 ||
+					app.message != "" || !s.Playing() || s.Rate() != 2 || s.Muted() || s.Volume() != 0.4 ||
+					len(target.cues) != 1 || len(target.danmaku.active) != 1 || target.danmaku.active[0].body != "sm12" ||
+					len(calls) != 1 || <-calls != "sm12" {
+					t.Error("switch lost the latest settings, leaked comments or fetched more than once")
+				}
+				t.Logf("latest drop: %s, %g×, muted=%v, volume=%g, only sm12", target.file, s.Rate(), s.Muted(), s.Volume())
+			})
+		})
+	}
+}
+
+// A Tester has no native Present. Advance only its visible clock to exercise
+// the timeout and cleanup paths without a stalled device or a wall-clock wait.
+func TestWindowsCandidateLifetime(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	app := newApplication()
+	defer app.close()
+	app.replace(testStream(t), "old.mp4", true)
+	old := app.current
+	old.stream.Pause()
+	old.seek(1250 * time.Millisecond)
+	view := ui.NewTester(app.draw, 640, 400)
+	path := filepath.Join("testdata", "silent.mp4")
+	start := func() *ui.VideoPlayer {
+		t.Helper()
+		app.openSelection([]string{path})
+		view.Frame()
+		if app.candidate == nil {
+			t.Fatal("missing candidate", app.message)
+		}
+		return app.candidate.stream
+	}
+	q := start()
+	view.SetWindowHidden(true)
+	view.Advance(time.Minute)
+	view.SetWindowHidden(false)
+	view.Advance(nativeStartTimeout - time.Millisecond)
+	if app.candidate == nil || app.current != old || !q.Paused() || !q.Muted() {
+		t.Fatal("timeout counted hidden time or changed playback")
+	}
+	view.Advance(time.Millisecond)
+	if app.candidate != nil || !q.Ended() || !strings.Contains(app.message, "タイムアウト") ||
+		!view.HasText(app.message) || app.current != old || old.danmaku.last != 1250 || !old.stream.Paused() {
+		t.Fatal("timeout failed to release only the candidate", app.message)
+	}
+	for _, paths := range [][]string{{"unsupported.txt"}, {"one.mp4", "two.mp4"}} {
+		q = start()
+		app.openSelection(nil)
+		if app.candidate == nil {
+			t.Fatal("dialog cancellation changed the selection")
+		}
+		app.openSelection(paths)
+		view.Advance(time.Second)
+		if !q.Ended() || app.candidate != nil || app.current != old || app.message == "" {
+			t.Fatal("bad selection left a stale candidate")
+		}
+	}
+	q = start()
+	s := old.stream
+	app.close()
+	view.Advance(time.Minute)
+	if app.current != nil || app.candidate != nil || !q.Ended() || s.Playing() || old.stream != nil {
+		t.Fatal("close left a decoder behind")
+	}
+}

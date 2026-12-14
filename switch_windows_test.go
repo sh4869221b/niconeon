@@ -69,7 +69,7 @@ func TestWindowsRateSwitch(t *testing.T) {
 			view := func(c *ui.Context) {
 				app.draw(c)
 				p := app.current
-				if p == nil {
+				if p == nil || app.message != "" {
 					latest.failure = app.message
 					return
 				}
@@ -77,9 +77,19 @@ func TestWindowsRateSwitch(t *testing.T) {
 					latest.failure = p.failure
 					return
 				}
+				if app.candidate != nil {
+					p = app.candidate
+					if !p.stream.Muted() || !p.stream.Paused() || p.pending != nil {
+						latest.failure = "candidate was active during preparation"
+						return
+					}
+				}
 				s := p.stream
 				if s.Ready() && s.Preparing() && latest.initial == 0 {
 					latest.initial = s.Rate()
+				}
+				if p != app.current {
+					return
 				}
 				if pos, ok := s.ConfirmedPosition(); ok && p.danmaku.width > 0 {
 					latest.wall, latest.media, latest.overlay = time.Now(), pos, p.danmaku.last
@@ -150,11 +160,15 @@ func TestWindowsRateSwitch(t *testing.T) {
 					}
 					prev := app.current
 					app.openSelection([]string{path})
-					if app.current == prev {
-						latest.failure = "switch failed: " + app.message
+					target := app.current
+					if prev != nil {
+						target = app.candidate
+					}
+					if target == nil || target.file != name || prev != nil && app.current != prev {
+						latest.failure = "unexpected switch owner: " + app.message
 						return
 					}
-					app.current.cues = demoCues()
+					target.cues = demoCues()
 				})
 				rate := choice
 				if choice == unsupported {

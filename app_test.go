@@ -348,12 +348,12 @@ func TestPlaybackRateAcrossVideos(t *testing.T) {
 		p := app.current
 		selector, ok := view.Access("再生速度")
 		if !ok || selector.Value != label || p.stream.Rate() != rate || p.rateNotice != "" {
-			t.Fatalf("%s: first selector %q, rate %g×, notice %q", app.file, selector.Value, p.stream.Rate(), p.rateNotice)
+			t.Fatalf("%s: first selector %q, rate %g×, notice %q", p.file, selector.Value, p.stream.Rate(), p.rateNotice)
 		}
 		view.Advance(500 * time.Millisecond)
 		view.Frame()
 		if p.stream.Position() != advance || p.danmaku.last != advance.Milliseconds() {
-			t.Fatalf("%s: want %v, video=%v overlay=%d ms", app.file, advance, p.stream.Position(), p.danmaku.last)
+			t.Fatalf("%s: want %v, video=%v overlay=%d ms", p.file, advance, p.stream.Position(), p.danmaku.last)
 		}
 	}
 	check(1, "1×", 500*time.Millisecond)
