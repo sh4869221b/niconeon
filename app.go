@@ -22,6 +22,7 @@ type application struct {
 	closed, picking    bool
 	message, title     string
 	settings           appSettings
+	fontEditor         fontSizeEditor
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -275,6 +276,7 @@ func (a *application) draw(c *ui.Context) {
 				if ui.Checkbox(c, &visible, "弾幕").Changed() {
 					a.setDanmakuVisible(visible)
 				}
+				a.drawFontSize(c)
 			})
 		}
 		if a.current == nil && a.message != "" {
@@ -330,6 +332,9 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		ui.Text(c, p.failure).Role(ui.RoleStatus).Padding(10, 12).Wrap()
 		return
 	} else {
+		// A new file or comment request replaces the overlay. Use the
+		// current preference even on the first frame after a reply.
+		p.danmaku.setFontSize(a.settings.values.DanmakuFontSize)
 		at = p.drawVideo(c)
 	}
 	if s.Err() != nil {
@@ -454,13 +459,18 @@ func demoCues() []danmakuCue {
 	var rows []timedComment
 	for second := 0; second < 16; second += 8 {
 		ms := int64(second * 1000)
+		// Keep the same bottom captions for comparing all three sizes.
+		first, last := "medium", "medium"
+		if second == 8 {
+			first, last = "big", "small"
+		}
 		rows = append(rows,
 			timedComment{Body: fmt.Sprintf("%02d 秒  ・  上固定", second), VposMs: ms, Commands: []string{"ue", "yellow"}},
-			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+1), VposMs: ms + 1000, Commands: []string{"shita"}},
+			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+1), VposMs: ms + 1000, Commands: []string{"shita", first}},
 			timedComment{Body: "右から左へ  ←  同期テスト", VposMs: ms + 4000, Commands: []string{"cyan"}},
 			timedComment{Body: "速度を変えてみよう", VposMs: ms + 4300, Commands: []string{"pink"}},
 			timedComment{Body: "シークしても同じ位置", VposMs: ms + 4700},
-			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+5), VposMs: ms + 5000, Commands: []string{"shita"}},
+			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+5), VposMs: ms + 5000, Commands: []string{"shita", last}},
 		)
 	}
 	return makeDanmakuCues(rows)
