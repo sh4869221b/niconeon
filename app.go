@@ -48,10 +48,7 @@ func (a *application) start(args []string) {
 	})
 	a.post = a.win.Update
 	a.win.OnClosed(a.close)
-	a.win.OnFileDrop(func(ev *mygo.FileDropEvent) {
-		a.openSelection(ev.Paths)
-		a.win.Invalidate()
-	})
+	a.win.OnFileDrop(a.fileDropped)
 	switch {
 	case len(args) == 0:
 	case len(args) == 1 && args[0] == "--demo":
@@ -62,6 +59,17 @@ func (a *application) start(args []string) {
 		a.openSelection(args)
 	}
 	a.win.Invalidate()
+}
+
+func (a *application) fileDropped(ev *mygo.FileDropEvent) {
+	// Media Foundation can dispatch an OLE drop while closing a failed
+	// candidate. Return from the drop before touching either decoder.
+	paths := slices.Clone(ev.Paths)
+	a.post(func() {
+		if !a.closed {
+			a.openSelection(paths)
+		}
+	})
 }
 
 func (a *application) close() {

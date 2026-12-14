@@ -220,6 +220,44 @@ func TestWindowsSwitchFailure(t *testing.T) {
 				}
 				t.Logf("latest drop: %s, %g×, muted=%v, volume=%g, only sm12", target.file, s.Rate(), s.Muted(), s.Volume())
 			})
+
+			// Windows can deliver the next drop inside the failed decoder's
+			// Close. Model that ordering in one UI turn without racing a timer.
+			change(func() {
+				target.toggle()
+				app.openSelection([]string{badFrames})
+				failed := app.candidate
+				if failed == nil {
+					t.Error("missing broken candidate", app.message)
+					return
+				}
+				ev := &mygo.FileDropEvent{Paths: []string{first}}
+				app.fileDropped(ev)
+				ev.Paths[0] = last
+				if app.candidate != failed || app.current != target || !target.stream.Paused() {
+					t.Error("drop reentered candidate cleanup")
+					return
+				}
+				app.discardCandidate()
+				app.message = "動画の最初のフレームを読み取れません"
+			})
+			wait("drop during candidate cleanup", func() bool {
+				p := app.current
+				if p == target || len(p.danmaku.active) == 0 {
+					return false
+				}
+				at, ok := p.stream.ConfirmedPosition()
+				return ok && at > 200*time.Millisecond
+			})
+			change(func() {
+				p := app.current
+				if p.file != filepath.Base(first) || !p.stream.Playing() || app.message != "" ||
+					app.candidate != nil || target.stream != nil || len(calls) != 1 || <-calls != "sm11" {
+					t.Error("drop during cleanup lost the new file or fetched stale comments")
+				}
+				at, _ := p.stream.ConfirmedPosition()
+				t.Logf("drop during cleanup: %s playing at %v, only sm11", p.file, at)
+			})
 		})
 	}
 }
