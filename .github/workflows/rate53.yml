@@ -43,4 +43,4 @@ jobs:
       - name: Observe matched silent and audio frames in the original test and focused transitions
         run: |
           Set-Location "$env:RUNNER_TEMP/rate-source"
-          go test -mod=readonly -modfile=trace.mod -overlay=trace.json -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -run '^TestWindowsPlayback$' -count=1 -v .
+          go test -mod=readonly '-modfile=trace.mod' '-overlay=trace.json' -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -run '^TestWindowsPlayback$' -count=1 -v .
