@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +34,7 @@ type streamEnvelope[T any] struct {
 }
 
 func (out *streamEnvelope[T]) result() (T, error) {
-	if out.Meta.Status < 200 || out.Meta.Status >= 300 {
+	if out.Meta.Status != http.StatusOK {
 		var zero T
 		return zero, errInvalidStreamJSON
 	}
@@ -91,9 +93,13 @@ func (s commentSource) request(ctx context.Context, target string, payload any) 
 		}
 		return nil, errors.New("ニコニコと通信できませんでした")
 	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
+	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
 		return nil, fmt.Errorf("コメントを取得できませんでした（HTTP %d）", res.StatusCode)
+	}
+	if res.Header.Get("Content-Range") != "" {
+		res.Body.Close()
+		return nil, errInvalidStreamJSON
 	}
 	return res, nil
 }
@@ -116,16 +122,50 @@ func (s commentSource) watch(ctx context.Context, id string) (watchData, error) 
 		return watchData{}, errStreamRead
 	}
 	var out streamEnvelope[watchData]
-	if json.Unmarshal(data, &out) != nil || out.Data.Video.ID != id {
+	if jsonv2.Unmarshal(data, &out, guestJSON) != nil || out.Data.Video.ID != id {
 		return watchData{}, errInvalidStreamJSON
 	}
 	return out.result()
 }
 
-func (s commentSource) fetch(ctx context.Context, id string) ([]danmakuCue, error) {
+// Keep the existing field name matching, but reject ambiguous duplicate
+// members and malformed UTF-8 before treating a response as authoritative.
+var guestJSON = jsonv2.JoinOptions(jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true))
+
+type threadTarget struct{ ID, Fork string }
+
+// Read targets one at a time. Even malformed watch metadata made of
+// millions of tiny elements must fit the same retention limit as rows.
+func threadTargets(raw json.RawMessage) (map[threadTarget]bool, error) {
+	d := jsontext.NewDecoder(bytes.NewReader(raw))
+	targets := make(map[threadTarget]bool)
+	var seen bool
+	err := commentArray(d, &seen, func() error {
+		var t threadTarget
+		if len(targets) >= nativeCommentLimit || jsonv2.UnmarshalDecode(d, &t, guestJSON) != nil ||
+			t.ID == "" || t.Fork == "" || targets[t] {
+			return errNoThread
+		}
+		targets[t] = true
+		return nil
+	})
+	if err != nil || len(targets) == 0 {
+		return nil, errNoThread
+	}
+	return targets, nil
+}
+
+// A partial guest response can still supply live cues. Only a complete,
+// verified response may replace a previous snapshot, even at zero rows.
+type fetchedComments struct {
+	rows      []timedComment
+	cacheable bool
+}
+
+func (s commentSource) fetch(ctx context.Context, id string) (fetchedComments, error) {
 	w, err := s.watch(ctx, id)
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
 	n := w.Comment.NVComment
 	u, err := url.Parse(n.Server)
@@ -133,33 +173,37 @@ func (s commentSource) fetch(ctx context.Context, id string) ([]danmakuCue, erro
 		(u.EscapedPath() != "" && u.EscapedPath() != "/") ||
 		(u.Host != "public.nvcomment.nicovideo.jp" && u.Host != "nvcomment.nicovideo.jp" && u.Host != "nv-comment.nicovideo.jp") ||
 		len(n.Params) == 0 || n.ThreadKey == "" {
-		return nil, errNoThread
+		return fetchedComments{}, errNoThread
+	}
+	expected, err := threadTargets(n.Params["targets"])
+	if err != nil {
+		return fetchedComments{}, err
 	}
 	n.Params["language"] = json.RawMessage(`"ja-jp"`)
 	u.Path = "/v1/threads"
 	payload := map[string]any{"params": n.Params, "threadKey": n.ThreadKey, "additionals": map[string]any{}}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return fetchedComments{}, ctx.Err()
 	}
 	res, err := s.request(ctx, u.String(), payload)
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
 	blocks, err := readCommentBlocks(res.Body, res.ContentLength)
 	res.Body.Close()
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return fetchedComments{}, ctx.Err()
 	}
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
-	rows, err := blocks.decode()
+	result, err := blocks.decode(expected)
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return fetchedComments{}, ctx.Err()
 	}
-	sortCommentRows(rows)
-	return makeDanmakuCues(rows), nil
+	sortCommentRows(result.rows)
+	return result, nil
 }

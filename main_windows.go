@@ -14,12 +14,17 @@ func main() {
 	a := newApplication()
 	mygo.App.WhenReady(func() {
 		a.loadSettings()
+		dir, _ := os.UserCacheDir()
+		a.cache.save = commentCache(dir).save
 		a.start(os.Args[1:])
 	})
 	if err := mygo.App.Run(); err != nil {
 		os.Exit(1)
 	}
-	switch a.settings.waitForSave(3 * time.Second) {
+	deadline := time.Now().Add(3 * time.Second)
+	settingsErr := a.settings.waitForSave(time.Until(deadline))
+	a.cache.wait(time.Until(deadline))
+	switch settingsErr {
 	case nil:
 		return
 	case errSettingsTimeout:
