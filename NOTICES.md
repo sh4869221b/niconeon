@@ -13,7 +13,7 @@
 | `native_player.go`, `native_playback_rate.go`, `main.go` | `playback.go`, `app.go`, `main_windows.go` の MyGo ウィンドウ、動画の配置、描画、シーク、時刻表示、音量、速度、キー操作の一部 |
 | `bounded_read_test.go`, `internal/commenttext/text_test.go`, `native_danmaku{,_bench,_paint,_prewarm}_test.go`, `native_player_view_test.go`, `native_danmaku_d3d11_windows_test.go` | 対応するテスト、合成デコーダーとオフスクリーンの検証方法。対象外の機能のケースを除外 |
 
-ファイルの選択、ドロップ、ファイル名からの ID 判定、ローカル再生への接続、取得ジョブの切替、デモとパッケージはこの試作用に作成しました。
+ファイルの選択、ドロップ、ファイル名からの ID 判定、ローカル再生への接続、取得ジョブの切替、デモとパッケージはこの試作用に作成しました。Windows CI のアクション固定は `.github/workflows/ci.yml` を、起動テストでの操作対象の特定は `tools/releasecheck/official-login-smoke.ps1` の UI Automation 部分を参考にしています。
 
 ## MyGo とビルド依存関係
 
