@@ -177,12 +177,12 @@ func TestManualIDAndOfflineRetry(t *testing.T) {
 	}
 	waitFor(t, updates)()
 	view.Frame()
-	if !p.stream.Playing() || !p.visible || app.settings.values.DanmakuHidden || !view.HasText("オフライン") {
+	if !p.stream.Playing() || !p.visible || app.settings.values.DanmakuHidden || p.notice != "オフライン" || !view.HasText(p.notice) {
 		t.Fatalf("local playback affected by failure: %q", view.Texts())
 	}
 	click(t, view, "弾幕")
 	click(t, view, "弾幕")
-	if !view.HasText("オフライン") || !view.HasText("再取得") || p.pending != nil || p.autoFetch || len(calls) != 0 {
+	if p.notice != "オフライン" || !view.HasText("再取得") || p.pending != nil || p.autoFetch || len(calls) != 0 {
 		t.Fatal("a visibility change retried or cleared the failed lookup")
 	}
 	app.fetch = func(ctx context.Context, id string) (fetchedComments, error) {

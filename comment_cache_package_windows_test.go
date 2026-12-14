@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -28,7 +30,12 @@ import (
 // A two-response loopback fixture for the unmodified ZIP. It has no
 // forwarding path. Only the test process tree sees the public certificate,
 // via Go 1.27's SSL_CERT_FILE. Do not change the Windows trust store.
-func guestFixture(t *testing.T, id, threads string, count *atomic.Int32) (string, string) {
+type guestFixture struct {
+	hold                  int32
+	connections, requests atomic.Int32
+}
+
+func (f *guestFixture) start(t *testing.T, store commentCache, configDir, id, threads string) []string {
 	t.Helper()
 	const watch = "www.nicovideo.jp"
 	const comments = "public.nvcomment.nicovideo.jp"
@@ -49,8 +56,8 @@ func guestFixture(t *testing.T, id, threads string, count *atomic.Int32) (string
 		t.Fatal(err)
 	}
 	config := &tls.Config{Certificates: []tls.Certificate{{PrivateKey: key, Certificate: [][]byte{der}}}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := count.Add(1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := f.requests.Add(1)
 		if r.Method != "CONNECT" || (r.Host != watch+":443" && r.Host != comments+":443") {
 			t.Error("unexpected connection")
 			http.Error(w, "unexpected connection", 400)
@@ -93,10 +100,42 @@ func guestFixture(t *testing.T, id, threads string, count *atomic.Int32) (string
 			t.Error("unexpected request")
 			return
 		}
+		if n == f.hold {
+			// The EXE must close this request while it is still waiting
+			// for a reply. Signal the UI driver without using the network.
+			if err := os.WriteFile(certPath+".pending", nil, 0600); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := socket.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.WSAECONNRESET) {
+				t.Errorf("expected cancellation before the request timeout, got %v", err)
+				return
+			}
+			if err := os.WriteFile(certPath+".canceled", nil, 0600); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		fmt.Fprintf(socket, "HTTP/1.1 %s\r\nContent-Type: application/json\r\nSet-Cookie: fixture=private; Domain=nicovideo.jp; Path=/\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, len(body), body)
 	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			f.connections.Add(1)
+		}
+	}
+	server.Start()
 	t.Cleanup(server.Close)
-	return server.URL, certPath
+	return append(os.Environ(), "LOCALAPPDATA="+string(store), "APPDATA="+configDir,
+		"HTTP_PROXY="+server.URL, "HTTPS_PROXY="+server.URL, "NO_PROXY=", "SSL_CERT_FILE="+certPath, "SSL_CERT_DIR=")
+}
+
+func (f *guestFixture) check(t *testing.T, want int32) {
+	t.Helper()
+	connections, requests := f.connections.Load(), f.requests.Load()
+	t.Logf("loopback: %d connections, %d requests (expected %d)", connections, requests, want)
+	if connections != want || requests != want {
+		t.Fatal("unexpected guest or login traffic")
+	}
 }
 
 func TestWindowsPackagedCommentCache(t *testing.T) {
@@ -107,19 +146,19 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	config := t.TempDir()
 	run := func(mode, id, threads, notice, cue string) {
 		t.Helper()
-		var calls atomic.Int32
-		fixture, cert := guestFixture(t, id, threads, &calls)
+		var fixture guestFixture
 		cmd := exec.CommandContext(t.Context(), "pwsh", "-NoProfile", "-File", "tools/comment-cache-smoke.ps1",
 			"-Mode", mode, "-VideoID", id, "-Notice", notice, "-Cue", cue)
-		cmd.Env = append(os.Environ(), "LOCALAPPDATA="+string(store), "APPDATA="+config,
-			"HTTPS_PROXY="+fixture, "NO_PROXY=", "SSL_CERT_FILE="+cert, "SSL_CERT_DIR=")
+		cmd.Env = fixture.start(t, store, config, id, threads)
 		log, err := cmd.CombinedOutput()
 		t.Logf("%s %s: %s", mode, id, log)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if mode == "demo" && calls.Load() != 0 || mode != "demo" && calls.Load() != 2 {
-			t.Fatalf("unexpected request count: %d", calls.Load())
+		if mode == "demo" {
+			fixture.check(t, 0)
+		} else {
+			fixture.check(t, 2)
 		}
 	}
 	check := func(id, body string) commentSnapshot {

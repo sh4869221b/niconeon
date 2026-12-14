@@ -195,6 +195,31 @@ func (a *application) setDanmakuVisible(visible bool) {
 	a.saveSettings(a.settings.values)
 }
 
+func (a *application) drawOffline(c *ui.Context) {
+	offline := a.settings.values.Offline
+	if ui.Checkbox(c, &offline, "オフラインモード").Tooltip("通信せず、同じ動画IDの保存済みコメントだけを使います").Changed() {
+		a.setOffline(offline)
+		c.Invalidate()
+	}
+}
+
+func (a *application) setOffline(offline bool) {
+	if a.closed || a.settings.values.Offline == offline {
+		return
+	}
+	// The demo and files without a selected ID have no external source.
+	// Keep the decoder and any unsubmitted ID edit exactly as they are.
+	if p := a.current; p != nil && p.id != "" {
+		p.clearComments()
+		p.autoFetch = true
+	}
+	if offline {
+		a.cache.stopWrites()
+	}
+	a.settings.values.Offline = offline
+	a.saveSettings(a.settings.values)
+}
+
 // Video advances the native decoder even when hidden. drawPlayer will submit
 // the first decoded picture for Present. Keep the candidate paused and muted
 // until the frame after that acknowledgement. Late decoder wakes only request
@@ -276,6 +301,7 @@ func (a *application) draw(c *ui.Context) {
 					ui.Text(c, "次の動画を準備中…").Role(ui.RoleStatus)
 				}
 				ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
+				a.drawOffline(c)
 				visible := p.visible
 				if ui.Checkbox(c, &visible, "弾幕").Changed() {
 					a.setDanmakuVisible(visible)
@@ -301,7 +327,12 @@ func (a *application) draw(c *ui.Context) {
 						c.Invalidate()
 					}
 				})
-				ui.Text(c, "ファイル名に動画IDがあれば、公開コメントを自動取得します。").TextColor(t.TextMuted)
+				a.drawOffline(c)
+				hint := "ファイル名に動画IDがあれば、公開コメントを自動取得します。"
+				if a.settings.values.Offline {
+					hint = "通信せず、同じ動画IDの保存済みコメントだけを使います。"
+				}
+				ui.Text(c, hint).TextColor(t.TextMuted)
 			})
 		}
 	})
@@ -351,8 +382,8 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		ui.Text(c, "動画を準備中…").Role(ui.RoleStatus).Padding(10, 12)
 		return
 	}
-	if p.autoFetch && p.visible {
-		p.request(p.id, a)
+	if p.autoFetch && (p.visible || a.settings.values.Offline) {
+		p.loadComments(a)
 	}
 	switch {
 	case s.Ended():
@@ -434,10 +465,14 @@ func (a *application) applyAudio(s *ui.VideoPlayer) {
 }
 
 func (a *application) drawComments(c *ui.Context, p *playback) {
+	submit, retry := "コメント取得", "再取得"
+	if a.settings.values.Offline {
+		submit, retry = "保存分を表示", "再読み込み"
+	}
 	ui.Row(c).FillWidth().Padding(6, 12, 10, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		if p.editing {
 			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(64).Width(150)
-			clicked := ui.Button(c, "コメント取得").Clicked()
+			clicked := ui.Button(c, submit).Clicked()
 			if input.Submitted() || clicked {
 				p.request(p.draft, a)
 				c.Invalidate()
@@ -448,7 +483,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 				p.draft, p.editing = p.id, true
 				c.Invalidate()
 			}
-			if p.pending == nil && (len(p.cues) == 0 || p.savedNotice != "") && !p.autoFetch && ui.Button(c, "再取得").Clicked() {
+			if p.pending == nil && (len(p.cues) == 0 || p.savedNotice != "") && !p.autoFetch && ui.Button(c, retry).Clicked() {
 				p.request(p.id, a)
 				c.Invalidate()
 			}

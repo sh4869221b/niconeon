@@ -86,6 +86,9 @@ func (s commentSource) request(ctx context.Context, target string, payload any) 
 		Timeout:       15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

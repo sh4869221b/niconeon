@@ -16,7 +16,7 @@ func main() {
 		a.loadSettings()
 		dir, _ := os.UserCacheDir()
 		store := commentCache(dir)
-		a.cache.load, a.cache.save = store.load, store.save
+		a.cache.load, a.cache.save = store.load, store.write
 		a.start(os.Args[1:])
 	})
 	if err := mygo.App.Run(); err != nil {
