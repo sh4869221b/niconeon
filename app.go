@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -126,7 +127,7 @@ func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
 		a.current.close()
 	}
 	p := &playback{stream: stream, visible: true}
-	a.current, a.file, a.message = p, name, ""
+	a.current, a.file, a.message, a.title = p, name, "", ""
 	stream.SetVolume(a.volume).SetMuted(a.muted)
 	stream.PrepareStart(0)
 	if demo {
@@ -139,14 +140,21 @@ func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
 }
 
 func (a *application) setTitle(state string) {
-	title := appName
-	if a.file != "" {
-		title = a.file + "  ・  " + state + "  |  " + appName
+	if a.win != nil && a.title != state {
+		a.title = state
+		a.win.SetTitle(a.file + "  ・  " + state + "  |  " + appName)
 	}
-	if a.title != title && a.win != nil {
-		a.title = title
-		a.win.SetTitle(title)
+}
+
+func playbackFailure(err error) string {
+	var failure interface{ MediaFoundationCodes() (uint32, uint32) }
+	if errors.As(err, &failure) {
+		_, code := failure.MediaFoundationCodes()
+		if code == 0xc00d36fa {
+			return "音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）"
+		}
 	}
+	return "動画を再生できません。H.264 / AAC の MP4 と音声出力先を確認してください。"
 }
 
 func (a *application) draw(c *ui.Context) {
@@ -193,11 +201,29 @@ func (a *application) draw(c *ui.Context) {
 
 func (a *application) drawPlayer(c *ui.Context, p *playback) {
 	s := p.stream
+	if p.failure == "" {
+		switch {
+		case s.Err() != nil:
+			p.failure = playbackFailure(s.Err())
+		case (!s.Ready() || s.Preparing()) && p.startExpired(c):
+			p.failure = "動画の準備がタイムアウトしました。別の動画を開いてください。"
+		}
+		if p.failure != "" {
+			p.cancel()
+			s.Close()
+			p.stream = nil
+			p.cues, p.danmaku = nil, danmakuOverlay{}
+		}
+	}
+	if p.failure != "" {
+		a.setTitle("再生エラー")
+		ui.Text(c, p.failure).Role(ui.RoleStatus).Padding(10, 12).Wrap()
+		return
+	}
 	at := p.drawVideo(c)
 	if s.Err() != nil {
-		p.cancel()
-		a.setTitle("再生エラー")
-		ui.Text(c, "動画を再生できません。H.264 / AAC の MP4 と音声出力先を確認してください。").Role(ui.RoleStatus).Padding(10, 12).Wrap()
+		// Release the failed player before submitting another picture.
+		c.Invalidate()
 		return
 	}
 	if !s.Ready() || s.Preparing() {
@@ -228,6 +254,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		}
 		if target, changed := drawNativeSeekSlider(c, at, duration, s.Preparing(), &p.scrub); changed {
 			p.seek(target)
+			c.Invalidate()
 		}
 		if preview, ok := p.scrub.Preview(); ok {
 			at = time.Duration(preview * float64(time.Second))
@@ -266,6 +293,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		p.scrub.Cancel()
 	} else if seconds, released := p.scrub.Commit(); released && duration > 0 {
 		p.seek(time.Duration(seconds * float64(time.Second)))
+		c.Invalidate()
 	}
 }
 
@@ -291,6 +319,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 			}
 			if p.pending == nil && len(p.cues) == 0 && !p.autoFetch && ui.Button(c, "再取得").Clicked() {
 				p.request(p.id, a.fetch, a.post)
+				c.Invalidate()
 			}
 		}
 		ui.Text(c, p.notice).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(160).Wrap()

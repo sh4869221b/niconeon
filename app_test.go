@@ -263,3 +263,160 @@ func TestCloseCancelsPending(t *testing.T) {
 		t.Fatal("closed player was reactivated")
 	}
 }
+
+func TestNativePlayerStartupTimeout(t *testing.T) {
+	type startup struct{ current, failed *playback }
+	newView := func() (*ui.Tester, *startup) {
+		state := &startup{}
+		view := ui.NewTester(func(c *ui.Context) {
+			if n := state.current; n != nil && n.startExpired(c) {
+				state.failed, state.current = n, nil
+			}
+		}, 320, 240)
+		return view, state
+	}
+	t.Run("initially minimized and repeatedly restored", func(t *testing.T) {
+		view, state := newView()
+		view.SetWindowHidden(true)
+		player := &playback{}
+		state.current = player
+		view.Frame()
+		view.Advance(time.Minute)
+		view.SetWindowHidden(false)
+		view.Advance(6 * time.Second)
+		view.SetWindowHidden(true)
+		view.Advance(time.Minute)
+		view.SetWindowHidden(false)
+		view.Advance(4 * time.Second)
+		view.SetWindowHidden(true)
+		view.Advance(time.Minute)
+		view.SetWindowHidden(false)
+		view.Advance(10*time.Second - time.Millisecond)
+		if state.failed != nil {
+			t.Fatal("startup expired before 20 visible seconds")
+		}
+		view.Advance(time.Millisecond)
+		if state.failed != player {
+			t.Fatal("a visible stalled startup did not expire after using its remaining allowance")
+		}
+	})
+	t.Run("hidden notification at deadline", func(t *testing.T) {
+		view, state := newView()
+		player := &playback{startDeadline: time.Microsecond}
+		state.current = player
+		view.Frame()
+		// Frame timers dispatch at least one millisecond after arming. Make
+		// the hide event reach the view at the deadline while the wake is pending.
+		view.Advance(time.Microsecond)
+		view.SetWindowHidden(true)
+		view.Advance(time.Minute)
+		if state.failed != nil {
+			t.Fatal("a due timeout closed the minimized player")
+		}
+		view.SetWindowHidden(false)
+		if state.failed != player {
+			t.Fatal("restoring a stalled player with an exhausted allowance did not report the timeout")
+		}
+	})
+	t.Run("video replaced or closed before deadline", func(t *testing.T) {
+		view, state := newView()
+		state.current = &playback{}
+		view.Frame()
+		view.Advance(nativeStartTimeout - time.Second)
+		replacement := &playback{}
+		state.current = replacement
+		// Let the old scheduled wake reach the new player before a fresh build.
+		view.Advance(time.Second)
+		if state.failed != nil || state.current != replacement || replacement.startDeadline <= nativeStartTimeout {
+			t.Fatal("the previous video's deadline affected its replacement")
+		}
+		state.current = nil
+		view.Advance(time.Minute)
+		if state.failed != nil {
+			t.Fatal("a queued wake affected a closed player")
+		}
+	})
+}
+
+func TestRateControlAndPausedSlider(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	app.replace(testStream(t), "fixture.mp4", true)
+	p := app.current
+	p.stream.Pause()
+	view := ui.NewTester(app.draw, 800, 500)
+	view.SetScale(1.5)
+	for i := 0; i < 20 && !view.Focused("再生速度"); i++ {
+		view.Key(0, ui.KeyTab)
+	}
+	if !view.Focused("再生速度") {
+		t.Fatal("rate selector not accessible")
+	}
+	view.Key(0, ui.KeySpace)
+	for range 4 {
+		view.Key(0, ui.KeyDown)
+	}
+	view.Key(0, ui.KeyEnter)
+	if p.stream.Rate() != 2 || !p.stream.Paused() {
+		t.Fatalf("selected %g×, paused=%t", p.stream.Rate(), p.stream.Paused())
+	}
+	p.setRate(-1)
+	view.Frame()
+	if p.stream.Rate() != 2 || p.rateNotice == "" || !view.HasText(p.rateNotice) {
+		t.Fatal("rejected rate not shown or previous rate lost")
+	}
+	p.setRate(2)
+	view.Frame()
+	slider, ok := view.Access("再生位置")
+	if !ok || slider.Offscreen {
+		t.Fatal("missing slider")
+	}
+	r := slider.Bounds
+	x, y := r.X+r.W*0.45, r.Y+r.H/2
+	view.Press(x, y)
+	if _, ok := p.scrub.Preview(); !ok || p.stream.Position() != 0 {
+		t.Fatal("pointer moved playback before release")
+	}
+	view.Release(x, y)
+	at := p.stream.Position()
+	if at < 20*time.Second || at > 35*time.Second || !p.stream.Paused() || p.danmaku.last != at.Milliseconds() {
+		t.Fatalf("paused release at %v, overlay %d", at, p.danmaku.last)
+	}
+	view.Key(0, ui.KeyHome)
+	if p.stream.Position() != 0 || !p.stream.Paused() || p.stream.Rate() != 2 {
+		t.Fatalf("Home changed playback intent: %v", p.stream.Position())
+	}
+}
+
+func TestChangeIDWhilePaused(t *testing.T) {
+	app := newApplication()
+	defer app.close()
+	updates := make(chan func(), 2)
+	app.post = func(f func()) { updates <- f }
+	app.fetch = func(ctx context.Context, id string) ([]danmakuCue, error) {
+		return makeDanmakuCues([]timedComment{{Body: id, VposMs: 1000, Commands: []string{"ue"}}}), nil
+	}
+	app.replace(testStream(t), "[SM9].mp4", false)
+	view := ui.NewTester(app.draw, 800, 500)
+	waitFor(t, updates)()
+	p := app.current
+	p.stream.Pause()
+	p.seek(2 * time.Second)
+	view.Frame()
+	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "sm9" {
+		t.Fatal("missing initial cue")
+	}
+	click(t, view, "ID 変更")
+	click(t, view, "動画ID")
+	view.Key(ui.Ctrl, ui.KeyA)
+	view.Type("so75")
+	view.Key(0, ui.KeyEnter)
+	if len(p.cues) != 0 || len(p.danmaku.active) != 0 || p.pending == nil {
+		t.Fatal("old cue survived ID replacement")
+	}
+	waitFor(t, updates)()
+	view.Frame()
+	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "so75" || !p.stream.Paused() || p.stream.Position() != 2*time.Second {
+		t.Fatal("new response did not use the same paused video clock")
+	}
+}

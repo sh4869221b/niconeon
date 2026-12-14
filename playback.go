@@ -19,6 +19,8 @@ type commentJob struct {
 // One owner per open file. Every field is UI-thread only. The worker
 // publishes a complete immutable cue slice through Window.Update.
 type playback struct {
+	startDeadline                 time.Duration
+	failure                       string
 	stream                        *ui.VideoPlayer
 	scrub                         ui.SliderScrub
 	viewport                      ui.Rect
@@ -42,6 +44,27 @@ func (p *playback) close() {
 		p.stream.Close()
 	}
 	*p = playback{}
+}
+
+const nativeStartTimeout = 20 * time.Second
+
+// A startup deadline only requests a view rebuild. The current player checks
+// it on that frame, after any visibility change, so an old deadline cannot
+// close a replacement stream.
+func (p *playback) startExpired(c *ui.Context) bool {
+	elapsed, hidden := c.WindowVisibleTime()
+	if p.startDeadline == 0 {
+		p.startDeadline = elapsed + nativeStartTimeout
+	}
+	if hidden {
+		return false
+	}
+	remaining := p.startDeadline - elapsed
+	if remaining <= 0 {
+		return true
+	}
+	c.After(remaining)
+	return false
 }
 
 func (p *playback) request(raw string, fetch fetchComments, post func(func())) {

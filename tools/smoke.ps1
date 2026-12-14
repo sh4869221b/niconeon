@@ -27,6 +27,27 @@ function Invoke-PlayerButton([string]$Name) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Find-ControlById($Root, [string]$Id) {
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Select-LocalSample {
+    Invoke-PlayerButton '動画を開く'
+    $sameProcess = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+    $class = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
+    $match = [Windows.Automation.AndCondition]::new($sameProcess, $class)
+    $dialog = Wait-ForControl {
+        $child = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+        if ($null -ne $child) { return $child }
+        [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $match)
+    } 'native file dialog'
+    $fileName = Wait-ForControl { Find-ControlById $dialog '1001' } 'file name edit'
+    $fileName.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($clip)
+    $confirm = Wait-ForControl { Find-ControlById $dialog '1' } 'file dialog confirmation'
+    $confirm.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
 $zip = 'dist/NiconeonMyGo-win-x64.zip'
 $expected = ((Get-Content dist/SHA256SUMS.txt -Raw).Trim() -split '  ')[0]
 if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Bad checksum' }
@@ -42,7 +63,7 @@ $profileDir = Join-Path $folder 'profile'
 New-Item -ItemType Directory $profileDir | Out-Null
 $env:APPDATA = $env:LOCALAPPDATA = $profileDir
 
-foreach ($mode in @('welcome', 'local', 'demo')) {
+foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
     $start = @{FilePath=$exe; PassThru=$true; WorkingDirectory=$folder}
     if ($mode -eq 'local') { $start.ArgumentList = ('"{0}"' -f $clip) }
     if ($mode -eq 'demo') { $start.ArgumentList = ('--demo "{0}"' -f $clip) }
@@ -50,12 +71,18 @@ foreach ($mode in @('welcome', 'local', 'demo')) {
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-        if ($mode -eq 'welcome') {
-            Wait-ForControl { Find-NamedElement $window '動画を開く' } 'open button' | Out-Null
-            Wait-ForControl { Find-NamedElement $window '同期デモ' } 'offline demo' | Out-Null
+        if ($mode -eq 'picker') { Select-LocalSample }
+        if ($mode -eq 'bundled') { Invoke-PlayerButton '同期デモ' }
+        $state = Wait-ForControl {
+            if ($app.MainWindowTitle.Contains('再生中')) { return 'playing' }
+            if ($app.MainWindowTitle.Contains('再生エラー')) { return 'failed' }
+        } 'presented first frame'
+        if ($state -eq 'failed') {
+            if ($mode -ne 'bundled') { throw "Playback failed in $mode" }
+            Wait-ForControl { Find-NamedElement $window '音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）' } 'specific audio endpoint error' | Out-Null
+            Write-Warning 'No audio endpoint on the runner. Skipping only the bundled AV playback case.'
         } else {
-            Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'presented first frame' | Out-Null
-            if ($mode -eq 'local') {
+            if ($mode -eq 'local' -or $mode -eq 'picker') {
                 Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input' | Out-Null
             } else {
                 Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
@@ -64,8 +91,8 @@ foreach ($mode in @('welcome', 'local', 'demo')) {
             Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
             Invoke-PlayerButton '再生'
             Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
+            Write-Output "Packaged EXE passed ($mode) $($app.MainWindowTitle)"
         }
-        Write-Output "Packaged EXE passed ($mode) $($app.MainWindowTitle)"
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw 'Application did not close cleanly'
         }

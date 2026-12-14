@@ -40,12 +40,12 @@ Get-Content .\NiconeonTrial\SOURCE.txt
 
 ## 開発
 
-Go 1.27.5、Windows x64、PowerShell 7 を使用します。MyGo の固定先と流用範囲、第三者ライセンスは [NOTICES.md](NOTICES.md) に記載しています。
+配布用ビルドは `mygo_nowebview` と `mygo_noinspector` を指定して WebView2 ローダーと UI インスペクターを除外します。Go 1.27.5、Windows x64、PowerShell 7 を使用します。MyGo の固定先と流用範囲、第三者ライセンスは [NOTICES.md](NOTICES.md) に記載しています。
 
 ```powershell
 $env:CGO_ENABLED = '0'
-go test -mod=readonly -tags mygo_danmaku_render -count=1 -v ./...
-go vet -mod=readonly -tags mygo_danmaku_render ./...
+go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
+go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
 ./tools/package.ps1
 ```
 
