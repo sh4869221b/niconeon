@@ -224,6 +224,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		}
 		if playerToggleButton(c, ui.Button(c, play).Width(90).Tooltip("Space")) {
 			p.toggle()
+			c.Invalidate()
 		}
 		if target, changed := drawNativeSeekSlider(c, at, duration, s.Preparing(), &p.scrub); changed {
 			p.seek(target)
@@ -239,6 +240,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		}
 		if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
 			a.toggleMute(s)
+			c.Invalidate()
 		}
 		volume := a.volume * 100
 		if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
@@ -253,9 +255,11 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 	if !c.FocusTakesText() {
 		if playerToggleShortcut(c, ui.KeySpace) {
 			p.toggle()
+			c.Invalidate()
 		}
 		if playerToggleShortcut(c, ui.KeyM) {
 			a.toggleMute(s)
+			c.Invalidate()
 		}
 	}
 	if !c.WindowActive() {
@@ -273,7 +277,7 @@ func (a *application) toggleMute(s *ui.VideoPlayer) {
 func (a *application) drawComments(c *ui.Context, p *playback) {
 	ui.Row(c).FillWidth().Padding(6, 12, 10, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		if p.editing {
-			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(22).Width(150)
+			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(64).Width(150)
 			clicked := ui.Button(c, "コメント取得").Clicked()
 			if input.Submitted() || clicked {
 				p.request(p.draft, a.fetch, a.post)
@@ -307,6 +311,7 @@ func drawRate(c *ui.Context, p *playback) {
 	if ui.Select(c, &label, rateLabels).Width(88).Label("再生速度").Tooltip("再生速度").Changed() {
 		if i := slices.Index(rateLabels, label); i >= 0 {
 			p.setRate(rates[i])
+			c.Invalidate()
 		}
 	}
 }
@@ -315,12 +320,15 @@ func drawRate(c *ui.Context, p *playback) {
 // Only the explicit offline demo uses these in-memory cues.
 func demoCues() []danmakuCue {
 	var rows []timedComment
-	for second := 0; second < 16; second += 4 {
+	for second := 0; second < 16; second += 8 {
 		ms := int64(second * 1000)
 		rows = append(rows,
 			timedComment{Body: fmt.Sprintf("%02d 秒  ・  上固定", second), VposMs: ms, Commands: []string{"ue", "yellow"}},
-			timedComment{Body: "右から左へ  ←  同期テスト", VposMs: ms + 1000, Commands: []string{"cyan"}},
 			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+1), VposMs: ms + 1000, Commands: []string{"shita"}},
+			timedComment{Body: "右から左へ  ←  同期テスト", VposMs: ms + 4000, Commands: []string{"cyan"}},
+			timedComment{Body: "速度を変えてみよう", VposMs: ms + 4300, Commands: []string{"pink"}},
+			timedComment{Body: "シークしても同じ位置", VposMs: ms + 4700},
+			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+5), VposMs: ms + 5000, Commands: []string{"shita"}},
 		)
 	}
 	return makeDanmakuCues(rows)

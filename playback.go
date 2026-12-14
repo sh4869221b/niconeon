@@ -131,6 +131,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		}).Cursor(ui.CursorPointer)
 		if view.Clicked() {
 			p.toggle()
+			c.Invalidate()
 		}
 		if !p.visible || len(p.cues) == 0 {
 			return
@@ -156,6 +157,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 	})
 	return current
 }
+
 func drawNativeSeekSlider(c *ui.Context, current, duration time.Duration, preparing bool, scrub *ui.SliderScrub) (time.Duration, bool) {
 	if preparing || duration <= 0 || !c.WindowActive() {
 		scrub.Cancel()
@@ -186,6 +188,7 @@ func formatPlaybackDuration(d time.Duration) string {
 	}
 	return formatPlaybackTime(d)
 }
+
 func formatPlaybackTime(d time.Duration) string {
 	s := int(max(0, d) / time.Second)
 	if s >= 3600 {
