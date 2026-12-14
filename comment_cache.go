@@ -134,8 +134,7 @@ func decodeCommentCache(id string, data []byte) (commentSnapshot, error) {
 	return s, nil
 }
 
-// The base is os.UserCacheDir (%LOCALAPPDATA% on Windows), never the
-// video's directory or the roaming settings directory.
+// The base is os.UserCacheDir by default, or the explicit trial directory.
 type commentCache string
 
 func (base commentCache) open(id string, create bool) (*os.Root, error) {
@@ -177,15 +176,19 @@ func (base commentCache) open(id string, create bool) (*os.Root, error) {
 }
 
 func (base commentCache) load(id string) (commentSnapshot, error) {
+	return base.loadChecked(id, nil)
+}
+
+func (base commentCache) loadChecked(id string, allowed func(*os.File) bool) (commentSnapshot, error) {
 	root, err := base.open(id, false)
 	if err != nil {
 		return commentSnapshot{}, err
 	}
 	defer root.Close()
-	return readCommentCache(root, id)
+	return readCommentCache(root, id, allowed)
 }
 
-func readCommentCache(root *os.Root, id string) (commentSnapshot, error) {
+func readCommentCache(root *os.Root, id string, allowed func(*os.File) bool) (commentSnapshot, error) {
 	name := id + ".json"
 	info, err := root.Lstat(name)
 	if err != nil {
@@ -199,6 +202,9 @@ func readCommentCache(root *os.Root, id string) (commentSnapshot, error) {
 		return commentSnapshot{}, err
 	}
 	defer f.Close()
+	if allowed != nil && !allowed(f) {
+		return commentSnapshot{}, errInvalidCommentCache
+	}
 	// Another player may have replaced the old entry between Lstat and
 	// Open. Read the complete file referenced by this handle.
 	info, err = f.Stat()
@@ -224,6 +230,10 @@ func openCommentCacheLock(root *os.Root, name string) (*os.File, error) {
 }
 
 func (base commentCache) write(s commentSnapshot, session *commentWrites) error {
+	return base.writeChecked(s, session, nil)
+}
+
+func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites, allowed func(*os.File) bool) error {
 	data, err := s.encode()
 	if err != nil {
 		return err
@@ -276,7 +286,7 @@ func (base commentCache) write(s commentSnapshot, session *commentWrites) error 
 	defer lock.Close()
 	defer root.Remove(lockName)
 
-	old, err := readCommentCache(root, s.id)
+	old, err := readCommentCache(root, s.id, allowed)
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	if session.stopped {

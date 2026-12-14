@@ -43,6 +43,15 @@ func detectID(path string) string {
 	return id
 }
 
+func videoExtension(path string) bool {
+	for _, ext := range videoExtensions {
+		if strings.EqualFold(filepath.Ext(path), "."+ext) {
+			return true
+		}
+	}
+	return false
+}
+
 func localVideo(path string) (string, error) {
 	// Never interpret a drop or command-line value as a network URL,
 	// device, UNC share, playlist or alternate data stream.
@@ -51,23 +60,18 @@ func localVideo(path string) (string, error) {
 		return "", errInvalidFile
 	}
 	abs, err := filepath.Abs(path)
-	if err != nil || strings.HasPrefix(filepath.ToSlash(abs), "//") {
+	if err != nil || strings.HasPrefix(filepath.ToSlash(abs), "//") || !videoExtension(abs) {
 		return "", errInvalidFile
 	}
-	for _, ext := range videoExtensions {
-		if strings.EqualFold(filepath.Ext(abs), "."+ext) {
-			info, err := os.Stat(abs)
-			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-				return "", errUnreadable
-			}
-			// Stat can succeed even when a writer denies read sharing.
-			f, err := os.Open(abs)
-			if err != nil {
-				return "", errUnreadable
-			}
-			f.Close()
-			return abs, nil
-		}
+	info, err := os.Stat(abs)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", errUnreadable
 	}
-	return "", errInvalidFile
+	// Stat can succeed even when a writer denies read sharing.
+	f, err := os.Open(abs)
+	if err != nil {
+		return "", errUnreadable
+	}
+	f.Close()
+	return abs, nil
 }
