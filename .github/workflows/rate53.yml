@@ -39,8 +39,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go mod verify
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python "$env:GITHUB_WORKSPACE/.probe/instrument.py"
-      - name: Observe matched silent and audio frames in the original test and focused transitions
+      - name: Package the exact source without instrumentation
         run: |
           Set-Location "$env:RUNNER_TEMP/rate-source"
-          go test -mod=readonly '-modfile=trace.mod' '-overlay=trace.json' -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -run '^TestWindowsPlayback$' -count=1 -v .
+          ./tools/package.ps1
+      - name: Select 2x, 1.5x, seek paused, resume, then 1x while playing in both extracted app fixtures
+        run: |
+          Set-Location "$env:RUNNER_TEMP/rate-source"
+          & "$env:GITHUB_WORKSPACE/.probe/exe.ps1"
