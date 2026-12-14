@@ -165,6 +165,9 @@ Test-FontSession {
     $before = Wait-ForControl { if ($pos.Current.Value -gt 0.2) { $pos.Current.Value } } 'resume'
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Set-CommentSize 39 'reset'
+    # The modal removes the player controls from the UIA tree. The old
+    # slider pattern retains the value from before the editor opened.
+    $pos = Get-PlayerRange '再生位置'
     $after = Wait-ForControl { if ($pos.Current.Value -gt $before + 0.5) { $pos.Current.Value } } 'playing reset' 4
     $elapsed = $timer.Elapsed.TotalSeconds
     if (!$app.MainWindowTitle.Contains('再生中') -or [Math]::Abs($after-$before-1.15*$elapsed) -gt 0.3) {
