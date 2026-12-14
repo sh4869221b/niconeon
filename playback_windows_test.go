@@ -42,11 +42,9 @@ func TestWindowsPlayback(t *testing.T) {
 			t.Logf("D3D11 WARP=%t adapter=%q", renderer.Software(), renderer.Name())
 			pixels := make([]byte, 4*width*height)
 			start := time.Now()
-			var frameWall time.Time
 			frame := func() {
 				t.Helper()
-				frameWall = time.Now()
-				scene := rec.Frame(frameWall.Sub(start))
+				scene := rec.Frame(time.Since(start))
 				if err := s.Err(); err != nil {
 					if name == "sync.mp4" && strings.Contains(strings.ToLower(err.Error()), "0xc00d36fa") {
 						t.Skipf("runner has no Windows audio endpoint: %v", err)
@@ -134,8 +132,9 @@ func TestWindowsPlayback(t *testing.T) {
 			// Read the picture independently of the player's clock. In
 			// generate_sample.py each lit block is a second and the gold
 			// marker advances one slot per frame (60 fps).
-			pictureTime := func() time.Duration {
+			acquirePicture := func() time.Duration {
 				t.Helper()
+				frame()
 				pixel := func(x, y int) []byte {
 					i := 4 * (y*height/270*width + x*width/480)
 					return pixels[i : i+3] // BGR
@@ -156,6 +155,14 @@ func TestWindowsPlayback(t *testing.T) {
 				t.Fatalf("no video time marker at %v", at)
 				return 0
 			}
+			readPicture := func() pictureSample {
+				t.Helper()
+				sample, ok := samplePicture(time.Now, acquirePicture)
+				if !ok {
+					t.Fatalf("no picture acquired within %v: spans=%v", maxPictureSpan, sample.spans)
+				}
+				return sample
+			}
 			// ConfirmedPosition reads IMFMediaEngine::GetCurrentTime and
 			// excludes pending seeks. Rate alone is just MyGo's cached value.
 			measure := func(label string, rate float64) {
@@ -165,12 +172,13 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 				from := at
 				poll("advancing media clock", func() bool { return at > from+200*time.Millisecond })
-				pictureStart, pictureWall := pictureTime(), frameWall
+				pictureStart := readPicture()
 				start, ok := sampleClock(time.Now, s.ConfirmedPosition)
 				if !ok {
 					t.Fatal("no confirmed start position")
 				}
-				poll("rate sample", func() bool { return time.Since(start.wall) >= 800*time.Millisecond })
+				poll("rate sample", func() bool { return time.Since(start.wall) >= rateWindow })
+				pictureEnd := readPicture()
 				end, ok := sampleClock(time.Now, s.ConfirmedPosition)
 				elapsed := end.wall.Sub(start.wall)
 				if !ok || s.Ended() {
@@ -178,9 +186,10 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 				delta := end.media - start.media
 				measured := float64(delta) / float64(elapsed)
-				rendered := float64(pictureTime()-pictureStart) / float64(frameWall.Sub(pictureWall))
-				t.Logf("%s: selected %g×, measured %.2f× (%v media / %v elapsed), rendered %.2f×, frame=%d ms, overlay=%d ms, read spans=%v/%v",
-					label, s.Rate(), measured, delta, elapsed, rendered, at.Milliseconds(), p.danmaku.last, start.span, end.span)
+				pictureElapsed := pictureEnd.wall.Sub(pictureStart.wall)
+				rendered := float64(pictureEnd.media-pictureStart.media) / float64(pictureElapsed)
+				t.Logf("%s: selected %g×, measured %.2f× (%v media / %v elapsed), rendered %.2f× over %v, frame=%d ms, overlay=%d ms, read spans=%v/%v, picture spans=%v/%v (limit %v)",
+					label, s.Rate(), measured, delta, elapsed, rendered, pictureElapsed, at.Milliseconds(), p.danmaku.last, start.span, end.span, pictureStart.spans, pictureEnd.spans, maxPictureSpan)
 				if measured < rate-0.2 || measured > rate+0.2 {
 					t.Errorf("%s: requested %g×, got %.2f×", label, rate, measured)
 				}
