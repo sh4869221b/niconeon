@@ -135,12 +135,35 @@ function Send-LocalDrop([string]$Path) {
     try {
         [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
         if (![TrialPicker]::OverPlayer($app.Id)) { throw 'Drop target is not this player' }
+        # OLE asks QueryContinueDrag before DragEnter. Wait for the
+        # player's Copy feedback before releasing the synthetic drag.
+        $source.Tag = @{ Owner=$app.Id; Ready=$false; Timer=[Diagnostics.Stopwatch]::StartNew(); Checks=0; Feedback=0 }
+        $source.add_GiveFeedback({
+            param($sender, $eventArgs)
+            $sender.Tag.Feedback++
+            $sender.Tag.Ready = $eventArgs.Effect -eq [Windows.Forms.DragDropEffects]::Copy
+            # This source has no physical mouse. Move one pixel within
+            # the player to trigger the next OLE query.
+            $point = [Windows.Forms.Cursor]::Position
+            $point.X = $point.X -bxor 1
+            [Windows.Forms.Cursor]::Position = $point
+        })
         $source.add_QueryContinueDrag({
             param($sender, $eventArgs)
-            $eventArgs.Action = if ([TrialPicker]::OverPlayer($app.Id)) { 'Drop' } else { 'Cancel' }
+            $sender.Tag.Checks++
+            $eventArgs.Action = if ($sender.Tag.Timer.Elapsed.TotalSeconds -gt 5 -or ![TrialPicker]::OverPlayer($sender.Tag.Owner)) {
+                'Cancel'
+            } elseif ($sender.Tag.Ready) {
+                'Drop'
+            } else {
+                'Continue'
+            }
         })
         $effect = $source.DoDragDrop($data, [Windows.Forms.DragDropEffects]::Copy)
-        if ($effect -ne [Windows.Forms.DragDropEffects]::Copy) { throw "Drop failed ($effect)" }
+        if ($effect -ne [Windows.Forms.DragDropEffects]::Copy) {
+            throw "Drop failed ($effect, queries=$($source.Tag.Checks), feedback=$($source.Tag.Feedback), ready=$($source.Tag.Ready))"
+        }
+        Write-Output "OLE drop accepted: $([IO.Path]::GetFileName($Path))"
     } finally {
         $source.Dispose()
     }
@@ -170,7 +193,12 @@ Expand-Archive -LiteralPath $zip -DestinationPath $folder
 $exe = Join-Path $folder 'NiconeonMyGo.exe'
 if ((Get-Content "$folder/SOURCE.txt" -Raw).Trim() -ne (git rev-parse HEAD)) { throw 'Wrong source revision' }
 if ((Get-FileHash "$folder/sync.mp4").Hash -ne (Get-FileHash testdata/sync.mp4).Hash) { throw 'Wrong AV sample' }
-if (!(Test-Path "$folder/third_party/mygo-LICENSE")) { throw 'Missing notices' }
+foreach ($credit in Get-ChildItem -File -Path 'NOTICES.md','third_party/*') {
+    $relative = Resolve-Path -Relative -LiteralPath $credit.FullName
+    if ((Get-FileHash (Join-Path $folder $relative)).Hash -ne (Get-FileHash $credit.FullName).Hash) {
+        throw "Missing or changed credit $relative"
+    }
+}
 $clip = Join-Path $folder '動作確認 #01.mp4'
 Copy-Item testdata/silent.mp4 $clip
 $replacement = Join-Path $folder '切替先 02.mp4'
