@@ -1,4 +1,6 @@
 # This test runs only on an isolated GitHub-hosted Windows runner.
+param([switch]$PrepareOnly)
+
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Use the Windows workflow for this packaged application test.'
@@ -463,11 +465,14 @@ $frameError = '動画の最初のフレームを読み取れません'
 $formatError = 'ローカルの MP4・M4V・MOV ファイルを選んでください'
 $readError = '動画ファイルを読み取れません'
 $mediaErrors = @($headerError, $frameError, $formatError, $readError, '動画の準備がタイムアウトしました。別の動画を開いてください。')
+if ($PrepareOnly) { return } # rate-smoke.ps1 reuses this EXE, the fixtures and UI helpers.
 $profileDir = Join-Path $folder 'profile'
-New-Item -ItemType Directory $profileDir | Out-Null
-$env:APPDATA = $env:LOCALAPPDATA = $profileDir
 
 foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
+    # Each existing scenario starts with the default rate. Restarts with
+    # a shared profile are exercised separately in rate-smoke.ps1.
+    $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir $mode
+    New-Item -ItemType Directory -Path $env:APPDATA -Force | Out-Null
     $start = @{FilePath=$exe; PassThru=$true; WorkingDirectory=$folder}
     if ($mode -eq 'local') { $start.ArgumentList = ('"{0}"' -f $clip) }
     if ($mode -eq 'demo') { $start.ArgumentList = ('--demo "{0}"' -f $clip) }
@@ -573,4 +578,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
         $app.Dispose()
     }
 }
-if (Test-Path "$profileDir/NiconicoDesktopMyGo") { throw 'Unexpected legacy profile' }
+if (Test-Path "$profileDir/*/NiconicoDesktopMyGo") { throw 'Unexpected legacy profile' }
+foreach ($mode in 'local', 'demo') {
+    if (Test-Path "$profileDir/$mode/NiconeonMyGo/settings.json") { throw "Unrequested save in $mode" }
+}

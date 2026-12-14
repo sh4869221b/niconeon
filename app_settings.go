@@ -1,17 +1,25 @@
 package main
 
-import "os"
+import (
+	"errors"
+	"os"
+	"time"
+)
 
 const (
 	settingsLoadNotice = "設定を読み込めません。既定値を使い、設定ファイルは上書きしません。"
 	settingsSaveNotice = "設定を保存できませんでした。元の設定は変更していません。"
 )
 
+var errSettingsTimeout = errors.New("settings save still pending")
+
 type appSettings struct {
-	store   settingsStore
+	values  playerSettings // Session volume and mute changes stay on the player.
 	notice  string
-	writing bool
-	pending *playerSettings
+	writing *playerSettings
+	save    func(playerSettings) error
+	queue   chan *playerSettings
+	done    chan error
 }
 
 func (s playerSettings) volume() float64 {
@@ -31,38 +39,63 @@ func (a *application) loadSettings() {
 		a.settings.notice = settingsLoadNotice
 		return
 	}
-	a.settings.store = store
+	a.settings.save = store.save
+	a.settings.values = values
 	a.volume = values.volume()
 }
 
-// Explicit changes only. Do not save on load, video switch or shutdown.
-// Serialize writes off the UI thread and keep only the latest pending value.
+// The UI thread is the only sender. Replace any waiting write with the
+// latest snapshot, without blocking on file I/O or an earlier UI update.
 func (a *application) saveSettings(values playerSettings) {
 	s := &a.settings
-	if a.closed || s.store.path == "" {
+	if a.closed || s.save == nil {
 		return
 	}
-	if s.writing {
-		s.pending = &values
-		return
+	if s.queue == nil {
+		s.queue = make(chan *playerSettings, 1)
+		s.done = make(chan error, 1)
+		go a.writeSettings(a.post)
 	}
-	s.writing = true
-	post := a.post
-	go func() {
-		err := s.store.save(values)
+	s.writing = &values
+	select {
+	case <-s.queue:
+	default:
+	}
+	s.queue <- &values
+}
+
+// Closing the queue drains the last selection even if Window.Update no
+// longer runs. Only the newest result may change the visible notice.
+func (a *application) writeSettings(post func(func())) {
+	s := &a.settings
+	var lastErr error
+	for values := range s.queue {
+		err := s.save(*values)
+		lastErr = err
 		post(func() {
-			if a.closed {
+			if a.closed || s.writing != values {
 				return
 			}
-			s.writing = false
+			s.writing = nil
 			s.notice = ""
 			if err != nil {
 				s.notice = settingsSaveNotice
 			}
-			if next := s.pending; next != nil {
-				s.pending = nil
-				a.saveSettings(*next)
-			}
 		})
-	}()
+	}
+	s.done <- lastErr
+}
+
+// Called once after the window and the event loop have closed. An I/O
+// timeout leaves the outcome unknown, unlike a reported write failure.
+func (s *appSettings) waitForSave(timeout time.Duration) error {
+	if s.done == nil {
+		return nil
+	}
+	select {
+	case err := <-s.done:
+		return err
+	case <-time.After(timeout):
+		return errSettingsTimeout
+	}
 }

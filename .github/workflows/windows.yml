@@ -36,6 +36,8 @@ jobs:
         run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
       - name: Build portable ZIP and SHA-256
         run: ./tools/package.ps1
+      - name: Test playback rate across extracted EXE restarts
+        run: ./tools/rate-smoke.ps1
       - name: Test the extracted EXE
         run: ./tools/smoke.ps1
       - name: Test isolated settings in the extracted EXE

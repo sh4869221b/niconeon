@@ -26,13 +26,13 @@ type application struct {
 	volume             float64
 	muted              bool
 	reduceMotion       bool
-	preferredRate      float64
 	fetch              fetchComments
 	post               func(func())
 }
 
 func newApplication() *application {
-	return &application{volume: defaultSettings().volume(), preferredRate: 1, fetch: commentSource{}.fetch}
+	values := defaultSettings()
+	return &application{settings: appSettings{values: values}, volume: values.volume(), fetch: commentSource{}.fetch}
 }
 
 func (a *application) start(args []string) {
@@ -73,7 +73,13 @@ func (a *application) fileDropped(ev *mygo.FileDropEvent) {
 }
 
 func (a *application) close() {
+	if a.closed {
+		return
+	}
 	a.closed = true
+	if a.settings.queue != nil {
+		close(a.settings.queue)
+	}
 	a.discardCandidate()
 	if a.current != nil {
 		a.current.close()
@@ -140,8 +146,8 @@ func (a *application) open(path string, demo bool) {
 
 func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
 	p := &playback{file: name, stream: stream, visible: true}
-	if a.preferredRate != stream.Rate() {
-		p.pendingRate = a.preferredRate
+	if rate := a.settings.values.rate(); rate != stream.Rate() {
+		p.pendingRate = rate
 	}
 	if demo {
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
@@ -242,9 +248,9 @@ func (a *application) draw(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Column(c.Key(a)).Fill().Background(t.Background).Children(func() {
-		if a.settings.notice != "" {
-			ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap()
-		}
+		// Keep the controls' identities and keyboard focus when an
+		// asynchronous save adds or clears the status above them.
+		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
 		if a.current != nil {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
@@ -440,10 +446,11 @@ var (
 
 func (a *application) selectRate(rate float64) {
 	if a.current.setRate(rate) {
-		a.preferredRate = rate
+		a.settings.values.PlaybackRatePercent = int(rate * 100)
 		if a.candidate != nil {
 			a.candidate.pendingRate = rate
 		}
+		a.saveSettings(a.settings.values)
 	}
 }
 

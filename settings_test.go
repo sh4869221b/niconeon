@@ -39,7 +39,7 @@ func TestSettingsFirstRunAndReload(t *testing.T) {
 		writeSettingsFixture(t, filepath.Join(root, name, "settings.json"), `{"version":1,"volumePercent":13}`)
 	}
 	store, values, err := openSettings(root)
-	if err != nil || store.path != path || values.Version != 1 || values.VolumePercent != 50 {
+	if err != nil || store.path != path || values.Version != 1 || values.VolumePercent != 50 || values.rate() != 1 {
 		t.Fatalf("first run: %+v, %+v, %v", store, values, err)
 	}
 	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
@@ -67,6 +67,30 @@ func TestSettingsFirstRunAndReload(t *testing.T) {
 	checkSettingsFile(t, path, minimal)
 }
 
+func TestSettingsRateRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, appName, "settings.json")
+	writeSettingsFixture(t, path, `{"version":1,"volumePercent":37}`)
+	store, values, err := openSettings(root)
+	if err != nil || values.rate() != 1 || values.VolumePercent != 37 {
+		t.Fatalf("preference missing: %+v, %v", values, err)
+	}
+	for _, rate := range rates {
+		values.PlaybackRatePercent = int(rate * 100)
+		if err := store.save(values); err != nil {
+			t.Fatal(err)
+		}
+		_, got, err := openSettings(root)
+		if err != nil || got.rate() != rate || got.VolumePercent != 37 {
+			t.Fatalf("reload %g×: %+v, %v", rate, got, err)
+		}
+	}
+	values.PlaybackRatePercent = 199
+	if err := store.save(values); !errors.Is(err, errInvalidSettings) {
+		t.Fatalf("invalid rate accepted: %v", err)
+	}
+}
+
 func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 	for name, body := range map[string]string{
 		"empty": "", "truncated": `{"version":1,`, "null": "null", "array": "[]",
@@ -74,10 +98,18 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 		"future": `{"volumePercent":99,"version":2}`, "string": `{"version":"1"}`,
 		"unknown field": `{"version":1,"other":2}`, "case": `{"Version":1}`,
 		"duplicate": `{"version":3,"version":1}`, "trailing": `{"version":1}{}`,
-		"null volume": `{"version":1,"volumePercent":null}`,
-		"negative":    `{"version":1,"volumePercent":-1}`,
-		"excessive":   `{"version":1,"volumePercent":101}`,
-		"oversized":   `{"version":1}` + strings.Repeat(" ", maxSettingsSize),
+		"null volume":     `{"version":1,"volumePercent":null}`,
+		"negative":        `{"version":1,"volumePercent":-1}`,
+		"excessive":       `{"version":1,"volumePercent":101}`,
+		"oversized":       `{"version":1}` + strings.Repeat(" ", maxSettingsSize),
+		"null rate":       `{"version":1,"playbackRatePercent":null}`,
+		"zero rate":       `{"version":1,"playbackRatePercent":0}`,
+		"negative rate":   `{"version":1,"playbackRatePercent":-100}`,
+		"unknown rate":    `{"version":1,"playbackRatePercent":155}`,
+		"excessive rate":  `{"version":1,"playbackRatePercent":250}`,
+		"fractional rate": `{"version":1,"playbackRatePercent":150.1}`,
+		"string rate":     `{"version":1,"playbackRatePercent":"150"}`,
+		"duplicate rate":  `{"version":1,"playbackRatePercent":100,"playbackRatePercent":200}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -115,7 +147,7 @@ func TestSettingsInterruptedOrStaleWrite(t *testing.T) {
 		t.Fatalf("interrupted write: %v", err)
 	}
 	checkSettingsFile(t, store.path, original)
-	if err := store.save(playerSettings{Version: 1, VolumePercent: 120}); !errors.Is(err, errInvalidSettings) {
+	if err := store.save(playerSettings{Version: 1, VolumePercent: 120, PlaybackRatePercent: 100}); !errors.Is(err, errInvalidSettings) {
 		t.Fatalf("invalid update: %v", err)
 	}
 	checkSettingsFile(t, store.path, original)

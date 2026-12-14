@@ -411,7 +411,7 @@ func TestPlaybackRateAcrossVideos(t *testing.T) {
 	app.replace(testStream(t), "C.mp4", true)
 	view.Frame()
 	check(1.5, "1.5×", 750*time.Millisecond)
-	if newApplication().preferredRate != 1 {
+	if newApplication().settings.values.rate() != 1 {
 		t.Fatal("the preference escaped the application instance")
 	}
 	click(t, view, "再生速度")
@@ -422,22 +422,44 @@ func TestPlaybackRateAcrossVideos(t *testing.T) {
 }
 
 func TestRejectedInitialRate(t *testing.T) {
+	path := isolatedSettingsPath(t)
+	const original = `{"version":1,"playbackRatePercent":200}`
+	writeSettingsFixture(t, path, original)
 	app := newApplication()
 	defer app.close()
-	// A Go decoder accepts every positive finite rate. Force TrySetRate
-	// to reject an initial request without requiring a particular codec.
-	app.preferredRate = -1
-	app.replace(testStream(t), "B.mp4", false)
+	app.loadSettings()
+	updates := make(chan func(), 1)
+	app.post = func(f func()) { updates <- f }
+	app.replace(testStream(t), "A.mp4", false)
 	p := app.current
+	if p.pendingRate != 2 {
+		t.Fatalf("first video did not receive the saved rate: %g×", p.pendingRate)
+	}
+	// A Go decoder accepts every positive finite rate. Force TrySetRate
+	// to reject just this source's request, keeping the real preference.
+	p.pendingRate = -1
 	view := ui.NewTester(app.draw, 800, 500)
 	selector, ok := view.Access("再生速度")
 	if !ok || selector.Value != "1×" || p.stream.Rate() != 1 || p.pendingRate != 0 ||
 		!strings.Contains(p.rateNotice, "Windows") || !strings.Contains(p.rateNotice, "現在は 1×") ||
-		!view.HasText(p.rateNotice) || app.preferredRate != -1 {
+		!view.HasText(p.rateNotice) || app.settings.values.rate() != 2 {
 		t.Fatalf("rejection: selector %q, rate %g×, notice %q", selector.Value, p.stream.Rate(), p.rateNotice)
+	}
+	view.Advance(time.Second)
+	view.Frame()
+	if p.stream.Position() != time.Second || app.settings.queue != nil {
+		t.Fatal("fallback stopped playback or tried to save the fallback rate")
+	}
+	checkSettingsFile(t, path, original)
+	app.replace(testStream(t), "B.mp4", false)
+	p = app.current
+	view.Frame()
+	if p.stream.Rate() != 2 || p.rateNotice != "" || app.settings.queue != nil {
+		t.Fatal("next video did not retry the original rate")
 	}
 	click(t, view, "再生速度")
 	click(t, view, "1.5×")
+	waitFor(t, updates)()
 	view.Advance(time.Second)
 	view.Frame()
 	if p.rateNotice != "" || p.stream.Position() != 1500*time.Millisecond {
@@ -475,7 +497,7 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	app.selectRate(-1)
 	view.Frame()
 	selector, ok := view.Access("再生速度")
-	if !ok || selector.Value != "2×" || p.stream.Rate() != 2 || app.preferredRate != 2 || p.rateNotice == "" || !view.HasText(p.rateNotice) {
+	if !ok || selector.Value != "2×" || p.stream.Rate() != 2 || app.settings.values.rate() != 2 || p.rateNotice == "" || !view.HasText(p.rateNotice) {
 		t.Fatal("rejected rate not shown or previous rate lost")
 	}
 	p.setRate(2)
