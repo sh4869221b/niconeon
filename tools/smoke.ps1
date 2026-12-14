@@ -27,9 +27,13 @@ function Invoke-PlayerButton([string]$Name) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-function Find-ControlById($Root, [string]$Id) {
-    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
-    return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+function Find-DialogControl($Root, [string]$Id, $Type, $Capability) {
+    # The shell reuses numeric IDs across panes, even within a single dialog.
+    $byId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    $byType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, $Type)
+    $supports = [Windows.Automation.PropertyCondition]::new($Capability, $true)
+    $match = [Windows.Automation.AndCondition]::new($byId, $byType, $supports)
+    return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
 }
 
 function Select-LocalSample {
@@ -42,9 +46,13 @@ function Select-LocalSample {
         if ($null -ne $child) { return $child }
         [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $match)
     } 'native file dialog'
-    $fileName = Wait-ForControl { Find-ControlById $dialog '1001' } 'file name edit'
+    $fileName = Wait-ForControl {
+        Find-DialogControl $dialog '1001' ([Windows.Automation.ControlType]::Edit) ([Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty)
+    } 'file name edit'
     $fileName.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($clip)
-    $confirm = Wait-ForControl { Find-ControlById $dialog '1' } 'file dialog confirmation'
+    $confirm = Wait-ForControl {
+        Find-DialogControl $dialog '1' ([Windows.Automation.ControlType]::Button) ([Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty)
+    } 'file dialog confirmation'
     $confirm.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
