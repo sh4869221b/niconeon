@@ -263,10 +263,40 @@ function Get-PlayerRange([string]$Name) {
     return $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
 }
 
-# The fixture is dark with a white counter. At 1–2s only the demo has
-# yellow in the top strip. Sample the player's picture on the hosted runner
-# in memory, without writing any desktop captures to disk.
-function Test-PausedPicture([bool]$Demo) {
+# Recognize the seek targets in generate_sample.py's seven-segment counter.
+# Scan across the four vertical strokes above and below the middle. The
+# middle stroke of the units digit distinguishes 00 from 08.
+function Read-SeekCounter([Drawing.Bitmap]$Image) {
+    $w = $Image.Width
+    $rows = foreach ($line in 110, 154) {
+        $y = [int]($Image.Height * $line / 270)
+        $bars = 0, 0, 0, 0
+        for ($x = 0; $x -lt $w; $x += 3) {
+            $p = $Image.GetPixel($x, $y)
+            if ($p.R -le 180 -or $p.G -le 180 -or $p.B -le 180) { continue }
+            if ($x -lt $w/3) { $bars[0] = 1 }
+            elseif ($x -lt $w/2) { $bars[1] = 1 }
+            elseif ($x -lt $w*2/3) { $bars[2] = 1 }
+            else { $bars[3] = 1 }
+        }
+        $bars -join ''
+    }
+    $middle = 0
+    for ($y = [int]($Image.Height * 0.44); $y -lt $Image.Height * 0.54; $y += 3) {
+        $p = $Image.GetPixel([int]($w*2/3), $y)
+        if ($p.R -gt 180 -and $p.G -gt 180 -and $p.B -gt 180) { $middle = 1; break }
+    }
+    switch (($rows + $middle) -join ' ') {
+        '1111 1111 0' { return 0 }
+        '1110 1101 1' { return 5 }
+        '0111 0111 0' { return 10 }
+        default { return -1 }
+    }
+}
+
+# The fixture has a white counter and no yellow or cyan in the top strip.
+# Sample only the player on the hosted runner, in memory.
+function Get-PictureSamples {
     $bounds = $window.Current.BoundingRectangle
     $top = (Find-NamedElement $window '開く').Current.BoundingRectangle.Bottom
     $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
@@ -276,35 +306,85 @@ function Test-PausedPicture([bool]$Demo) {
     $graphics = [Drawing.Graphics]::FromImage($image)
     try {
         $graphics.CopyFromScreen([int]($bounds.X + $width), [int]$top, 0, 0, $image.Size)
-        $yellow = $white = 0
+        $yellow = $cyan = $white = 0
         for ($y = 0; $y -lt $height * 2/3; $y += 3) {
             for ($x = 0; $x -lt $width; $x += 3) {
                 $p = $image.GetPixel($x, $y)
                 if ($y -lt $height/4 -and $p.R -gt 190 -and $p.G -gt 190 -and $p.B -lt 65) { $yellow++ }
+                if ($y -lt $height/4 -and $p.B -gt 190 -and $p.G -gt 190 -and $p.R -lt 65) { $cyan++ }
                 if ($y -gt $height/3 -and $p.R -gt 180 -and $p.G -gt 180 -and $p.B -gt 180) { $white++ }
             }
         }
-        Write-Output "Paused picture (demo=$Demo): white counter samples=$white, yellow cue samples=$yellow"
-        if ($white -lt 30 -or ($Demo -and $yellow -lt 5) -or (!$Demo -and $yellow -ne 0)) {
-            throw 'Unexpected counter or demo overlay'
-        }
+        return [pscustomobject]@{ White=$white; Yellow=$yellow; Cyan=$cyan; Counter=(Read-SeekCounter $image) }
     } finally {
         $graphics.Dispose()
         $image.Dispose()
     }
 }
 
-function Pause-Sample {
+function Test-PausedPicture([bool]$Demo) {
+    $picture = Get-PictureSamples
+    Write-Output "Paused picture (demo=$Demo): white counter samples=$($picture.White), yellow cue samples=$($picture.Yellow)"
+    if ($picture.White -lt 30 -or ($Demo -and $picture.Yellow -lt 5) -or (!$Demo -and $picture.Yellow -ne 0)) {
+        throw 'Unexpected counter or demo overlay'
+    }
+}
+
+function Test-SeekPicture([double]$Target, [string]$Cue, [switch]$Playing) {
+    $position = Get-PlayerRange '再生位置'
+    $state = if ($Playing) { '再生中' } else { '一時停止' }
+    # The slider can report the requested position before Present. Wait for
+    # the matching picture too, without sending another seek or redraw.
+    $picture = Wait-ForControl {
+        if (!$app.MainWindowTitle.Contains($state)) { return }
+        $at = $position.Current.Value
+        if ($Playing) {
+            if ($at -lt $Target + 0.2) { return }
+            if ($at -ge 3) { throw 'Missed the first fixed cue after resume' }
+        } elseif ([Math]::Abs($at - $Target) -gt 0.02) { return }
+        $p = Get-PictureSamples
+        if ($p.White -lt 30 -or (!$Playing -and $p.Counter -ne $Target)) { return }
+        switch ($Cue) {
+            'yellow' { if ($p.Yellow -lt 5 -or $p.Cyan -ne 0) { return } }
+            'cyan'   { if ($p.Cyan -lt 5 -or $p.Yellow -ne 0) { return } }
+            'hidden' { if ($p.Yellow -ne 0 -or $p.Cyan -ne 0) { return } }
+            default  { throw "Unexpected cue $Cue" }
+        }
+        $p
+    } "$state $Cue at ${Target}s" 6
+    Write-Output ("Demo seek ($mode, {0}) {1:F3}s {2}: counter={3:D2}, white={4}, yellow={5}, cyan={6}" -f
+        $state, $position.Current.Value, $Cue, $picture.Counter, $picture.White, $picture.Yellow, $picture.Cyan)
+}
+
+function Pause-Sample([switch]$CheckSeek) {
     Invoke-PlayerButton '一時停止'
     Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
     $position = Get-PlayerRange '再生位置'
     # MyGo's UIA SetValue moves one keyboard step towards the target.
     # Rewind, then pause at a nonzero position inside the first fixed cue.
     Wait-ForControl {
-        if ($position.Current.Value -lt 0.05) { return $true }
+        if ($position.Current.Value -eq 0 -or (!$CheckSeek -and $position.Current.Value -lt 0.05)) { return $true }
         $position.SetValue(0)
     } 'rewind' | Out-Null
+    if ($CheckSeek) {
+        $box = Wait-ForControl { Find-NamedElement $window '弾幕' } 'overlay checkbox'
+        $overlay = $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        Test-SeekPicture 0 'yellow'
+        $position.SetValue(5)
+        Test-SeekPicture 5 'cyan'
+        $overlay.Toggle()
+        Test-SeekPicture 5 'hidden'
+        $position.SetValue(10)
+        Test-SeekPicture 10 'hidden'
+        $overlay.Toggle()
+        Test-SeekPicture 10 'yellow'
+        $position.SetValue(5)
+        Test-SeekPicture 5 'cyan'
+        $position.SetValue(0)
+        Test-SeekPicture 0 'yellow'
+    }
     Invoke-PlayerButton '再生'
+    if ($CheckSeek) { Test-SeekPicture 0 'yellow' -Playing }
     Wait-ForControl { if ($position.Current.Value -gt 1) { $true } } 'first second' | Out-Null
     Invoke-PlayerButton '一時停止'
     Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause on counter' | Out-Null
@@ -416,7 +496,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
             if ($mode -eq 'demo') {
                 Test-RejectedSwitch $badHeader $headerError -Picker
                 Test-RejectedSwitch $unsupported $formatError
-                Pause-Sample
+                Pause-Sample -CheckSeek
                 $volume = Get-PlayerRange '音量'
                 Wait-ForControl {
                     if ($volume.Current.Value -eq 37) { return $true }
@@ -443,6 +523,10 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Wait-ForSwitch $third
             }
             if ($mode -eq 'local') { Test-PlaybackSpeed 'New process' 1 }
+            if ($mode -eq 'bundled') {
+                Pause-Sample -CheckSeek
+                Invoke-PlayerButton '再生'
+            }
             if ($mode -in @('picker', 'bundled')) {
                 Select-Speed '2×'
                 if ($mode -eq 'bundled') {
