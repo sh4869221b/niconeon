@@ -89,7 +89,7 @@ public static class TrialPicker {
     static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, IntPtr wParam,
         string value, uint flags, uint timeoutMs, out IntPtr result);
     [DllImport("user32.dll")]
-    internal static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
     public static void SelectFile(uint appId, IntPtr dialog, IntPtr edit, IntPtr button, string path) {
         foreach (var handle in new[] {edit, button}) {
@@ -137,8 +137,6 @@ public sealed class TrialDrop : IDropSource {
     static extern bool GetCursorPos(out long point);
     [DllImport("user32.dll")]
     static extern IntPtr WindowFromPoint(long point);
-    [DllImport("user32.dll")]
-    static extern IntPtr GetCapture();
     [DllImport("kernel32.dll")]
     static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")]
@@ -154,25 +152,18 @@ public sealed class TrialDrop : IDropSource {
     readonly uint owner;
     readonly long deadline = Environment.TickCount64 + 5000;
     volatile bool accepted;
-    int queries, feedback;
 
     TrialDrop(uint appId) { owner = appId; }
 
     public int QueryContinueDrag(int escape, uint keys) {
-        if (++queries == 1 || accepted) Console.WriteLine($"OLE query: accepted={accepted}, capture={GetCapture()}");
         if (escape != 0 || Environment.TickCount64 > deadline || !OverPlayer(owner)) return Cancel;
         return accepted ? Drop : 0;
     }
 
     public int GiveFeedback(uint effect) {
-        accepted = (effect & Copy) != 0;
-        // Wake the OLE loop of this thread's capture window. A
-        // thread-only mouse message may not reach that window.
-        var capture = GetCapture();
-        if (++feedback == 1) Console.WriteLine($"OLE feedback: effect={effect}, capture={capture}");
-        if (accepted && capture != IntPtr.Zero) {
-            TrialPicker.PostMessageW(capture, 0x0202, IntPtr.Zero, IntPtr.Zero); // WM_LBUTTONUP
-        }
+        bool ready = (effect & Copy) != 0;
+        if (ready != accepted) Console.WriteLine($"OLE target accepts copy: {ready}");
+        accepted = ready;
         return 0;
     }
 
@@ -193,13 +184,14 @@ public sealed class TrialDrop : IDropSource {
                     SHCreateItemFromParsingName(path, IntPtr.Zero, ref shellId, out item);
                     item.BindToHandler(IntPtr.Zero, ref handler, ref dataId, out data);
                     if (!SetCursorPos(x, y) || !OverPlayer(appId)) throw new InvalidOperationException("Unexpected drop target");
-                    // No physical input arrives on the runner. Supply
-                    // motion and release messages to this STA only.
+                    // Keep both mouse messages at the same point over
+                    // the player, on this test thread's queue only.
                     uint threadId = GetCurrentThreadId();
                     var point = new IntPtr((y << 16) | (x & 0xffff));
+                    const uint WM_MOUSEMOVE = 0x0200, WM_LBUTTONUP = 0x0202;
                     using var input = new Timer(_ => {
                         bool down = !source.accepted;
-                        PostThreadMessageW(threadId, down ? 0x0200u : 0x0202u, new IntPtr(down ? 1 : 0), point);
+                        PostThreadMessageW(threadId, down ? WM_MOUSEMOVE : WM_LBUTTONUP, new IntPtr(down ? 1 : 0), point);
                     }, null, 50, 100);
                     Console.WriteLine("Starting Shell file drop");
                     int hr = DoDragDrop(data, source, Copy, out uint effect);
@@ -217,7 +209,7 @@ public sealed class TrialDrop : IDropSource {
         thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        if (!thread.Join(10000)) throw new TimeoutException($"OLE file drop timed out: {source.queries} queries, {source.feedback} feedback, accepted={source.accepted}");
+        if (!thread.Join(10000)) throw new TimeoutException($"OLE file drop timed out, accepted={source.accepted}");
         if (failure != null) throw failure;
     }
 }
