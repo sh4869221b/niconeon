@@ -54,7 +54,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	}
 	commit()
 	view.Frame()
-	if !view.HasText("NGユーザーを登録しました。") || len(a.posters.entries) != 1 ||
+	if !view.HasText("NGユーザーを登録しました。") || len(a.posters.entries) != 1 || a.posters.undo != full[0].poster ||
 		!slices.Equal(p.cues, full[2:]) || !slices.Equal(p.allCues, full) || len(p.danmaku.active) != 0 {
 		t.Fatal("the edit did not filter exactly one poster on the paused picture")
 	}
@@ -78,7 +78,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	click(t, view, "閉じる")
 	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "SECOND" || !slices.Equal(p.cues, full) ||
 		!p.stream.Paused() || p.stream.Rate() != 1.5 || p.stream.Position() != 5*time.Second ||
-		len(a.posters.entries) != 0 || len(updates) != 0 || a.cache.queue != nil {
+		len(a.posters.entries) != 0 || a.posters.undo != "" || len(updates) != 0 || a.cache.queue != nil {
 		t.Fatal("unblocking did not immediately restore the paused frame in place")
 	}
 }

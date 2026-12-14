@@ -273,6 +273,21 @@ type drawnComment struct {
 	body     string
 	fontSize float32
 	style    commentStyle
+	poster   posterToken
+	hitRects *[]ui.Rect // populated on demand for labels with gaps
+}
+
+// Both the batch painter and pointer hit testing use the media time of
+// the displayed frame, including the moving label's clipped entrance/exit.
+func (c *drawnComment) bounds(r ui.Rect, ms int64) ui.Rect {
+	x := (r.W - c.width) / 2
+	if c.style.position == scrollComment {
+		x = c.x(ms, r.W)
+	}
+	if x >= r.W || x+c.width <= 0 {
+		return ui.Rect{}
+	}
+	return ui.Rect{X: r.X + x, Y: r.Y + c.y, W: c.width + 0.5, H: c.height}
 }
 
 type commentMeasureKey struct {
@@ -301,6 +316,7 @@ type danmakuOverlay struct {
 	measures      map[commentMeasureKey]commentMeasure
 	labels        ui.TextLabels
 	drawLabels    func(*ui.Painter, ui.Rect)
+	drag          posterDrag
 	// A DPI transition can precede the resize notification. Preserve the
 	// current lanes until geometry changes, then discard the old dimensions.
 	metricsScaleChanged bool
@@ -314,6 +330,7 @@ func (d *danmakuOverlay) invalidateLayout() {
 }
 
 func (d *danmakuOverlay) rebuildLanes() {
+	d.drag = posterDrag{}
 	d.prewarm.reset()
 	d.layoutDirty = true
 }
@@ -405,7 +422,9 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 			if len(d.active) == 0 || c.end < d.nextExpiry {
 				d.nextExpiry = c.end
 			}
-			d.active = append(d.active, drawnComment{box, c.body, m.fontSize, style})
+			d.active = append(d.active, drawnComment{
+				commentBox: box, body: c.body, fontSize: m.fontSize, style: style, poster: c.poster,
+			})
 			if int(c.row) < len(held) && layout == (ui.LabelLayout{}) {
 				layout = held[c.row]
 			}
@@ -415,8 +434,8 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 	if len(d.active) == 0 {
 		return
 	}
-	// The overlay is hidden from hit testing and accessibility. Paint the
-	// positioned labels as a group without building one UI node per cue.
+	// Paint the labels as a group. The player handles their input separately
+	// without building one UI node per cue.
 	if d.drawLabels == nil {
 		d.drawLabels = d.paint
 	}
@@ -476,20 +495,20 @@ func (d *danmakuOverlay) paint(p *ui.Painter, bounds ui.Rect) {
 	p.Clip(bounds, 0, func() { d.paintLabels(p, bounds) })
 }
 
+func danmakuFont(size float32) ui.Font {
+	return ui.Font{Family: "Arial", Size: size, Weight: 700, Lang: "ja", LineHeight: 1.15}
+}
+
 func (d *danmakuOverlay) paintLabels(p *ui.Painter, r ui.Rect) {
 	labels := d.labels.Painter(p)
 	labels.ReserveGlyphs(d.glyphEstimate)
 	stroke := 2 * max(1, r.H/280)
 	dark, light := ui.NewTextStroke(stroke, ui.RGB(0, 0, 0)), ui.NewTextStroke(stroke, ui.RGB(255, 255, 255))
-	font := ui.Font{Family: "Arial", Weight: 700, Lang: "ja", LineHeight: 1.15}
+	font := danmakuFont(0)
 	for i := range d.active {
 		item := &d.active[i]
-		fixed := item.style.position != scrollComment
-		x := (r.W - item.width) / 2
-		if !fixed {
-			x = item.x(d.last, r.W)
-		}
-		if x >= r.W || x+item.width <= 0 {
+		box := item.bounds(r, d.last)
+		if box.W == 0 {
 			continue
 		}
 		rgb := item.style.rgb
@@ -499,8 +518,7 @@ func (d *danmakuOverlay) paintLabels(p *ui.Painter, r ui.Rect) {
 			border = light
 		}
 		font.Size = item.fontSize
-		box := ui.Rect{X: r.X + x, Y: r.Y + item.y, W: item.width + 0.5, H: item.height}
-		labels.Draw(&d.layouts[i], box, item.body, font, color, border, fixed)
+		labels.Draw(&d.layouts[i], box, item.body, font, color, border, item.style.position != scrollComment)
 	}
 }
 
@@ -553,7 +571,7 @@ type danmakuExtent func(string, ui.Font, float32, bool) (float32, float32)
 func measureDanmaku(key commentMeasureKey, viewWidth, viewHeight float32, fontSize danmakuFontSize, extent danmakuExtent) commentMeasure {
 	sizeAt360 := key.size * float32(fontSize.effective()) / defaultDanmakuFontSize
 	size := max(6, sizeAt360*viewHeight/360)
-	font := ui.Font{Family: "Arial", Size: size, Weight: 700, Lang: "ja", LineHeight: 1.15}
+	font := danmakuFont(size)
 	width, height := extent(key.body, font, 0, false)
 	if key.fixed {
 		// Fixed comments should remain readable even when a line is wider than the picture.

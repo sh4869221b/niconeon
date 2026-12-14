@@ -140,6 +140,14 @@ public sealed class TrialDrop : IDropSource {
     static extern bool GetCursorPos(out long point);
     [DllImport("user32.dll")]
     static extern IntPtr WindowFromPoint(long point);
+    [DllImport("user32.dll")]
+    static extern uint SendInput(uint count, ref MouseInput input, int size);
+    // INPUT containing MOUSEINPUT on the x64 runner.
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct MouseInput {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(20)] public uint flags;
+    }
     [DllImport("kernel32.dll")]
     static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")]
@@ -148,6 +156,30 @@ public sealed class TrialDrop : IDropSource {
     static bool OverPlayer(uint appId) {
         return GetCursorPos(out long point) &&
             TrialPicker.GetWindowThreadProcessId(WindowFromPoint(point), out uint owner) != 0 && owner == appId;
+    }
+
+    static void Move(uint appId, int x, int y) {
+        if (!SetCursorPos(x, y) || !OverPlayer(appId)) throw new InvalidOperationException("Unexpected pointer target");
+        Thread.Sleep(60);
+    }
+
+    static void LeftButton(uint flag) {
+        var input = new MouseInput { type = 0, flags = flag };
+        if (SendInput(1, ref input, Marshal.SizeOf<MouseInput>()) != 1) throw new InvalidOperationException("Mouse input failed");
+    }
+
+    // Keep the system pointer over our own EXE for both clicks and drags.
+    public static void Pointer(uint appId, int x, int y, int destX, int destY) {
+        Move(appId, x, y);
+        LeftButton(2);
+        try {
+            Thread.Sleep(60);
+            if (x != destX || y != destY) {
+                Move(appId, (x + destX) / 2, (y + destY) / 2);
+                Move(appId, destX, destY);
+            }
+        } finally { LeftButton(4); }
+        Thread.Sleep(100);
     }
 
     const uint Copy = 1;
@@ -326,17 +358,26 @@ function Get-PictureSamples {
     $image = [Drawing.Bitmap]::new($width, $height)
     $graphics = [Drawing.Graphics]::FromImage($image)
     try {
-        $graphics.CopyFromScreen([int]($bounds.X + $width), [int]$top, 0, 0, $image.Size)
+        $left = [int]($bounds.X + $width)
+        $graphics.CopyFromScreen($left, [int]$top, 0, 0, $image.Size)
         $yellow = $cyan = $white = 0
+        $yellowPoint = $cyanPoint = $null
         for ($y = 0; $y -lt $height * 2/3; $y += 3) {
             for ($x = 0; $x -lt $width; $x += 3) {
                 $p = $image.GetPixel($x, $y)
-                if ($y -lt $height/4 -and $p.R -gt 190 -and $p.G -gt 190 -and $p.B -lt 65) { $yellow++ }
-                if ($y -lt $height/4 -and $p.B -gt 190 -and $p.G -gt 190 -and $p.R -lt 65) { $cyan++ }
+                if ($y -lt $height/4 -and $p.R -gt 190 -and $p.G -gt 190 -and $p.B -lt 65) {
+                    if (!$yellow) { $yellowPoint = [Drawing.Point]::new($left + $x, [int]$top + $y) }
+                    $yellow++
+                }
+                if ($y -lt $height/4 -and $p.B -gt 190 -and $p.G -gt 190 -and $p.R -lt 65) {
+                    if (!$cyan) { $cyanPoint = [Drawing.Point]::new($left + $x, [int]$top + $y) }
+                    $cyan++
+                }
                 if ($y -gt $height/3 -and $p.R -gt 180 -and $p.G -gt 180 -and $p.B -gt 180) { $white++ }
             }
         }
-        return [pscustomobject]@{ White=$white; Yellow=$yellow; Cyan=$cyan; Counter=(Read-SeekCounter $image) }
+        return [pscustomobject]@{ White=$white; Yellow=$yellow; Cyan=$cyan; Counter=(Read-SeekCounter $image)
+            YellowPoint=$yellowPoint; CyanPoint=$cyanPoint }
     } finally {
         $graphics.Dispose()
         $image.Dispose()

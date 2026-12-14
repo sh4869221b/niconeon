@@ -147,6 +147,7 @@ func TestWindowsPackagedPosters(t *testing.T) {
 	if !bytes.Equal(v1, readPosterFixture(t, cacheFile(a, "nm9"))) {
 		t.Fatal("offline playback changed the legacy file")
 	}
+	check(a, publicRow)
 	run("remove", a, "", 0)
 	unchanged()
 	run("restored", a, "", 0)
@@ -180,6 +181,27 @@ func TestWindowsPackagedPosters(t *testing.T) {
 	unchanged()
 	if !bytes.Equal(damaged, readPosterFixture(t, posterPath(a))) {
 		t.Fatal("replaced an unreadable key file")
+	}
+
+	drag := commentCache(filepath.Join(parent, "弾幕のドラッグ"))
+	run("drag", drag, dragPosterReply(), 2)
+	store, users, err := openPosterStore(drag)
+	if err != nil || len(users) != 1 {
+		t.Fatal("expected only the first registration after undo")
+	}
+	s, err := drag.loadChecked("sm9", cacheAccess{key: store.key, allowed: singleProfileFile})
+	public, _ := store.key.identify("sm9", testAccount, nil)
+	anonymous, _ := store.key.identify("sm9", testAnonymous, nil)
+	if err != nil || len(s.rows) != 5 || users[0] != public ||
+		s.rows[0].poster != public || s.rows[1].poster != anonymous || s.rows[2].poster != public ||
+		s.rows[3].poster != anonymous || s.rows[4].poster != "" {
+		t.Fatal("wrong author or incomplete snapshot after dragging overlapping labels")
+	}
+	list := readPosterFixture(t, posterPath(drag))
+	comments := readPosterFixture(t, cacheFile(drag, "sm9"))
+	run("drag-restart", drag, "", 0)
+	if !bytes.Equal(list, readPosterFixture(t, posterPath(drag))) || !bytes.Equal(comments, readPosterFixture(t, cacheFile(drag, "sm9"))) {
+		t.Fatal("offline restart changed the NG list or unfiltered snapshot")
 	}
 	t.Log("no default settings, comments or key, no crash log contents")
 }
