@@ -5,6 +5,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -AssemblyName System.Drawing
+Add-Type -Path (Join-Path $PSScriptRoot 'TrialAudio.cs')
 
 function Wait-ForControl([scriptblock]$Find, [string]$Description, [int]$Seconds = 20) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -57,6 +58,14 @@ function Test-PlaybackSpeed([string]$Stage, [double]$Rate) {
     $speed = $delta / $elapsed
     Write-Output ('{0} ({1}) selected {2}, measured {3:F2}× ({4:F3}s media / {5:F3}s elapsed)' -f $Stage, $mode, $value.Current.Value, $speed, $delta, $elapsed)
     if ($value.Current.Value -ne $label -or [Math]::Abs($speed - $Rate) -gt 0.22) { throw "Wrong rate at $Stage" }
+}
+
+# sync.mp4 has a short tone every media second. At 2×, 800 ms covers
+# at least one complete tone even when the first sample falls in silence.
+function Test-PlayerOutput([string]$Stage, [bool]$Muted) {
+    $peak = [TrialAudio]::Measure($app.Id, 800)
+    Write-Output "$Stage audio peak=$peak (muted=$Muted)"
+    if (($peak -gt 0) -eq $Muted) { throw "Unexpected audio output at $Stage" }
 }
 
 # On Server runners the standard dialog exposes its edit and button as
@@ -311,7 +320,7 @@ function Pause-Sample {
     if ($position.Current.Value -ge 3) { throw 'Missed the first demo cue' }
 }
 
-function Test-RejectedSwitch([string]$Path, [string[]]$Reasons, [switch]$Picker, [switch]$Paused) {
+function Test-RejectedSwitch([string]$Path, [string]$Reason, [switch]$Picker, [switch]$Paused) {
     $app.Refresh()
     $title = $app.MainWindowTitle
     $position = Get-PlayerRange '再生位置'
@@ -321,10 +330,7 @@ function Test-RejectedSwitch([string]$Path, [string[]]$Reasons, [switch]$Picker,
     $rate = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $label = $rate.Current.Value
     if ($Picker) { Select-LocalSample '開く' $Path } else { Send-LocalDrop $Path }
-    # The startup timeout itself takes 20 visible seconds.
-    $reason = Wait-ForControl {
-        foreach ($text in $Reasons) { if (Find-NamedElement $window $text) { return $text } }
-    } 'file error' 25
+    Wait-ForControl { Find-NamedElement $window $Reason } $Reason | Out-Null
     if ($Paused) {
         Start-Sleep -Milliseconds 250
         if (!$title.Contains('一時停止') -or $position.Current.Value -ne $before) { throw 'Paused position changed' }
@@ -381,8 +387,11 @@ $unsupported = Join-Path $folder '非対応.webm'
 Copy-Item $clip $unsupported
 $locked = Join-Path $folder '使用中.mp4'
 Copy-Item $clip $locked
-$mediaErrors = @('動画を再生できません。ファイルの破損や対応形式を確認してください。',
-    '動画の最初のフレームを読み取れません', '動画の準備がタイムアウトしました。別の動画を開いてください。')
+$headerError = '動画を再生できません。ファイルの破損や対応形式を確認してください。'
+$frameError = '動画の最初のフレームを読み取れません'
+$formatError = 'ローカルの MP4・M4V・MOV ファイルを選んでください'
+$readError = '動画ファイルを読み取れません'
+$mediaErrors = @($headerError, $frameError, $formatError, $readError, '動画の準備がタイムアウトしました。別の動画を開いてください。')
 $profileDir = Join-Path $folder 'profile'
 New-Item -ItemType Directory $profileDir | Out-Null
 $env:APPDATA = $env:LOCALAPPDATA = $profileDir
@@ -414,8 +423,8 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
             }
             if ($mode -eq 'demo') {
-                Test-RejectedSwitch $badHeader $mediaErrors -Picker
-                Test-RejectedSwitch $unsupported 'ローカルの MP4・M4V・MOV ファイルを選んでください'
+                Test-RejectedSwitch $badHeader $headerError -Picker
+                Test-RejectedSwitch $unsupported $formatError
                 Pause-Sample
                 $volume = Get-PlayerRange '音量'
                 Wait-ForControl {
@@ -425,8 +434,8 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Invoke-PlayerButton '消音'
                 Wait-ForControl { Find-NamedElement $window '消音解除' } 'muted demo' | Out-Null
                 $lock = [IO.File]::Open($locked, 'Open', 'Read', 'None')
-                try { Test-RejectedSwitch $locked '動画ファイルを読み取れません' -Paused } finally { $lock.Dispose() }
-                Test-RejectedSwitch $badFrames $mediaErrors -Paused
+                try { Test-RejectedSwitch $locked $readError -Paused } finally { $lock.Dispose() }
+                Test-RejectedSwitch $badFrames $frameError -Paused
                 Test-PausedPicture $true
                 Select-LocalSample '開く' $replacement
                 Wait-ForSwitch $replacement
@@ -444,17 +453,28 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
             if ($mode -eq 'local') { Test-PlaybackSpeed 'New process' 1 }
             if ($mode -in @('picker', 'bundled')) {
                 Select-Speed '2×'
-                if ($mode -eq 'bundled') { Test-RejectedSwitch $badHeader $mediaErrors }
+                if ($mode -eq 'bundled') {
+                    Test-RejectedSwitch $badHeader $headerError
+                    Test-PlayerOutput 'A after rejected drop' $false
+                }
                 Resume-Player
                 Test-PlaybackSpeed 'A after resume' 2
                 if ($mode -eq 'picker') {
                     Select-LocalSample '開く' $replacement
                     Wait-ForSwitch $replacement
                 } else {
+                    Invoke-PlayerButton '消音'
+                    Wait-ForControl { Find-NamedElement $window '消音解除' } 'muted A' | Out-Null
                     Send-LocalDrop $avReplacement
                     Wait-ForSwitch $avReplacement
                 }
                 Test-PlaybackSpeed 'B after switch' 2
+                if ($mode -eq 'bundled') {
+                    Test-PlayerOutput 'B after switch' $true
+                    Invoke-PlayerButton '消音解除'
+                    Wait-ForControl { Find-NamedElement $window '消音' } 'unmuted B' | Out-Null
+                    Test-PlayerOutput 'B after unmute' $false
+                }
                 Resume-Player
                 Test-PlaybackSpeed 'B after resume' 2
                 Select-Speed '1.5×'
