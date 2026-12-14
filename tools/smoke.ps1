@@ -64,26 +64,19 @@ function Test-PlaybackSpeed([string]$Stage, [double]$Rate) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Threading;
 
 public static class TrialPicker {
     [DllImport("user32.dll")]
     static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll")]
-    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, IntPtr wParam,
         string value, uint flags, uint timeoutMs, out IntPtr result);
     [DllImport("user32.dll")]
-    static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll")]
-    static extern bool GetCursorPos(out long point);
-    [DllImport("user32.dll")]
-    static extern IntPtr WindowFromPoint(long point);
-
-    public static bool OverPlayer(uint appId) {
-        return GetCursorPos(out long point) &&
-            GetWindowThreadProcessId(WindowFromPoint(point), out uint owner) != 0 && owner == appId;
-    }
+    internal static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
     public static void SelectFile(uint appId, IntPtr dialog, IntPtr edit, IntPtr button, string path) {
         foreach (var handle in new[] {edit, button}) {
@@ -99,6 +92,76 @@ public static class TrialPicker {
             result == IntPtr.Zero || !PostMessageW(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero)) {
             throw new InvalidOperationException("The native file picker did not accept the sample");
         }
+    }
+}
+
+// Shell-style OLE source for the synthetic local file. A private STA
+// keeps the drag loop independent of the PowerShell host's COM mode.
+[ComVisible(true), Guid("00000121-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IDropSource {
+    [PreserveSig] int QueryContinueDrag(int escape, uint keys);
+    [PreserveSig] int GiveFeedback(uint effect);
+}
+
+[ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+public sealed class TrialDrop : IDropSource {
+    [DllImport("ole32.dll")]
+    static extern int OleInitialize(IntPtr reserved);
+    [DllImport("ole32.dll")]
+    static extern void OleUninitialize();
+    [DllImport("ole32.dll")]
+    static extern int DoDragDrop(IDataObject data, IDropSource source, uint allowed, out uint effect);
+    [DllImport("user32.dll")]
+    static extern bool GetCursorPos(out long point);
+    [DllImport("user32.dll")]
+    static extern IntPtr WindowFromPoint(long point);
+
+    static bool OverPlayer(uint appId) {
+        return GetCursorPos(out long point) &&
+            TrialPicker.GetWindowThreadProcessId(WindowFromPoint(point), out uint owner) != 0 && owner == appId;
+    }
+
+    const uint Copy = 1;
+    const int Drop = 0x40100, Cancel = 0x40101;
+    readonly uint owner;
+    readonly long deadline = Environment.TickCount64 + 5000;
+    bool accepted;
+
+    TrialDrop(uint appId) { owner = appId; }
+
+    public int QueryContinueDrag(int escape, uint keys) {
+        if (escape != 0 || Environment.TickCount64 > deadline || !OverPlayer(owner)) return Cancel;
+        return accepted ? Drop : 0;
+    }
+
+    public int GiveFeedback(uint effect) {
+        accepted = (effect & Copy) != 0;
+        // Release on this source thread's own queue after DragEnter.
+        const uint WM_LBUTTONUP = 0x0202;
+        TrialPicker.PostMessageW(IntPtr.Zero, WM_LBUTTONUP, IntPtr.Zero, IntPtr.Zero);
+        return 0;
+    }
+
+    public static void Send(uint appId, IDataObject data) {
+        Exception failure = null;
+        var thread = new Thread(() => {
+            try {
+                Marshal.ThrowExceptionForHR(OleInitialize(IntPtr.Zero));
+                try {
+                    if (!OverPlayer(appId)) throw new InvalidOperationException("Unexpected drop target");
+                    var source = new TrialDrop(appId);
+                    int hr = DoDragDrop(data, source, Copy, out uint effect);
+                    if (hr != Drop || effect != Copy) {
+                        throw new InvalidOperationException($"DoDragDrop 0x{hr:X8}, effect={effect}, accepted={source.accepted}");
+                    }
+                } finally { OleUninitialize(); }
+            } catch (Exception e) { failure = e; }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(10000)) throw new TimeoutException("OLE file drop timed out");
+        if (failure != null) throw failure;
     }
 }
 '@
@@ -131,42 +194,9 @@ function Send-LocalDrop([string]$Path) {
     $bounds = $window.Current.BoundingRectangle
     $data = [Windows.Forms.DataObject]::new()
     $data.SetData([Windows.Forms.DataFormats]::FileDrop, [string[]]@($Path))
-    $source = [Windows.Forms.Control]::new()
-    try {
-        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
-        if (![TrialPicker]::OverPlayer($app.Id)) { throw 'Drop target is not this player' }
-        # OLE asks QueryContinueDrag before DragEnter. Wait for the
-        # player's Copy feedback before releasing the synthetic drag.
-        $source.Tag = @{ Owner=$app.Id; Ready=$false; Timer=[Diagnostics.Stopwatch]::StartNew(); Checks=0; Feedback=0 }
-        $source.add_GiveFeedback({
-            param($sender, $eventArgs)
-            $sender.Tag.Feedback++
-            $sender.Tag.Ready = $eventArgs.Effect -eq [Windows.Forms.DragDropEffects]::Copy
-            # This source has no physical mouse. Move one pixel within
-            # the player to trigger the next OLE query.
-            $point = [Windows.Forms.Cursor]::Position
-            $point.X = $point.X -bxor 1
-            [Windows.Forms.Cursor]::Position = $point
-        })
-        $source.add_QueryContinueDrag({
-            param($sender, $eventArgs)
-            $sender.Tag.Checks++
-            $eventArgs.Action = if ($sender.Tag.Timer.Elapsed.TotalSeconds -gt 5 -or ![TrialPicker]::OverPlayer($sender.Tag.Owner)) {
-                'Cancel'
-            } elseif ($sender.Tag.Ready) {
-                'Drop'
-            } else {
-                'Continue'
-            }
-        })
-        $effect = $source.DoDragDrop($data, [Windows.Forms.DragDropEffects]::Copy)
-        if ($effect -ne [Windows.Forms.DragDropEffects]::Copy) {
-            throw "Drop failed ($effect, queries=$($source.Tag.Checks), feedback=$($source.Tag.Feedback), ready=$($source.Tag.Ready))"
-        }
-        Write-Output "OLE drop accepted: $([IO.Path]::GetFileName($Path))"
-    } finally {
-        $source.Dispose()
-    }
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
+    [TrialDrop]::Send($app.Id, $data)
+    Write-Output "OLE drop accepted: $([IO.Path]::GetFileName($Path))"
 }
 
 function Wait-ForSwitch([string]$Path) {
@@ -259,6 +289,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Resume-Player
                 Test-PlaybackSpeed 'B after resume' 2
                 Select-Speed '1.5×'
+                Test-PlaybackSpeed 'B after manual change' 1.5
                 if ($mode -eq 'picker') { Send-LocalDrop $third } else { Select-LocalSample '開く' $third }
                 Wait-ForSwitch $third
                 Test-PlaybackSpeed 'C after switch' 1.5
