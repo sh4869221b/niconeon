@@ -271,6 +271,9 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	app.replace(testStream(t), "デモ.mp4", true)
 	view := ui.NewTester(app.draw, 800, 500)
 	click(t, view, "弾幕")
+	click(t, view, "文字サイズ 26")
+	view.Type("39")
+	click(t, view, "適用")
 	app.openSelection([]string{"bad.webm"})
 	view.Frame()
 	if app.current.visible || !app.settings.values.DanmakuHidden || app.message == "" {
@@ -297,7 +300,8 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	click(t, view, "弾幕")
 	view.Frame()
 	checkSeekRows(t, p, 5*time.Second, 1)
-	if p.danmaku.active[0].body != "sm42" || p.pending != nil || !p.stream.Paused() || p.stream.Position() != 5*time.Second {
+	if p.danmaku.active[0].body != "sm42" || p.danmaku.active[0].fontSize != 39*p.danmaku.height/360 ||
+		p.pending != nil || !p.stream.Paused() || p.stream.Position() != 5*time.Second {
 		t.Fatal("showing comments did not use the new file's cues and paused time")
 	}
 }
@@ -592,6 +596,9 @@ func TestChangeIDWhilePaused(t *testing.T) {
 	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "sm9" {
 		t.Fatal("missing initial cue")
 	}
+	click(t, view, "文字サイズ 26")
+	view.Type("35")
+	click(t, view, "適用")
 	click(t, view, "ID 変更")
 	click(t, view, "動画ID")
 	view.Key(ui.Ctrl, ui.KeyA)
@@ -602,7 +609,8 @@ func TestChangeIDWhilePaused(t *testing.T) {
 	}
 	waitFor(t, updates)()
 	view.Frame()
-	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "so75" || !p.stream.Paused() || p.stream.Position() != 2*time.Second {
+	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "so75" ||
+		p.danmaku.active[0].fontSize != 35*p.danmaku.height/360 || !p.stream.Paused() || p.stream.Position() != 2*time.Second {
 		t.Fatal("new response did not use the same paused video clock")
 	}
 }

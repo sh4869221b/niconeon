@@ -1,0 +1,148 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestFontSizeInput(t *testing.T) {
+	for _, raw := range []string{"", " ", "0", "11", "73", "-26", "+26", "26.5", "1e2", "26%", "26px", "２６", "123", "9999999999999999999999"} {
+		if _, ok := parseFontSize(raw); ok {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	for raw, want := range map[string]danmakuFontSize{"12": 12, " 26 ": 26, "39": 39, "72": 72} {
+		if got, ok := parseFontSize(raw); !ok || got != want {
+			t.Errorf("parsed %q as %d, accepted=%t", raw, got, ok)
+		}
+	}
+}
+
+func TestFontSizeEditor(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.settings.save = func(playerSettings) error { t.Error("unexpected save"); return nil }
+	a.post = func(func()) {}
+	a.replace(testStream(t), "A.mp4", true)
+	p := a.current
+	p.stream.Pause()
+	view := ui.NewTester(a.draw, 640, 400)
+	view.SetScale(1.5)
+	for i := 0; i < 20 && !view.Focused("文字サイズ 26"); i++ {
+		view.Key(0, ui.KeyTab)
+	}
+	view.Key(0, ui.KeySpace)
+	for _, raw := range []string{"123", "11", "73", "26.5", "26%"} {
+		if !view.Focused("標準文字サイズ") {
+			t.Fatalf("missing input focus: %q", view.Texts())
+		}
+		view.Type(raw)
+		view.Key(0, ui.KeyEnter)
+		if !view.HasText("範囲内の半角整数を入力してください。") || !p.stream.Paused() ||
+			a.settings.values.DanmakuFontSize != 26 || a.settings.queue != nil {
+			t.Fatalf("rejection of %q changed playback or preferences: %q", raw, view.Texts())
+		}
+	}
+	for _, name := range []string{"標準文字サイズ", "適用", "既定値に戻す（26）", "閉じる"} {
+		if el, ok := view.Access(name); !ok || el.Offscreen || el.Bounds.W < 15 || el.Bounds.H < 15 ||
+			el.Bounds.X+el.Bounds.W > 640 || el.Bounds.Y+el.Bounds.H > 400 {
+			t.Errorf("inaccessible %q: %+v", name, el)
+		}
+	}
+	view.Type("39")
+	view.Key(0, ui.KeyEscape)
+	if !view.Focused("文字サイズ 26") {
+		t.Fatal("Escape did not return to the original size")
+	}
+	click(t, view, "文字サイズ 26")
+	if el, ok := view.Access("標準文字サイズ"); !ok || el.Value != "26" {
+		t.Fatalf("cancelled draft retained: %+v", el)
+	}
+	click(t, view, "適用")
+	if a.settings.queue != nil || !p.stream.Paused() {
+		t.Fatal("unchanged size caused a write or resumed playback")
+	}
+}
+
+func TestFontSizeAtMediaTime(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			a := newApplication()
+			defer a.close()
+			a.replace(testStream(t), "A.mp4", false)
+			p := a.current
+			p.cues = makeDanmakuCues([]timedComment{
+				{Body: "old", VposMs: 2000, Commands: []string{"ue"}},
+				{Body: "TEST", VposMs: 4000, Commands: []string{"red"}},
+				{Body: "TEST", VposMs: 4000, Commands: []string{"big", "green"}},
+				{Body: "TEST", VposMs: 4000, Commands: []string{"small", "cyan"}},
+				{Body: "bottom", VposMs: 4900, Commands: []string{"shita", "#123456"}},
+				{Body: "next", VposMs: 5001, Commands: []string{"shita"}},
+			})
+			original := slices.Clone(p.cues)
+			d := &p.danmaku
+			// Inspect each rebuild, including the one that accepted the edit.
+			view := ui.NewTester(func(c *ui.Context) {
+				a.draw(c)
+				ms := p.stream.Position().Milliseconds()
+				for _, item := range d.active {
+					want := max(6, item.style.size*float32(a.settings.values.DanmakuFontSize)/26*d.height/360)
+					if d.last != ms || item.start > ms || item.end <= ms || item.fontSize != want {
+						t.Fatalf("media=%d overlay=%d want size=%g, got %+v", ms, d.last, want, item)
+					}
+				}
+			}, 1060, 720)
+			if scale >= 1.5 {
+				view.SetSize(640, 400)
+			}
+			view.SetScale(scale)
+			click(t, view, "一時停止")
+			p.seek(5 * time.Second)
+			view.Frame()
+			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
+			before := slices.Clone(d.active)
+			click(t, view, "文字サイズ 26")
+			view.Type("39")
+			view.Key(0, ui.KeyEnter)
+			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
+			if !p.stream.Paused() || p.stream.Position() != 5*time.Second || !view.Focused("文字サイズ 39") {
+				t.Fatal("edit moved or resumed the movie, or lost focus")
+			}
+			for i, base := range []float32{26, 38, 15, 26} {
+				old, item := before[i], d.active[i]
+				if old.fontSize != base*d.height/360 || item.style != old.style || item.width <= old.width ||
+					item.height <= old.height || item.fontSize != base*1.5*d.height/360 {
+					t.Fatalf("size or style mismatch: %+v -> %+v", old, item)
+				}
+				t.Logf("scale=%g viewport=%.1fx%.1f row=%d font=%.2f -> %.2f y=%.2f -> %.2f color=#%06x",
+					scale, d.width, d.height, item.row, old.fontSize, item.fontSize, old.y, item.y, item.style.rgb)
+			}
+			if d.active[0].x(5000, d.width) >= before[0].x(5000, d.width) ||
+				d.active[1].y < d.active[0].height || d.active[2].y < d.active[1].y+d.active[1].height ||
+				d.active[3].y != d.height-d.active[3].height {
+				t.Fatal("moving or fixed labels did not reflow")
+			}
+			click(t, view, "文字サイズ 39")
+			click(t, view, "既定値に戻す（26）")
+			if !slices.Equal(d.active, before) || !p.stream.Paused() {
+				t.Fatal("reset did not restore the paused geometry")
+			}
+			click(t, view, "再生")
+			click(t, view, "文字サイズ 26")
+			view.Type("32")
+			view.Advance(time.Millisecond)
+			click(t, view, "適用")
+			checkSeekRows(t, p, 5001*time.Millisecond, 1, 2, 3, 4, 5)
+			view.Advance(1999 * time.Millisecond)
+			view.Frame()
+			checkSeekRows(t, p, 7*time.Second, 4, 5)
+			if !p.stream.Playing() || p.stream.Position() != 7*time.Second || d.fontSize != 32 || !slices.Equal(p.cues, original) {
+				t.Fatal("edit interrupted playback or modified the source cues")
+			}
+		})
+	}
+}

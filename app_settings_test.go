@@ -73,8 +73,8 @@ func TestDanmakuRestartWhileSaving(t *testing.T) {
 	a := newApplication()
 	a.loadSettings()
 	defer a.close()
-	// Hold the first toggle on disk while the user edits the list and
-	// changes visibility again. Close before the UI sees any completions.
+	// Hold the first toggle on disk while the user edits the size, list
+	// and visibility. Close before the UI sees any completions.
 	started, release := make(chan struct{}), make(chan struct{}, 1)
 	defer close(release)
 	save := a.settings.save
@@ -95,6 +95,9 @@ func TestDanmakuRestartWhileSaving(t *testing.T) {
 	}
 	click(t, view, "弾幕")
 	waitFor(t, started)
+	click(t, view, "文字サイズ 26")
+	view.Type("39")
+	click(t, view, "適用")
 	click(t, view, "速度を編集")
 	view.Type("1.15")
 	click(t, view, "追加して適用")
@@ -106,6 +109,7 @@ func TestDanmakuRestartWhileSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(writes) != 2 || !writes[0].DanmakuHidden || !writes[1].DanmakuHidden ||
+		writes[0].DanmakuFontSize != 26 || writes[1].DanmakuFontSize != 39 ||
 		writes[0].rate() != 1.5 || !slices.Equal(writes[0].RatePresets, []int{75, 100, 150}) ||
 		writes[1].rate() != 1.15 || !slices.Equal(writes[1].RatePresets, []int{75, 100, 115, 150}) {
 		t.Fatalf("unexpected writes: %+v", writes)
@@ -124,7 +128,10 @@ func TestDanmakuRestartWhileSaving(t *testing.T) {
 		!slices.Equal(b.settings.values.RatePresets, writes[1].RatePresets) || b.settings.queue != nil {
 		t.Fatalf("first frame: visible=%t, settings=%+v", box.Checked, b.settings.values)
 	}
-	t.Logf("closed with pending writes, restarted hidden at %g× with %v", p.stream.Rate(), b.settings.values.RatePresets)
+	if !view.HasText("文字サイズ 39") || b.settings.values.DanmakuFontSize != 39 {
+		t.Fatal("hidden restart lost the edited size")
+	}
+	t.Logf("closed with pending writes, restarted hidden at %g× with %v, font size %d", p.stream.Rate(), b.settings.values.RatePresets, b.settings.values.DanmakuFontSize)
 }
 
 func TestSettingsSaveCompletion(t *testing.T) {

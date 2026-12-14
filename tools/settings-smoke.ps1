@@ -37,6 +37,7 @@ foreach ($case in @(
     @{Name='valid'; Volume=37; Body=' { "version": 1, "volumePercent": 37 } '}
     @{Name='corrupt'; Volume=50; Body='{"version":1,'; Warn=$true}
     @{Name='invalid visibility'; Volume=50; Body='{"version":1,"danmakuHidden":null}'; Warn=$true}
+    @{Name='invalid size'; Volume=50; Body='{"version":1,"volumePercent":37,"danmakuFontSize":73}'; Warn=$true}
     @{Name='future'; Volume=50; Body='{"version":2,"volumePercent":92}'; Warn=$true}
     @{Name='locked'; Volume=50; Body='{"version":1,"volumePercent":12,"danmakuHidden":true}'; Warn=$true}
 )) {
@@ -63,9 +64,17 @@ foreach ($case in @(
         }
         $overlay = (Find-Control '弾幕').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
         if ($overlay.Current.ToggleState -ne 'On') { throw "Expected visible by default in $($case.Name)" }
+        $size = Wait-ForPlayer { Find-Control '文字サイズ 26' } 'default font size'
         if ($case.Warn) {
             $overlay.Toggle()
             Wait-ForPlayer { if ($overlay.Current.ToggleState -eq 'Off') { $true } } 'session-only toggle' | Out-Null
+            $size.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $field = Wait-ForPlayer { Find-Control '標準文字サイズ' } 'font size editor'
+            $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+            $value.SetValue('39')
+            Wait-ForPlayer { if ($value.Current.Value -eq '39') { $true } } 'typed size' | Out-Null
+            (Find-Control '適用').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Wait-ForPlayer { Find-Control '文字サイズ 39' } 'session-only size change' | Out-Null
             if (!(Find-Control $notice)) { throw 'Lost recovery notice' }
         }
         if ($case.Name -eq 'valid') {
@@ -94,5 +103,5 @@ foreach ($case in @(
     } elseif (Test-Path -LiteralPath $path) {
         throw 'First run wrote a settings file'
     }
-    Write-Output ('{0}: {1}%, notice={2}, visible by default, resumed {3:F3}s -> {4:F3}s, no settings write' -f $case.Name, $volume, [bool]$case.Warn, $before, $after)
+    Write-Output ('{0}: {1}%, notice={2}, visible at size 26 by default, resumed {3:F3}s -> {4:F3}s, no settings write' -f $case.Name, $volume, [bool]$case.Warn, $before, $after)
 }
