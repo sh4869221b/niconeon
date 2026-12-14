@@ -17,6 +17,7 @@ func checkSeekRows(t *testing.T, p *playback, at time.Duration, want ...uint16) 
 	for _, item := range d.active {
 		rows = append(rows, item.row)
 	}
+	t.Logf("media=%v overlay=%d ms source rows=%v", at, d.last, rows)
 	if !p.visible || d.last != at.Milliseconds() || !slices.Equal(rows, want) {
 		t.Fatalf("media=%v overlay=%d ms visible=%t rows=%v, want %v", at, d.last, p.visible, rows, want)
 	}

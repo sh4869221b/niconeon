@@ -263,6 +263,37 @@ function Get-PlayerRange([string]$Name) {
     return $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
 }
 
+# Recognize the seek targets in generate_sample.py's seven-segment counter.
+# Scan across the four vertical strokes above and below the middle. The
+# middle stroke of the units digit distinguishes 00 from 08.
+function Read-SeekCounter([Drawing.Bitmap]$Image) {
+    $w = $Image.Width
+    $rows = foreach ($line in 110, 154) {
+        $y = [int]($Image.Height * $line / 270)
+        $bars = 0, 0, 0, 0
+        for ($x = 0; $x -lt $w; $x += 3) {
+            $p = $Image.GetPixel($x, $y)
+            if ($p.R -le 180 -or $p.G -le 180 -or $p.B -le 180) { continue }
+            if ($x -lt $w/3) { $bars[0] = 1 }
+            elseif ($x -lt $w/2) { $bars[1] = 1 }
+            elseif ($x -lt $w*2/3) { $bars[2] = 1 }
+            else { $bars[3] = 1 }
+        }
+        $bars -join ''
+    }
+    $middle = 0
+    for ($y = [int]($Image.Height * 0.44); $y -lt $Image.Height * 0.54; $y += 3) {
+        $p = $Image.GetPixel([int]($w*2/3), $y)
+        if ($p.R -gt 180 -and $p.G -gt 180 -and $p.B -gt 180) { $middle = 1; break }
+    }
+    switch (($rows + $middle) -join ' ') {
+        '1111 1111 0' { return 0 }
+        '1110 1101 1' { return 5 }
+        '0111 0111 0' { return 10 }
+        default { return -1 }
+    }
+}
+
 # The fixture has a white counter and no yellow or cyan in the top strip.
 # Sample only the player on the hosted runner, in memory.
 function Get-PictureSamples {
@@ -284,7 +315,7 @@ function Get-PictureSamples {
                 if ($y -gt $height/3 -and $p.R -gt 180 -and $p.G -gt 180 -and $p.B -gt 180) { $white++ }
             }
         }
-        return [pscustomobject]@{ White=$white; Yellow=$yellow; Cyan=$cyan }
+        return [pscustomobject]@{ White=$white; Yellow=$yellow; Cyan=$cyan; Counter=(Read-SeekCounter $image) }
     } finally {
         $graphics.Dispose()
         $image.Dispose()
@@ -312,14 +343,17 @@ function Test-SeekPicture([double]$Target, [string]$Cue, [switch]$Playing) {
             if ($at -ge 3) { throw 'Missed the first fixed cue after resume' }
         } elseif ([Math]::Abs($at - $Target) -gt 0.02) { return }
         $p = Get-PictureSamples
-        if ($p.White -lt 30) { return }
-        if ($Cue -eq 'yellow') { if ($p.Yellow -lt 5 -or $p.Cyan -ne 0) { return } }
-        elseif ($Cue -eq 'cyan') { if ($p.Cyan -lt 5 -or $p.Yellow -ne 0) { return } }
-        elseif ($p.Yellow -ne 0 -or $p.Cyan -ne 0) { return }
+        if ($p.White -lt 30 -or (!$Playing -and $p.Counter -ne $Target)) { return }
+        switch ($Cue) {
+            'yellow' { if ($p.Yellow -lt 5 -or $p.Cyan -ne 0) { return } }
+            'cyan'   { if ($p.Cyan -lt 5 -or $p.Yellow -ne 0) { return } }
+            'hidden' { if ($p.Yellow -ne 0 -or $p.Cyan -ne 0) { return } }
+            default  { throw "Unexpected cue $Cue" }
+        }
         $p
     } "$state $Cue at ${Target}s" 6
-    Write-Output ("Demo seek ({0}) {1:F3}s {2}: white={3}, yellow={4}, cyan={5}" -f
-        $state, $position.Current.Value, $Cue, $picture.White, $picture.Yellow, $picture.Cyan)
+    Write-Output ("Demo seek ($mode, {0}) {1:F3}s {2}: counter={3:D2}, white={4}, yellow={5}, cyan={6}" -f
+        $state, $position.Current.Value, $Cue, $picture.Counter, $picture.White, $picture.Yellow, $picture.Cyan)
 }
 
 function Pause-Sample([switch]$CheckSeek) {
@@ -329,7 +363,7 @@ function Pause-Sample([switch]$CheckSeek) {
     # MyGo's UIA SetValue moves one keyboard step towards the target.
     # Rewind, then pause at a nonzero position inside the first fixed cue.
     Wait-ForControl {
-        if ($position.Current.Value -lt 0.05) { return $true }
+        if ($position.Current.Value -eq 0 -or (!$CheckSeek -and $position.Current.Value -lt 0.05)) { return $true }
         $position.SetValue(0)
     } 'rewind' | Out-Null
     if ($CheckSeek) {
@@ -489,6 +523,10 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Wait-ForSwitch $third
             }
             if ($mode -eq 'local') { Test-PlaybackSpeed 'New process' 1 }
+            if ($mode -eq 'bundled') {
+                Pause-Sample -CheckSeek
+                Invoke-PlayerButton '再生'
+            }
             if ($mode -in @('picker', 'bundled')) {
                 Select-Speed '2×'
                 if ($mode -eq 'bundled') {
