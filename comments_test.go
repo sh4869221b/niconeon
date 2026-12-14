@@ -79,9 +79,9 @@ func TestPublicComments(t *testing.T) {
 			return nil, nil
 		}
 	})}
-	rows, err := source.fetch(t.Context(), "sm9")
-	cues := makeDanmakuCues(rows)
-	if err != nil || requests != 2 || !watch.Body.(*observedBody).closed || !threads.Body.(*observedBody).closed {
+	result, err := source.fetch(t.Context(), "sm9")
+	cues := makeDanmakuCues(result.rows)
+	if err != nil || !result.cacheable || requests != 2 || !watch.Body.(*observedBody).closed || !threads.Body.(*observedBody).closed {
 		t.Fatalf("got %d requests, %v", requests, err)
 	}
 	if len(cues) != 3 || cues[0].body != "早い" || cues[0].start != -500 || cues[1].body != "同時" ||
@@ -176,9 +176,9 @@ func TestCommentsFailClosed(t *testing.T) {
 				res.Header.Set("Location", "https://example.invalid/")
 				return &res, nil
 			})}
-			cues, err := source.fetch(t.Context(), "sm9")
-			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || cues != nil || requests != len(queue) {
-				t.Fatalf("requests=%d, error=%v, rows=%d", requests, err, len(cues))
+			result, err := source.fetch(t.Context(), "sm9")
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || result.cacheable || result.rows != nil || requests != len(queue) {
+				t.Fatalf("requests=%d, error=%v, rows=%d", requests, err, len(result.rows))
 			}
 			for _, res := range queue {
 				if !res.Body.(*observedBody).closed {
@@ -241,8 +241,8 @@ func TestCommentsReadLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rows, err := blocks.decode(nil); err != nil || len(rows) != 3 {
-			t.Fatalf("chunked decode: %v, rows=%d", err, len(rows))
+		if result, err := blocks.decode(nil); err != nil || len(result.rows) != 3 {
+			t.Fatalf("chunked decode: %v, rows=%d", err, len(result.rows))
 		}
 		broken := io.MultiReader(strings.NewReader(testThreads), iotest.ErrReader(io.ErrUnexpectedEOF))
 		if _, err := readCommentBlocks(broken, length); err == nil {
@@ -253,13 +253,13 @@ func TestCommentsReadLimits(t *testing.T) {
 		t.Fatal("accepted oversized response")
 	}
 	for i := 0; i <= len(testThreads); i++ {
-		rows, err := (commentBlocks{[]byte(testThreads[:i]), []byte(testThreads[i:])}).decode(nil)
-		if err != nil || len(rows) != 3 {
+		result, err := (commentBlocks{[]byte(testThreads[:i]), []byte(testThreads[i:])}).decode(nil)
+		if err != nil || len(result.rows) != 3 {
 			t.Fatalf("split at byte %d: %v", i, err)
 		}
 	}
 	var b strings.Builder
-	b.WriteString(`{"meta":{"status":200},"data":{"threads":[{"comments":[`)
+	b.WriteString(`{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[`)
 	for i := 0; i < nativeCommentLimit+10; i++ {
 		if i > 0 {
 			b.WriteByte(',')
@@ -267,8 +267,10 @@ func TestCommentsReadLimits(t *testing.T) {
 		fmt.Fprintf(&b, `{"vposMs":%d,"body":"%d","commands":["ue"]}`, (nativeCommentLimit-i+10)%99, i)
 	}
 	b.WriteString(`]}]}}`)
-	rows, err := (commentBlocks{[]byte(b.String())}).decode(nil)
-	if err != nil || len(rows) != nativeCommentLimit {
+	expected := map[threadTarget]bool{{"1", "main"}: true}
+	result, err := (commentBlocks{[]byte(b.String())}).decode(expected)
+	rows := result.rows
+	if err != nil || len(rows) != nativeCommentLimit || result.cacheable {
 		t.Fatalf("row limit %d, %v", len(rows), err)
 	}
 	sortCommentRows(rows)

@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type fetchComments func(context.Context, string) ([]timedComment, error)
+type fetchComments func(context.Context, string) (fetchedComments, error)
 
 type commentJob struct {
 	cancel context.CancelFunc
@@ -87,9 +87,9 @@ func (p *playback) request(raw string, a *application) {
 	fetch, post := a.fetch, a.post
 	go func() {
 		defer cancel()
-		rows, err := fetch(ctx, id)
+		result, err := fetch(ctx, id)
 		fetchedAt := time.Now().UTC()
-		cues := makeDanmakuCues(rows)
+		cues := makeDanmakuCues(result.rows)
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -111,8 +111,8 @@ func (p *playback) request(raw string, a *application) {
 				p.cues = cues
 				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
 			}
-			if err == nil && rows != nil {
-				a.cache.enqueue(commentSnapshot{id, fetchedAt, rows}, p, job, post)
+			if err == nil && result.cacheable {
+				a.cache.enqueue(commentSnapshot{id, fetchedAt, result.rows}, p, job, post)
 			}
 		})
 	}()

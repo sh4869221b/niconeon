@@ -11,10 +11,11 @@ import (
 
 // Leave the envelope and thread metadata to encoding/json. Their two arrays
 // share a retention budget, even when a thread has many filtered rows.
-func (parts commentBlocks) decode(expected map[threadTarget]bool) ([]timedComment, error) {
+func (parts commentBlocks) decode(expected map[threadTarget]bool) (fetchedComments, error) {
 	var envelope streamEnvelope[struct{ Threads commentThreads }]
 	threads := &envelope.Data.Threads
 	threads.expected = expected
+	threads.incomplete = len(expected) == 0
 	// A brace count is only a capacity hint. Bound it for deeply nested
 	// metadata and strings containing braces. The decoder enforces the cap.
 	var n, braces int
@@ -34,31 +35,29 @@ func (parts commentBlocks) decode(expected map[threadTarget]bool) ([]timedCommen
 		}
 		err = jsonv2.UnmarshalRead(io.MultiReader(readers...), &envelope, guestJSON)
 	}
-	if err != nil || !threads.seen || !threads.hasThread || len(expected) != 0 {
-		return nil, errInvalidStreamJSON
+	if err != nil || !threads.seen {
+		return fetchedComments{}, errInvalidStreamJSON
 	}
 	if _, err := envelope.result(); err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
-	// An explicit empty result is authoritative only when no thread
-	// reports comments and no received rows were lost to filtering.
-	if threads.nonempty && len(threads.rows) == 0 {
-		return nil, nil
-	}
-	return threads.rows, nil
+	// Missing forks and unusable rows must not suppress usable live cues.
+	complete := !threads.incomplete && len(expected) == 0
+	return fetchedComments{rows: threads.rows, cacheable: complete}, nil
 }
 
 type commentThreads struct {
-	commands            []string
-	rows                []timedComment
-	expected            map[threadTarget]bool
-	seen                bool
-	hasThread, nonempty bool
+	commands   []string
+	rows       []timedComment
+	expected   map[threadTarget]bool
+	seen       bool
+	incomplete bool
 }
 
 type boundedThreadRows struct {
-	parent *commentThreads
-	seen   bool
+	parent  *commentThreads
+	seen    bool
+	hasRows bool
 }
 
 // Accept a single array, never merge multiple copies of the response.
@@ -98,19 +97,29 @@ func (threads *commentThreads) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			CommentCount int64
 			Comments     boundedThreadRows
 		}
+		first := len(threads.rows)
 		thread.Comments = boundedThreadRows{parent: threads}
-		if err := jsonv2.UnmarshalDecode(d, &thread); err != nil || !thread.Comments.seen {
+		if err := jsonv2.UnmarshalDecode(d, &thread); err != nil {
 			return errInvalidStreamJSON
 		}
-		if threads.expected != nil {
+		// A missing or fully filtered list is not an authoritative zero.
+		if !thread.Comments.seen || len(threads.rows) == first && (thread.Comments.hasRows || thread.CommentCount != 0) {
+			threads.incomplete = true
+		}
+		if thread.ID == "" || thread.Fork == "" {
+			// Legacy replies with no thread metadata were displayable.
+			// Discard an ambiguous partial identity, retaining other forks.
+			threads.incomplete = true
+			if thread.ID != "" || thread.Fork != "" {
+				threads.rows = threads.rows[:first]
+			}
+		} else if threads.expected != nil {
 			target := threadTarget{thread.ID, thread.Fork}
 			if !threads.expected[target] {
 				return errInvalidStreamJSON
 			}
 			delete(threads.expected, target)
 		}
-		threads.hasThread = true
-		threads.nonempty = threads.nonempty || thread.CommentCount != 0
 		return nil
 	})
 }
@@ -119,7 +128,7 @@ func (comments *boundedThreadRows) UnmarshalJSONFrom(d *jsontext.Decoder) error 
 	parent := comments.parent
 	var row timedComment
 	return commentArray(d, &comments.seen, func() error {
-		parent.nonempty = true
+		comments.hasRows = true
 		keep := len(parent.rows) < nativeCommentLimit
 		row = timedComment{}
 		if err := parent.readCommentRow(d, &row, keep); err != nil {
@@ -127,6 +136,8 @@ func (comments *boundedThreadRows) UnmarshalJSONFrom(d *jsontext.Decoder) error 
 		}
 		if keep {
 			parent.rows = appendNativeComment(parent.rows, row)
+		} else {
+			parent.incomplete = true
 		}
 		return nil
 	})
@@ -137,6 +148,10 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 	first, err := d.ReadToken()
 	if err != nil {
 		return err
+	}
+	if first.Kind() == 'n' {
+		threads.incomplete = true
+		return nil
 	}
 	if first.Kind() != '{' {
 		return errInvalidStreamJSON
@@ -155,10 +170,14 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 		}
 		switch commentField(t.String()) {
 		case "body":
-			if body || d.PeekKind() != '"' {
+			kind := d.PeekKind()
+			if body || kind != '"' && kind != 'n' {
 				return errInvalidStreamJSON
 			}
 			body = true
+			if kind == 'n' {
+				threads.incomplete = true
+			}
 			if keep {
 				err = jsonv2.UnmarshalDecode(d, &row.Body)
 			} else {
@@ -173,7 +192,12 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 			if e != nil {
 				return e
 			}
-			row.VposMs, err = strconv.ParseInt(string(v), 10, 64)
+			if v[0] == 'n' {
+				threads.incomplete = true
+				row.VposMs = -1
+			} else {
+				row.VposMs, err = strconv.ParseInt(string(v), 10, 64)
+			}
 		case "commands":
 			if commands {
 				return errInvalidStreamJSON
@@ -192,7 +216,8 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 		}
 	}
 	if !body || !vpos {
-		return errInvalidStreamJSON
+		threads.incomplete = true
+		row.Body = ""
 	}
 	return nil
 }

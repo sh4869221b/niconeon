@@ -129,10 +129,13 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 			parseCommentStyle(s.rows[0].Commands) != (commentStyle{topComment, 38, 0xffff00}) {
 			t.Fatalf("wrong cache after process exit for %s: %v", id, err)
 		}
-		t.Logf("reopened %s with one expected row, fetched %s", id, s.fetchedAt)
+		if _, err := os.Lstat(filepath.Join(string(store), appName, "comments", id+".lock")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("lock left after exit for %s: %v", id, err)
+		}
+		t.Logf("reopened %s with one expected row and no lock, fetched %s", id, s.fetchedAt)
 		return s
 	}
-	const reply = `{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[{"vposMs":0,"body":"FIRST","commands":["ue","yellow","big"],"userId":"ignored"}]},{"id":"1","fork":"owner","comments":[]}]}}`
+	reply := strings.Replace(guestThreads(mainThread, ownerThread), "LIVE", "FIRST", 1)
 	const ok = "コメント 1 件"
 	run("filename", "sm9", reply, ok, "yellow")
 	first := check("sm9", "FIRST")
@@ -141,6 +144,15 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	}
 	run("manual", "nm9", strings.Replace(reply, "FIRST", "SECOND", 1), ok, "yellow")
 	check("nm9", "SECOND")
+	for _, partial := range []string{
+		guestThreads(mainThread),
+		guestThreads(strings.Replace(mainThread, liveRow, liveRow+`,{"body":"no time"},{"vposMs":1}`, 1), ownerThread),
+	} {
+		run("filename", "sm9", partial, ok, "yellow")
+		if !check("sm9", "FIRST").fetchedAt.Equal(first.fetchedAt) {
+			t.Fatal("live display of a partial reply replaced the last complete snapshot")
+		}
+	}
 	run("filename", "sm9", "", "コメントを取得できませんでした（HTTP 503）", "hidden")
 	const noComments = "表示できるコメントはありません"
 	run("filename", "sm9", strings.Replace(emptyThreads, `"commentCount":0`, `"commentCount":1`, 1), noComments, "hidden")

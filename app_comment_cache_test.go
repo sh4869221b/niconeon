@@ -79,12 +79,9 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 		"reported comments missing": strings.Replace(emptyThreads, `"commentCount":0`, `"commentCount":1`, 1),
 		"null comments":             strings.Replace(emptyThreads, `"comments":[]`, `"comments":null`, 1),
 		"unknown thread":            strings.Replace(testThreads, `"id":"1"`, `"id":"2"`, 1),
-		"missing fork":              strings.Replace(testThreads, `,"fork":"main"`, "", 1),
 		"duplicate thread":          strings.Replace(testThreads, `"owner"`, `"main"`, 1),
 		"partial response":          strings.Replace(emptyThreads, `,{"id":"1","fork":"owner","comments":[]}`, "", 1),
 		"duplicate body":            strings.Replace(testThreads, `"body":"早い"`, `"body":"x","BODY":"早い"`, 1),
-		"missing time":              strings.Replace(testThreads, `"vposMs":500,`, "", 1),
-		"null time":                 strings.Replace(testThreads, `"vposMs":500`, `"vposMs":null`, 1),
 		"partial status":            strings.Replace(testThreads, `"status":200`, `"status":206`, 1),
 		"invalid UTF8":              strings.Replace(testThreads, "早い", "\xff", 1),
 		"filtered":                  strings.Replace(emptyThreads, `"comments":[]`, `"comments":[{"vposMs":-1,"body":"ignored"}]`, 1),
@@ -118,6 +115,79 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 	}
 }
 
+const (
+	liveRow     = `{"vposMs":0,"body":"LIVE","commands":["ue","yellow","big"],"userId":"ignored"}`
+	mainThread  = `{"id":"1","fork":"main","comments":[` + liveRow + `]}`
+	ownerThread = `{"id":"1","fork":"owner","comments":[]}`
+)
+
+func guestThreads(threads ...string) string {
+	return `{"meta":{"status":200},"data":{"threads":[` + strings.Join(threads, ",") + `]}}`
+}
+
+func TestCommentCachePartialLiveDisplay(t *testing.T) {
+	store := commentCache(t.TempDir())
+	previous := fixtureSnapshot("sm9", 0, "saved")
+	if err := store.save(previous); err != nil {
+		t.Fatal(err)
+	}
+	refresh := func(t *testing.T, threads string, wantSave bool) {
+		t.Helper()
+		a := newApplication()
+		defer a.close()
+		updates := make(chan func(), 2)
+		a.post = func(update func()) { updates <- update }
+		a.cache.save = store.save
+		a.fetch = syntheticGuest(testWatch, threads)
+		a.replace(testStream(t), "[sm9].mp4", false)
+		view := ui.NewTester(a.draw, 800, 500)
+		waitFor(t, updates)()
+		view.Frame()
+		p := a.current
+		if !p.stream.Playing() || !view.HasText("コメント 1 件") || len(p.cues) != 1 || p.cues[0].body != "LIVE" {
+			t.Fatalf("lost usable live comment or showed bad data: %s", p.notice)
+		}
+		if (a.cache.queue != nil) != wantSave {
+			t.Fatal("unexpected save decision")
+		}
+		a.close()
+		if wantSave {
+			waitFor(t, a.cache.done)
+		}
+		got, err := store.load("sm9")
+		if err != nil || len(got.rows) != 1 {
+			t.Fatalf("could not reopen previous or refreshed file: %v", err)
+		}
+		if wantSave {
+			if !got.fetchedAt.After(previous.fetchedAt) || got.rows[0].Body != "LIVE" {
+				t.Fatal("complete reply failed to refresh the snapshot")
+			}
+		} else if !got.fetchedAt.Equal(previous.fetchedAt) || got.rows[0].Body != "saved" {
+			t.Fatal("partial live reply changed the saved snapshot")
+		}
+	}
+	for name, threads := range map[string]string{
+		"omitted owner":       guestThreads(mainThread),
+		"missing comments":    guestThreads(mainThread, `{"id":"1","fork":"owner"}`),
+		"missing fork":        guestThreads(mainThread, `{"id":"1","comments":[`+liveRow+`]}`),
+		"missing id":          guestThreads(mainThread, `{"fork":"owner","comments":[`+liveRow+`]}`),
+		"legacy threads":      guestThreads(`{"comments":[` + liveRow + `]}`),
+		"contradictory count": guestThreads(mainThread, `{"id":"1","fork":"owner","comments":[],"commentCount":1}`),
+		"null thread":         guestThreads(mainThread, "null"),
+	} {
+		t.Run(name, func(t *testing.T) { refresh(t, threads, false) })
+	}
+	for name, row := range map[string]string{
+		"missing time": `{"body":"no time"}`, "null time": `{"vposMs":null,"body":"no time"}`,
+		"missing body": `{"vposMs":23}`, "null body": `{"vposMs":23,"body":null}`, "null row": "null",
+	} {
+		// Keep a good row in the same fork as the malformed one.
+		threads := guestThreads(strings.Replace(mainThread, liveRow, row+","+liveRow, 1), ownerThread)
+		t.Run(name, func(t *testing.T) { refresh(t, threads, false) })
+	}
+	t.Run("complete", func(t *testing.T) { refresh(t, guestThreads(mainThread, ownerThread), true) })
+}
+
 func TestCommentCacheStaleDeliveryAndShutdown(t *testing.T) {
 	app := newApplication()
 	defer app.close()
@@ -135,8 +205,8 @@ func TestCommentCacheStaleDeliveryAndShutdown(t *testing.T) {
 		return nil
 	}
 	fetch := func(result string) fetchComments {
-		return func(context.Context, string) ([]timedComment, error) {
-			return []timedComment{{Body: result}}, nil
+		return func(context.Context, string) (fetchedComments, error) {
+			return fetchedComments{rows: []timedComment{{Body: result}}, cacheable: true}, nil
 		}
 	}
 	app.fetch = fetch("old")

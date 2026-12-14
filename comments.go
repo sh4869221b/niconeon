@@ -155,10 +155,17 @@ func threadTargets(raw json.RawMessage) (map[threadTarget]bool, error) {
 	return targets, nil
 }
 
-func (s commentSource) fetch(ctx context.Context, id string) ([]timedComment, error) {
+// A partial guest response can still supply live cues. Only a complete,
+// verified response may replace a previous snapshot, even at zero rows.
+type fetchedComments struct {
+	rows      []timedComment
+	cacheable bool
+}
+
+func (s commentSource) fetch(ctx context.Context, id string) (fetchedComments, error) {
 	w, err := s.watch(ctx, id)
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
 	n := w.Comment.NVComment
 	u, err := url.Parse(n.Server)
@@ -166,37 +173,37 @@ func (s commentSource) fetch(ctx context.Context, id string) ([]timedComment, er
 		(u.EscapedPath() != "" && u.EscapedPath() != "/") ||
 		(u.Host != "public.nvcomment.nicovideo.jp" && u.Host != "nvcomment.nicovideo.jp" && u.Host != "nv-comment.nicovideo.jp") ||
 		len(n.Params) == 0 || n.ThreadKey == "" {
-		return nil, errNoThread
+		return fetchedComments{}, errNoThread
 	}
 	expected, err := threadTargets(n.Params["targets"])
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
 	n.Params["language"] = json.RawMessage(`"ja-jp"`)
 	u.Path = "/v1/threads"
 	payload := map[string]any{"params": n.Params, "threadKey": n.ThreadKey, "additionals": map[string]any{}}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return fetchedComments{}, ctx.Err()
 	}
 	res, err := s.request(ctx, u.String(), payload)
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
 	blocks, err := readCommentBlocks(res.Body, res.ContentLength)
 	res.Body.Close()
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return fetchedComments{}, ctx.Err()
 	}
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
-	rows, err := blocks.decode(expected)
+	result, err := blocks.decode(expected)
 	if err != nil {
-		return nil, err
+		return fetchedComments{}, err
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return fetchedComments{}, ctx.Err()
 	}
-	sortCommentRows(rows)
-	return rows, nil
+	sortCommentRows(result.rows)
+	return result, nil
 }
