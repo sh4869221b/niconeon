@@ -1,0 +1,139 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/iotest"
+)
+
+func writeSettingsFixture(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkSettingsFile(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Fatalf("settings changed: got %d bytes, expected %d (%v)", len(got), len(want), err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "settings.json" {
+		t.Fatalf("unexpected settings files: %v (%v)", entries, err)
+	}
+}
+
+func TestSettingsFirstRunAndReload(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "NiconeonMyGo", "settings.json")
+	for _, name := range []string{"Niconeon", "NiconicoDesktopMyGo"} {
+		writeSettingsFixture(t, filepath.Join(root, name, "settings.json"), `{"version":1,"volumePercent":13}`)
+	}
+	store, values, err := openSettings(root)
+	if err != nil || store.path != path || values.Version != 1 || values.VolumePercent != 50 {
+		t.Fatalf("first run: %+v, %+v, %v", store, values, err)
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reading defaults created a directory")
+	}
+	for _, volume := range []int{0, 37, 100} {
+		values.VolumePercent = volume
+		if err := store.save(values); err != nil {
+			t.Fatal(err)
+		}
+		_, reloaded, err := openSettings(root)
+		if err != nil || reloaded != values {
+			t.Fatalf("reload: %+v, want %+v (%v)", reloaded, values, err)
+		}
+	}
+	for _, name := range []string{"Niconeon", "NiconicoDesktopMyGo"} {
+		checkSettingsFile(t, filepath.Join(root, name, "settings.json"), `{"version":1,"volumePercent":13}`)
+	}
+	const minimal = " { \"version\" : 1 }\r\n"
+	writeSettingsFixture(t, path, minimal)
+	_, values, err = openSettings(root)
+	if err != nil || values != defaultSettings() {
+		t.Fatalf("missing optional settings: %+v, %v", values, err)
+	}
+	checkSettingsFile(t, path, minimal)
+}
+
+func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty": "", "truncated": `{"version":1,`, "null": "null", "array": "[]",
+		"missing version": `{"volumePercent":23}`, "old": `{"version":0}`,
+		"future": `{"volumePercent":99,"version":2}`, "string": `{"version":"1"}`,
+		"unknown field": `{"version":1,"other":2}`, "case": `{"Version":1}`,
+		"duplicate": `{"version":3,"version":1}`, "trailing": `{"version":1}{}`,
+		"null volume": `{"version":1,"volumePercent":null}`,
+		"negative":    `{"version":1,"volumePercent":-1}`,
+		"excessive":   `{"version":1,"volumePercent":101}`,
+		"oversized":   `{"version":1}` + strings.Repeat(" ", maxSettingsSize),
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, appName, "settings.json")
+			writeSettingsFixture(t, path, body)
+			store, values, err := openSettings(root)
+			if !errors.Is(err, errInvalidSettings) || values != defaultSettings() {
+				t.Fatalf("expected safe defaults and error, got %+v, %v", values, err)
+			}
+			if err := store.save(values); !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("save after recovery: %v", err)
+			}
+			checkSettingsFile(t, path, body)
+		})
+	}
+}
+
+func TestSettingsInterruptedOrStaleWrite(t *testing.T) {
+	root := t.TempDir()
+	first, values, err := openSettings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = `{"volumePercent":15, "version":1}`
+	writeSettingsFixture(t, first.path, original)
+	if err := first.save(values); err == nil {
+		t.Fatal("a new file appeared after startup")
+	}
+	store, _, err := openSettings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := io.MultiReader(strings.NewReader(`{"version":`), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if err := store.replace(partial); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("interrupted write: %v", err)
+	}
+	checkSettingsFile(t, store.path, original)
+	if err := store.save(playerSettings{Version: 1, VolumePercent: 120}); !errors.Is(err, errInvalidSettings) {
+		t.Fatalf("invalid update: %v", err)
+	}
+	checkSettingsFile(t, store.path, original)
+	const future = `{"version":42,"other":"keep me"}`
+	writeSettingsFixture(t, store.path, future)
+	if err := store.save(values); !errors.Is(err, errSettingsChanged) {
+		t.Fatalf("stale update: %v", err)
+	}
+	checkSettingsFile(t, store.path, future)
+}
+
+func TestSettingsInvalidDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeSettingsFixture(t, filepath.Join(root, appName), "blocked")
+	for _, dir := range []string{"", "relative", root} {
+		store, values, err := openSettings(dir)
+		if err == nil || values != defaultSettings() || store.save(values) == nil {
+			t.Fatalf("invalid directory accepted: %q", dir)
+		}
+	}
+}
