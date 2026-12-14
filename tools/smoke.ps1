@@ -4,8 +4,9 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'Use the Windows workflow for this packaged application test.'
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName System.Drawing
 
-function Wait-ForControl([scriptblock]$Find, [string]$Description) {
+function Wait-ForControl([scriptblock]$Find, [string]$Description, [int]$Seconds = 20) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         $app.Refresh()
@@ -13,7 +14,7 @@ function Wait-ForControl([scriptblock]$Find, [string]$Description) {
         $found = & $Find
         if ($null -ne $found) { return $found }
         Start-Sleep -Milliseconds 100
-    } while ($clock.Elapsed.TotalSeconds -lt 20)
+    } while ($clock.Elapsed.TotalSeconds -lt $Seconds)
     throw "No $Description. Title $($app.MainWindowTitle)"
 }
 
@@ -252,6 +253,82 @@ function Wait-ForSwitch([string]$Path) {
     } "playing $name" | Out-Null
     Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input after switch' | Out-Null
     if (Find-NamedElement $window '同期デモ（合成コメント・通信なし）') { throw 'Demo state leaked into next file' }
+    foreach ($text in $mediaErrors) {
+        if (Find-NamedElement $window $text) { throw "Old error leaked into $name" }
+    }
+}
+
+function Get-PlayerRange([string]$Name) {
+    $slider = Wait-ForControl { Find-NamedElement $window $Name } $Name
+    return $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+}
+
+# The fixture is dark with a white counter. At 1.25s only the demo has
+# yellow in the top strip. Sample the player's picture on the hosted runner
+# in memory, without writing any desktop captures to disk.
+function Test-PausedPicture([bool]$Demo) {
+    $bounds = $window.Current.BoundingRectangle
+    $top = (Find-NamedElement $window '開く').Current.BoundingRectangle.Bottom
+    $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
+    $width = [int]($bounds.Width / 3)
+    $height = [int]($bottom - $top)
+    $image = [Drawing.Bitmap]::new($width, $height)
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {
+        $graphics.CopyFromScreen([int]($bounds.X + $width), [int]$top, 0, 0, $image.Size)
+        $yellow = $white = 0
+        for ($y = 0; $y -lt $height * 2/3; $y += 3) {
+            for ($x = 0; $x -lt $width; $x += 3) {
+                $p = $image.GetPixel($x, $y)
+                if ($y -lt $height/4 -and $p.R -gt 190 -and $p.G -gt 190 -and $p.B -lt 65) { $yellow++ }
+                if ($y -gt $height/3 -and $p.R -gt 180 -and $p.G -gt 180 -and $p.B -gt 180) { $white++ }
+            }
+        }
+        Write-Output "Paused picture (demo=$Demo): white counter samples=$white, yellow cue samples=$yellow"
+        if ($white -lt 30 -or ($Demo -and $yellow -lt 5) -or (!$Demo -and $yellow -ne 0)) {
+            throw 'Unexpected counter or demo overlay'
+        }
+    } finally {
+        $graphics.Dispose()
+        $image.Dispose()
+    }
+}
+
+function Pause-Sample {
+    Invoke-PlayerButton '一時停止'
+    Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
+    $position = Get-PlayerRange '再生位置'
+    $position.SetValue(1.25)
+    Wait-ForControl { if ([Math]::Abs($position.Current.Value - 1.25) -lt 0.05) { $true } } 'paused seek' | Out-Null
+}
+
+function Test-RejectedSwitch([string]$Path, [string[]]$Reasons, [switch]$Picker, [switch]$Paused) {
+    $app.Refresh()
+    $title = $app.MainWindowTitle
+    $position = Get-PlayerRange '再生位置'
+    $before = $position.Current.Value
+    $volume = (Get-PlayerRange '音量').Current.Value
+    $mute = if (Find-NamedElement $window '消音解除') { '消音解除' } else { '消音' }
+    $rate = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $label = $rate.Current.Value
+    if ($Picker) { Select-LocalSample '開く' $Path } else { Send-LocalDrop $Path }
+    # The startup timeout itself takes 20 visible seconds.
+    $reason = Wait-ForControl {
+        foreach ($text in $Reasons) { if (Find-NamedElement $window $text) { return $text } }
+    } 'file error' 25
+    if ($Paused) {
+        Start-Sleep -Milliseconds 250
+        if (!$title.Contains('一時停止') -or $position.Current.Value -ne $before) { throw 'Paused position changed' }
+    } else {
+        Wait-ForControl { if ($position.Current.Value -gt $before + 0.2) { $true } } 'continuing demo' | Out-Null
+    }
+    $app.Refresh()
+    if ($app.MainWindowTitle -ne $title -or !(Find-NamedElement $window '同期デモ（合成コメント・通信なし）') -or
+        !(Find-NamedElement $window $mute) -or (Get-PlayerRange '音量').Current.Value -ne $volume -or $rate.Current.Value -ne $label) {
+        throw 'Changed the active demo, rate or audio controls on rejection'
+    }
+    Write-Output ("Rejected {0} ({1}, picker={2}, paused={3}) {4:F3}s -> {5:F3}s, {6}, {7}%, {8}: {9}" -f
+        [IO.Path]::GetFileName($Path), $mode, [bool]$Picker, [bool]$Paused, $before, $position.Current.Value, $label, $volume, $mute, $reason)
 }
 
 function Resume-Player {
@@ -283,6 +360,20 @@ $avReplacement = Join-Path $folder '音声付き 02.mp4'
 Copy-Item "$folder/sync.mp4" $avReplacement
 $third = Join-Path $folder '切替先 03.mp4'
 Copy-Item testdata/silent.mp4 $third
+$badHeader = Join-Path $folder '破損.mp4'
+[IO.File]::WriteAllText($badHeader, 'not an MP4')
+$badFrames = Join-Path $folder '映像データ破損.mp4'
+$bytes = [IO.File]::ReadAllBytes($clip)
+$mdat = [Text.Encoding]::ASCII.GetString($bytes).IndexOf('mdat', [StringComparison]::Ordinal)
+if ($mdat -lt 0) { throw 'Missing media data' }
+[Array]::Clear($bytes, $mdat + 4, $bytes.Length - $mdat - 4)
+[IO.File]::WriteAllBytes($badFrames, $bytes)
+$unsupported = Join-Path $folder '非対応.webm'
+Copy-Item $clip $unsupported
+$locked = Join-Path $folder '使用中.mp4'
+Copy-Item $clip $locked
+$mediaErrors = @('動画を再生できません。ファイルの破損や対応形式を確認してください。',
+    '動画の最初のフレームを読み取れません', '動画の準備がタイムアウトしました。別の動画を開いてください。')
 $profileDir = Join-Path $folder 'profile'
 New-Item -ItemType Directory $profileDir | Out-Null
 $env:APPDATA = $env:LOCALAPPDATA = $profileDir
@@ -314,15 +405,35 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
             }
             if ($mode -eq 'demo') {
-                # Replace a live player through the same window. A second
-                # process would not exercise disposal of the first session.
+                Test-RejectedSwitch $badHeader $mediaErrors -Picker
+                Test-RejectedSwitch $unsupported 'ローカルの MP4・M4V・MOV ファイルを選んでください'
+                Pause-Sample
+                $volume = Get-PlayerRange '音量'
+                $volume.SetValue(37)
+                Wait-ForControl { if ($volume.Current.Value -eq 37) { $true } } 'custom volume' | Out-Null
+                Invoke-PlayerButton '消音'
+                Wait-ForControl { Find-NamedElement $window '消音解除' } 'muted demo' | Out-Null
+                $lock = [IO.File]::Open($locked, 'Open', 'Read', 'None')
+                try { Test-RejectedSwitch $locked '動画ファイルを読み取れません' -Paused } finally { $lock.Dispose() }
+                Test-RejectedSwitch $badFrames $mediaErrors -Paused
+                Test-PausedPicture $true
                 Select-LocalSample '開く' $replacement
                 Wait-ForSwitch $replacement
                 Test-PlaybackSpeed 'Default after picker' 1
+                Pause-Sample
+                Wait-ForControl { Find-NamedElement $window '消音解除' } 'muted replacement' | Out-Null
+                if ((Get-PlayerRange '音量').Current.Value -ne 37) { throw 'Lost volume on switch' }
+                Test-PausedPicture $false
+                Send-LocalDrop $badFrames
+                Send-LocalDrop $third
+                Wait-ForSwitch $third
+                Test-PlaybackSpeed 'Last of consecutive drops' 1
+                Wait-ForSwitch $third
             }
             if ($mode -eq 'local') { Test-PlaybackSpeed 'New process' 1 }
             if ($mode -in @('picker', 'bundled')) {
                 Select-Speed '2×'
+                if ($mode -eq 'bundled') { Test-RejectedSwitch $badHeader $mediaErrors }
                 Resume-Player
                 Test-PlaybackSpeed 'A after resume' 2
                 if ($mode -eq 'picker') {
