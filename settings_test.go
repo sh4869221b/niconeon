@@ -118,6 +118,12 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 		"visibility case":      `{"version":1,"DanmakuHidden":true}`,
 		"duplicate visibility": `{"version":1,"danmakuHidden":false,"danmakuHidden":true}`,
 
+		"null offline":      `{"version":1,"offline":null}`,
+		"numeric offline":   `{"version":1,"offline":1}`,
+		"string offline":    `{"version":1,"offline":"false"}`,
+		"offline case":      `{"version":1,"Offline":true}`,
+		"duplicate offline": `{"version":1,"offline":false,"offline":true}`,
+
 		"null size":       `{"version":1,"danmakuFontSize":null}`,
 		"zero size":       `{"version":1,"danmakuFontSize":0}`,
 		"below range":     `{"version":1,"danmakuFontSize":11}`,
@@ -140,6 +146,32 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 			}
 			checkSettingsFile(t, path, body)
 		})
+	}
+}
+
+func TestSettingsOffline(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, appName, "settings.json")
+	const previous = `{"version":1,"volumePercent":37,"playbackRatePercent":115,"playbackRatePresetsPercent":[75,115,200],"danmakuHidden":true,"danmakuFontSize":39}`
+	for _, body := range []string{previous, `{"offline":false,` + previous[1:]} {
+		writeSettingsFixture(t, path, body)
+		store, values, err := openSettings(root)
+		if err != nil || values.Offline {
+			t.Fatalf("expected previous settings to be online: %+v, %v", values, err)
+		}
+		checkSettingsFile(t, path, body)
+		for _, offline := range []bool{true, false} {
+			values.Offline = offline
+			if err := store.save(values); err != nil {
+				t.Fatal(err)
+			}
+			var got playerSettings
+			store, got, err = openSettings(root)
+			if err != nil || !reflect.DeepEqual(got, values) {
+				t.Fatalf("reload: %+v, want %+v (%v)", got, values, err)
+			}
+		}
+		checkSettingsFile(t, path, previous)
 	}
 }
 

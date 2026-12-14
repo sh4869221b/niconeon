@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -79,39 +80,50 @@ func (p *playback) request(raw string, a *application) {
 		p.notice = errInvalidID.Error()
 		return
 	}
+	p.id, p.draft, p.editing = id, id, false
+	p.loadComments(a)
+}
+
+func (p *playback) clearComments() {
 	p.cancel()
-	p.autoFetch, p.editing = false, false
-	p.id, p.draft, p.notice = id, id, "取得中…"
+	p.notice = ""
 	p.cues, p.danmaku, p.savedNotice = nil, danmakuOverlay{}, ""
+}
+
+// All entry points select the source here, including manual IDs and retry.
+// A mode change invalidates the job even on an offline → online round trip
+// for the same ID. Workers never consult mutable player or settings state.
+func (p *playback) loadComments(a *application) {
+	p.clearComments()
+	p.autoFetch = false
+	id, offline := p.id, a.settings.values.Offline
+	p.notice = "取得中…"
+	if offline {
+		p.notice = "オフライン・保存分を確認中…"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &commentJob{cancel: cancel}
 	p.pending = job
 	fetch, cache, post := a.fetch, a.cache.reader(id), a.post
 	go func() {
 		defer cancel()
-		// A network timeout can use the cache. Closing or superseding the
-		// request cancels both the online and saved paths.
-		online, stop := context.WithTimeout(ctx, 25*time.Second)
-		result, err := fetch(online, id)
-		fetchedAt := time.Now().UTC()
-		if online.Err() != nil {
-			err = online.Err()
-		}
-		stop()
-		rows := result.rows
-		if err != nil {
-			rows = cache.fallback(ctx, id, err)
-		}
+		rows, snapshot, err := cache.lookup(ctx, id, offline, fetch)
 		cues := makeDanmakuCues(rows)
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
 			// the save queue closes but before the current file is released.
-			if a.closed || a.current != p || p.pending != job || p.id != id {
+			if a.closed || a.current != p || p.pending != job || p.id != id || a.settings.values.Offline != offline {
 				return
 			}
 			p.pending = nil
-			if err != nil {
+			if offline || err != nil {
 				switch {
+				case offline && errors.Is(err, os.ErrNotExist):
+					p.notice = "オフライン・動画のみ（保存分なし）"
+				case offline && err != nil:
+					p.notice = "オフライン・動画のみ（保存分を使えません）"
+				case offline:
+					p.notice = "オフライン"
 				case errors.Is(err, context.DeadlineExceeded):
 					p.notice = "コメント取得がタイムアウトしました"
 				case errors.Is(err, context.Canceled):
@@ -131,8 +143,8 @@ func (p *playback) request(raw string, a *application) {
 				p.cues = cues
 				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
 			}
-			if result.cacheable {
-				a.cache.enqueue(commentSnapshot{id, fetchedAt, result.rows}, p, job, post)
+			if snapshot != nil {
+				a.cache.enqueue(*snapshot, p, job, post)
 			}
 		})
 	}()

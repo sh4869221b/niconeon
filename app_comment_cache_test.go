@@ -41,7 +41,7 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 	updates := make(chan func(), 2)
 	app.post = func(f func()) { updates <- f }
 	app.fetch = syntheticGuest(testWatch, strings.Replace(testThreads, `"cyan"`, `"cyan","discard-me"`, 1))
-	app.cache.load, app.cache.save = store.load, store.save
+	app.cache.load, app.cache.save = store.load, store.write
 	app.replace(testStream(t), "個人名 [SM9].mp4", false)
 	view := ui.NewTester(app.draw, 800, 500)
 	reply := waitFor(t, updates)
@@ -89,7 +89,7 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := newApplication()
 			defer a.close()
-			a.cache.load, a.cache.save = store.load, store.save
+			a.cache.load, a.cache.save = store.load, store.write
 			a.fetch, a.post = syntheticGuest(testWatch, threads), app.post
 			a.replace(testStream(t), "same [sm9].mp4", false)
 			view := ui.NewTester(a.draw, 800, 500)
@@ -105,7 +105,7 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 		t.Fatal("lost original cache")
 	}
 	a := newApplication()
-	a.cache.load, a.cache.save = store.load, store.save
+	a.cache.load, a.cache.save = store.load, store.write
 	a.fetch, a.post = syntheticGuest(testWatch, emptyThreads), app.post
 	a.replace(testStream(t), "same [sm9].mp4", false)
 	view = ui.NewTester(a.draw, 800, 500)
@@ -147,7 +147,7 @@ func TestCommentCachePartialLiveDisplay(t *testing.T) {
 			t.Error("consulted the cache despite a usable live reply")
 			return previous, nil
 		}
-		a.cache.save = store.save
+		a.cache.save = store.write
 		a.fetch = syntheticGuest(testWatch, threads)
 		a.replace(testStream(t), "[sm9].mp4", false)
 		view := ui.NewTester(a.draw, 800, 500)
@@ -206,7 +206,7 @@ func TestCommentCacheStaleDeliveryAndShutdown(t *testing.T) {
 	started, unblock := make(chan struct{}), make(chan struct{})
 	defer close(unblock)
 	var saved []string
-	app.cache.save = func(s commentSnapshot) error {
+	app.cache.save = func(s commentSnapshot, session *commentWrites) error {
 		if len(saved) == 0 {
 			close(started)
 			<-unblock
@@ -263,7 +263,7 @@ func TestCommentCacheFailureDoesNotChangePlayback(t *testing.T) {
 	updates := make(chan func(), 2)
 	app.post = func(f func()) { updates <- f }
 	app.fetch = syntheticGuest(testWatch, testThreads)
-	app.cache.save = func(commentSnapshot) error { return errors.New("private/path") }
+	app.cache.save = func(commentSnapshot, *commentWrites) error { return errors.New("private/path") }
 	app.replace(testStream(t), "[sm9].mp4", false)
 	view := ui.NewTester(app.draw, 800, 500)
 	waitFor(t, updates)()
@@ -289,7 +289,7 @@ func TestCommentCacheReplyDuringClose(t *testing.T) {
 	updates := make(chan func(), 1)
 	a.post = func(update func()) { updates <- update }
 	a.fetch = syntheticGuest(testWatch, testThreads)
-	a.cache.save = func(commentSnapshot) error { return nil }
+	a.cache.save = func(commentSnapshot, *commentWrites) error { return nil }
 	a.current = &playback{}
 	a.current.request("sm9", a)
 	reply := waitFor(t, updates)

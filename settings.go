@@ -22,6 +22,7 @@ type playerSettings struct {
 	RatePresets         []int           `json:"playbackRatePresetsPercent,omitempty"`
 	DanmakuHidden       bool            `json:"danmakuHidden,omitempty"`
 	DanmakuFontSize     danmakuFontSize `json:"danmakuFontSize,omitempty"`
+	Offline             bool            `json:"offline,omitempty"`
 }
 
 func defaultSettings() playerSettings {
@@ -128,9 +129,16 @@ func decodeSettings(data []byte) (playerSettings, error) {
 	s = defaultSettings()
 	var haveVersion, haveVolume, haveRate, haveFontSize bool
 	var presets []int
-	var hidden *bool
+	var hidden, offline *bool
 	for d.More() {
 		key, _ := d.Token()
+		if key == "offline" {
+			if offline != nil || d.Decode(&offline) != nil || offline == nil {
+				return s, errInvalidSettings
+			}
+			s.Offline = *offline
+			continue
+		}
 		if key == "danmakuHidden" {
 			if hidden != nil || d.Decode(&hidden) != nil || hidden == nil {
 				return s, errInvalidSettings

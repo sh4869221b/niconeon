@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json/jsontext"
@@ -222,10 +223,13 @@ func openCommentCacheLock(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, flags, 0600)
 }
 
-func (base commentCache) save(s commentSnapshot) error {
+func (base commentCache) write(s commentSnapshot, session *commentWrites) error {
 	data, err := s.encode()
 	if err != nil {
 		return err
+	}
+	if !session.active() {
+		return context.Canceled
 	}
 	root, err := base.open(s.id, true)
 	if err != nil {
@@ -255,6 +259,9 @@ func (base commentCache) save(s commentSnapshot) error {
 	lockName := s.id + ".lock"
 	var lock *os.File
 	for range 50 {
+		if !session.active() {
+			return context.Canceled
+		}
 		lock, err = openCommentCacheLock(root, lockName)
 		if !errors.Is(err, os.ErrExist) {
 			break
@@ -270,6 +277,11 @@ func (base commentCache) save(s commentSnapshot) error {
 	defer root.Remove(lockName)
 
 	old, err := readCommentCache(root, s.id)
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.stopped {
+		return context.Canceled
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return root.Link(tmp, name) // Never clobber a file that just appeared.
 	}

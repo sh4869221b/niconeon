@@ -21,7 +21,7 @@ func fallbackPlayer(t *testing.T, store commentCache) (*application, <-chan func
 	a.fetch = (commentSource{transportFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("synthetic transport failure")
 	})}).fetch
-	a.cache.load, a.cache.save = store.load, store.save
+	a.cache.load, a.cache.save = store.load, store.write
 	return a, updates
 }
 
@@ -127,10 +127,10 @@ func TestCommentFallbackRetryDuringEmptySave(t *testing.T) {
 	fail := a.fetch
 	started, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
-	a.cache.save = func(s commentSnapshot) error {
+	a.cache.save = func(s commentSnapshot, session *commentWrites) error {
 		close(started)
 		<-release
-		return store.save(s)
+		return store.write(s, session)
 	}
 	a.replace(testStream(t), "[sm9].mp4", false)
 	view := ui.NewTester(a.draw, 800, 500)

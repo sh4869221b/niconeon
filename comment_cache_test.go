@@ -15,6 +15,10 @@ import (
 	"github.com/sh4869221b/niconeon-mygo/internal/commenttext"
 )
 
+func (base commentCache) save(s commentSnapshot) error {
+	return base.write(s, &commentWrites{})
+}
+
 func fixtureSnapshot(id string, timeOffset int, text string) commentSnapshot {
 	return commentSnapshot{
 		id: id, fetchedAt: time.Unix(1700000000+int64(timeOffset), 123456700).UTC(),
