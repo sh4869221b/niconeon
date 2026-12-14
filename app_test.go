@@ -177,8 +177,13 @@ func TestManualIDAndOfflineRetry(t *testing.T) {
 	}
 	waitFor(t, updates)()
 	view.Frame()
-	if !p.stream.Playing() || !view.HasText("オフライン") {
+	if !p.stream.Playing() || !p.visible || app.settings.values.DanmakuHidden || !view.HasText("オフライン") {
 		t.Fatalf("local playback affected by failure: %q", view.Texts())
+	}
+	click(t, view, "弾幕")
+	click(t, view, "弾幕")
+	if !view.HasText("オフライン") || !view.HasText("再取得") || p.pending != nil || p.autoFetch || len(calls) != 0 {
+		t.Fatal("a visibility change retried or cleared the failed lookup")
 	}
 	app.fetch = func(ctx context.Context, id string) ([]danmakuCue, error) {
 		return demoCues(), nil
@@ -258,20 +263,42 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	updates := make(chan func(), 1)
 	app.post = func(f func()) { updates <- f }
 	app.fetch = func(_ context.Context, id string) ([]danmakuCue, error) {
-		return []danmakuCue{{body: id}}, nil
+		return makeDanmakuCues([]timedComment{
+			{Body: "expired", Commands: []string{"ue"}},
+			{Body: id, VposMs: 5000, Commands: []string{"ue"}},
+		}), nil
 	}
 	app.replace(testStream(t), "デモ.mp4", true)
 	view := ui.NewTester(app.draw, 800, 500)
 	click(t, view, "弾幕")
+	app.openSelection([]string{"bad.webm"})
+	view.Frame()
+	if app.current.visible || !app.settings.values.DanmakuHidden || app.message == "" {
+		t.Fatal("invalid selection changed visibility")
+	}
 	app.replace(testStream(t), "非表示 [sm42].mp4", false)
 	view.Frame()
 	if app.current.visible || app.current.pending != nil || !app.current.autoFetch {
 		t.Fatal("switch re-enabled hidden comments or started a lookup")
 	}
 	click(t, view, "弾幕")
-	waitFor(t, updates)()
-	if len(app.current.cues) != 1 || app.current.cues[0].body != "sm42" {
-		t.Fatal("showing comments did not load the new file's ID")
+	reply := waitFor(t, updates)
+	click(t, view, "弾幕")
+	reply()
+	view.Frame()
+	p := app.current
+	if p.visible || !app.settings.values.DanmakuHidden || len(p.danmaku.active) != 0 ||
+		p.pending != nil || !view.HasText("コメント 2 件") {
+		t.Fatal("a completed request changed visibility or lost its status")
+	}
+	click(t, view, "一時停止")
+	p.seek(5 * time.Second)
+	view.Frame()
+	click(t, view, "弾幕")
+	view.Frame()
+	checkSeekRows(t, p, 5*time.Second, 1)
+	if p.danmaku.active[0].body != "sm42" || p.pending != nil || !p.stream.Paused() || p.stream.Position() != 5*time.Second {
+		t.Fatal("showing comments did not use the new file's cues and paused time")
 	}
 }
 
@@ -451,10 +478,16 @@ func TestRejectedInitialRate(t *testing.T) {
 		t.Fatal("fallback stopped playback or tried to save the fallback rate")
 	}
 	checkSettingsFile(t, path, original)
+	click(t, view, "弾幕")
+	waitFor(t, updates)()
+	if p.visible || p.stream.Rate() != 1 || p.rateNotice == "" || app.settings.notice != "" {
+		t.Fatal("visibility change retried the refused rate or lost its notice")
+	}
+	checkSettingsFile(t, path, `{"version":1,"volumePercent":50,"playbackRatePercent":200,"danmakuHidden":true}`)
 	app.replace(testStream(t), "B.mp4", false)
 	p = app.current
 	view.Frame()
-	if p.stream.Rate() != 2 || p.rateNotice != "" || app.settings.queue != nil {
+	if p.stream.Rate() != 2 || p.rateNotice != "" || p.visible || app.settings.writing != nil {
 		t.Fatal("next video did not retry the original rate")
 	}
 	click(t, view, "再生速度")

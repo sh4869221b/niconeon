@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -46,6 +47,11 @@ func TestSettingsNoticeDuringPlayback(t *testing.T) {
 		t.Fatalf("lost notice, controls or safe defaults: %q", view.Texts())
 	}
 	click(t, view, "一時停止")
+	click(t, view, "弾幕")
+	if p.visible || !a.settings.values.DanmakuHidden || a.settings.queue != nil {
+		t.Fatal("session toggle ignored or queued a write during recovery")
+	}
+	click(t, view, "弾幕")
 	click(t, view, "再生速度")
 	click(t, view, "2×")
 	view.Advance(time.Second)
@@ -59,6 +65,66 @@ func TestSettingsNoticeDuringPlayback(t *testing.T) {
 		t.Fatal("video or overlay stopped")
 	}
 	checkSettingsFile(t, path, body)
+}
+
+func TestDanmakuRestartWhileSaving(t *testing.T) {
+	path := isolatedSettingsPath(t)
+	writeSettingsFixture(t, path, `{"version":1,"volumePercent":37,"playbackRatePercent":150,"playbackRatePresetsPercent":[75,100,150]}`)
+	a := newApplication()
+	a.loadSettings()
+	defer a.close()
+	// Hold the first toggle on disk while the user edits the list and
+	// changes visibility again. Close before the UI sees any completions.
+	started, release := make(chan struct{}), make(chan struct{}, 1)
+	defer close(release)
+	save := a.settings.save
+	var writes []playerSettings
+	a.settings.save = func(values playerSettings) error {
+		if len(writes) == 0 {
+			close(started)
+			<-release
+		}
+		writes = append(writes, values)
+		return save(values)
+	}
+	a.post = func(func()) {}
+	a.replace(testStream(t), "A.mp4", true)
+	view := ui.NewTester(a.draw, 1060, 720)
+	if !a.current.visible || a.settings.queue != nil || a.current.stream.Rate() != 1.5 {
+		t.Fatal("legacy profile did not start visible at its saved rate")
+	}
+	click(t, view, "弾幕")
+	waitFor(t, started)
+	click(t, view, "速度を編集")
+	view.Type("1.15")
+	click(t, view, "追加して適用")
+	click(t, view, "弾幕")
+	click(t, view, "弾幕")
+	a.close()
+	release <- struct{}{}
+	if err := a.settings.waitForSave(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if len(writes) != 2 || !writes[0].DanmakuHidden || !writes[1].DanmakuHidden ||
+		writes[0].rate() != 1.5 || !slices.Equal(writes[0].RatePresets, []int{75, 100, 150}) ||
+		writes[1].rate() != 1.15 || !slices.Equal(writes[1].RatePresets, []int{75, 100, 115, 150}) {
+		t.Fatalf("unexpected writes: %+v", writes)
+	}
+	b := newApplication()
+	b.loadSettings()
+	defer b.close()
+	b.replace(testStream(t), "B.mp4", true)
+	p := b.current
+	if p.visible || len(p.cues) == 0 {
+		t.Fatal("visibility must be restored before the first draw, independently of cues")
+	}
+	view = ui.NewTester(b.draw, 1060, 720)
+	box, ok := view.Access("弾幕")
+	if !ok || box.Checked || p.danmaku.width != 0 || p.stream.Rate() != 1.15 || p.stream.Volume() != 0.37 ||
+		!slices.Equal(b.settings.values.RatePresets, writes[1].RatePresets) || b.settings.queue != nil {
+		t.Fatalf("first frame: visible=%t, settings=%+v", box.Checked, b.settings.values)
+	}
+	t.Logf("closed with pending writes, restarted hidden at %g× with %v", p.stream.Rate(), b.settings.values.RatePresets)
 }
 
 func TestSettingsSaveCompletion(t *testing.T) {

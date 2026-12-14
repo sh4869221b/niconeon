@@ -145,7 +145,7 @@ func (a *application) open(path string, demo bool) {
 }
 
 func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
-	p := &playback{file: name, stream: stream, visible: true}
+	p := &playback{file: name, stream: stream}
 	if rate := a.settings.values.rate(); rate != stream.Rate() {
 		p.pendingRate = rate
 	}
@@ -175,11 +175,19 @@ func (a *application) discardCandidate() {
 
 func (a *application) activate(p *playback) {
 	if a.current != nil {
-		p.visible = a.current.visible
 		a.current.close()
 	}
+	// A candidate stays hidden through its prepared still. Read the latest
+	// preference here, including any toggle made while it was loading.
+	p.visible = !a.settings.values.DanmakuHidden
 	a.current, a.message, a.title = p, "", ""
 	a.applyAudio(p.stream)
+}
+
+func (a *application) setDanmakuVisible(visible bool) {
+	a.current.setVisible(visible)
+	a.settings.values.DanmakuHidden = !visible
+	a.saveSettings(a.settings.values)
 }
 
 // Video advances the native decoder even when hidden. drawPlayer will submit
@@ -263,8 +271,9 @@ func (a *application) draw(c *ui.Context) {
 					ui.Text(c, "次の動画を準備中…").Role(ui.RoleStatus)
 				}
 				ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
-				if ui.Checkbox(c, &p.visible, "弾幕").Changed() {
-					p.setVisible(p.visible)
+				visible := p.visible
+				if ui.Checkbox(c, &visible, "弾幕").Changed() {
+					a.setDanmakuVisible(visible)
 				}
 			})
 		}

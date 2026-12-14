@@ -265,6 +265,24 @@ function Get-PlayerRange([string]$Name) {
     return $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
 }
 
+function Get-DanmakuToggle {
+    $box = Wait-ForControl { Find-NamedElement $window '弾幕' } 'overlay checkbox'
+    return $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+}
+
+function Test-DanmakuState([string]$Expected) {
+    $actual = (Get-DanmakuToggle).Current.ToggleState
+    if ($actual -ne $Expected) { throw "Expected danmaku $Expected, found $actual" }
+    Write-Output "PID $($app.Id) danmaku $actual, $($app.MainWindowTitle)"
+}
+
+function Switch-Danmaku([string]$Expected) {
+    $toggle = Get-DanmakuToggle
+    if ($toggle.Current.ToggleState -eq $Expected) { throw "Danmaku was already $Expected" }
+    $toggle.Toggle()
+    Wait-ForControl { if ($toggle.Current.ToggleState -eq $Expected) { $true } } "danmaku $Expected" | Out-Null
+}
+
 # Recognize the seek targets in generate_sample.py's seven-segment counter.
 # Scan across the four vertical strokes above and below the middle. The
 # middle stroke of the units digit distinguishes 00 from 08.
@@ -342,7 +360,8 @@ function Test-SeekPicture([double]$Target, [string]$Cue, [switch]$Playing) {
         $at = $position.Current.Value
         if ($Playing) {
             if ($at -lt $Target + 0.2) { return }
-            if ($at -ge 3) { throw 'Missed the first fixed cue after resume' }
+            $end = if ($Target -eq 5) { 7 } else { 3 }
+            if ($at -ge $end) { throw "Missed the $Cue cue after resume" }
         } elseif ([Math]::Abs($at - $Target) -gt 0.02) { return }
         $p = Get-PictureSamples
         if ($p.White -lt 30 -or (!$Playing -and $p.Counter -ne $Target)) { return }
@@ -358,27 +377,29 @@ function Test-SeekPicture([double]$Target, [string]$Cue, [switch]$Playing) {
         $state, $position.Current.Value, $Cue, $picture.Counter, $picture.White, $picture.Yellow, $picture.Cyan)
 }
 
-function Pause-Sample([switch]$CheckSeek) {
+function Pause-AtStart([switch]$Exact) {
     Invoke-PlayerButton '一時停止'
     Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
     $position = Get-PlayerRange '再生位置'
     # MyGo's UIA SetValue moves one keyboard step towards the target.
-    # Rewind, then pause at a nonzero position inside the first fixed cue.
     Wait-ForControl {
-        if ($position.Current.Value -eq 0 -or (!$CheckSeek -and $position.Current.Value -lt 0.05)) { return $true }
+        if ($position.Current.Value -eq 0 -or (!$Exact -and $position.Current.Value -lt 0.05)) { return $true }
         $position.SetValue(0)
     } 'rewind' | Out-Null
+    return $position
+}
+
+function Pause-Sample([switch]$CheckSeek) {
+    $position = Pause-AtStart -Exact:$CheckSeek
     if ($CheckSeek) {
-        $box = Wait-ForControl { Find-NamedElement $window '弾幕' } 'overlay checkbox'
-        $overlay = $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
         Test-SeekPicture 0 'yellow'
         $position.SetValue(5)
         Test-SeekPicture 5 'cyan'
-        $overlay.Toggle()
+        Switch-Danmaku 'Off'
         Test-SeekPicture 5 'hidden'
         $position.SetValue(10)
         Test-SeekPicture 10 'hidden'
-        $overlay.Toggle()
+        Switch-Danmaku 'On'
         Test-SeekPicture 10 'yellow'
         $position.SetValue(5)
         Test-SeekPicture 5 'cyan'
@@ -391,6 +412,43 @@ function Pause-Sample([switch]$CheckSeek) {
     Invoke-PlayerButton '一時停止'
     Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause on counter' | Out-Null
     if ($position.Current.Value -ge 3) { throw 'Missed the first demo cue' }
+}
+
+function Test-RestoredDanmaku {
+    $position = Get-PlayerRange '再生位置'
+    # Fail on a visible startup cue, even if a later frame hides it.
+    $first = Wait-ForControl {
+        $p = Get-PictureSamples
+        if ($p.Yellow -or $p.Cyan) { throw 'Overlay visible on restart' }
+        if ($p.White -ge 30 -and $position.Current.Value -gt 0) { return $p }
+    } 'first playing picture'
+    if ($position.Current.Value -ge 3) { throw 'Missed the first demo cue on restart' }
+    Write-Output "Restarted hidden at $($position.Current.Value)s, counter samples=$($first.White), yellow=$($first.Yellow), cyan=$($first.Cyan)"
+
+    $position = Pause-AtStart -Exact
+    Test-SeekPicture 0 'hidden'
+    $position.SetValue(5)
+    Test-SeekPicture 5 'hidden'
+    Switch-Danmaku 'On'
+    Test-SeekPicture 5 'cyan'
+    Switch-Danmaku 'Off'
+    Test-SeekPicture 5 'hidden'
+    $position.SetValue(0)
+    Test-SeekPicture 0 'hidden'
+    Invoke-PlayerButton '再生'
+    Test-SeekPicture 0 'hidden' -Playing
+    # Let the yellow cue expire without seeking. Turn on mid-scroll and
+    # compare the advancing media clock with the elapsed time over the toggle.
+    $before = Wait-ForControl { if ($position.Current.Value -ge 4.6) { $position.Current.Value } } 'hidden playback'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    Switch-Danmaku 'On'
+    Test-SeekPicture 5 'cyan' -Playing
+    $after = $position.Current.Value
+    $elapsed = $timer.Elapsed.TotalSeconds
+    if ($after -le $before -or [math]::Abs($after - $before - $elapsed) -gt 0.3) {
+        throw "Playback discontinuity over toggle: $before to $after in $elapsed seconds"
+    }
+    Write-Output ('Playing toggle {0:F3}s -> {1:F3}s in {2:F3}s' -f $before, $after, $elapsed)
 }
 
 function Test-RejectedSwitch([string]$Path, [string]$Reason, [switch]$Picker, [switch]$Paused) {
@@ -468,14 +526,14 @@ $mediaErrors = @($headerError, $frameError, $formatError, $readError, '動画の
 if ($PrepareOnly) { return } # rate-smoke.ps1 reuses this EXE, the fixtures and UI helpers.
 $profileDir = Join-Path $folder 'profile'
 
-foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
-    # Each existing scenario starts with the default rate. Restarts with
-    # a shared profile are exercised separately in rate-smoke.ps1.
-    $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir $mode
+foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
+    # Reopen only the demo's isolated profile after the previous EXE exits.
+    $profileName = if ($mode -eq 'restored') { 'demo' } else { $mode }
+    $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir $profileName
     New-Item -ItemType Directory -Path $env:APPDATA -Force | Out-Null
     $start = @{FilePath=$exe; PassThru=$true; WorkingDirectory=$folder}
     if ($mode -eq 'local') { $start.ArgumentList = ('"{0}"' -f $clip) }
-    if ($mode -eq 'demo') { $start.ArgumentList = ('--demo "{0}"' -f $clip) }
+    if ($mode -in @('demo', 'restored')) { $start.ArgumentList = ('--demo "{0}"' -f $clip) }
     $app = Start-Process @start
     $watch = [TrialPicker]::Watch($app)
     try {
@@ -483,6 +541,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         if ($mode -eq 'picker') { Select-LocalSample '動画を開く' $clip }
         if ($mode -eq 'bundled') { Invoke-PlayerButton '同期デモ' }
+        if ($mode -eq 'restored') { Test-DanmakuState 'Off' }
         $state = Wait-ForControl {
             if ($app.MainWindowTitle.Contains('再生中')) { return 'playing' }
             if ($app.MainWindowTitle.Contains('再生エラー')) { return 'failed' }
@@ -498,7 +557,9 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
             } else {
                 Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
             }
+            if ($mode -eq 'restored') { Test-RestoredDanmaku }
             if ($mode -eq 'demo') {
+                Test-DanmakuState 'On'
                 Test-RejectedSwitch $badHeader $headerError -Picker
                 Test-RejectedSwitch $unsupported $formatError
                 Pause-Sample -CheckSeek
@@ -514,16 +575,25 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 try { Test-RejectedSwitch $locked $readError -Paused } finally { $lock.Dispose() }
                 Test-RejectedSwitch $badFrames $frameError -Paused
                 Test-PausedPicture $true
+                Switch-Danmaku 'Off'
+                Test-RejectedSwitch $unsupported $formatError -Paused
+                Test-DanmakuState 'Off'
+                Test-PausedPicture $false
                 Select-LocalSample '開く' $replacement
                 Wait-ForSwitch $replacement
+                Test-DanmakuState 'Off'
                 Test-PlaybackSpeed 'Default after picker' 1
                 Pause-Sample
                 Wait-ForControl { Find-NamedElement $window '消音解除' } 'muted replacement' | Out-Null
                 if ((Get-PlayerRange '音量').Current.Value -ne 37) { throw 'Lost volume on switch' }
                 Test-PausedPicture $false
+                Switch-Danmaku 'On'
+                Test-PausedPicture $false
+                Switch-Danmaku 'Off'
                 Send-LocalDrop $badFrames
                 Send-LocalDrop $third
                 Wait-ForSwitch $third
+                Test-DanmakuState 'Off'
                 Test-PlaybackSpeed 'Last of consecutive drops' 1
                 Wait-ForSwitch $third
             }
@@ -572,6 +642,13 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw 'Application did not close cleanly'
         }
+        if ($mode -in @('demo', 'restored')) {
+            $saved = [IO.File]::ReadAllText("$env:APPDATA/NiconeonMyGo/settings.json") | ConvertFrom-Json
+            if ($saved.version -ne 1 -or $saved.volumePercent -ne 50 -or $saved.playbackRatePercent -ne 100 -or
+                [bool]$saved.danmakuHidden -ne ($mode -eq 'demo')) {
+                throw "Unexpected preferences after $mode"
+            }
+        }
     } finally {
         $watch.Dispose()
         if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
@@ -579,6 +656,4 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
     }
 }
 if (Test-Path "$profileDir/*/NiconicoDesktopMyGo") { throw 'Unexpected legacy profile' }
-foreach ($mode in 'local', 'demo') {
-    if (Test-Path "$profileDir/$mode/NiconeonMyGo/settings.json") { throw "Unrequested save in $mode" }
-}
+if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequested save in local playback' }

@@ -170,15 +170,18 @@ Test-PresetPlayer {
     Invoke-PlayerButton '速度を編集'
     Submit-Preset '1.15'
     Test-PresetMenu '1.15×' $added
+    Switch-Danmaku 'Off'
     Resume-PresetPlayer $at
     Test-PlaybackSpeed 'Custom after paused add' 1.15 0.08
     Send-LocalDrop $replacement
     Wait-ForSwitch $replacement
+    Test-DanmakuState 'Off'
     Test-PlaybackSpeed 'Custom after drop' 1.15 0.08
 }
 Test-SavedPresets 115 '50,75,100,115,125,150,175,200'
 
 Test-PresetPlayer {
+    Test-DanmakuState 'Off'
     Test-PlaybackSpeed 'Custom after restart' 1.15 0.08
     Test-PresetMenu '1.15×' $added
     Invoke-PlayerButton '速度を編集'
@@ -211,10 +214,13 @@ Test-PresetPlayer {
 Test-SavedPresets 200 '75,100,115,125,150,175,200'
 
 Test-PresetPlayer {
+    Test-DanmakuState 'Off'
     Test-PresetMenu '2×' $edited
     Test-PlaybackSpeed '2× restart with edited choices' 2
     Select-LocalSample '開く' $replacement
     Wait-ForSwitch $replacement
+    Test-DanmakuState 'Off'
+    Switch-Danmaku 'On'
     Test-PlaybackSpeed '2× switch with edited choices' 2
     Invoke-PlayerButton '速度を編集'
     Invoke-PlayerButton '標準に戻す'
@@ -224,6 +230,7 @@ Test-PresetPlayer {
 Test-SavedPresets 200
 
 Test-PresetPlayer {
+    Test-DanmakuState 'On'
     Test-PresetMenu '2×' $factory
     Invoke-PlayerButton '速度を編集'
     Invoke-PlayerButton '削除'
@@ -262,6 +269,13 @@ $original = [IO.File]::ReadAllText($path)
 $lock = [IO.File]::Open($path, 'Open', 'Read', 'Read')
 try {
     Test-PresetPlayer {
+        Switch-Danmaku 'Off'
+        Wait-ForControl { Find-NamedElement $window '設定を保存できませんでした。元の設定は変更していません。' } 'danmaku save refusal' | Out-Null
+        Test-DanmakuState 'Off'
+        Test-PlaybackSpeed 'Session after denied danmaku save' 1.15 0.08
+    } -ExitCode 2
+    Test-PresetPlayer {
+        Test-DanmakuState 'On'
         Test-PresetMenu '1.15×' '1.15×'
         Invoke-PlayerButton '速度を編集'
         Submit-Preset '1.63'

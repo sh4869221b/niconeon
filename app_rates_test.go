@@ -113,6 +113,7 @@ func TestPresetSaveSnapshots(t *testing.T) {
 	view.Type("1.15")
 	click(t, view, "追加して適用")
 	waitFor(t, started)
+	click(t, view, "弾幕")
 	click(t, view, "速度を編集")
 	click(t, view, "削除")
 	click(t, view, "再生速度")
@@ -123,7 +124,8 @@ func TestPresetSaveSnapshots(t *testing.T) {
 		t.Fatal("stale error changed current save")
 	}
 	waitFor(t, updates)()
-	if len(writes) != 2 || !slices.Equal(writes[0].RatePresets, []int{50, 75, 100, 115, 125, 150, 175, 200}) || writes[0].PlaybackRatePercent != 115 ||
+	if len(writes) != 2 || writes[0].DanmakuHidden || !writes[1].DanmakuHidden ||
+		!slices.Equal(writes[0].RatePresets, []int{50, 75, 100, 115, 125, 150, 175, 200}) || writes[0].PlaybackRatePercent != 115 ||
 		!slices.Equal(writes[1].RatePresets, defaultRatePresets()) || writes[1].PlaybackRatePercent != 200 || a.settings.notice != "" {
 		t.Fatalf("writes: %+v, notice=%q", writes, a.settings.notice)
 	}

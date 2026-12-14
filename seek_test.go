@@ -35,6 +35,48 @@ func seekCues(ms int64) []danmakuCue {
 	})
 }
 
+func TestDanmakuToggleAtMediaTime(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "clock.mp4", false)
+	p := a.current
+	p.cues = seekCues(5000)
+	view := ui.NewTester(a.draw, 900, 540)
+	view.Frame()
+	checkSeekRows(t, p, 0, 0)
+	click(t, view, "弾幕")
+	view.Advance(5 * time.Second)
+	if p.visible || !p.stream.Playing() || p.stream.Position() != 5*time.Second {
+		t.Fatal("hiding comments interrupted playback")
+	}
+	click(t, view, "弾幕")
+	checkSeekRows(t, p, p.stream.Position(), 2, 3, 4, 5)
+	if !p.stream.Playing() || p.stream.Position() != 5*time.Second {
+		t.Fatal("showing comments moved or paused the video")
+	}
+	view.Advance(time.Millisecond)
+	view.Frame()
+	checkSeekRows(t, p, 5001*time.Millisecond, 2, 3, 4, 5, 6)
+	click(t, view, "一時停止")
+	for i := 0; i < 20 && !view.Focused("弾幕"); i++ {
+		view.Key(0, ui.KeyTab)
+	}
+	if !view.Focused("弾幕") {
+		t.Fatal("could not focus the checkbox")
+	}
+	view.Key(0, ui.KeySpace)
+	if p.visible || !p.stream.Paused() || p.stream.Position() != 5001*time.Millisecond {
+		t.Fatal("checkbox Space changed playback")
+	}
+	p.seek(8 * time.Second)
+	view.Advance(time.Second)
+	view.Key(0, ui.KeySpace)
+	if !p.stream.Paused() || p.stream.Position() != 8*time.Second {
+		t.Fatal("showing comments after a hidden seek moved or resumed the video")
+	}
+	checkSeekRows(t, p, p.stream.Position(), 6)
+}
+
 func TestPausedSeekSliderRows(t *testing.T) {
 	app := newApplication()
 	defer app.close()
