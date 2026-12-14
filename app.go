@@ -309,7 +309,6 @@ func (a *application) draw(c *ui.Context) {
 					a.setDanmakuVisible(visible)
 				}
 				a.drawFontSize(c)
-				a.drawPosters(c)
 			})
 		}
 		if a.current == nil && a.message != "" {
@@ -476,6 +475,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 	ui.Row(c).FillWidth().Padding(6, 12, 10, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		// Apply a toggle before choosing the source for the first ready frame.
 		a.drawOffline(c)
+		a.drawPosters(c)
 		if p.autoFetch && (p.visible || a.settings.values.Offline) {
 			p.loadComments(a)
 		}

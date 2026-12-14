@@ -95,13 +95,13 @@ func TestWindowsPackagedPosters(t *testing.T) {
 	unchanged()
 	run("offline", a, "", 0)
 	unchanged()
-	legacy := fixtureSnapshot("nm9", 1, "FIRST")
-	if err := a.save(legacy); err != nil {
+	// Fixed bytes from the pre-NG schema, independent of the new writer.
+	v1 := []byte(`{"version":1,"videoId":"nm9","fetchedAt":"2020-01-01T00:00:00Z","comments":[{"body":"FIRST","vposMs":0,"commands":["ue","medium","#ffff00"]}],"sha256":"77db6998948faa2a887255a647a4e5823aa846325ad253212db36729656d715b"}`)
+	if err := os.WriteFile(cacheFile(a, "nm9"), v1, 0600); err != nil {
 		t.Fatal(err)
 	}
-	v1 := readPosterFixture(t, cacheFile(a, "nm9"))
 	run("legacy", a, "", 0)
-	if !bytes.Contains(v1, []byte(`"version":1`)) || !bytes.Equal(v1, readPosterFixture(t, cacheFile(a, "nm9"))) {
+	if !bytes.Equal(v1, readPosterFixture(t, cacheFile(a, "nm9"))) {
 		t.Fatal("offline playback changed the legacy file")
 	}
 	run("remove", a, "", 0)
