@@ -137,6 +137,12 @@ public sealed class TrialDrop : IDropSource {
     static extern bool GetCursorPos(out long point);
     [DllImport("user32.dll")]
     static extern IntPtr WindowFromPoint(long point);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetCapture();
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    static extern bool PostThreadMessageW(uint thread, uint msg, IntPtr keys, IntPtr pos);
 
     static bool OverPlayer(uint appId) {
         return GetCursorPos(out long point) &&
@@ -147,25 +153,32 @@ public sealed class TrialDrop : IDropSource {
     const int Drop = 0x40100, Cancel = 0x40101;
     readonly uint owner;
     readonly long deadline = Environment.TickCount64 + 5000;
-    bool accepted;
+    volatile bool accepted;
+    int queries, feedback;
 
     TrialDrop(uint appId) { owner = appId; }
 
     public int QueryContinueDrag(int escape, uint keys) {
+        if (++queries == 1 || accepted) Console.WriteLine($"OLE query: accepted={accepted}, capture={GetCapture()}");
         if (escape != 0 || Environment.TickCount64 > deadline || !OverPlayer(owner)) return Cancel;
         return accepted ? Drop : 0;
     }
 
     public int GiveFeedback(uint effect) {
         accepted = (effect & Copy) != 0;
-        // Release on this source thread's own queue after DragEnter.
-        const uint WM_LBUTTONUP = 0x0202;
-        TrialPicker.PostMessageW(IntPtr.Zero, WM_LBUTTONUP, IntPtr.Zero, IntPtr.Zero);
+        // Wake the OLE loop of this thread's capture window. A
+        // thread-only mouse message may not reach that window.
+        var capture = GetCapture();
+        if (++feedback == 1) Console.WriteLine($"OLE feedback: effect={effect}, capture={capture}");
+        if (accepted && capture != IntPtr.Zero) {
+            TrialPicker.PostMessageW(capture, 0x0202, IntPtr.Zero, IntPtr.Zero); // WM_LBUTTONUP
+        }
         return 0;
     }
 
     public static void Send(uint appId, string path, int x, int y) {
         Exception failure = null;
+        var source = new TrialDrop(appId);
         var thread = new Thread(() => {
             try {
                 Marshal.ThrowExceptionForHR(OleInitialize(IntPtr.Zero));
@@ -180,9 +193,17 @@ public sealed class TrialDrop : IDropSource {
                     SHCreateItemFromParsingName(path, IntPtr.Zero, ref shellId, out item);
                     item.BindToHandler(IntPtr.Zero, ref handler, ref dataId, out data);
                     if (!SetCursorPos(x, y) || !OverPlayer(appId)) throw new InvalidOperationException("Unexpected drop target");
-                    var source = new TrialDrop(appId);
+                    // No physical input arrives on the runner. Supply
+                    // motion and release messages to this STA only.
+                    uint threadId = GetCurrentThreadId();
+                    var point = new IntPtr((y << 16) | (x & 0xffff));
+                    using var input = new Timer(_ => {
+                        bool down = !source.accepted;
+                        PostThreadMessageW(threadId, down ? 0x0200u : 0x0202u, new IntPtr(down ? 1 : 0), point);
+                    }, null, 50, 100);
                     Console.WriteLine("Starting Shell file drop");
                     int hr = DoDragDrop(data, source, Copy, out uint effect);
+                    Console.WriteLine($"OLE result 0x{hr:X8}, effect={effect}");
                     if (hr != Drop || effect != Copy) {
                         throw new InvalidOperationException($"DoDragDrop 0x{hr:X8}, effect={effect}, accepted={source.accepted}");
                     }
@@ -196,7 +217,7 @@ public sealed class TrialDrop : IDropSource {
         thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        if (!thread.Join(10000)) throw new TimeoutException("OLE file drop timed out");
+        if (!thread.Join(10000)) throw new TimeoutException($"OLE file drop timed out: {source.queries} queries, {source.feedback} feedback, accepted={source.accepted}");
         if (failure != null) throw failure;
     }
 }
