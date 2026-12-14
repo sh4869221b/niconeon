@@ -27,6 +27,34 @@ function Invoke-PlayerButton([string]$Name) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Select-DoubleSpeed {
+    $selector = Wait-ForControl { Find-NamedElement $window '再生速度' } 'rate selector'
+    $selector.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $option = Wait-ForControl { Find-NamedElement $window '2×' } 'double speed option'
+    $option.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Wait-ForControl {
+        if ($selector.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq '2×') { $true }
+    } '2× selection' | Out-Null
+}
+
+function Test-ResumedSpeed {
+    # The slider's numeric value is the media position in seconds, with
+    # sub-second precision even though its visible label shows whole seconds.
+    $slider = Wait-ForControl { Find-NamedElement $window '再生位置' } 'seek slider'
+    $position = $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    $initial = $position.Current.Value
+    Wait-ForControl { if ($position.Current.Value -gt $initial + 0.2) { $true } } 'advancing media' | Out-Null
+    $from = $position.Current.Value
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Milliseconds 1200
+    $delta = $position.Current.Value - $from
+    $speed = $delta / $timer.Elapsed.TotalSeconds
+    $selector = Find-NamedElement $window '再生速度'
+    $label = $selector.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+    Write-Output ('After resume ({0}) selected {1}, measured {2:F2}×' -f $mode, $label, $speed)
+    if ($label -ne '2×' -or [Math]::Abs($speed - 2) -gt 0.3) { throw 'Wrong rate after resume' }
+}
+
 # On Server runners the standard dialog exposes its edit and button as
 # generic panes without UIA ValuePattern or InvokePattern. Use their native
 # handles, checking both the parent dialog and this test's process first.
@@ -138,10 +166,13 @@ foreach ($mode in @('picker', 'local', 'demo', 'bundled')) {
                 if (Find-NamedElement $window '同期デモ（合成コメント・通信なし）') { throw 'Demo state leaked into next file' }
                 Write-Output 'In-window switch from demo to local file passed'
             }
+            $checkSpeed = $mode -in @('picker', 'bundled')
+            if ($checkSpeed) { Select-DoubleSpeed }
             Invoke-PlayerButton '一時停止'
             Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
             Invoke-PlayerButton '再生'
             Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
+            if ($checkSpeed) { Test-ResumedSpeed }
             Write-Output "Packaged EXE passed ($mode) $($app.MainWindowTitle)"
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {

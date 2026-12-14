@@ -362,7 +362,8 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	}
 	p.setRate(-1)
 	view.Frame()
-	if p.stream.Rate() != 2 || p.rateNotice == "" || !view.HasText(p.rateNotice) {
+	selector, ok := view.Access("再生速度")
+	if !ok || selector.Value != "2×" || p.stream.Rate() != 2 || p.rateNotice == "" || !view.HasText(p.rateNotice) {
 		t.Fatal("rejected rate not shown or previous rate lost")
 	}
 	p.setRate(2)
@@ -385,6 +386,24 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	view.Key(0, ui.KeyHome)
 	if p.stream.Position() != 0 || !p.stream.Paused() || p.stream.Rate() != 2 {
 		t.Fatalf("Home changed playback intent: %v", p.stream.Position())
+	}
+	view.ClickAt(400, 200) // picture
+	view.Advance(250 * time.Millisecond)
+	view.Frame()
+	if !p.stream.Playing() || p.stream.Position() != 500*time.Millisecond || p.danmaku.last != 500 {
+		t.Fatalf("picture click after paused seek: playing=%t media=%v overlay=%d", p.stream.Playing(), p.stream.Position(), p.danmaku.last)
+	}
+	view.Key(0, ui.KeySpace)
+	view.Advance(250 * time.Millisecond)
+	if !p.stream.Paused() || p.stream.Position() != 500*time.Millisecond {
+		t.Fatal("Space did not pause the picture")
+	}
+	view.Key(0, ui.KeySpace)
+	view.Advance(250 * time.Millisecond)
+	view.Frame()
+	selector, ok = view.Access("再生速度")
+	if !ok || selector.Value != "2×" || p.stream.Position() != time.Second || p.danmaku.last != 1000 {
+		t.Fatal("Space did not resume the video and comments at the selected rate")
 	}
 }
 
