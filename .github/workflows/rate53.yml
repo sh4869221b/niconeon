@@ -5,17 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
-  rate:
+  integrated:
     runs-on: windows-latest
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        clip: [silent, sync]
+    timeout-minutes: 15
     env:
       CGO_ENABLED: '0'
       GOARCH: amd64
-      SOURCE: '866ce32f0fc9a6e979c7c71464308e11e3b83db2'
+      BASE: '866ce32f0fc9a6e979c7c71464308e11e3b83db2'
+      RATE: '40c70970daff7111cc11df3392eb29fa6e0c9a8e'
+      FONT: 'b8c9680f44704367a4af191fd4005e24bdc45c93'
+      COMBINED_TREE: 'a211acae1d2cd92f0ed275fc76cddf2132b25b4e'
+      COMBINED_COMMIT: 'dd05f8e0ec7dfec7cf0d77b85b20faa49448e7be'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,21 +24,55 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - name: Verify exact source and modules
+      - name: Verify a local-only integration of the exact independent patches
         run: |
-          git worktree add --detach "$env:RUNNER_TEMP/rate-source" $env:SOURCE
+          foreach ($tip in $env:RATE, $env:FONT) {
+            git merge-base --is-ancestor $env:BASE $tip
+            if ($LASTEXITCODE) { throw 'Not a descendant of the checked base' }
+            git log -1 --format='%H %T %s' $tip
+          }
+          git -c 'core.autocrlf=false' worktree add --detach combined $env:FONT
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Set-Location "$env:RUNNER_TEMP/rate-source"
-          if ((git rev-parse HEAD) -ne $env:SOURCE -or (git status --porcelain)) { throw 'Unexpected tree' }
-          git log -1 --format="%H %T %s"
-          git ls-files -s playback.go playback_windows_test.go testdata
-          go version
+          git diff --binary "--output=$env:RUNNER_TEMP/rate53.patch" $env:BASE $env:RATE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location combined
+          git -c 'core.autocrlf=false' apply --index "$env:RUNNER_TEMP/rate53.patch"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --cached --stat
+          $tree = git write-tree
+          if ($tree -ne $env:COMBINED_TREE) { throw "Unexpected combined tree $tree" }
+          $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = '2026-12-14T18:49:49Z'
+          $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Integration check'
+          $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'check@example.invalid'
+          $candidate = git commit-tree $tree -p $env:FONT -m "Validate $env:RATE on $env:FONT"
+          if ($candidate -ne $env:COMBINED_COMMIT) { throw "Unexpected local commit $candidate" }
+          git -c 'core.autocrlf=false' checkout --detach $candidate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((git rev-parse HEAD) -ne $candidate -or (git -c 'core.autocrlf=false' status --porcelain)) { throw 'Unexpected worktree' }
+          git log -1 --format='%H %T %s'
+      - name: Verify dependencies
+        working-directory: combined
+        run: |
           go mod download
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go mod verify
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python "$env:GITHUB_WORKSPACE/.probe/instrument.py"
-      - name: Distinguish observer delay from a genuinely wrong native clock with matched controls
-        run: |
-          Set-Location "$env:RUNNER_TEMP/rate-source"
-          go test -mod=readonly '-modfile=trace.mod' '-overlay=trace.json' -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -run '^TestWindowsPlayback$/^${{ matrix.clip }}[.]mp4$' -count=1 -v .
+          git diff --exit-code -- go.mod go.sum
+      - name: Test player, Media Foundation and Direct3D 11
+        working-directory: combined
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
+      - name: Vet
+        working-directory: combined
+        run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
+      - name: Build portable ZIP and SHA-256
+        working-directory: combined
+        run: ./tools/package.ps1
+      - name: Test playback rate across extracted EXE restarts
+        working-directory: combined
+        run: ./tools/rate-smoke.ps1
+      - name: Test the extracted EXE
+        working-directory: combined
+        run: ./tools/smoke.ps1
+      - name: Test isolated settings in the extracted EXE
+        working-directory: combined
+        run: ./tools/settings-smoke.ps1
