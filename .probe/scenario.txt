@@ -1,34 +1,36 @@
-for cycle=1; cycle<=12; cycle++ {
+// Visit a variety of real frame boundaries following a paused seek.
+// The early samples only trigger a diagnostic. Every suspected mismatch
+// gets the unmodified 800 ms assertion, plus measurements without another
+// call, a repeated request, and a pause/resume for comparison.
+for cycle=1;cycle<=96;cycle++{
     video.Reset53()
     p.setRate(1.5)
     seek(1250*time.Millisecond)
     p.toggle()
-    measure("prior",1.5)
-    for round:=1;round<=3;round++{
-        for _,speed:=range []float64{1,1.5}{
-            if at>11500*time.Millisecond { break }
-            video.Reset53()
-            p.setRate(speed)
-            setter=snapshot()
-            firstAt=at
-            measure("probe",speed)
-            if wrong {
-                // Keep the failed assertion. Distinguish a late transition from
-                // a stuck one, then check if reissuing an identical request helps.
-                measure("unchanged",speed)
-                if wrong {
-                    p.setRate(speed)
-                    measure("reissue",speed)
-                }
-                if wrong {
-                    p.toggle()
-                    p.toggle()
-                    measure("pauseplay",speed)
-                }
-                break
-            }
+    frames:=[]int{1,2,3,4,8,16,24,32,40,48,56,64}
+    n:=frames[(cycle-1)%len(frames)]
+    poll("resume",func()bool{pos,ok:=s.ConfirmedPosition();return ok&&pos>1250*time.Millisecond})
+    for j:=1;j<n;j++ { frame() }
+    pre:=snapshot()
+    p.setRate(1)
+    setter=snapshot()
+    firstAt=at
+    poll("first changed frames",func()bool{return at>firstAt+100*time.Millisecond})
+    a:=snapshot()
+    poll("scan clock",func()bool{return snapshot().Wall-a.Wall>=160*time.Millisecond})
+    b:=snapshot()
+    got:=(b.Clock-a.Clock)/(b.Wall-a.Wall).Seconds()
+    t.Logf("scan %s cycle=%d frames=%d prior=%+v setter=%+v clock=%.5fx pts=%.4fx rgb=%.4fx",name,cycle,n,pre,setter,got,float64(b.PTS-a.PTS)/float64(b.Wall-a.Wall),float64(b.RGB-a.RGB)/float64(b.Wall-a.Wall))
+    if got>1.2 || got<0.8 || b.Current!=1 || cycle%12==0 {
+        measure("probe",1)
+        if wrong {
+            measure("unchanged",1)
+            p.setRate(1)
+            measure("reissue",1)
+            p.toggle()
+            p.toggle()
+            measure("pauseplay",1)
         }
-        if at>10500*time.Millisecond { break }
     }
-    pause()
+    p.toggle()
 }
