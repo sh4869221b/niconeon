@@ -211,6 +211,17 @@ func readCommentCache(root *os.Root, id string) (commentSnapshot, error) {
 	return decodeCommentCache(id, data)
 }
 
+func openCommentCacheLock(root *os.Root, name string) (*os.File, error) {
+	flags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
+	if runtime.GOOS == "windows" {
+		// Go 1.27 supports this on Root.OpenFile (TestRootOpenFileDeleteOnClose).
+		// The kernel can release the lock even if the process is terminated.
+		const fileFlagDeleteOnClose = 0x04000000
+		flags |= fileFlagDeleteOnClose
+	}
+	return root.OpenFile(name, flags, 0600)
+}
+
 func (base commentCache) save(s commentSnapshot) error {
 	data, err := s.encode()
 	if err != nil {
@@ -240,16 +251,11 @@ func (base commentCache) save(s commentSnapshot) error {
 		return err
 	}
 
-	// Serialize the check and publication across player instances. The
-	// Windows kernel also removes the lock if the process is terminated.
+	// Serialize the check and publication across player instances.
 	lockName := s.id + ".lock"
-	flags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
-	if runtime.GOOS == "windows" {
-		flags |= 0x04000000 // FILE_FLAG_DELETE_ON_CLOSE
-	}
 	var lock *os.File
 	for range 50 {
-		lock, err = root.OpenFile(lockName, flags, 0600)
+		lock, err = openCommentCacheLock(root, lockName)
 		if !errors.Is(err, os.ErrExist) {
 			break
 		}
@@ -258,10 +264,10 @@ func (base commentCache) save(s commentSnapshot) error {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS != "windows" {
-		defer root.Remove(lockName)
-	}
+	// Remove while we still own the handle. After Close a new writer
+	// could already have created its own lock under the same name.
 	defer lock.Close()
+	defer root.Remove(lockName)
 
 	old, err := readCommentCache(root, s.id)
 	if errors.Is(err, os.ErrNotExist) {
