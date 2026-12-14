@@ -23,6 +23,25 @@ function Test-FilterPictures([string]$AtZero, [string]$AtEnd) {
     Test-SeekPicture 0 $AtZero
     (Get-PlayerRange '再生位置').SetValue(5)
     Test-SeekPicture 5 'cyan'
+    if ($Mode -eq 'offline') {
+        # Rows 1 and 2 share an author. Only the second is visible and
+        # eligible for NG registration. Undo must leave both regex hits hidden.
+        Invoke-PlayerButton 'NGユーザー'
+        Invoke-PlayerButton 'コメント 2 の投稿者を登録'
+        Wait-ForFilterText 'NGユーザーを登録しました。'
+        Invoke-PlayerButton '閉じる'
+        Wait-ForFilterText '本文で非表示 2 件'
+        Wait-ForFilterText 'NG非表示 1 件'
+        Test-SeekPicture 5 'hidden'
+        Invoke-PlayerButton 'NG登録を取り消す'
+        Test-SeekPicture 5 'cyan'
+        Wait-ForFilterText '本文で非表示 2 件'
+        (Get-PlayerRange '再生位置').SetValue(0)
+        Test-SeekPicture 0 'hidden'
+        (Get-PlayerRange '再生位置').SetValue(5)
+        Test-SeekPicture 5 'cyan'
+        Write-Output 'NG registration and undo affected only the remaining matching author row'
+    }
     (Get-PlayerRange '再生位置').SetValue(10)
     Test-SeekPicture 10 'yellow'
     (Get-PlayerRange '再生位置').SetValue(15)
@@ -32,7 +51,7 @@ function Test-FilterPictures([string]$AtZero, [string]$AtEnd) {
 function Test-RejectedEdits {
     $hash = (Get-FileHash -LiteralPath $list).Hash
     $failure = '本文フィルターを保存できませんでした。一覧は変更していません。'
-    foreach ($case in 'syntax','length','read-only','locked') {
+    foreach ($case in 'syntax','locked','length','read-only') {
         Invoke-PlayerButton '本文フィルター'
         if ($case -eq 'locked') {
             $lock = [IO.File]::Open($list, 'Open', 'Read', 'None')
