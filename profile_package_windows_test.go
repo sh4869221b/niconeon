@@ -18,8 +18,8 @@ func TestWindowsPackagedProfile(t *testing.T) {
 	}
 	// Keep the *same* distinct default roots for every process. Only the
 	// actual EXE argument may select A or B.
-	config, local := t.TempDir(), commentCache(t.TempDir())
-	parent := filepath.Join(t.TempDir(), "設定とコメント 試験")
+	config, local := filepath.Join(t.TempDir(), "普段の設定"), commentCache(t.TempDir())
+	parent := filepath.Join(string(local), "設定とコメント 試験")
 	a, b := filepath.Join(parent, "試用 A"), filepath.Join(parent, "試用 B")
 	settingsPath := func(dir string) string { return filepath.Join(dir, appName, "settings.json") }
 	writeSettingsFixture(t, settingsPath(config), `{"version":1,"volumePercent":37,"playbackRatePercent":75,"offline":true}`)
@@ -94,6 +94,7 @@ func TestWindowsPackagedProfile(t *testing.T) {
 	check(b, "SECOND", 0x00ffff, 125, false)
 	run("offlineA", a, "", 0)
 	run("fallbackB", b, "", 2) // the loopback fixture returns HTTP 503
+	run("demoB", b, "", 0)     // --demo still wins over the ID in the filename
 	run("normal", "", "", 0)
 	run("errors", a, "", 0)
 	for _, dir := range []string{a, b} {

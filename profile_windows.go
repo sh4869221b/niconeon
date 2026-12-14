@@ -86,26 +86,37 @@ func localDrive(root string) bool {
 }
 
 // Use the same application subdirectory and stores as a normal launch,
-// but never point either store at a default base, even via an 8.3 alias.
+// but never point either store at a default base, even via an 8.3 name
+// or a different drive letter mapped to the same local directory.
 func prepareProfile(dir string) error {
 	if !localDrive(dir[:3]) {
 		return errProfileDir
 	}
 	config, _ := os.UserConfigDir()
 	cache, _ := os.UserCacheDir()
+	type defaultRoot struct{ base, app os.FileInfo }
+	var defaults []defaultRoot
 	for _, base := range []string{config, cache} {
-		if base == "" {
+		base = strings.TrimPrefix(filepath.FromSlash(base), `\\?\`)
+		if len(base) < 3 || base[1:3] != `:\` || !localDrive(base[:3]) {
 			continue
 		}
-		rel, err := filepath.Rel(filepath.Join(base, appName), dir)
+		app := filepath.Join(base, appName)
+		rel, err := filepath.Rel(app, dir)
 		if strings.EqualFold(filepath.Clean(base), dir) || err == nil && filepath.IsLocal(rel) {
 			return errProfileDir
 		}
+		// These directories need not exist on first use. Compare their
+		// identities when available, without opening any default documents.
+		baseInfo, _ := os.Stat(base)
+		appInfo, _ := os.Stat(app)
+		defaults = append(defaults, defaultRoot{baseInfo, appInfo})
 	}
 	// Never use MkdirAll through an unchecked ancestor. Lstat excludes
 	// directory junctions as well as symbolic links on Windows.
 	path := dir[:3]
-	for part := range strings.SplitSeq(dir[3:], `\`) {
+	parts := strings.Split(dir[3:], `\`)
+	for i, part := range parts {
 		path = filepath.Join(path, part)
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -117,11 +128,9 @@ func prepareProfile(dir string) error {
 		if err != nil || !info.IsDir() {
 			return errProfileDir
 		}
-		for _, base := range []string{config, cache} {
-			if !strings.EqualFold(filepath.VolumeName(base), dir[:2]) {
-				continue
-			}
-			if path == dir && sameDirectory(info, base) || sameDirectory(info, filepath.Join(base, appName)) {
+		for _, root := range defaults {
+			if os.SameFile(info, root.app) || os.SameFile(info, root.base) &&
+				(i == len(parts)-1 || strings.EqualFold(parts[i+1], appName)) {
 				return errProfileDir
 			}
 		}
@@ -136,11 +145,6 @@ func prepareProfile(dir string) error {
 		}
 	}
 	return nil
-}
-
-func sameDirectory(info os.FileInfo, path string) bool {
-	other, err := os.Stat(path)
-	return err == nil && os.SameFile(info, other)
 }
 
 // Both stores first publish a synced temporary file with a hard link.
@@ -175,6 +179,17 @@ func singleProfileFile(f *os.File) bool {
 		info.NumberOfLinks == 1 && info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
+// File.Stat captures the Windows file ID immediately. Reopening by name
+// after an external move or drive remap must not select another profile.
+func profileIdentity(dir string) (os.FileInfo, error) {
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
 func (a *application) configureProfile(args []string) ([]string, error) {
 	dir, rest, err := profileArgs(args)
 	if err != nil {
@@ -189,6 +204,14 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 	}
 	if err := prepareProfile(dir); err != nil {
 		return nil, err
+	}
+	selected, err := profileIdentity(dir)
+	if err != nil || !selected.IsDir() {
+		return nil, errProfileDir
+	}
+	current := func() bool {
+		now, err := profileIdentity(dir)
+		return err == nil && now.IsDir() && os.SameFile(selected, now)
 	}
 	// Check existing settings before reading them. A writable parent
 	// alone does not guarantee that the document can be updated.
@@ -207,12 +230,23 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 	if err != nil {
 		return nil, errProfileSettings
 	}
-	a.applySettings(store, values)
+	a.applySettings(func(values playerSettings) error {
+		if !current() {
+			return errProfileDir
+		}
+		return store.save(values)
+	}, values)
 	cache := commentCache(dir)
 	a.cache.load = func(id string) (commentSnapshot, error) {
+		if !current() {
+			return commentSnapshot{}, errProfileDir
+		}
 		return cache.loadChecked(id, singleProfileFile)
 	}
 	a.cache.save = func(s commentSnapshot, session *commentWrites) error {
+		if !current() {
+			return errProfileDir
+		}
 		return cache.writeChecked(s, session, singleProfileFile)
 	}
 	return rest, nil

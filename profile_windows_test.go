@@ -161,3 +161,32 @@ func TestWindowsProfileRejectsSharedFiles(t *testing.T) {
 		t.Fatalf("changed default cache: %v", err)
 	}
 }
+
+func TestWindowsProfileMovedWhileRunning(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "試用 A")
+	a := newApplication()
+	if _, err := a.configureProfile([]string{profileOption, dir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, filepath.Join(parent, "保管")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.settings.save(defaultSettings()); !errors.Is(err, errProfileDir) {
+		t.Fatalf("saved settings after profile replacement: %v", err)
+	}
+	if _, err := a.cache.load("sm9"); !errors.Is(err, errProfileDir) {
+		t.Fatalf("read a replacement profile: %v", err)
+	}
+	if err := a.cache.save(fixtureSnapshot("sm9", 1, "trial"), &commentWrites{}); !errors.Is(err, errProfileDir) {
+		t.Fatalf("saved comments to replacement profile: %v", err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("wrote to a replacement profile: %v (%v)", files, err)
+	}
+}
