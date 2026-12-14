@@ -1,0 +1,364 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
+)
+
+const appName = "NiconeonMyGo"
+
+type application struct {
+	win                  *mygo.Window
+	current              *playback
+	closed, picking      bool
+	file, message, title string
+	demoPath             string
+	volume               float64
+	muted                bool
+	fetch                fetchComments
+	post                 func(func())
+}
+
+func newApplication() *application {
+	return &application{volume: 0.5, fetch: commentSource{}.fetch}
+}
+
+func (a *application) start(args []string) {
+	if exe, err := os.Executable(); err == nil {
+		sample := filepath.Join(filepath.Dir(exe), "sync.mp4")
+		if info, err := os.Stat(sample); err == nil && info.Mode().IsRegular() {
+			a.demoPath = sample
+		}
+	}
+	a.win = mygo.NewWindow(mygo.WindowOptions{
+		Title: appName, Width: 1060, Height: 720, MinWidth: 640, MinHeight: 400,
+		Content: ui.View(a.draw),
+	})
+	a.post = a.win.Update
+	a.win.OnClosed(a.close)
+	a.win.OnFileDrop(func(ev *mygo.FileDropEvent) {
+		a.openSelection(ev.Paths)
+		a.win.Invalidate()
+	})
+	switch {
+	case len(args) == 0:
+	case len(args) == 1 && args[0] == "--demo":
+		a.open(a.demoPath, true)
+	case len(args) == 2 && args[0] == "--demo":
+		a.open(args[1], true)
+	default:
+		a.openSelection(args)
+	}
+	a.win.Invalidate()
+}
+
+func (a *application) close() {
+	a.closed = true
+	if a.current != nil {
+		a.current.close()
+		a.current = nil
+	}
+}
+
+func (a *application) choose() {
+	if a.picking || a.closed || a.win == nil {
+		return
+	}
+	a.picking = true
+	// Dialog.Open can run a nested event loop. Keep it outside the frame.
+	win := a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent: win, Title: "動画を開く",
+			Filters: []mygo.FileFilter{{Name: "動画ファイル", Extensions: videoExtensions}},
+		})
+		win.Update(func() {
+			a.picking = false
+			if a.closed {
+				return
+			}
+			if err != nil {
+				a.message = "ファイル選択画面を開けませんでした"
+			} else {
+				a.openSelection(paths)
+			}
+		})
+	}()
+}
+
+func (a *application) openSelection(paths []string) {
+	switch len(paths) {
+	case 0: // Picker cancelled.
+	case 1:
+		a.open(paths[0], false)
+	default:
+		a.message = "動画を 1 本だけ選んでください"
+	}
+}
+
+func (a *application) open(path string, demo bool) {
+	if a.closed {
+		return
+	}
+	abs, err := localVideo(path)
+	if err != nil {
+		a.message = err.Error()
+		return
+	}
+	stream, err := video.Open(abs)
+	if err != nil {
+		a.message = "Windows の動画再生機能で開けませんでした"
+		return
+	}
+	a.replace(stream, filepath.Base(abs), demo)
+}
+
+func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
+	if a.current != nil {
+		a.current.close()
+	}
+	p := &playback{stream: stream, visible: true}
+	a.current, a.file, a.message, a.title = p, name, "", ""
+	stream.SetVolume(a.volume).SetMuted(a.muted)
+	stream.PrepareStart(0)
+	if demo {
+		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
+	} else if id := detectID(name); id != "" {
+		p.id, p.draft, p.autoFetch = id, id, true
+	} else {
+		p.notice, p.editing = "ID なし・ローカル再生", true
+	}
+}
+
+func (a *application) setTitle(state string) {
+	if a.win != nil && a.title != state {
+		a.title = state
+		a.win.SetTitle(a.file + "  ・  " + state + "  |  " + appName)
+	}
+}
+
+func playbackFailure(err error) string {
+	var failure interface{ MediaFoundationCodes() (uint32, uint32) }
+	if errors.As(err, &failure) {
+		_, code := failure.MediaFoundationCodes()
+		if code == 0xc00d36fa {
+			return "音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）"
+		}
+	}
+	return "動画を再生できません。H.264 / AAC の MP4 と音声出力先を確認してください。"
+}
+
+func (a *application) draw(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Fill().Background(t.Background).Children(func() {
+		if a.current != nil {
+			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
+					a.choose()
+				}
+				ui.Text(c, a.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(a.file)
+				p := a.current
+				if ui.Checkbox(c, &p.visible, "弾幕").Changed() {
+					p.setVisible(p.visible)
+				}
+			})
+		}
+		if a.message != "" {
+			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap()
+		}
+		if p := a.current; p != nil {
+			a.drawPlayer(c, p)
+		} else {
+			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, "Niconeon").Bold().FontSize(32)
+				ui.Text(c, "動画をここにドロップ  ·  MP4 / M4V / MOV").TextColor(t.TextMuted)
+				ui.Row(c).Gap(10).Children(func() {
+					if ui.PrimaryButton(c, "動画を開く").Tooltip("Ctrl+O").Disabled(a.picking).Clicked() {
+						a.choose()
+					}
+					if a.demoPath != "" && ui.Button(c, "同期デモ").Clicked() {
+						a.open(a.demoPath, true)
+						c.Invalidate()
+					}
+				})
+				ui.Text(c, "ファイル名に動画IDがあれば、公開コメントを自動取得します。").TextColor(t.TextMuted)
+			})
+		}
+	})
+	if c.Shortcut(ui.Ctrl, ui.KeyO) && !c.ShortcutRepeated() {
+		a.choose()
+	}
+}
+
+func (a *application) drawPlayer(c *ui.Context, p *playback) {
+	s := p.stream
+	if p.failure == "" {
+		switch {
+		case s.Err() != nil:
+			p.failure = playbackFailure(s.Err())
+		case (!s.Ready() || s.Preparing()) && p.startExpired(c):
+			p.failure = "動画の準備がタイムアウトしました。別の動画を開いてください。"
+		}
+		if p.failure != "" {
+			p.cancel()
+			s.Close()
+			p.stream = nil
+			p.cues, p.danmaku = nil, danmakuOverlay{}
+		}
+	}
+	if p.failure != "" {
+		a.setTitle("再生エラー")
+		ui.Text(c, p.failure).Role(ui.RoleStatus).Padding(10, 12).Wrap()
+		return
+	}
+	at := p.drawVideo(c)
+	if s.Err() != nil {
+		// Release the failed player before submitting another picture.
+		c.Invalidate()
+		return
+	}
+	if !s.Ready() || s.Preparing() {
+		a.setTitle("準備中")
+		ui.Text(c, "動画を準備中…").Role(ui.RoleStatus).Padding(10, 12)
+		return
+	}
+	if p.autoFetch && p.visible {
+		p.request(p.id, a.fetch, a.post)
+	}
+	switch {
+	case s.Ended():
+		a.setTitle("再生終了")
+	case s.Playing():
+		a.setTitle("再生中")
+	default:
+		a.setTitle("一時停止")
+	}
+	duration := s.Duration()
+	ui.Row(c).FillWidth().Padding(8, 12).Gap(9).Wrap().AlignItems(ui.Center).Children(func() {
+		play := "再生"
+		if s.Playing() {
+			play = "一時停止"
+		}
+		if playerToggleButton(c, ui.Button(c, play).Width(90).Tooltip("Space")) {
+			p.toggle()
+			c.Invalidate()
+		}
+		if target, changed := drawNativeSeekSlider(c, at, duration, s.Preparing(), &p.scrub); changed {
+			p.seek(target)
+			c.Invalidate()
+		}
+		if preview, ok := p.scrub.Preview(); ok {
+			at = time.Duration(preview * float64(time.Second))
+		}
+		ui.Text(c, formatPlaybackTime(at)+" / "+formatPlaybackDuration(duration))
+		drawRate(c, p)
+		label := "消音"
+		if s.Muted() {
+			label = "消音解除"
+		}
+		if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
+			a.toggleMute(s)
+			c.Invalidate()
+		}
+		volume := a.volume * 100
+		if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
+			a.volume = volume / 100
+			s.SetVolume(a.volume)
+		}
+	})
+	if p.rateNotice != "" {
+		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12)
+	}
+	a.drawComments(c, p)
+	if !c.FocusTakesText() {
+		if playerToggleShortcut(c, ui.KeySpace) {
+			p.toggle()
+			c.Invalidate()
+		}
+		if playerToggleShortcut(c, ui.KeyM) {
+			a.toggleMute(s)
+			c.Invalidate()
+		}
+	}
+	if !c.WindowActive() {
+		p.scrub.Cancel()
+	} else if seconds, released := p.scrub.Commit(); released && duration > 0 {
+		p.seek(time.Duration(seconds * float64(time.Second)))
+		c.Invalidate()
+	}
+}
+
+func (a *application) toggleMute(s *ui.VideoPlayer) {
+	a.muted = !s.Muted()
+	s.SetMuted(a.muted)
+}
+
+func (a *application) drawComments(c *ui.Context, p *playback) {
+	ui.Row(c).FillWidth().Padding(6, 12, 10, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		if p.editing {
+			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(64).Width(150)
+			clicked := ui.Button(c, "コメント取得").Clicked()
+			if input.Submitted() || clicked {
+				p.request(p.draft, a.fetch, a.post)
+				c.Invalidate()
+			}
+		} else if p.id != "" {
+			ui.Text(c, p.id).Bold()
+			if ui.Button(c, "ID 変更").Clicked() {
+				p.draft, p.editing = p.id, true
+				c.Invalidate()
+			}
+			if p.pending == nil && len(p.cues) == 0 && !p.autoFetch && ui.Button(c, "再取得").Clicked() {
+				p.request(p.id, a.fetch, a.post)
+				c.Invalidate()
+			}
+		}
+		ui.Text(c, p.notice).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(160).Wrap()
+	})
+}
+
+var (
+	rates      = []float64{0.5, 0.75, 1, 1.25, 1.5, 1.75, 2}
+	rateLabels = []string{"0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×"}
+)
+
+func drawRate(c *ui.Context, p *playback) {
+	index := slices.Index(rates, p.stream.Rate())
+	if index < 0 {
+		index = 2
+	}
+	label := rateLabels[index]
+	if ui.Select(c, &label, rateLabels).Width(88).Label("再生速度").Tooltip("再生速度").Changed() {
+		if i := slices.Index(rateLabels, label); i >= 0 {
+			p.setRate(rates[i])
+			c.Invalidate()
+		}
+	}
+}
+
+// The sample's counter and short tone mark each whole media second.
+// Only the explicit offline demo uses these in-memory cues.
+func demoCues() []danmakuCue {
+	var rows []timedComment
+	for second := 0; second < 16; second += 8 {
+		ms := int64(second * 1000)
+		rows = append(rows,
+			timedComment{Body: fmt.Sprintf("%02d 秒  ・  上固定", second), VposMs: ms, Commands: []string{"ue", "yellow"}},
+			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+1), VposMs: ms + 1000, Commands: []string{"shita"}},
+			timedComment{Body: "右から左へ  ←  同期テスト", VposMs: ms + 4000, Commands: []string{"cyan"}},
+			timedComment{Body: "速度を変えてみよう", VposMs: ms + 4300, Commands: []string{"pink"}},
+			timedComment{Body: "シークしても同じ位置", VposMs: ms + 4700},
+			timedComment{Body: fmt.Sprintf("下固定  ・  %02d 秒", second+5), VposMs: ms + 5000, Commands: []string{"shita"}},
+		)
+	}
+	return makeDanmakuCues(rows)
+}

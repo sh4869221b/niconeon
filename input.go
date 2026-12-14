@@ -1,0 +1,66 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var (
+	validID         = regexp.MustCompile(`^(sm|nm|so)[1-9][0-9]{0,19}$`)
+	fileID          = regexp.MustCompile(`(?:[sS][mM]|[nN][mM]|[sS][oO])[0-9]+`)
+	errInvalidID    = errors.New("sm・nm・so で始まる動画IDを入力してください")
+	errInvalidFile  = errors.New("ローカルの MP4・M4V・MOV ファイルを選んでください")
+	videoExtensions = []string{"mp4", "m4v", "mov"}
+)
+
+func asciiAlnum(b byte) bool {
+	return ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9')
+}
+
+// Only the basename participates. Japanese titles and separators such as
+// '_' can border an ID, ASCII words and different IDs are ambiguous.
+func detectID(path string) string {
+	name := path[strings.LastIndexAny(path, "/\\")+1:]
+	var id string
+	for _, m := range fileID.FindAllStringIndex(name, -1) {
+		i, j := m[0], m[1]
+		if i > 0 && asciiAlnum(name[i-1]) || j < len(name) && asciiAlnum(name[j]) {
+			continue
+		}
+		candidate := strings.ToLower(name[i:j])
+		if !validID.MatchString(candidate) {
+			continue
+		}
+		if id != "" && id != candidate {
+			return ""
+		}
+		id = candidate
+	}
+	return id
+}
+
+func localVideo(path string) (string, error) {
+	// Never interpret a drop or command-line value as a network URL,
+	// device, UNC share, playlist or alternate data stream.
+	if path == "" || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") ||
+		strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
+		return "", errInvalidFile
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil || strings.HasPrefix(filepath.ToSlash(abs), "//") {
+		return "", errInvalidFile
+	}
+	for _, ext := range videoExtensions {
+		if strings.EqualFold(filepath.Ext(abs), "."+ext) {
+			info, err := os.Stat(abs)
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				return "", errors.New("動画ファイルを読み取れません")
+			}
+			return abs, nil
+		}
+	}
+	return "", errInvalidFile
+}
