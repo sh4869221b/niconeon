@@ -14,8 +14,13 @@ public static class TrialAudio {
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceEnumerator {
-        void EnumAudioEndpoints();
-        void GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+        void EnumAudioEndpoints(int flow, uint state, out IMMDeviceCollection outputs);
+    }
+
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceCollection {
+        void GetCount(out uint count);
+        void Item(uint index, out IMMDevice output);
     }
 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -57,27 +62,37 @@ public static class TrialAudio {
         void GetPeakValue(out float peak);
     }
 
-    public static float Measure(uint player, int milliseconds) {
+    static void FindMeters(uint player, IMMDevice output, Stack<object> release, List<IAudioMeterInformation> meters) {
+        var iid = typeof(IAudioSessionManager2).GUID;
+        output.Activate(ref iid, 1, IntPtr.Zero, out var manager);
+        release.Push(manager);
+        ((IAudioSessionManager2)manager).GetSessionEnumerator(out var sessions);
+        release.Push(sessions);
+        sessions.GetCount(out var count);
+        for (int i = 0; i < count; i++) {
+            sessions.GetSession(i, out var session);
+            release.Push(session);
+            var control = (IAudioSessionControl2)session;
+            if (control.GetProcessId(out uint pid) != 0 || pid != player) continue;
+            control.GetState(out int state);
+            if (state == 1) meters.Add((IAudioMeterInformation)session);
+        }
+    }
+
+    public static float? Measure(uint player, int milliseconds) {
         var release = new Stack<object>();
         var meters = new List<IAudioMeterInformation>();
         try {
             var devices = (IMMDeviceEnumerator)new DeviceEnumerator();
             release.Push(devices);
-            devices.GetDefaultAudioEndpoint(0, 1, out var output); // render, multimedia
-            release.Push(output);
-            var iid = typeof(IAudioSessionManager2).GUID;
-            output.Activate(ref iid, 1, IntPtr.Zero, out var manager);
-            release.Push(manager);
-            ((IAudioSessionManager2)manager).GetSessionEnumerator(out var sessions);
-            release.Push(sessions);
-            sessions.GetCount(out var count);
-            for (int i = 0; i < count; i++) {
-                sessions.GetSession(i, out var session);
-                release.Push(session);
-                var control = (IAudioSessionControl2)session;
-                if (control.GetProcessId(out uint pid) != 0 || pid != player) continue;
-                control.GetState(out int state);
-                if (state == 1) meters.Add((IAudioMeterInformation)session);
+            devices.EnumAudioEndpoints(0, 1, out var outputs); // eRender, DEVICE_STATE_ACTIVE
+            release.Push(outputs);
+            outputs.GetCount(out uint count);
+            if (count == 0) return null;
+            for (uint i = 0; i < count; i++) {
+                outputs.Item(i, out var output);
+                release.Push(output);
+                FindMeters(player, output, release, meters);
             }
             if (meters.Count != 1) throw new InvalidOperationException($"Expected one active player audio session, got {meters.Count}");
             float peak = 0;
