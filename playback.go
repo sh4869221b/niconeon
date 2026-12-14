@@ -1,0 +1,216 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type fetchComments func(context.Context, string) ([]danmakuCue, error)
+
+type commentJob struct {
+	cancel context.CancelFunc
+}
+
+// One owner per open file. Every field is UI-thread only. The worker
+// publishes a complete immutable cue slice through Window.Update.
+type playback struct {
+	stream                        *ui.VideoPlayer
+	scrub                         ui.SliderScrub
+	viewport                      ui.Rect
+	danmaku                       danmakuOverlay
+	cues                          []danmakuCue
+	pending                       *commentJob
+	id, draft, notice, rateNotice string
+	editing, visible, autoFetch   bool
+}
+
+func (p *playback) cancel() {
+	if p.pending != nil {
+		p.pending.cancel()
+		p.pending = nil
+	}
+}
+
+func (p *playback) close() {
+	p.cancel()
+	if p.stream != nil {
+		p.stream.Close()
+	}
+	*p = playback{}
+}
+
+func (p *playback) request(raw string, fetch fetchComments, post func(func())) {
+	id := strings.ToLower(strings.TrimSpace(raw))
+	if !validID.MatchString(id) {
+		p.notice = errInvalidID.Error()
+		return
+	}
+	p.cancel()
+	p.autoFetch, p.editing = false, false
+	p.id, p.draft, p.notice = id, id, "取得中…"
+	p.cues, p.danmaku = nil, danmakuOverlay{}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	job := &commentJob{cancel: cancel}
+	p.pending = job
+	go func() {
+		defer cancel()
+		cues, err := fetch(ctx, id)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		post(func() {
+			// Cancellation alone cannot retract an already queued response.
+			if p.pending != job {
+				return
+			}
+			p.pending = nil
+			switch {
+			case err == context.DeadlineExceeded:
+				p.notice = "コメント取得がタイムアウトしました"
+			case err != nil:
+				p.notice = err.Error()
+			case len(cues) == 0:
+				p.notice = "表示できるコメントはありません"
+			default:
+				p.cues = cues
+				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
+			}
+		})
+	}()
+}
+
+func (p *playback) seek(at time.Duration) {
+	p.scrub.Cancel()
+	p.danmaku.rebuildLanes()
+	p.stream.Seek(max(0, min(at, p.stream.Duration())))
+}
+
+func (p *playback) toggle() {
+	p.scrub.Cancel()
+	p.danmaku.prewarm.reset()
+	if p.stream.Playing() {
+		p.stream.Pause()
+	} else {
+		p.stream.Play()
+	}
+}
+
+func (p *playback) setRate(rate float64) {
+	if err := p.stream.TrySetRate(rate); err != nil {
+		p.rateNotice = fmt.Sprintf("%g× は使用できません。%g× を維持します", rate, p.stream.Rate())
+		return
+	}
+	p.rateNotice = ""
+}
+
+func (p *playback) setVisible(visible bool) {
+	p.visible = visible
+	p.danmaku.invalidateLayout()
+}
+
+// Draw the local picture first. The overlay and the slider use the same
+// media position, including while paused. The media engine applies speed.
+func (p *playback) drawVideo(c *ui.Context) time.Duration {
+	s := p.stream
+	var current time.Duration
+	ui.Box(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
+		view := ui.Video(c, s).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))
+		current = s.Position()
+		vw, vh := s.Size()
+		if !s.Ready() || s.Preparing() || s.Err() != nil || vw <= 0 || vh <= 0 {
+			return
+		}
+		view.HitTest(func(x, y float32, r ui.Rect) bool {
+			picture := videoBounds(r, vw, vh)
+			return x >= picture.X && x < picture.X+picture.W && y >= picture.Y && y < picture.Y+picture.H
+		}).Cursor(ui.CursorPointer)
+		if view.Clicked() {
+			p.toggle()
+		}
+		if !p.visible || len(p.cues) == 0 {
+			return
+		}
+		canPrepare := s.Playing() && !s.Buffering()
+		if !canPrepare {
+			p.danmaku.prewarm.reset()
+		}
+		ms := current.Milliseconds()
+		r := p.viewport
+		p.danmaku.draw(c, danmakuBounds(r, videoBounds(r, vw, vh)), p.cues, ms)
+		revision, frame := p.danmaku.prewarm.revision, c.Now()
+		view.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+			r.X, r.Y = 0, 0
+			if p.viewport != r {
+				p.viewport = r
+				c.Invalidate()
+			}
+			if canPrepare && p.stream == s && p.visible && s.Playing() && !s.Preparing() && !s.Buffering() {
+				p.danmaku.prepareFrame(danmakuBounds(r, videoBounds(r, vw, vh)), painter.Scale(), p.cues, ms, frame, revision)
+			}
+		})
+	})
+	return current
+}
+func drawNativeSeekSlider(c *ui.Context, current, duration time.Duration, preparing bool, scrub *ui.SliderScrub) (time.Duration, bool) {
+	if preparing || duration <= 0 || !c.WindowActive() {
+		scrub.Cancel()
+	}
+	if duration <= 0 {
+		return 0, false
+	}
+	seconds := current.Seconds()
+	slider := ui.ScrubSlider(c, &seconds, 0, duration.Seconds(), scrub).Grow(1).MinWidth(50).Label("再生位置").Value(formatPlaybackTime(current)).Tooltip("矢印: 5秒移動 / Page Up・Down: 30秒移動 / Home・End: 先頭・末尾").Disabled(preparing).KeyboardStep(5, 30)
+	changed := slider.Changed()
+	return time.Duration(seconds * float64(time.Second)), changed
+}
+
+func playerToggleShortcut(c *ui.Context, key ui.Key) bool {
+	return c.Shortcut(0, key) && !c.ShortcutRepeated()
+}
+
+func playerToggleButton(c *ui.Context, button ui.Element) bool {
+	// Handle activation keys before the button turns them into clicks.
+	space := button.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated()
+	enter := button.Shortcut(0, ui.KeyEnter) && !c.ShortcutRepeated()
+	return button.Clicked() || space || enter
+}
+
+func formatPlaybackDuration(d time.Duration) string {
+	if d <= 0 {
+		return "—"
+	}
+	return formatPlaybackTime(d)
+}
+func formatPlaybackTime(d time.Duration) string {
+	s := int(max(0, d) / time.Second)
+	if s >= 3600 {
+		var buf [24]byte
+		text := strconv.AppendInt(buf[:0], int64(s/3600), 10)
+		text = appendClockField(text, s/60%60)
+		return string(appendClockField(text, s%60))
+	}
+	return formatMinutes(s)
+}
+
+func formatMinutes(s int) string {
+	var buf [24]byte
+	return string(appendClockField(strconv.AppendInt(buf[:0], int64(s/60), 10), s%60))
+}
+
+func appendClockField(dst []byte, n int) []byte {
+	return append(dst, ':', '0'+byte(n/10), '0'+byte(n%10))
+}
+
+func videoBounds(r ui.Rect, w, h int) ui.Rect {
+	if w <= 0 || h <= 0 || r.W <= 0 || r.H <= 0 {
+		return r
+	}
+	scale := min(r.W/float32(w), r.H/float32(h))
+	width, height := float32(w)*scale, float32(h)*scale
+	return ui.Rect{X: r.X + (r.W-width)/2, Y: r.Y + (r.H-height)/2, W: width, H: height}
+}
