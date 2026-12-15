@@ -126,3 +126,58 @@ func TestSettingsWindowSharedChanges(t *testing.T) {
 		t.Fatalf("expected one save per change: %v %+v", err, writes)
 	}
 }
+
+func TestSettingsWindowSpeedAndSourceSwitch(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.settings.values.PlaybackRatePercent = 200
+	a.replace(testStream(t), "A.mp4", true)
+	// As in TestRejectedInitialRate, force just this source to reject
+	// the initial speed. Both windows must show the actual speed.
+	old := a.current
+	old.pendingRate = -1
+	player := ui.NewTester(a.draw, 640, 400)
+	click(t, player, "一時停止")
+	chooseMenu(t, player, "設定")
+	editor := settingsView(t, a, player)
+	first := a.preferences
+	if sel, ok := editor.Access("設定の再生速度"); !ok || sel.Value != "1×" ||
+		old.rateNotice == "" || !editor.HasText(old.rateNotice) {
+		t.Fatalf("initial rate refusal missing: %q", editor.Texts())
+	}
+	click(t, editor, "設定の再生速度")
+	editor.Key(0, ui.KeyEnd)
+	editor.Key(0, ui.KeyEscape)
+	if a.preferences != first || old.stream.Rate() != 1 || !old.stream.Paused() || a.settings.values.rate() != 2 {
+		t.Fatal("Escape in a dropdown escaped settings or changed the speed")
+	}
+	chooseMenu(t, player, "速度を編集")
+	editor.Frame()
+	if !controlFocused(editor, "追加する速度") {
+		t.Fatal("speed shortcut did not return to the existing settings window")
+	}
+	editor.Type("1.15")
+	a.replace(testStream(t), "B.mp4", true)
+	player.Frame()
+	editor.Frame()
+	p := a.current
+	if sel, ok := editor.Access("設定の再生速度"); !ok || sel.Value != "2×" ||
+		old.stream != nil || p.rateNotice != "" || p.stream.Rate() != 2 || a.preferences != first {
+		t.Fatalf("source switch with settings open: %q", editor.Texts())
+	}
+	click(t, editor, "追加して適用")
+	player.Frame()
+	if sel, ok := player.Access("再生速度"); !ok || sel.Value != "1.15×" || !p.stream.Playing() {
+		t.Fatal("pending input did not apply to the new source")
+	}
+	click(t, player, "一時停止")
+	at := p.stream.Position()
+	click(t, editor, "設定の再生速度")
+	editor.Key(0, ui.KeyEnd)
+	editor.Key(0, ui.KeyEnter)
+	player.Frame()
+	if p.stream.Position() != at || !p.stream.Paused() || p.stream.Rate() != 2 || a.settings.values.rate() != 2 {
+		t.Fatal("settings speed did not reach the paused player")
+	}
+	dismissSettings(t, a, player, editor)
+}

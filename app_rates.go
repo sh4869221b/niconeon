@@ -22,6 +22,9 @@ func rateLabel(rate float64) string {
 func (a *application) commitRates(next playerSettings, selectRate bool) bool {
 	if selectRate || next.PlaybackRatePercent != a.settings.values.PlaybackRatePercent {
 		if !a.current.setRate(next.rate()) {
+			if a.win != nil {
+				a.win.Invalidate() // show the refusal even on a paused player
+			}
 			return false
 		}
 		if a.candidate != nil {
@@ -74,10 +77,10 @@ func (a *application) drawRateEditor(c *ui.Context, e *rateEditor) {
 		switch {
 		case err != nil:
 			e.message = err.Error()
-		case !a.commitRates(next, false):
-			e.message = a.current.rateNotice
-		default:
+		case a.commitRates(next, false):
 			e.remove, e.draft, e.message = rateLabel(next.rate()), "", ""
+		default:
+			e.message = "" // the player owns the source-specific refusal
 		}
 		c.Invalidate()
 	}
@@ -112,7 +115,11 @@ func (a *application) drawRateEditor(c *ui.Context, e *rateEditor) {
 		}
 	})
 	ui.Text(c, hint).TextColor(c.Theme().TextMuted).Hidden(hint == "")
-	ui.Text(c, e.message).Role(ui.RoleStatus).Wrap().Hidden(e.message == "")
+	message := e.message
+	if message == "" {
+		message = a.current.rateNotice
+	}
+	ui.Text(c, message).Role(ui.RoleStatus).Wrap().Hidden(message == "")
 	standard := values.withPresets(defaultRatePresets())
 	if standard.PlaybackRatePercent != values.PlaybackRatePercent {
 		ui.Text(c, "標準に戻すと 1× になります。").TextColor(c.Theme().TextMuted)

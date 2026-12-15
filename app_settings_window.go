@@ -18,10 +18,13 @@ const (
 // Only uncommitted input belongs to this window. Every action reads the
 // current player and the latest settings, even after a movie switch.
 type settingsWindow struct {
-	win   *mygo.Window
-	font  fontSizeEditor
-	rates rateEditor
-	speed float64 // last available player speed, zero while unavailable
+	win     *mygo.Window
+	visible ui.Handle
+	font    fontSizeEditor
+	rates   rateEditor
+	// Last player state sent to this window. A zero speed means unavailable.
+	speed      float64
+	rateNotice string
 }
 
 func (a *application) openSettingsWindow(target settingsTarget) {
@@ -33,6 +36,11 @@ func (a *application) openSettingsWindow(target settingsTarget) {
 		e = &settingsWindow{}
 		e.font.draft = strconv.Itoa(int(a.settings.values.DanmakuFontSize))
 		e.rates.remove = rateLabel(a.settings.values.rate())
+		// Request just one initial target. AutoFocus on the checkbox
+		// would take focus back on the first frame's second layout pass.
+		if target == settingsHome {
+			e.visible.Focus()
+		}
 		a.preferences = e
 	}
 	switch target {
@@ -88,11 +96,12 @@ func (a *application) syncSettingsSpeed() {
 		return
 	}
 	var speed float64
-	if a.current.ready() {
-		speed = a.current.stream.Rate()
+	var notice string
+	if p := a.current; p.ready() {
+		speed, notice = p.stream.Rate(), p.rateNotice
 	}
-	if e.speed != speed {
-		e.speed = speed
+	if e.speed != speed || e.rateNotice != notice {
+		e.speed, e.rateNotice = speed, notice
 		a.invalidateSettingsWindow()
 	}
 }
@@ -108,7 +117,7 @@ func (a *application) drawSettingsWindow(c *ui.Context) {
 			ui.Text(c, "コメント").Bold().FontSize(18)
 			ui.Row(c).FillWidth().Gap(20).Wrap().Children(func() {
 				visible := !a.settings.values.DanmakuHidden
-				if ui.Checkbox(c, &visible, "弾幕を表示").AutoFocus().Changed() {
+				if ui.Checkbox(c, &visible, "弾幕を表示").Bind(&e.visible).Changed() {
 					a.setDanmakuVisible(visible)
 					c.Invalidate()
 				}
@@ -133,7 +142,10 @@ func (a *application) drawSettingsWindow(c *ui.Context) {
 		ui.Row(c).FillWidth().Shrink(0).Padding(12, 20).Gap(12).AlignItems(ui.Center).Children(func() {
 			notice := a.settings.notice
 			if notice == "" {
-				notice = "変更は自動で保存されます。"
+				notice = "確定した変更を自動保存します。"
+				if a.settings.writing != nil {
+					notice = "設定を保存中…"
+				}
 			}
 			ui.Text(c, notice).Role(ui.RoleStatus).Grow(1).MinWidth(0).Wrap()
 			if ui.Button(c, "閉じる").Clicked() || playerToggleShortcut(c, ui.KeyEscape) {

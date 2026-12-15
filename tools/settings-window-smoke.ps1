@@ -50,6 +50,18 @@ function Test-SettingsWindow {
                 if ((Wait-SettingsHandle) -ne $first -or $field.Current.Value -cne '39') {
                     throw 'Reopening settings duplicated the window or reset an uncommitted edit'
                 }
+                # The still visible editor must not block the player. The
+                # speed shortcut must target it without losing the size draft.
+                $button = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle
+                $x = $button.X + $button.Width/2
+                $y = $button.Y + $button.Height/2
+                [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+                Invoke-PlayerButton '速度を編集'
+                Wait-PlayerMenuClosed
+                if ((Wait-SettingsHandle) -ne $first -or $field.Current.Value -cne '39') {
+                    throw 'Speed shortcut replaced the open settings window or lost the font draft'
+                }
+                Wait-ForControl { if ((Find-NamedElement $editor '追加する速度').Current.HasKeyboardFocus) { $true } } 'speed shortcut focus' | Out-Null
                 [PresetKeys]::Press($app.Id, $first, 'Escape')
                 Wait-SettingsClosed
                 Test-SeekPicture 0 'yellow'
@@ -57,7 +69,7 @@ function Test-SettingsWindow {
                 if ([IO.File]::ReadAllText($path) -cne $body -or [IO.File]::GetLastWriteTimeUtc($path) -ne [DateTime]::UnixEpoch) {
                     throw 'Opening, restoring, editing or canceling wrote settings'
                 }
-                Write-Output "Player HWND $handle, right-click settings HWND $first restored by Menu key with draft 39. Esc restored focus, size 26 unchanged, no write."
+                Write-Output "Player HWND $handle, right-click settings HWND $first restored by Menu key and reused by speed shortcut with draft 39. Esc restored focus, size 26 unchanged, no write."
 
                 Invoke-PlayerMenuItem '設定'
                 $toggle = Get-DanmakuToggle
