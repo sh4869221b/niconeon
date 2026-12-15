@@ -13,7 +13,7 @@ import (
 // Exercise the unmodified EXE through the native dialog. A differently
 // colored cached row makes accidental fallback and any write observable.
 func testPackagedCommentFiles(t *testing.T) {
-	for _, mode := range []string{"sidecar", "retry", "playback", "limits", "pending"} {
+	for _, mode := range []string{"window", "sidecar", "retry", "playback", "limits", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			base, config := commentCache(t.TempDir()), t.TempDir()
 			snapshot := fixtureSnapshot("sm9", 0, "CACHE")
@@ -31,6 +31,9 @@ func testPackagedCommentFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			values.Offline = mode != "pending" && mode != "retry"
+			if mode == "window" {
+				values.PlaybackRatePercent = 200
+			}
 			if err := store.save(values); err != nil {
 				t.Fatal(err)
 			}

@@ -35,6 +35,7 @@ const (
 	scrollComment commentPosition = iota
 	topComment
 	bottomComment
+	scrollLeadMS   int64 = 1000
 	scrollLifetime int64 = 4000
 	fixedLifetime  int64 = 3000
 )
@@ -125,7 +126,7 @@ func makeDanmakuCues(comments []timedComment) []danmakuCue {
 		start, lifetime := c.VposMs, fixedLifetime
 		if style.position == scrollComment {
 			// The official overlay starts the entrance before the marked comment time.
-			start -= 1000
+			start -= scrollLeadMS
 			lifetime = scrollLifetime
 		} else {
 			fixed++

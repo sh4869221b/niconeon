@@ -28,6 +28,7 @@ type application struct {
 	posters            appPosters
 	filters            appTextFilters
 	preferences        *settingsWindow
+	comments           *commentWindow
 	menuButton         ui.Handle
 	demoPath           string
 	volume             float64
@@ -53,7 +54,14 @@ func (a *application) start(args []string) {
 		Title: appName, Width: 1060, Height: 720, MinWidth: 640, MinHeight: 400,
 		Content: ui.View(a.draw),
 	})
-	a.post = a.win.Update
+	// Publish worker results on the player thread. A separate window
+	// showing the same comments needs a frame even while paused.
+	a.post = func(update func()) {
+		a.win.Update(func() {
+			update()
+			a.invalidateCommentWindow()
+		})
+	}
 	a.win.OnClosed(a.close)
 	a.win.OnFileDrop(a.fileDropped)
 	switch {
@@ -84,6 +92,7 @@ func (a *application) close() {
 		return
 	}
 	a.closed = true
+	a.preferences, a.comments = nil, nil
 	if a.cache.queue != nil {
 		close(a.cache.queue)
 	}
@@ -119,7 +128,7 @@ func (a *application) pickFile(title string, filter mygo.FileFilter, selected fu
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: win, Title: title, Filters: []mygo.FileFilter{filter},
 		})
-		win.Update(func() {
+		a.post(func() {
 			a.picking = false
 			if !a.closed {
 				selected(paths, err)
@@ -206,7 +215,11 @@ func (a *application) activate(p *playback) {
 	// preference here, including any toggle made while it was loading.
 	p.visible = !a.settings.values.DanmakuHidden
 	a.current, a.message, a.title = p, "", ""
-	a.posters.open = false
+	if w := a.comments; w != nil {
+		w.registered = false
+		a.posters.message = ""
+		a.invalidateCommentWindow()
+	}
 	a.applyAudio(p.stream)
 }
 
@@ -243,6 +256,7 @@ func (a *application) setOffline(offline bool) {
 		a.cache.stopWrites()
 	}
 	a.settings.values.Offline = offline
+	a.invalidateCommentWindow()
 	a.saveSettings(a.settings.values)
 }
 
@@ -320,7 +334,7 @@ func (a *application) draw(c *ui.Context) {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
-		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "" || a.posters.open)
+		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "")
 		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
 		if p := a.current; p != nil {
 			ui.Row(c).FillWidth().Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -365,7 +379,6 @@ func (a *application) draw(c *ui.Context) {
 				ui.Text(c, hint).TextColor(t.TextMuted).Wrap()
 			})
 		}
-		a.drawPosters(c)
 		a.drawTextFilters(c)
 	})
 	a.syncSettingsSpeed()
@@ -393,6 +406,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 			s.Close()
 			p.stream = nil
 			p.cues, p.allCues, p.danmaku = nil, nil, danmakuOverlay{}
+			a.invalidateCommentWindow()
 		}
 	}
 	// A completely covered image is culled by D3D11 and never gets a
@@ -516,6 +530,11 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 	if p.editing {
 		a.drawVideoID(c, p)
 	}
+	a.drawCommentStatus(c, p)
+}
+
+// Shared presentation only. Opening the list must never trigger a fetch.
+func (a *application) drawCommentStatus(c *ui.Context, p *playback) {
 	ui.Row(c).FillWidth().Padding(2, 12, 8, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		if a.settings.values.Offline && !strings.HasPrefix(p.notice, "オフライン") {
 			ui.Text(c, "オフライン").Role(ui.RoleStatus)
@@ -532,7 +551,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 		if p.fileStatus != "" {
 			ui.Text(c, p.fileStatus).Role(ui.RoleStatus).Wrap()
 		}
-		if a.posters.writing && !a.posters.open {
+		if a.posters.writing {
 			ui.Text(c, "NG保存中…").Role(ui.RoleStatus)
 		}
 		if p.filtering != nil {

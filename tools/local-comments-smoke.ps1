@@ -1,5 +1,5 @@
 # Only TestWindowsPackagedOffline supplies the isolated profiles and loopback guest.
-param([Parameter(Mandatory)][ValidateSet('sidecar','retry','playback','limits','pending')][string]$Mode)
+param([Parameter(Mandatory)][ValidateSet('window','sidecar','retry','playback','limits','pending')][string]$Mode)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
     !$env:SSL_CERT_FILE -or $env:NO_PROXY) {
@@ -86,12 +86,12 @@ function Test-FilePlayback {
     Select-Speed '2×'
     (Get-PlayerRange '再生位置').SetValue(5)
     Test-SeekPicture 5 'cyan'
-    Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
-    foreach ($index in 2, 3) {
-        $row = Wait-ForControl { Find-NamedElement $window "コメント $index の投稿者を登録" } 'unidentified author'
-        if ($row.Current.IsEnabled) { throw 'Missing or unscoped anonymous author could be registered' }
+    Use-CommentWindow {
+        foreach ($index in 2, 3) {
+            $row = Wait-ForControl { Find-NamedElement $window "コメント $index の投稿者を登録" } 'unidentified author'
+            if ($row.Current.IsEnabled) { throw 'Missing or unscoped anonymous author could be registered' }
+        }
     }
-    Invoke-PlayerButton '閉じる'
     Invoke-PlayerMenuItem '本文フィルター'
     $field = Wait-ForControl { Find-NamedElement $window '正規表現' } 'regex input'
     $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
@@ -107,10 +107,10 @@ function Test-FilePlayback {
     Test-SeekPicture 5 'hidden'
     (Get-PlayerRange '再生位置').SetValue(10)
     Test-SeekPicture 10 'yellow'
-    Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
-    Invoke-PlayerButton 'コメント 3 の投稿者を登録'
-    Wait-CommentText 'NGユーザーを登録しました。'
-    Invoke-PlayerButton '閉じる'
+    Use-CommentWindow {
+        Invoke-PlayerButton 'コメント 3 の投稿者を登録'
+        Wait-CommentText 'NGユーザーを登録しました。'
+    }
     Wait-CommentText 'NG非表示 1 件'
     Test-SeekPicture 10 'hidden'
     Invoke-PlayerMenuItem 'NG登録を取り消す'
@@ -200,11 +200,17 @@ $watch = [TrialPicker]::Watch($app)
 try {
     $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-    if ($automatic) {
+    if ($Mode -eq 'window') {
+        . "$PSScriptRoot/comment-window-smoke.ps1"
+    } elseif ($automatic) {
         Test-SameNameComments
     } elseif ($Mode -eq 'pending') {
         Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.pending") { $true } } 'pending guest request' 6 | Out-Null
         Wait-CommentText '取得中…'
+        Use-CommentWindow {
+            Wait-CommentText '取得中…'
+            if (Find-NamedElement $window 'CACHE') { throw 'Pending guest lookup showed an old snapshot' }
+        }
         Open-CommentFile $known $verified
         Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.canceled") { $true } } 'guest cancellation' 5 | Out-Null
         Test-PlaybackSpeed 'After canceling guest request' 1

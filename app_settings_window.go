@@ -50,36 +50,11 @@ func (a *application) openSettingsWindow(target settingsTarget) {
 		e.rates.field.SelectAll()
 	}
 
-	// Showing or activating a native window can run another frame. Let
-	// the menu finish closing first. All requests share the same editor,
-	// even if more than one arrives before this turn of the event loop.
-	if a.win != nil {
-		a.win.Update(func() {
-			if a.closed || a.win.IsDestroyed() || a.preferences != e {
-				return
-			}
-			if e.win != nil {
-				e.win.Focus() // also restores a minimized window on Windows
-				return
-			}
-			e.win = mygo.NewWindow(mygo.WindowOptions{
-				Title: "設定 | " + appName, Parent: a.win,
-				Width: 496, Height: 560, MinWidth: 440, MinHeight: 360,
-				Content: ui.View(a.drawSettingsWindow),
-			})
-			e.win.OnClose(func(*mygo.CloseEvent) {
-				// Return from the active editor without taking focus from
-				// another app or an already active player control.
-				if e.win.IsFocused() && !a.win.IsDestroyed() && !a.win.IsMinimized() {
-					a.win.Focus()
-					a.menuButton.Focus()
-				}
-			})
-			e.win.OnClosed(func() {
-				a.preferences = nil
-			})
-		})
-	}
+	a.showPlayerWindow(&e.win, mygo.WindowOptions{
+		Title: "設定 | " + appName,
+		Width: 496, Height: 560, MinWidth: 440, MinHeight: 360,
+		Content: ui.View(a.drawSettingsWindow),
+	}, func() { a.preferences = nil })
 }
 
 func (a *application) invalidateSettingsWindow() {

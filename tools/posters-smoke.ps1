@@ -24,7 +24,6 @@ function Switch-PosterSource {
 
 function Test-PosterFrames([string]$PublicCue, [string]$AnonymousCue = 'cyan') {
     Test-SeekPicture 0 $PublicCue
-    # Opening the modal replaces the UIA tree. Never reuse a pre-dialog slider.
     (Get-PlayerRange '再生位置').SetValue(5)
     Test-SeekPicture 5 $PublicCue
     if ($Mode -ne 'partial') {
@@ -52,7 +51,7 @@ function Invoke-PosterPointer($From, [string]$Target) {
 function Test-PosterList([string]$ExpectedHash, [bool]$Undo) {
     Test-PlayerMenuItem 'NG登録を取り消す' $Undo
     if ((Get-FileHash -LiteralPath $list).Hash -ne $ExpectedHash -or
-        (Find-NamedElement $window 'NGユーザーの管理')) {
+        ([TrialPlayerWindow]::Find($app.Id, $handle, 'コメント一覧') -ne [IntPtr]::Zero)) {
         throw 'Unexpected list, undo state or dialog'
     }
 }
@@ -189,22 +188,26 @@ try {
         Test-SeekPicture 0 'yellow'
         $cache = Join-Path $Trial 'NiconeonMyGo/comments/sm9.json'
         Wait-ForControl { if (Test-Path -LiteralPath $cache) { $true } } 'complete snapshot' | Out-Null
-        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
-        Test-UnidentifiedPoster 4
-        if ($Mode -eq 'separate') {
-            # Deny a single edit on the synthetic profile after a successful fetch.
-            $key = Join-Path $Trial 'NiconeonMyGo/ng-users.json'
-            $lock = [IO.File]::Open($key, 'Open', 'Read', 'None')
-            try {
+        Use-CommentWindow {
+            Test-UnidentifiedPoster 4
+            if ($Mode -eq 'separate') {
+                # Deny a single edit on the synthetic profile after a successful fetch.
+                $key = Join-Path $Trial 'NiconeonMyGo/ng-users.json'
+                $lock = [IO.File]::Open($key, 'Open', 'Read', 'None')
+                try {
+                    Invoke-PlayerButton 'コメント 1 の投稿者を登録'
+                    Wait-ForPosterText 'NGユーザーを保存できませんでした。一覧は変更していません。'
+                } finally { $lock.Dispose() }
+            } else {
                 Invoke-PlayerButton 'コメント 1 の投稿者を登録'
-                Wait-ForPosterText 'NGユーザーを保存できませんでした。一覧は変更していません。'
-            } finally { $lock.Dispose() }
-            Invoke-PlayerButton '閉じる'
+                Wait-ForPosterText 'NGユーザーを登録しました。'
+                Wait-ForPosterText 'NG非表示 2 件'
+                if (Find-NamedElement $window 'SECOND') { throw 'Blocked comment remained in list' }
+            }
+        }
+        if ($Mode -eq 'separate') {
             Test-PosterFrames 'yellow'
         } else {
-            Invoke-PlayerButton 'コメント 1 の投稿者を登録'
-            Wait-ForPosterText 'NGユーザーを登録しました。'
-            Invoke-PlayerButton '閉じる'
             Wait-ForPosterText 'NG非表示 2 件'
             Test-PosterFrames 'hidden'
         }
@@ -215,29 +218,29 @@ try {
         Invoke-PosterPointer (Get-PictureSamples).YellowPoint 'メニュー'
         Test-PosterList $before $false
         Test-SeekPicture 0 'yellow'
-        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
-        Test-UnidentifiedPoster 1
-        Invoke-PlayerButton '閉じる'
+        Use-CommentWindow {
+            Test-UnidentifiedPoster 1
+        }
         Test-SeekPicture 0 'yellow'
     } elseif ($Mode -eq 'damaged') {
         Wait-ForPosterText 'NGユーザーを読み込めません。投稿者を識別できるコメントと保存を停止しました。'
         Test-SeekPicture 0 'hidden'
     } elseif ($Mode -eq 'remove') {
         Test-SeekPicture 0 'hidden'
-        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
-        Invoke-PlayerButton '登録済み一覧'
-        Invoke-PlayerButton '登録 1 を解除'
-        Wait-ForPosterText 'NGユーザーを解除しました。'
-        Invoke-PlayerButton '閉じる'
+        Use-CommentWindow {
+            Invoke-PlayerButton '登録済み一覧'
+            Invoke-PlayerButton '登録 1 を解除'
+            Wait-ForPosterText 'NGユーザーを解除しました。'
+        }
         Test-PosterFrames 'yellow'
     } elseif ($Mode -in 'restored','other-video') {
         Test-PosterFrames 'yellow'
     } elseif ($Mode -in 'anonymous','anonymous-live') {
         if ($Mode -eq 'anonymous') {
-            Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
-            Invoke-PlayerButton 'コメント 3 の投稿者を登録'
-            Wait-ForPosterText 'NGユーザーを登録しました。'
-            Invoke-PlayerButton '閉じる'
+            Use-CommentWindow {
+                Invoke-PlayerButton 'コメント 3 の投稿者を登録'
+                Wait-ForPosterText 'NGユーザーを登録しました。'
+            }
         }
         Wait-ForPosterText 'NG非表示 1 件'
         Test-PosterFrames 'yellow' 'hidden'

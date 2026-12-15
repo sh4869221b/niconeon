@@ -117,6 +117,7 @@ func (p *playback) clearComments() {
 }
 
 func (p *playback) loadComments(a *application) {
+	a.invalidateCommentWindow()
 	if p.sidecar != "" {
 		p.readCommentFile(a, p.sidecar, true)
 		return
