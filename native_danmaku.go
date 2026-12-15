@@ -282,7 +282,7 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 		d.metricsScaleChanged = false
 	}
 	var held []ui.LabelLayout
-	if resized || d.layoutDirty || len(d.placement.boxes) != len(comments) || ms < d.last || ms-d.last >= scrollLifetime {
+	if resized || d.layoutDirty || len(d.placement.boxes) != len(comments) || d.placement.outside(ms) || ms < d.last || ms-d.last >= scrollLifetime {
 		d.prewarm.reset()
 		d.layoutDirty = false
 		// Smaller bursts usually fit in the shared text cache. Avoid a
@@ -320,6 +320,12 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 	d.glyphEstimate = d.reserveBurst(comments[d.next:], ms)
 	for d.next < len(comments) && comments[d.next].start <= ms {
 		c := comments[d.next]
+		if c.end <= d.placement.cut {
+			// A shorter fixed caption can expire before an earlier
+			// scrolling one. Skip it even inside the surviving run.
+			d.next++
+			continue
+		}
 		m, layout := d.measureLayout(c)
 		box := d.placeCue(comments, d.next, m)
 		d.next++

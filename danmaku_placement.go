@@ -16,24 +16,83 @@ type plannedComment struct {
 type danmakuPlacement struct {
 	boxes            []plannedComment
 	fixedOrder       []int
+	cuts             []int64
+	cut, nextCut     int64
 	moving           [2]scrollIndex // actual width, then preferred horizontal margin
 	fixed, scrolling []*placementGroup
 	// Scratch for one placement. No glyphs or source text are retained.
 	edges, scratch []overlapEdge
 }
 
-// An expired caption can have displaced another caption that displaced
-// another one, and so on. A fixed lookback cannot reproduce that chain.
-// Reuse positions for this geometry or replay from the last empty gap.
+// A long chain of displacements could require shaping the entire video
+// on a first seek. Break it at the same media times for playback and
+// seeking. Count expirations, not entrances: fixed and moving labels can
+// exit in a different order. Only timestamps are needed for this pass.
+const placementHistory = 192
+
+func placementCuts(cues []danmakuCue) []int64 {
+	if len(cues) <= placementHistory {
+		return nil
+	}
+	ends := make([]int64, len(cues))
+	for i := range cues {
+		ends[i] = cues[i].end
+	}
+	slices.Sort(ends)
+	var cuts []int64
+	started, base := 0, 0
+	for i, at := range ends {
+		ended := i + 1
+		if ended == len(cues) || ends[ended] == at {
+			continue
+		}
+		for started < len(cues) && cues[started].start < at {
+			started++
+		}
+		live := started - ended
+		// restart already stops at a gap of a full scrolling lifetime.
+		if live == 0 && cues[started].start-cues[started-1].start >= scrollLifetime {
+			base = ended
+			continue
+		}
+		// Keep less than one history budget of expired work, or less
+		// than the work of displaying the current burst. Rebuilding
+		// survivors then costs at most one placement per expiration.
+		if ended-base >= max(placementHistory, live) {
+			cuts = append(cuts, at)
+			base = ended
+		}
+	}
+	return cuts
+}
+
+func (p *danmakuPlacement) outside(ms int64) bool {
+	return ms < p.cut || p.nextCut != 0 && ms >= p.nextCut
+}
+
+// Reuse positions inside one interval. At its boundary, lay out all
+// surviving labels in entrance order, retaining their original clocks.
 func (p *danmakuPlacement) restart(cues []danmakuCue, ms int64, resized bool) int {
-	if resized || len(p.boxes) != len(cues) {
+	if len(p.boxes) != len(cues) {
+		p.cuts = placementCuts(cues)
+		resized = true
+	}
+	if resized || p.outside(ms) {
+		n, _ := slices.BinarySearch(p.cuts, ms+1)
+		p.cut, p.nextCut = 0, 0
+		if n > 0 {
+			p.cut = p.cuts[n-1]
+		}
+		if n < len(p.cuts) {
+			p.nextCut = p.cuts[n]
+		}
 		p.boxes = slices.Grow(p.boxes[:0], len(cues))[:len(cues)]
 		clear(p.boxes)
 		p.moving = [2]scrollIndex{}
 		p.fixed, p.scrolling = nil, nil
 		p.fixedOrder = p.fixedOrder[:0]
 		for i, c := range cues {
-			if c.style.position != scrollComment {
+			if c.end > p.cut && c.style.position != scrollComment {
 				p.fixedOrder = append(p.fixedOrder, i)
 			}
 		}
@@ -45,7 +104,7 @@ func (p *danmakuPlacement) restart(cues []danmakuCue, ms int64, resized bool) in
 		first++
 	}
 	if first < len(cues) && cues[first].start <= ms {
-		for first > 0 && !p.boxes[first-1].visited && cues[first-1].start+scrollLifetime > cues[first].start {
+		for first > 0 && !p.boxes[first-1].visited && cues[first-1].start+scrollLifetime > max(cues[first].start, p.cut) {
 			first--
 		}
 	}
@@ -115,7 +174,7 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 			p.moving[1].collect(p, cues, i, width, margin, true)
 		} else {
 			// A later fixed caption avoids moving labels that were already
-			// placed before it got priority. Never move a visible comment.
+			// placed before it got priority.
 			for _, group := range p.scrolling {
 				group.collect(p, *c, end, width, margin)
 			}
