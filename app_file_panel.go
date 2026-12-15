@@ -17,13 +17,13 @@ func (a *application) toggleFilePanel(c *ui.Context) {
 	c.Invalidate()
 }
 
-func (a *application) drawPanes(c *ui.Context, player func(ui.Element)) {
+func (a *application) drawPanes(c *ui.Context, showPanel bool, player func(ui.Element)) {
 	// A new movie or a change of layout replaces the focused controls.
 	// Keep Shift+F10 and the Menu key available before any click or Tab.
 	layout := struct {
 		movie *playback
 		panel bool
-	}{a.current, a.panel.open}
+	}{a.current, showPanel}
 	root := ui.Column(c.Key(layout)).Fill().Background(c.Theme().Background).TabStop(false).FocusRing(false).AutoFocus()
 	if !layout.panel {
 		root.Children(func() { player(root) })

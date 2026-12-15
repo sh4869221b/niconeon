@@ -50,6 +50,23 @@ function Switch-FilePanelByKey {
     Wait-PlayerMenuClosed
 }
 
+function Wait-PanelFullScreen {
+    # The native frame can resize before the new UIA tree is published.
+    # Check both edges of the header and the absence of the split itself.
+    $divider = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [Windows.Automation.ControlType]::Separator)
+    Wait-ForControl {
+        $r = $window.Current.BoundingRectangle
+        if (![TrialWindow]::CoversScreen($r.Width, $r.Height)) { return }
+        $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
+        $menu = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle
+        if ($open -and $menu -and $r.Contains($open) -and $r.Contains($menu) -and
+            $open.Left - $r.Left -lt 32 -and $r.Right - $menu.Right -lt 32 -and
+            !(Find-NamedElement $window 'ファイル一覧') -and
+            !$window.FindFirst([Windows.Automation.TreeScope]::Descendants, $divider)) { $r }
+    } 'full-width player without panel or divider' 5
+}
+
 function Test-PackagedFilePanel {
     $mode = 'file panel'
     $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir $mode
@@ -110,6 +127,26 @@ function Test-PackagedFilePanel {
         Write-Output "Playing $before -> $after s in $elapsed s, keyboard width $dragged -> $width px"
         if ([Math]::Abs($after - $before - $elapsed) -gt 0.4) { throw 'Panel interrupted media clock' }
 
+        $normal = Get-FilePanel
+        $before = (Get-PlayerRange '再生位置').Current.Value
+        $timer.Restart()
+        Invoke-PlayerMenuItem '全画面'
+        $screen = Wait-PanelFullScreen
+        Test-PlaybackSpeed 'Full screen without panel or divider' 1
+        Send-PresetKey F11
+        Wait-ForControl {
+            if ($bounds.Equals($window.Current.BoundingRectangle) -and $normal.Equals((Get-FilePanel))) { $true }
+        } 'F11 restored the playing split' 5 | Out-Null
+        $after = (Get-PlayerRange '再生位置').Current.Value
+        $elapsed = $timer.Elapsed.TotalSeconds
+        Write-Output "Menu to $screen, F11 restored $normal, playing $before -> $after s in $elapsed s"
+        if ([Math]::Abs($after - $before - $elapsed) -gt 0.4) { throw 'Full screen interrupted media clock' }
+        # No click or SetFocus between leaving full screen and opening the menu.
+        Send-PresetKey Apps
+        Wait-PresetFocus '動画を開く'
+        Send-PresetKey Escape
+        Wait-PlayerMenuClosed
+
         Pause-AtStart -Exact | Out-Null
         Test-SeekPicture 0 'yellow' -Split
         Select-Speed '2×'
@@ -157,12 +194,19 @@ function Test-PackagedFilePanel {
         $small = $window.Current.BoundingRectangle
         $narrow = Get-FilePanel
         Send-PresetKey F11
-        $screen = Wait-ForControl {
-            $r = $window.Current.BoundingRectangle
-            if ([TrialWindow]::CoversScreen($r.Width, $r.Height)) { $r }
-        } 'full screen from split player' 5
+        $screen = Wait-PanelFullScreen
+        Test-SeekPicture 5 'hidden'
+        Test-DanmakuState 'Off'
+        if (!(Find-NamedElement $window '消音解除') -or (Get-PlayerRange '音量').Current.Value -ne 37) {
+            throw 'Full screen changed mute or volume'
+        }
         Send-PresetKey Apps
         Wait-PresetFocus '動画を開く'
+        $item = Find-NamedElement $window 'ファイルパネル'
+        if (!$item -or $item.Current.IsEnabled -or
+            $item.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off') {
+            throw 'Panel menu item should be disabled and unchecked in full screen'
+        }
         Send-PresetKey Escape
         Wait-PlayerMenuClosed
         if (!$screen.Equals($window.Current.BoundingRectangle)) { throw 'Menu Escape also exited full screen' }
@@ -171,7 +215,7 @@ function Test-PackagedFilePanel {
             if ($small.Equals($window.Current.BoundingRectangle) -and $narrow.Equals((Get-FilePanel))) { $true }
         } 'restored split after full screen' 5 | Out-Null
         Test-SeekPicture 5 'hidden' -Split
-        Write-Output "F11 to $screen, Menu key and Escape twice restored $small, panel $narrow"
+        Write-Output "F11 to $screen, panel disabled and unchecked. Menu key and Escape twice restored $small, panel $narrow"
         [TrialWindow]::Maximize($app.Id, $handle, $true)
         Wait-ForControl {
             if ([TrialWindow]::IsZoomed($handle) -and (Get-FilePanel).Width -eq $width) { $true }
@@ -191,6 +235,21 @@ function Test-PackagedFilePanel {
         Test-PlaybackSpeed 'Maximized after drag' 2
         Pause-AtStart -Exact | Out-Null
         Test-SeekPicture 0 'yellow' -Split
+        $maxPanel = Get-FilePanel
+        Send-PresetKey F11
+        $screen = Wait-PanelFullScreen
+        Test-SeekPicture 0 'yellow'
+        Send-PresetKey Apps
+        Wait-PresetFocus '動画を開く'
+        Send-PresetKey End
+        Wait-PresetFocus '全画面'
+        Send-PresetKey Enter
+        Wait-PlayerMenuClosed
+        Wait-ForControl {
+            if ([TrialWindow]::IsZoomed($handle) -and $maxPanel.Equals((Get-FilePanel))) { $true }
+        } 'menu restored the maximized split' 5 | Out-Null
+        Test-SeekPicture 0 'yellow' -Split
+        Write-Output "F11 to $screen, keyboard menu restored maximized panel $maxPanel"
         [TrialWindow]::Maximize($app.Id, $handle, $false)
         Wait-ForControl {
             if (![TrialWindow]::IsZoomed($handle) -and (Get-FilePanel).Width -lt $width - 48) { $true }
@@ -200,6 +259,15 @@ function Test-PackagedFilePanel {
         Invoke-PlayerButton 'ファイルパネルを隠す'
         Wait-ForControl { if (!(Find-NamedElement $window 'ファイル一覧')) { $true } } 'closed panel' | Out-Null
         Test-PrimaryControls '再生'
+        $hidden = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
+        Invoke-PlayerMenuItem '全画面'
+        $screen = Wait-PanelFullScreen
+        Invoke-PlayerMenuItem '全画面'
+        Wait-ForControl {
+            if ($small.Equals($window.Current.BoundingRectangle) -and !(Find-NamedElement $window 'ファイル一覧') -and
+                $hidden.Equals((Find-NamedElement $window '再生位置').Current.BoundingRectangle)) { $true }
+        } 'menu left hidden panel hidden' 5 | Out-Null
+        Write-Output "Menu to $screen and back to $small kept panel hidden, seek $hidden"
         Invoke-PlayerButton '再生'
         Test-PlaybackSpeed 'Hidden after restore' 2
         Invoke-PlayerMenuItem 'ファイルパネル'

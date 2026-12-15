@@ -330,7 +330,10 @@ func (a *application) draw(c *ui.Context) {
 	}
 	t := c.Theme()
 	menuOpen := false
-	a.drawPanes(c, func(root ui.Element) {
+	// Full screen temporarily hides the split. Keep the user's choice and
+	// preferred width even when the window was maximized or width-limited.
+	showPanel := a.panel.open && !a.fullScreen()
+	a.drawPanes(c, showPanel, func(root ui.Element) {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
@@ -359,7 +362,7 @@ func (a *application) draw(c *ui.Context) {
 				}
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
-			a.drawPlayer(c, p, menuOpen)
+			a.drawPlayer(c, p, menuOpen, showPanel)
 		} else {
 			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
 			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -388,16 +391,29 @@ func (a *application) draw(c *ui.Context) {
 	if c.Shortcut(ui.Ctrl, ui.KeyO) && !c.ShortcutRepeated() {
 		a.choose()
 	}
-	if a.win != nil {
-		if playerToggleShortcut(c, ui.KeyF11) {
-			a.win.Update(a.win.ToggleFullScreen)
-		} else if playerToggleShortcut(c, ui.KeyEscape) && a.win.IsFullScreen() {
-			a.win.Update(func() { a.win.SetFullScreen(false) })
-		}
+	if playerToggleShortcut(c, ui.KeyF11) {
+		a.setFullScreen(!a.fullScreen())
+	} else if playerToggleShortcut(c, ui.KeyEscape) && a.fullScreen() {
+		a.setFullScreen(false)
 	}
 }
 
-func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
+func (a *application) fullScreen() bool {
+	return a.win != nil && a.win.IsFullScreen()
+}
+
+func (a *application) setFullScreen(on bool) {
+	if a.win == nil {
+		return
+	}
+	if a.panel.open && a.current != nil {
+		// The slider in the old layout won't receive the pointer release.
+		a.current.scrub.Cancel()
+	}
+	a.win.Update(func() { a.win.SetFullScreen(on) })
+}
+
+func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel bool) {
 	s := p.stream
 	if p.failure == "" {
 		p.failure = p.startFailure(c)
@@ -460,7 +476,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 		}
 		showDensity := !previewing && !a.settings.values.CommentDensityHidden
 		minSeek := float32(50)
-		if a.panel.open {
+		if showPanel {
 			minSeek = 96
 		}
 		if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity, minSeek); changed {
@@ -494,7 +510,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 		// Keep speed, mute and volume together when the panel leaves too
 		// little room for a single line. Preserve the original wrapping
 		// and seek range for long videos with the panel hidden.
-		if a.panel.open {
+		if showPanel {
 			ui.Row(c).Gap(9).AlignItems(ui.Center).Children(drawRateAndAudio)
 		} else {
 			drawRateAndAudio()
