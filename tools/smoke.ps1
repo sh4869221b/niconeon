@@ -222,7 +222,7 @@ public sealed class TrialDrop : IDropSource {
             TrialPicker.GetWindowThreadProcessId(WindowFromPoint(point), out uint owner) != 0 && owner == appId;
     }
 
-    static void Move(uint appId, int x, int y) {
+    public static void Move(uint appId, int x, int y) {
         if (!SetCursorPos(x, y) || !OverPlayer(appId)) throw new InvalidOperationException("Unexpected pointer target");
         Thread.Sleep(60);
     }

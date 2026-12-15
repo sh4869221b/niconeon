@@ -149,16 +149,6 @@ func (a *application) commentFooter() string {
 	}
 }
 
-// A scrolling cue enters one second before its recorded position. The
-// reading list uses the original time and the stable order of source rows.
-func (cue danmakuCue) commentTime() time.Duration {
-	ms := cue.start
-	if cue.style.position == scrollComment {
-		ms += scrollLeadMS
-	}
-	return time.Duration(ms) * time.Millisecond
-}
-
 type commentList struct {
 	list  ui.ListState
 	order []int
@@ -195,11 +185,7 @@ func (a *application) drawCommentRows(c *ui.Context, p *playback) {
 			if int(cue.row) < len(p.bodies) {
 				body = p.bodies[cue.row] // before the smaller overlay limits
 			}
-			at := cue.commentTime()
-			stamp := formatPlaybackTime(at)
-			if ms := at.Milliseconds() % 1000; ms != 0 {
-				stamp += fmt.Sprintf(".%03d", ms)
-			}
+			stamp := formatCommentTime(cue.commentTime())
 			ui.Row(c).FillWidth().Padding(6, 12).Gap(10).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, stamp).Width(90).SingleLine()
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

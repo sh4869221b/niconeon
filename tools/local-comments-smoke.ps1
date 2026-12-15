@@ -1,5 +1,5 @@
 # Only TestWindowsPackagedOffline supplies the isolated profiles and loopback guest.
-param([Parameter(Mandatory)][ValidateSet('window','sidecar','retry','playback','limits','pending')][string]$Mode)
+param([Parameter(Mandatory)][ValidateSet('density','densityRetry','window','sidecar','retry','playback','limits','pending')][string]$Mode)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
     !$env:SSL_CERT_FILE -or $env:NO_PROXY) {
@@ -193,6 +193,11 @@ if (!$automatic) { $sample = Join-Path $folder '別の動画 [SM9].mp4' }
 Copy-Item -LiteralPath $clip -Destination $sample
 Copy-Item -LiteralPath 'testdata/yt-dlp.comments.json' -Destination $known
 Copy-Item -LiteralPath $known -Destination $aliasFile
+if ($Mode -eq 'densityRetry') {
+    # A present but invalid sibling selects the cache without a guest
+    # lookup. Only the explicit retry should use the loopback fixture.
+    [IO.File]::WriteAllText([IO.Path]::ChangeExtension($sample, 'comments.json'), '[')
+}
 $start = @{FilePath=$exe; WorkingDirectory=$folder; PassThru=$true}
 if (!$automatic) { $start.ArgumentList = ('"{0}"' -f $sample) }
 $app = Start-Process @start
@@ -200,7 +205,9 @@ $watch = [TrialPicker]::Watch($app)
 try {
     $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-    if ($Mode -eq 'window') {
+    if ($Mode -in 'density','densityRetry') {
+        . "$PSScriptRoot/comment-density-smoke.ps1"
+    } elseif ($Mode -eq 'window') {
         . "$PSScriptRoot/comment-window-smoke.ps1"
     } elseif ($automatic) {
         Test-SameNameComments

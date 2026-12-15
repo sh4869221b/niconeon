@@ -62,7 +62,9 @@ func (a *application) drawRate(c *ui.Context, name string) {
 	// The source may have refused the preference. Show its actual rate
 	// even when it isn't in the user's list.
 	label := rateLabel(p.stream.Rate())
-	if ui.Select(c, &label, labels).Width(88).Label(name).Tooltip("再生速度").Changed() {
+	// Override the select's default minimum as well as its preferred
+	// width, leaving room for the full clock and seek range in narrow windows.
+	if ui.Select(c, &label, labels).Width(88).MinWidth(88).Label(name).Tooltip("再生速度").Changed() {
 		if i := slices.Index(labels, label); i >= 0 {
 			a.selectRate(float64(values.RatePresets[i]) / 100)
 			c.Invalidate()

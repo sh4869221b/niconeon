@@ -16,13 +16,14 @@ const (
 )
 
 type playerSettings struct {
-	Version             int             `json:"version"`
-	VolumePercent       int             `json:"volumePercent"`
-	PlaybackRatePercent int             `json:"playbackRatePercent"`
-	RatePresets         []int           `json:"playbackRatePresetsPercent,omitempty"`
-	DanmakuHidden       bool            `json:"danmakuHidden,omitempty"`
-	DanmakuFontSize     danmakuFontSize `json:"danmakuFontSize,omitempty"`
-	Offline             bool            `json:"offline,omitempty"`
+	Version              int             `json:"version"`
+	VolumePercent        int             `json:"volumePercent"`
+	PlaybackRatePercent  int             `json:"playbackRatePercent"`
+	RatePresets          []int           `json:"playbackRatePresetsPercent,omitempty"`
+	DanmakuHidden        bool            `json:"danmakuHidden,omitempty"`
+	CommentDensityHidden bool            `json:"commentDensityHidden,omitempty"`
+	DanmakuFontSize      danmakuFontSize `json:"danmakuFontSize,omitempty"`
+	Offline              bool            `json:"offline,omitempty"`
 }
 
 func defaultSettings() playerSettings {
@@ -129,7 +130,7 @@ func decodeSettings(data []byte) (playerSettings, error) {
 	s = defaultSettings()
 	var haveVersion, haveVolume, haveRate, haveFontSize bool
 	var presets []int
-	var hidden, offline *bool
+	var hidden, densityHidden, offline *bool
 	for d.More() {
 		key, _ := d.Token()
 		if key == "offline" {
@@ -144,6 +145,13 @@ func decodeSettings(data []byte) (playerSettings, error) {
 				return s, errInvalidSettings
 			}
 			s.DanmakuHidden = *hidden
+			continue
+		}
+		if key == "commentDensityHidden" {
+			if densityHidden != nil || d.Decode(&densityHidden) != nil || densityHidden == nil {
+				return s, errInvalidSettings
+			}
+			s.CommentDensityHidden = *densityHidden
 			continue
 		}
 		if key == "playbackRatePresetsPercent" {

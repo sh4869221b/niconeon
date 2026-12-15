@@ -13,7 +13,7 @@ import (
 // Exercise the unmodified EXE through the native dialog. A differently
 // colored cached row makes accidental fallback and any write observable.
 func testPackagedCommentFiles(t *testing.T) {
-	for _, mode := range []string{"window", "sidecar", "retry", "playback", "limits", "pending"} {
+	for _, mode := range []string{"density", "densityRetry", "window", "sidecar", "retry", "playback", "limits", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			base, config := commentCache(t.TempDir()), t.TempDir()
 			snapshot := fixtureSnapshot("sm9", 0, "CACHE")
@@ -30,7 +30,7 @@ func testPackagedCommentFiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			values.Offline = mode != "pending" && mode != "retry"
+			values.Offline = mode != "pending" && mode != "retry" && mode != "densityRetry"
 			if mode == "window" {
 				values.PlaybackRatePercent = 200
 			}
@@ -43,6 +43,8 @@ func testPackagedCommentFiles(t *testing.T) {
 			if mode == "pending" {
 				// Hold the synthetic threads request until the file wins.
 				fixture.hold, want = 2, 2
+			} else if mode == "densityRetry" {
+				fixture.beforeThreads, threads, want = waitForGuestReply, emptyThreads, 2
 			} else if mode == "retry" {
 				// Only the explicit retry may fetch. This partial live reply
 				// must not replace the original complete cache.
@@ -61,9 +63,19 @@ func testPackagedCommentFiles(t *testing.T) {
 			if err != nil || len(entries) != 1 {
 				t.Fatalf("unexpected comment files: %v (%v)", entries, err)
 			}
-			after, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(before, after) {
+			if mode == "densityRetry" {
+				got, err := base.load("sm9")
+				if err != nil || got.rows == nil || len(got.rows) != 0 {
+					t.Fatal("retry did not replace the cached peak with an explicit zero")
+				}
+			} else if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
 				t.Fatal("file playback changed the public comment cache")
+			}
+			if mode == "density" {
+				_, got, err := openSettings(config)
+				if err != nil || !got.CommentDensityHidden || !got.DanmakuHidden || !got.Offline || got.rate() != 2 {
+					t.Fatalf("independent density setting not saved: %+v (%v)", got, err)
+				}
 			}
 			if mode != "playback" {
 				if _, err := os.Stat(posterPath(base)); !os.IsNotExist(err) {

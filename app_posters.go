@@ -24,6 +24,7 @@ func (p *playback) filterPosters(entries []posterToken) {
 		return // local file, pending request or text filter, or demo
 	}
 	p.danmaku = danmakuOverlay{}
+	p.density = commentDensity{}
 	p.cues = p.textCues
 	if len(entries) == 0 {
 		return

@@ -10,7 +10,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
-public enum PresetKey { Tab = 9, Enter = 13, Escape = 27, Space = 32, End = 35, Home = 36, Up = 38, Down = 40, M = 77, Apps = 93, F11 = 122 }
+public enum PresetKey { Tab = 9, Enter = 13, Escape = 27, Space = 32, End = 35, Home = 36, Left = 37, Up = 38, Right = 39, Down = 40, M = 77, Apps = 93, F11 = 122 }
 
 public static class PresetKeys {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

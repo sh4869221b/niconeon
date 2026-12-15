@@ -90,13 +90,19 @@ func (a *application) drawSettingsWindow(c *ui.Context) {
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
 		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Padding(20).Gap(10).Children(func() {
 			ui.Text(c, "コメント").Bold().FontSize(18)
-			ui.Row(c).FillWidth().Gap(20).Wrap().Children(func() {
+			ui.Row(c).FillWidth().Gap(14).Wrap().Children(func() {
 				visible := !a.settings.values.DanmakuHidden
 				if ui.Checkbox(c, &visible, "弾幕を表示").Bind(&e.visible).Changed() {
 					a.setDanmakuVisible(visible)
 					c.Invalidate()
 				}
 				a.drawOffline(c)
+				density := !a.settings.values.CommentDensityHidden
+				if ui.Checkbox(c, &density, "コメント密度").Tooltip("シークバーに読み込み済みのコメント数を時間帯ごとに表示します").Changed() {
+					a.settings.values.CommentDensityHidden = !density
+					a.saveSettings(a.settings.values)
+					c.Invalidate()
+				}
 			})
 			a.drawFontSize(c, &e.font)
 			ui.Divider(c)
