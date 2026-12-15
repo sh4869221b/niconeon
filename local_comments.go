@@ -20,6 +20,7 @@ const (
 
 var (
 	errCommentFilePath     = errors.New("ローカルの JSON ファイルを 1 つ選んでください")
+	errCommentFileMissing  = errors.New("コメントファイルが見つかりません")
 	errCommentFileRead     = errors.New("コメントファイルを読み取れません")
 	errCommentFileSize     = errors.New("コメントファイルは 16 MiB までです")
 	errCommentFileCount    = errors.New("コメントは 15,000 件までです")
@@ -48,6 +49,9 @@ func (s commentFileSource) read(ctx context.Context, path, videoID string) ([]ti
 	}
 	f, err := s.open(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, errCommentFileMissing
+		}
 		if errors.Is(err, errCommentFilePath) {
 			return nil, false, errCommentFilePath
 		}
