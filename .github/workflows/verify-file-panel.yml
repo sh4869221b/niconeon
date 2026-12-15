@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 765d4af831459e8b1517f58dbf1193532a948bd5
+          ref: fa3548f91d7e8171562c708fdd1e8aa8894e44f4
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -37,7 +37,7 @@ jobs:
         run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
       - name: Build portable ZIP and SHA-256
         run: |
-          if ((git rev-parse HEAD) -ne '765d4af831459e8b1517f58dbf1193532a948bd5') { throw 'Wrong test branch head' }
+          if ((git rev-parse HEAD) -ne 'fa3548f91d7e8171562c708fdd1e8aa8894e44f4') { throw 'Wrong test branch head' }
           ./tools/package.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $staged = Join-Path $env:RUNNER_TEMP 'packaged-player-hash'
@@ -61,3 +61,37 @@ jobs:
         run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedProfile$' .
       - name: Test local poster blocking, profiles and legacy comments in the extracted EXE
         run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedPosters$' .
+
+  media-foundation-readback:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    env:
+      CGO_ENABLED: "0"
+      GOARCH: amd64
+      NICONEON_CHECK_PUBLIC: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fa3548f91d7e8171562c708fdd1e8aa8894e44f4
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: proof
+          sparse-checkout: .github/verify38/native
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Read engine flags for the AV fixture in a disposable test copy
+        run: |
+          if ((git rev-parse HEAD) -ne 'fa3548f91d7e8171562c708fdd1e8aa8894e44f4') { throw 'Wrong test branch head' }
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod vendor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item proof/.github/verify38/native/panelprobe_windows.go ./vendor/github.com/egoist/mygo/ui/video/
+          Copy-Item proof/.github/verify38/native/panelprobe_windows_test.go .
+          go test -mod=vendor -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -run '^TestPanelEngineReadback$' -v .
