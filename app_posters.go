@@ -1,13 +1,6 @@
 package main
 
-import (
-	"fmt"
-	"slices"
-	"strings"
-	"time"
-
-	"github.com/egoist/mygo/ui"
-)
+import "slices"
 
 const (
 	posterLoadNotice  = "NGユーザーを読み込めません。投稿者を識別できるコメントと保存を停止しました。"
@@ -16,14 +9,12 @@ const (
 )
 
 type appPosters struct {
-	entries          []posterToken
-	undo             posterToken // last successful addition this session, never loaded from disk
-	save             func([]posterToken) error
-	done             chan error
-	writing          bool
-	notice, message  string
-	open, registered bool
-	list             ui.ListState
+	entries         []posterToken
+	undo            posterToken // last successful addition this session, never loaded from disk
+	save            func([]posterToken) error
+	done            chan error
+	writing         bool
+	notice, message string
 }
 
 // The original cues and the queued snapshot stay immutable. Apply the
@@ -54,6 +45,11 @@ func (a *application) changePoster(token posterToken, block bool) {
 	e := &a.posters
 	if a.closed || e.writing || e.save == nil || !validPosterToken.MatchString(string(token)) {
 		return
+	}
+	// Either window may be the origin of this edit.
+	if a.win != nil {
+		a.win.Invalidate()
+		a.invalidateCommentWindow()
 	}
 	i := slices.Index(e.entries, token)
 	if (i >= 0) == block {
@@ -110,99 +106,4 @@ func (token posterToken) label() string {
 		scope = "動画限定"
 	}
 	return scope + " " + string(token[1:13])
-}
-
-func (a *application) openPosters() {
-	e, p := &a.posters, a.current
-	e.open, e.message = true, ""
-	e.registered = p == nil || len(p.cues) == 0 || p.demo
-	e.list = ui.ListState{}
-	if !e.registered && p.stream != nil {
-		at := p.stream.Position().Milliseconds()
-		i, _ := slices.BinarySearchFunc(p.cues, at, func(c danmakuCue, t int64) int { return int(c.start - t) })
-		e.list.ScrollTo(max(0, i-1), ui.Center)
-	}
-}
-
-func (a *application) drawPosters(c *ui.Context) {
-	e, p := &a.posters, a.current
-	if !e.open {
-		return
-	}
-	w, h := c.Size()
-	ui.Modal(c.Key(e), &e.open, func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "NGユーザー").Bold().FontSize(18)
-			if ui.Button(c, "コメントから登録").Disabled(!e.registered).Clicked() {
-				e.registered, e.list = false, ui.ListState{}
-			}
-			if ui.Button(c, fmt.Sprintf("登録済み %d 人", len(e.entries))).Label("登録済み一覧").Disabled(e.registered).Clicked() {
-				e.registered, e.list = true, ui.ListState{}
-			}
-		})
-		n := len(e.entries)
-		if !e.registered {
-			n = 0
-			if p != nil && p.allCues != nil {
-				n = len(p.cues)
-			}
-		}
-		hint := "匿名の投稿者はこの動画だけが対象です。識別情報がない投稿者は登録できません。"
-		switch {
-		case e.registered && n == 0:
-			hint = "登録済みのユーザーはいません。"
-		case e.registered:
-			hint = "登録順に表示しています。解除すると現在の動画にもすぐに反映されます。"
-		case len(e.entries) >= maxBlockedPosters:
-			hint = posterLimitNotice
-		case n == 0:
-			hint = "登録できるコメントがありません。"
-		}
-		width := min(680, w-100)
-		ui.Text(c, hint).Width(width).Wrap().TextColor(c.Theme().TextMuted)
-		ui.List(c.Key(e.registered), &e.list, n, func(i int) {
-			var token posterToken
-			var text, action, label string
-			if e.registered {
-				token = e.entries[i]
-				text, action, label = token.label(), "解除", fmt.Sprintf("登録 %d を解除", i+1)
-				if p != nil {
-					for _, cue := range p.allCues {
-						if cue.poster == token {
-							text += "  ·  " + cue.body
-							break
-						}
-					}
-				}
-			} else {
-				cue := p.cues[i]
-				token = cue.poster
-				text = formatPlaybackTime(time.Duration(cue.start)*time.Millisecond) + "  " + token.label() + "  ·  " + cue.body
-				action, label = "登録", fmt.Sprintf("コメント %d の投稿者を登録", int(cue.row)+1)
-			}
-			ui.Row(c).FillWidth().Gap(10).Padding(4, 8).AlignItems(ui.Center).Children(func() {
-				text = strings.ReplaceAll(text, "\n", " ")
-				ui.Text(c, text).Grow(1).MinWidth(0).SingleLine().Tooltip(text)
-				disabled := e.writing || token == "" || !e.registered && len(e.entries) >= maxBlockedPosters
-				if ui.Button(c.Key(token), action).Label(label).Disabled(disabled).Clicked() {
-					a.changePoster(token, !e.registered)
-					c.Invalidate()
-				}
-			})
-		}).Width(width).Height(min(340, h-238)).Label("投稿者一覧")
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			status := e.message
-			if e.notice != "" {
-				status = e.notice
-			}
-			if e.writing {
-				status = "保存中…"
-			}
-			ui.Text(c, status).Role(ui.RoleStatus).Grow(1).MinWidth(0).Wrap()
-			if ui.Button(c, "閉じる").Clicked() {
-				e.open = false
-				c.Invalidate()
-			}
-		})
-	}).Label("NGユーザーの管理")
 }

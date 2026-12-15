@@ -40,28 +40,31 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 		t.Fatal("missing starting overlay")
 	}
 	full := slices.Clone(p.cues)
-	chooseMenu(t, view, "コメント一覧・NGユーザー")
+	chooseMenu(t, view, commentMenu)
+	editor := commentView(t, a, view)
 	for _, button := range []string{"コメント 1 の投稿者を登録", "登録済み一覧", "閉じる"} {
-		if el, ok := view.Access(button); !ok || el.Disabled || el.Offscreen || el.Bounds.X+el.Bounds.W > 640 ||
-			el.Bounds.Y+el.Bounds.H > 400 || el.Bounds.W < 15 || el.Bounds.H < 15 {
+		if el, ok := editor.Access(button); !ok || el.Disabled || el.Offscreen || el.Bounds.X+el.Bounds.W > commentTestWidth ||
+			el.Bounds.Y+el.Bounds.H > commentTestHeight || el.Bounds.W < 15 || el.Bounds.H < 15 {
 			t.Errorf("inaccessible control %q: %+v", button, el)
 		}
 	}
-	click(t, view, "コメント 1 の投稿者を登録")
+	click(t, editor, "コメント 1 の投稿者を登録")
 	commit := waitFor(t, updates)
 	if !a.posters.writing || len(a.posters.entries) != 0 || len(p.cues) != 4 {
 		t.Fatal("changed the display before successful publication")
 	}
 	commit()
 	view.Frame()
-	if !view.HasText("NGユーザーを登録しました。") || len(a.posters.entries) != 1 || a.posters.undo != full[0].poster ||
+	editor.Frame()
+	if !editor.HasText("NGユーザーを登録しました。") || editor.HasText("SECOND") || !editor.HasText("NG非表示 2 件") || len(a.posters.entries) != 1 || a.posters.undo != full[0].poster ||
 		!slices.Equal(p.cues, full[2:]) || !slices.Equal(p.allCues, full) || len(p.danmaku.active) != 0 {
 		t.Fatal("the edit did not filter exactly one poster on the paused picture")
 	}
-	if el, ok := view.Access("コメント 4 の投稿者を登録"); !ok || !el.Disabled {
+	if el, ok := editor.Access("コメント 4 の投稿者を登録"); !ok || !el.Disabled {
 		t.Fatal("unidentified comment was eligible for registration")
 	}
-	click(t, view, "閉じる")
+	click(t, editor, "閉じる")
+	view.Frame()
 	if !view.HasText("NG非表示 2 件") || p.stream.Position() != 0 || !p.stream.Paused() || p.stream.Rate() != 1.5 {
 		t.Fatal("lost hidden count, pause, position or rate")
 	}
@@ -70,12 +73,14 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	if len(p.danmaku.active) != 0 {
 		t.Fatal("a second cue by the same poster survived a seek")
 	}
-	chooseMenu(t, view, "コメント一覧・NGユーザー")
-	click(t, view, "登録済み一覧")
-	click(t, view, "登録 1 を解除")
+	chooseMenu(t, view, commentMenu)
+	editor = commentView(t, a, view)
+	click(t, editor, "登録済み一覧")
+	click(t, editor, "登録 1 を解除")
 	waitFor(t, updates)()
 	view.Frame()
-	click(t, view, "閉じる")
+	click(t, editor, "閉じる")
+	view.Frame()
 	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "SECOND" || !slices.Equal(p.cues, full) ||
 		!p.stream.Paused() || p.stream.Rate() != 1.5 || p.stream.Position() != 5*time.Second ||
 		len(a.posters.entries) != 0 || a.posters.undo != "" || len(updates) != 0 || a.cache.queue != nil {
@@ -94,14 +99,18 @@ func TestPosterEditFailureAndLateDelivery(t *testing.T) {
 	a.posters.entries = []posterToken{token}
 	a.posters.save = func([]posterToken) error { return errors.New("private path") }
 	view := ui.NewTester(a.draw, 800, 500)
-	chooseMenu(t, view, "コメント一覧・NGユーザー")
-	click(t, view, "登録 1 を解除")
+	chooseMenu(t, view, commentMenu)
+	editor := commentView(t, a, view)
+	click(t, editor, "登録済み一覧")
+	click(t, editor, "登録 1 を解除")
 	waitFor(t, updates)()
 	view.Frame()
-	if !view.HasText(posterSaveNotice) || !slices.Equal(a.posters.entries, []posterToken{token}) {
+	editor.Frame()
+	if !editor.HasText(posterSaveNotice) || !slices.Equal(a.posters.entries, []posterToken{token}) {
 		t.Fatal("failed removal was not reported or changed the list")
 	}
-	click(t, view, "閉じる")
+	click(t, editor, "閉じる")
+	view.Frame()
 	a.replace(testStream(t), "[sm9].mp4", false)
 	view.Frame()
 	reply := waitFor(t, updates)

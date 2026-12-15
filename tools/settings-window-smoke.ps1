@@ -22,7 +22,7 @@ function Test-SettingsWindow {
                 $r = $item.Current.BoundingRectangle
                 [TrialDrop]::Pointer($app.Id, $r.X + $r.Width/2, $r.Y + $r.Height/2, $r.X + $r.Width/2, $r.Y + $r.Height/2)
                 Wait-PlayerMenuClosed
-                $first = Wait-SettingsHandle
+                $first = Wait-PlayerWindow '設定'
                 $editor = [Windows.Automation.AutomationElement]::FromHandle($first)
                 Wait-ForControl { if ((Find-NamedElement $editor '弾幕を表示').Current.HasKeyboardFocus) { $true } } 'initial focus' | Out-Null
                 [PresetKeys]::Press($app.Id, $first, 'M')
@@ -34,8 +34,8 @@ function Test-SettingsWindow {
                 if (!(Find-NamedElement $window '消音') -or !$playerBounds.Equals($window.Current.BoundingRectangle)) {
                     throw 'Settings shortcuts changed the player'
                 }
-                [TrialSettings]::Command($app.Id, $handle, $true)
-                Wait-ForControl { if ([TrialSettings]::IsIconic($first)) { $true } } 'minimized settings' | Out-Null
+                [TrialPlayerWindow]::Command($app.Id, $handle, '設定', $true)
+                Wait-ForControl { if ([TrialPlayerWindow]::IsIconic($first)) { $true } } 'minimized settings' | Out-Null
                 Pause-AtStart -Exact | Out-Null
                 Test-SeekPicture 0 'yellow'
                 Send-PresetKey Apps
@@ -47,7 +47,7 @@ function Test-SettingsWindow {
                     Wait-PresetFocus $name
                 }
                 Send-PresetKey Enter
-                if ((Wait-SettingsHandle) -ne $first -or $field.Current.Value -cne '39') {
+                if ((Wait-PlayerWindow '設定') -ne $first -or $field.Current.Value -cne '39') {
                     throw 'Reopening settings duplicated the window or reset an uncommitted edit'
                 }
                 # The still visible editor must not block the player. The
@@ -57,18 +57,18 @@ function Test-SettingsWindow {
                 $y = $button.Y + $button.Height/2
                 [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
                 Wait-ForControl {
-                    if ([TrialSettings]::GetForegroundWindow() -eq $handle) {
+                    if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) {
                         Find-NamedElement $window 'プレーヤーメニュー'
                     }
                 } "menu on first click at ($x, $y) in player $handle with settings $first open" 6 | Out-Null
                 Invoke-PlayerButton '速度を編集'
                 Wait-PlayerMenuClosed
-                if ((Wait-SettingsHandle) -ne $first -or $field.Current.Value -cne '39') {
+                if ((Wait-PlayerWindow '設定') -ne $first -or $field.Current.Value -cne '39') {
                     throw 'Speed shortcut replaced the open settings window or lost the font draft'
                 }
                 Wait-ForControl { if ((Find-NamedElement $editor '追加する速度').Current.HasKeyboardFocus) { $true } } 'speed shortcut focus' | Out-Null
                 [PresetKeys]::Press($app.Id, $first, 'Escape')
-                Wait-SettingsClosed
+                Wait-PlayerWindowClosed '設定'
                 Test-SeekPicture 0 'yellow'
                 Test-PlayerMenuItem '文字サイズ 26'
                 if ([IO.File]::ReadAllText($path) -cne $body -or [IO.File]::GetLastWriteTimeUtc($path) -ne [DateTime]::UnixEpoch) {
@@ -97,13 +97,13 @@ function Test-SettingsWindow {
                 Test-PlayerMenuItem '文字サイズ 39'
                 if ((Get-OfflineState) -ne 'On') { throw 'Settings did not turn on offline mode' }
                 Invoke-PlayerMenuItem '設定'
-                $again = Wait-SettingsHandle
-                [TrialSettings]::Command($app.Id, $handle, $false)
-                Wait-SettingsClosed
+                $again = Wait-PlayerWindow '設定'
+                [TrialPlayerWindow]::Command($app.Id, $handle, '設定', $false)
+                Wait-PlayerWindowClosed '設定'
                 Write-Output "Two-way visibility, offline and size 39 applied while paused. Close button and Windows close command on HWND $again returned to menu."
             } else {
                 Invoke-PlayerMenuItem '設定'
-                $again = Wait-SettingsHandle
+                $again = Wait-PlayerWindow '設定'
                 $editor = [Windows.Automation.AutomationElement]::FromHandle($again)
                 $size = Wait-ForControl { Find-NamedElement $editor '標準文字サイズ' } 'restored size'
                 $offline = (Find-NamedElement $editor 'オフラインモード').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)

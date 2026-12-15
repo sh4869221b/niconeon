@@ -26,10 +26,20 @@ function Test-FilterPictures([string]$AtZero, [string]$AtEnd) {
     if ($Mode -eq 'offline') {
         # Rows 1 and 2 share an author. Only the second is visible and
         # eligible for NG registration. Undo must leave both regex hits hidden.
-        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
-        Invoke-PlayerButton 'コメント 2 の投稿者を登録'
-        Wait-ForFilterText 'NGユーザーを登録しました。'
-        Invoke-PlayerButton '閉じる'
+        Use-CommentWindow {
+            Wait-ForFilterText '保存済みコメント 4 件'
+            Wait-ForFilterText '本文で非表示 2 件'
+            Wait-ForFilterText '予告編'
+            if ((Find-NamedElement $window '予告12') -or (Find-NamedElement $window '予告99')) {
+                throw 'Reading list exposed filtered cache rows'
+            }
+            Invoke-PlayerButton 'コメント 2 の投稿者を登録'
+            Wait-ForFilterText 'NGユーザーを登録しました。'
+            Wait-ForFilterText 'NG非表示 1 件'
+            Wait-ForFilterText '続き'
+            if (Find-NamedElement $window '予告編') { throw 'Blocked author left in list' }
+            Write-Output 'Offline comments window: 4 cached, 2 hidden by regex, 1 more by NG, 1 remaining'
+        }
         Wait-ForFilterText '本文で非表示 2 件'
         Wait-ForFilterText 'NG非表示 1 件'
         Test-SeekPicture 5 'hidden'

@@ -88,7 +88,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	check := func(undo posterToken, entries ...posterToken) {
 		t.Helper()
 		if a.posters.writing || !slices.Equal(a.posters.entries, entries) || a.posters.undo != undo ||
-			hasMenuItem(t, view, "NG登録を取り消す") != (undo != "") || a.posters.open || len(updates) != 0 {
+			hasMenuItem(t, view, "NG登録を取り消す") != (undo != "") || a.comments != nil || len(updates) != 0 {
 			t.Fatal("unexpected NG list, undo, dialog or pending edit")
 		}
 	}

@@ -12,7 +12,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 	const shortcut = "右クリック / Shift+F10"
 	label, hint := "メニュー", shortcut
 	p, e := a.current, &a.posters
-	canDrop := p != nil && p.visible && p.allCues != nil && e.save != nil && !e.open && !e.writing && c.WindowActive()
+	canDrop := p != nil && p.visible && p.allCues != nil && e.save != nil && !e.writing && c.WindowActive()
 	if canDrop {
 		hint = shortcut + "　弾幕をここにドラッグしてNG登録"
 		if p.danmaku.drag.moving && p.danmaku.drag.token != "" {
@@ -33,7 +33,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 	// the visible button on the first build without that editor. Tying this
 	// to the button also drops the request when the movie changes.
 	hadEditor := ui.Local(button, "player-editor", func() bool { return false })
-	editing := a.filters.open || a.posters.open || p != nil && p.editing
+	editing := a.filters.open || p != nil && p.editing
 	if *hadEditor && !editing {
 		button.Focus()
 	}
@@ -97,8 +97,8 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	// An asynchronous lookup can add or remove the retry item. Keep the
 	// highlight on the same action as the list changes.
 	m.Separator()
-	if m.Item("コメント一覧・NGユーザー").ID("posters").Disabled(a.posters.save == nil || a.posters.writing).Chosen() {
-		a.openPosters()
+	if m.Item("コメント一覧・NGユーザー").ID("posters").Tooltip("コメント一覧を別のウィンドウで開く").Chosen() {
+		a.openCommentWindow()
 	}
 	if a.posters.undo != "" && m.Item("NG登録を取り消す").ID("undo").Disabled(a.posters.writing).Chosen() {
 		a.changePoster(a.posters.undo, false)
