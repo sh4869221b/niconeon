@@ -271,9 +271,7 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	app.replace(testStream(t), "デモ.mp4", true)
 	view := ui.NewTester(app.draw, 800, 500)
 	click(t, view, "弾幕")
-	chooseMenu(t, view, "文字サイズ 26")
-	view.Type("39")
-	click(t, view, "適用")
+	editSetting(t, app, view, "文字サイズ 26", "39", "適用")
 	app.openSelection([]string{"bad.webm"})
 	view.Frame()
 	if app.current.visible || !app.settings.values.DanmakuHidden || app.message == "" {
@@ -591,9 +589,7 @@ func TestChangeIDWhilePaused(t *testing.T) {
 	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "sm9" {
 		t.Fatal("missing initial cue")
 	}
-	chooseMenu(t, view, "文字サイズ 26")
-	view.Type("35")
-	click(t, view, "適用")
+	editSetting(t, app, view, "文字サイズ 26", "35", "適用")
 	chooseMenu(t, view, "動画IDを指定")
 	click(t, view, "動画ID")
 	view.Key(ui.Ctrl, ui.KeyA)

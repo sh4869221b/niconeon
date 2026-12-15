@@ -8,7 +8,7 @@ import (
 )
 
 type rateEditor struct {
-	open                   bool
+	field                  ui.Handle
 	draft, remove, message string
 }
 
@@ -45,27 +45,31 @@ func (a *application) selectRate(rate float64) {
 	a.current.rateNotice = "選択肢にない速度です。現在は " + rateLabel(a.current.stream.Rate()) + " です。"
 }
 
-func (a *application) drawRate(c *ui.Context) {
-	p, values := a.current, a.settings.values
+func (values playerSettings) rateLabels() []string {
 	labels := make([]string, len(values.RatePresets))
 	for i, percent := range values.RatePresets {
 		labels[i] = rateLabel(float64(percent) / 100)
 	}
+	return labels
+}
+
+func (a *application) drawRate(c *ui.Context, name string) {
+	p, values := a.current, a.settings.values
+	labels := values.rateLabels()
 	// The source may have refused the preference. Show its actual rate
 	// even when it isn't in the user's list.
 	label := rateLabel(p.stream.Rate())
-	if ui.Select(c, &label, labels).Width(88).Label("再生速度").Tooltip("再生速度").Changed() {
+	if ui.Select(c, &label, labels).Width(88).Label(name).Tooltip("再生速度").Changed() {
 		if i := slices.Index(labels, label); i >= 0 {
 			a.selectRate(float64(values.RatePresets[i]) / 100)
 			c.Invalidate()
 		}
 	}
-	if p.editor.open {
-		a.drawRateEditor(c, &p.editor, values, labels)
-	}
 }
 
-func (a *application) drawRateEditor(c *ui.Context, e *rateEditor, values playerSettings, labels []string) {
+func (a *application) drawRateEditor(c *ui.Context, e *rateEditor) {
+	values := a.settings.values
+	labels := values.rateLabels()
 	finish := func(next playerSettings, err error) {
 		switch {
 		case err != nil:
@@ -73,56 +77,47 @@ func (a *application) drawRateEditor(c *ui.Context, e *rateEditor, values player
 		case !a.commitRates(next, false):
 			e.message = a.current.rateNotice
 		default:
-			e.open = false
+			e.remove, e.draft, e.message = rateLabel(next.rate()), "", ""
 		}
 		c.Invalidate()
 	}
-	ui.Modal(c.Key(e), &e.open, func() {
-		ui.Text(c, "再生速度の編集").Bold().FontSize(18)
-		ui.Text(c, "0.5～2 の範囲で、小数第2位まで指定できます。")
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			input := ui.TextInput(c, &e.draft).Width(120).Label("追加する速度").Placeholder("例  1.15")
-			if input.Changed() {
-				e.message = ""
-			}
-			ui.Text(c, "×")
-			if ui.PrimaryButton(c, "追加して適用").Clicked() || input.Submitted() {
-				finish(values.addRate(e.draft))
-			}
-		})
-		var hint string
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Select(c, &e.remove, labels).Width(120).Label("削除する速度").Changed() {
-				e.message = ""
-			}
-			i := slices.Index(labels, e.remove)
-			if i < 0 {
-				return
-			}
-			next, err := values.removeRate(values.RatePresets[i])
-			if err != nil {
-				hint = err.Error()
-			} else if next.PlaybackRatePercent != values.PlaybackRatePercent {
-				hint = "削除後の速度は " + rateLabel(next.rate()) + " です。"
-			}
-			if ui.Button(c, "削除").Disabled(err != nil).Clicked() {
-				finish(next, err)
-			}
-		})
-		ui.Text(c, hint).TextColor(c.Theme().TextMuted).Hidden(hint == "")
-		ui.Text(c, e.message).Role(ui.RoleStatus).Wrap().Hidden(e.message == "")
-		standard := values.withPresets(defaultRatePresets())
-		if standard.PlaybackRatePercent != values.PlaybackRatePercent {
-			ui.Text(c, "標準に戻すと 1× になります。").TextColor(c.Theme().TextMuted)
+	ui.Text(c, "0.5～2 の範囲で、小数第2位まで指定できます。").TextColor(c.Theme().TextMuted).Wrap()
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		input := ui.TextInput(c, &e.draft).Bind(&e.field).Width(120).Label("追加する速度").Placeholder("例  1.15")
+		if input.Changed() {
+			e.message = ""
 		}
-		ui.Row(c).Gap(12).Children(func() {
-			if ui.Button(c, "標準に戻す").Disabled(slices.Equal(values.RatePresets, standard.RatePresets)).Clicked() {
-				finish(standard, nil)
-			}
-			if ui.Button(c, "閉じる").Clicked() {
-				e.open = false
-				c.Invalidate()
-			}
-		})
-	}).Label("再生速度の編集")
+		ui.Text(c, "×")
+		if ui.PrimaryButton(c, "追加して適用").Clicked() || input.Submitted() {
+			finish(values.addRate(e.draft))
+		}
+	})
+	var hint string
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		if ui.Select(c, &e.remove, labels).Width(120).Label("削除する速度").Changed() {
+			e.message = ""
+		}
+		i := slices.Index(labels, e.remove)
+		if i < 0 {
+			return
+		}
+		next, err := values.removeRate(values.RatePresets[i])
+		if err != nil {
+			hint = err.Error()
+		} else if next.PlaybackRatePercent != values.PlaybackRatePercent {
+			hint = "削除後の速度は " + rateLabel(next.rate()) + " です。"
+		}
+		if ui.Button(c, "削除").Disabled(err != nil).Clicked() {
+			finish(next, err)
+		}
+	})
+	ui.Text(c, hint).TextColor(c.Theme().TextMuted).Hidden(hint == "")
+	ui.Text(c, e.message).Role(ui.RoleStatus).Wrap().Hidden(e.message == "")
+	standard := values.withPresets(defaultRatePresets())
+	if standard.PlaybackRatePercent != values.PlaybackRatePercent {
+		ui.Text(c, "標準に戻すと 1× になります。").TextColor(c.Theme().TextMuted)
+	}
+	if ui.Button(c, "標準に戻す").Disabled(slices.Equal(values.RatePresets, standard.RatePresets)).Clicked() {
+		finish(standard, nil)
+	}
 }

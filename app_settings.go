@@ -52,6 +52,12 @@ func (a *application) applySettings(save func(playerSettings) error, values play
 // latest snapshot, without blocking on file I/O or an earlier UI update.
 func (a *application) saveSettings(values playerSettings) {
 	s := &a.settings
+	// A change can come from either window, also during recovery when
+	// preferences apply only to this session. Redraw even a paused movie.
+	if a.win != nil && !a.closed {
+		a.win.Invalidate()
+		a.invalidateSettingsWindow()
+	}
 	if a.closed || s.save == nil {
 		return
 	}
@@ -85,6 +91,7 @@ func (a *application) writeSettings(post func(func())) {
 			if err != nil {
 				s.notice = settingsSaveNotice
 			}
+			a.invalidateSettingsWindow()
 		})
 	}
 	s.done <- lastErr

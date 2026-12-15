@@ -37,11 +37,14 @@ type playback struct {
 	fileSource, fileStatus        string
 	id, draft, notice, rateNotice string
 	savedNotice                   string
-	editor                        rateEditor
 	editing, invalidID            bool
 	visible, autoFetch            bool
 	demo                          bool
 	rewindPending                 bool
+}
+
+func (p *playback) ready() bool {
+	return p != nil && p.stream != nil && p.stream.Ready() && !p.stream.Preparing() && p.stream.Err() == nil
 }
 
 func (p *playback) cancel() {

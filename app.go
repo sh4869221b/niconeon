@@ -27,7 +27,8 @@ type application struct {
 	files              commentFileSource
 	posters            appPosters
 	filters            appTextFilters
-	fontEditor         fontSizeEditor
+	preferences        *settingsWindow
+	menuButton         ui.Handle
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -210,7 +211,12 @@ func (a *application) activate(p *playback) {
 }
 
 func (a *application) setDanmakuVisible(visible bool) {
-	a.current.setVisible(visible)
+	if a.closed || a.settings.values.DanmakuHidden == !visible {
+		return
+	}
+	if a.current != nil {
+		a.current.setVisible(visible)
+	}
 	a.settings.values.DanmakuHidden = !visible
 	a.saveSettings(a.settings.values)
 }
@@ -339,7 +345,6 @@ func (a *application) draw(c *ui.Context) {
 				}
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
-			a.drawFontSize(c)
 			a.drawPlayer(c, p, menuOpen)
 		} else {
 			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
@@ -363,6 +368,7 @@ func (a *application) draw(c *ui.Context) {
 		a.drawPosters(c)
 		a.drawTextFilters(c)
 	})
+	a.syncSettingsSpeed()
 	if menuOpen {
 		return
 	}
@@ -445,7 +451,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 			at = time.Duration(preview * float64(time.Second))
 		}
 		ui.Text(c, formatPlaybackTime(at)+" / "+formatPlaybackDuration(duration))
-		a.drawRate(c)
+		a.drawRate(c, "再生速度")
 		label := "消音"
 		if a.muted {
 			label = "消音解除"
