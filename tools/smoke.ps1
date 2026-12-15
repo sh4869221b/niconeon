@@ -162,6 +162,17 @@ public static class TrialWindow {
     static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")]
     static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")]
+    static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")]
+    public static extern bool IsZoomed(IntPtr window);
+
+    public static void Maximize(uint playerId, IntPtr window, bool maximize) {
+        const int SW_MAXIMIZE = 3, SW_RESTORE = 9;
+        if (TrialPicker.GetWindowThreadProcessId(window, out uint owner) == 0 || owner != playerId ||
+            !ShowWindowAsync(window, maximize ? SW_MAXIMIZE : SW_RESTORE))
+            throw new InvalidOperationException("Could not change the test player's window state");
+    }
 
     public static void Resize(uint playerId, IntPtr window, int x, int y, int width, int height) {
         const uint SWP_NOZORDER = 4;
@@ -422,16 +433,27 @@ function Read-SeekCounter([Drawing.Bitmap]$Image) {
 
 # The fixture has a white counter and no yellow or cyan in the top strip.
 # Sample only the player on the hosted runner, in memory.
-function Get-PictureSamples {
+function Get-PictureSamples([switch]$Split) {
     $bounds = $window.Current.BoundingRectangle
-    $top = (Find-NamedElement $window '開く').Current.BoundingRectangle.Bottom
+    $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
+    $top = $open.Bottom
     $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
     $width = [int]($bounds.Width / 3)
     $height = [int]($bottom - $top)
+    $left = [int]($bounds.X + $width)
+    if ($Split) {
+        # Center on the right pane only. The two header controls are inset
+        # equally, and the 16:9 movie may have bars on either axis.
+        $right = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle.Right
+        $picture = [Math]::Min($right - $open.Left + 24, $height * 16 / 9)
+        $width = [int]($picture / 3)
+        $height = [int]($picture * 9 / 16)
+        $left = [int](($open.Left + $right - $width) / 2)
+        $top = ($top + $bottom - $height) / 2
+    }
     $image = [Drawing.Bitmap]::new($width, $height)
     $graphics = [Drawing.Graphics]::FromImage($image)
     try {
-        $left = [int]($bounds.X + $width)
         $graphics.CopyFromScreen($left, [int]$top, 0, 0, $image.Size)
         $yellow = $cyan = $white = 0
         $yellowPoint = $cyanPoint = $null
@@ -465,7 +487,7 @@ function Test-PausedPicture([bool]$Demo) {
     }
 }
 
-function Test-SeekPicture([double]$Target, [string]$Cue, [switch]$Playing) {
+function Test-SeekPicture([double]$Target, [string]$Cue, [switch]$Playing, [switch]$Split) {
     $position = Get-PlayerRange '再生位置'
     $state = if ($Playing) { '再生中' } else { '一時停止' }
     # The slider can report the requested position before Present. Wait for
@@ -478,7 +500,7 @@ function Test-SeekPicture([double]$Target, [string]$Cue, [switch]$Playing) {
             $end = if ($Target -eq 5) { 7 } else { 3 }
             if ($at -ge $end) { throw "Missed the $Cue cue after resume" }
         } elseif ([Math]::Abs($at - $Target) -gt 0.02) { return }
-        $p = Get-PictureSamples
+        $p = Get-PictureSamples -Split:$Split
         if ($p.White -lt 30 -or (!$Playing -and $p.Counter -ne $Target)) { return }
         switch ($Cue) {
             'yellow' { if ($p.Yellow -lt 5 -or $p.Cyan -ne 0) { return } }
@@ -640,6 +662,7 @@ $readError = '動画ファイルを読み取れません'
 $mediaErrors = @($headerError, $frameError, $formatError, $readError, '動画の準備がタイムアウトしました。別の動画を開いてください。')
 if ($PrepareOnly) { return } # rate-smoke.ps1 reuses this EXE, the fixtures and UI helpers.
 $profileDir = Join-Path $folder 'profile'
+$panelClip = Join-Path $folder 'sync.mp4'
 
 foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
     # Reopen only the demo's isolated profile after the previous EXE exits.
@@ -665,6 +688,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
             if ($mode -ne 'bundled') { throw "Playback failed in $mode" }
             Wait-ForControl { Find-NamedElement $window '音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）' } 'specific audio endpoint error' | Out-Null
             Write-Warning 'No audio endpoint on the runner. Skipping only the bundled AV playback case.'
+            $panelClip = $clip
         } else {
             if ($mode -eq 'local' -or $mode -eq 'picker') {
                 if (!$app.MainWindowTitle.Contains('動作確認 #01.mp4')) { throw 'Different file selected' }
@@ -780,4 +804,5 @@ if (Test-Path "$profileDir/*/NiconicoDesktopMyGo") { throw 'Unexpected legacy pr
 if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequested save in local playback' }
 
 . "$PSScriptRoot/menu-smoke.ps1"
+. "$PSScriptRoot/file-panel-smoke.ps1"
 . "$PSScriptRoot/font-size-smoke.ps1"

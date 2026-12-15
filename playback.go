@@ -364,7 +364,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 	return current
 }
 
-func (p *playback) drawSeekSlider(c *ui.Context, current, duration time.Duration, preparing, showDensity bool) (time.Duration, bool) {
+func (p *playback) drawSeekSlider(c *ui.Context, current, duration time.Duration, preparing, showDensity bool, minWidth float32) (time.Duration, bool) {
 	if preparing || duration <= 0 || !c.WindowActive() {
 		p.scrub.Cancel()
 	}
@@ -372,7 +372,7 @@ func (p *playback) drawSeekSlider(c *ui.Context, current, duration time.Duration
 		return 0, false
 	}
 	seconds := current.Seconds()
-	slider := ui.ScrubSlider(c, &seconds, 0, duration.Seconds(), &p.scrub).Grow(1).MinWidth(50).
+	slider := ui.ScrubSlider(c, &seconds, 0, duration.Seconds(), &p.scrub).Grow(1).MinWidth(minWidth).
 		Label("再生位置").Value(formatPlaybackTime(current)).Disabled(preparing).KeyboardStep(5, 30)
 	const keys = "矢印: 5秒移動 / Page Up・Down: 30秒移動 / Home・End: 先頭・末尾"
 	if showDensity {

@@ -58,7 +58,11 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		a.playerMenu(c, m)
 	}
 	panel := func(panel ui.Element) { panel.Label("プレーヤーメニュー") }
-	root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
+	// Opening the keyboard menu takes pointer capture away from a moving
+	// comment. Let the drag finish before the panel can replace its source.
+	if p == nil || !p.danmaku.drag.moving {
+		root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
+	}
 	button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Panel: panel})
 	return shown
 }
@@ -110,6 +114,10 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 		e.field.Focus(c)
 	}
 	m.Separator()
+	fullScreen := a.fullScreen()
+	if m.Item("ファイルパネル").ID("file-panel").Disabled(fullScreen).Checked(a.panel.open && !fullScreen).Chosen() {
+		a.toggleFilePanel(c)
+	}
 	if m.Item("設定").ID("settings").Tooltip("設定を別のウィンドウで開く").Chosen() {
 		a.openSettingsWindow(settingsHome)
 	}
@@ -126,8 +134,8 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 			a.openSettingsWindow(settingsRates)
 		}
 	}
-	if m.Item("全画面").ID("fullscreen").Shortcut(0, ui.KeyF11).Checked(a.win != nil && a.win.IsFullScreen()).Chosen() && a.win != nil {
-		a.win.Update(a.win.ToggleFullScreen)
+	if m.Item("全画面").ID("fullscreen").Shortcut(0, ui.KeyF11).Checked(fullScreen).Chosen() {
+		a.setFullScreen(!fullScreen)
 	}
 }
 

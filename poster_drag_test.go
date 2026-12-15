@@ -79,6 +79,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 			t.Fatal("missing drag feedback")
 		}
 		view.Release(target())
+		view.Move(320, 180) // Keep the menu tooltip off the next cue.
 	}
 	commit := func() {
 		t.Helper()
@@ -92,6 +93,21 @@ func TestPosterDragAndUndo(t *testing.T) {
 			t.Fatal("unexpected NG list, undo, dialog or pending edit")
 		}
 	}
+
+	// Don't let a keyboard menu replace the panel layout in the middle
+	// of a comment drag. Both the menu and the next drag must still work.
+	chooseMenu(t, view, "ファイルパネル")
+	view.Press(point(true))
+	view.Move(330, 160)
+	view.Key(0, ui.KeyContextMenu)
+	if len(view.Menu()) != 0 || !p.danmaku.drag.moving {
+		t.Fatal("keyboard menu interrupted the active drag")
+	}
+	view.Release(330, 160)
+	if p.danmaku.drag.moving || a.posters.writing || !p.stream.Paused() {
+		t.Fatal("releasing on the picture did not finish the drag cleanly")
+	}
+	keyboardMenu(t, view, "ファイルパネル", ui.KeyEnter)
 
 	view.RightClickAt(point(true))
 	if !slices.Contains(view.Menu(), "コメント一覧・NGユーザー") || p.danmaku.drag.held || !p.stream.Paused() {
