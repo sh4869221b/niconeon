@@ -5,22 +5,22 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 
 function Set-CommentSize([int]$From, [string]$To, [switch]$Invalid) {
     Invoke-PlayerMenuItem "文字サイズ $From"
-    $field = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'font size input'
-    $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-    if ($value.Current.Value -cne "$From") { throw 'Wrong current size in editor' }
-    if ($To -eq 'reset') {
-        Invoke-PlayerButton '既定値に戻す（26）'
-        $To = '26'
-    } else {
-        $value.SetValue($To)
-        Wait-ForControl { if ($value.Current.Value -ceq $To) { $true } } 'typed size' | Out-Null
-        Invoke-PlayerButton '適用'
-        if ($Invalid) {
-            Wait-ForControl { Find-NamedElement $window '範囲内の半角整数を入力してください。' } 'invalid size' | Out-Null
-            Invoke-PlayerButton '閉じる'
-            $To = "$From"
+    Use-SettingsWindow {
+        $field = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'font size input'
+        $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        if ($value.Current.Value -cne "$From") { throw 'Wrong current size in editor' }
+        if ($To -eq 'reset') {
+            Invoke-PlayerButton '既定値に戻す（26）'
+        } else {
+            $value.SetValue($To)
+            Wait-ForControl { if ($value.Current.Value -ceq $To) { $true } } 'typed size' | Out-Null
+            Invoke-PlayerButton '適用'
+            if ($Invalid) {
+                Wait-ForControl { Find-NamedElement $window '範囲内の半角整数を入力してください。' } 'invalid size' | Out-Null
+            }
         }
     }
+    if ($To -eq 'reset') { $To = '26' } elseif ($Invalid) { $To = "$From" }
     Test-PlayerMenuItem "文字サイズ $To"
 }
 
@@ -165,9 +165,6 @@ Test-FontSession {
     $before = Wait-ForControl { if ($pos.Current.Value -gt 0.2) { $pos.Current.Value } } 'resume'
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Set-CommentSize 39 'reset'
-    # The modal removes the player controls from the UIA tree. The old
-    # slider pattern retains the value from before the editor opened.
-    $pos = Get-PlayerRange '再生位置'
     $after = Wait-ForControl { if ($pos.Current.Value -gt $before + 0.5) { $pos.Current.Value } } 'playing reset' 4
     $elapsed = $timer.Elapsed.TotalSeconds
     if (!$app.MainWindowTitle.Contains('再生中') -or [Math]::Abs($after-$before-1.15*$elapsed) -gt 0.3) {

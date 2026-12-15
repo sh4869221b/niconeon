@@ -321,6 +321,8 @@ public sealed class TrialDrop : IDropSource {
 }
 '@
 
+. "$PSScriptRoot/settings-window.ps1"
+
 function Find-PickerControl($Root, [string]$Id, [string]$ClassName) {
     $byId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
     $byClass = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, $ClassName)

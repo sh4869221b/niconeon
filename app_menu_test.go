@@ -68,7 +68,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	p.cues = seekCues(5000)
 	view := ui.NewTester(a.draw, 1060, 720)
 	for _, name := range []string{"動画ID", "コメント取得", "コメントを開く", "コメント一覧・NGユーザー",
-		"オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集"} {
+		"設定", "オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集"} {
 		if _, ok := view.Access(name); ok {
 			t.Fatalf("secondary control on the main screen: %s", name)
 		}
@@ -76,7 +76,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	view.Key(ui.Shift, ui.KeyF10) // no prior click or Tab
 	items := view.Menu()
 	for _, name := range []string{"動画を開く", "コメントを開く", "動画IDを指定", "コメント一覧・NGユーザー",
-		"オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集", "全画面"} {
+		"設定", "オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集", "全画面"} {
 		if !slices.Contains(items, name) {
 			t.Fatalf("missing %q in %q", name, items)
 		}
@@ -150,6 +150,29 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	view.Key(0, ui.KeyTab)
 	if len(view.Menu()) != 0 || !controlFocused(view, "メニュー") {
 		t.Fatal("Tab did not return focus to the menu trigger")
+	}
+}
+
+func TestPlayerMenuReactivation(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "動画.mp4", true)
+	view := ui.NewTester(a.draw, 1060, 720)
+	view.RightClickAt(960, 520)
+	if !slices.Contains(view.Menu(), "設定") {
+		t.Fatal("missing settings on right click")
+	}
+	view.SetWindowActive(false)
+	if button, ok := view.Access("メニュー"); !ok || button.Role != ui.RoleMenuButton || len(view.Menu()) != 0 {
+		t.Fatalf("lost the menu trigger or left its panel open during deactivation: %+v", button)
+	}
+	view.SetWindowActive(true)
+	if len(view.Menu()) != 0 {
+		t.Fatal("previous menu reappeared on activation")
+	}
+	chooseMenu(t, view, "設定")
+	if a.preferences == nil {
+		t.Fatal("could not open settings on return to player")
 	}
 }
 

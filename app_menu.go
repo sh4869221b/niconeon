@@ -19,7 +19,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 			label = "NGにドロップ"
 		}
 	}
-	button := ui.Button(c, label).Width(122).Label("メニュー").Tooltip(hint)
+	button := ui.Button(c, label).Width(122).Label("メニュー").Tooltip(hint).Bind(&a.menuButton)
 	if canDrop {
 		if _, over := ui.DragOver[*posterDrag](button); over {
 			button.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
@@ -33,7 +33,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 	// the visible button on the first build without that editor. Tying this
 	// to the button also drops the request when the movie changes.
 	hadEditor := ui.Local(button, "player-editor", func() bool { return false })
-	editing := a.fontEditor.open || a.filters.open || a.posters.open || p != nil && (p.editing || p.editor.open)
+	editing := a.filters.open || a.posters.open || p != nil && p.editing
 	if *hadEditor && !editing {
 		button.Focus()
 	}
@@ -41,6 +41,12 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 
 	shown := false
 	build := func(m *ui.Menu) {
+		// Dismiss on deactivation, but keep both triggers registered.
+		// MyGo dispatches the press that returns from settings using
+		// the last frame, when the player was still inactive.
+		if !c.WindowActive() {
+			return
+		}
 		if !shown {
 			shown = true
 			// A press outside dismisses the menu. Don't also send it to a
@@ -52,16 +58,14 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		a.playerMenu(c, m)
 	}
 	panel := func(panel ui.Element) { panel.Label("プレーヤーメニュー") }
-	if c.WindowActive() {
-		root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
-		button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Panel: panel})
-	}
+	root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
+	button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Panel: panel})
 	return shown
 }
 
 func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	p := a.current
-	ready := p != nil && p.stream != nil && p.stream.Ready() && !p.stream.Preparing() && p.stream.Err() == nil
+	ready := p.ready()
 	if m.Item("動画を開く").Shortcut(ui.Ctrl, ui.KeyO).Disabled(a.picking).Chosen() {
 		a.choose()
 	}
@@ -106,6 +110,9 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 		e.field.Focus(c)
 	}
 	m.Separator()
+	if m.Item("設定").ID("settings").Tooltip("設定を別のウィンドウで開く").Chosen() {
+		a.openSettingsWindow(settingsHome)
+	}
 	offline := a.settings.values.Offline
 	if m.Item("オフラインモード").ID("offline").Checked(offline).Tooltip("通信せず、コメントファイルや保存分を使います").Chosen() {
 		a.setOffline(!offline)
@@ -113,12 +120,10 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	if p != nil {
 		value := strconv.Itoa(int(a.settings.values.DanmakuFontSize))
 		if m.Item("文字サイズ " + value).ID("size").Tooltip("弾幕の標準文字サイズを変更").Chosen() {
-			e := &a.fontEditor
-			e.open, e.invalid, e.draft = true, false, value
-			e.field.SelectAll(c)
+			a.openSettingsWindow(settingsFont)
 		}
 		if m.Item("速度を編集").ID("rates").Disabled(!ready).Tooltip("再生速度を追加・削除・初期化").Chosen() {
-			p.editor = rateEditor{open: true, remove: rateLabel(a.settings.values.rate())}
+			a.openSettingsWindow(settingsRates)
 		}
 	}
 	if m.Item("全画面").ID("fullscreen").Shortcut(0, ui.KeyF11).Checked(a.win != nil && a.win.IsFullScreen()).Chosen() && a.win != nil {

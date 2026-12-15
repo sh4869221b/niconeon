@@ -165,17 +165,19 @@ Test-PresetPlayer {
     Send-PresetKey Up
     Wait-PresetFocus '速度を編集'
     Send-PresetKey Space
-    foreach ($bad in '1.50','NaN','1.234','1000') {
-        Submit-Preset $bad
-        $reason = if ($bad -eq '1.50') { 'この速度はすでにあります。' } else { '0.5～2 の数値を小数第2位までで入力してください。' }
-        Wait-ForControl { Find-NamedElement $window $reason } "rejection of $bad" | Out-Null
-        Write-Output "Rejected $bad ($reason)"
-    }
-    Send-PresetKey Escape
+    Use-SettingsWindow {
+        foreach ($bad in '1.50','NaN','1.234','1000') {
+            Submit-Preset $bad
+            $reason = if ($bad -eq '1.50') { 'この速度はすでにあります。' } else { '0.5～2 の数値を小数第2位までで入力してください。' }
+            Wait-ForControl { Find-NamedElement $window $reason } "rejection of $bad" | Out-Null
+            Write-Output "Rejected $bad ($reason)"
+        }
+        Send-PresetKey Escape
+    } -Dismissed
     Test-PresetMenu '2×' $factory
     if ([IO.File]::ReadAllText($path) -cne $old) { throw 'Rejected edit changed the file' }
     Invoke-PlayerMenuItem '速度を編集'
-    Submit-Preset '1.15'
+    Use-SettingsWindow { Submit-Preset '1.15' }
     Test-PresetMenu '1.15×' $added
     Switch-Danmaku 'Off'
     Resume-PresetPlayer $at
@@ -192,25 +194,27 @@ Test-PresetPlayer {
     Test-PlaybackSpeed 'Custom after restart' 1.15 0.08
     Test-PresetMenu '1.15×' $added
     Invoke-PlayerMenuItem '速度を編集'
-    Wait-PresetFocus '追加する速度'
-    Send-PresetKey Tab
-    Wait-PresetFocus '追加して適用'
-    Send-PresetKey Tab
-    Wait-PresetFocus '削除する速度'
-    Send-PresetKey Space
-    Wait-PresetHighlight '1.15×'
-    Send-PresetKey Home
-    Wait-PresetHighlight '0.5×'
-    Send-PresetKey Down
-    Wait-PresetHighlight '0.75×'
-    Send-PresetKey Up
-    Wait-PresetHighlight '0.5×'
-    Wait-PresetValue '削除する速度' '1.15×' | Out-Null
-    Send-PresetKey Enter
-    Wait-PresetValue '削除する速度' '0.5×' | Out-Null
-    Send-PresetKey Tab
-    Wait-PresetFocus '削除'
-    Send-PresetKey Space
+    Use-SettingsWindow {
+        Wait-PresetFocus '追加する速度'
+        Send-PresetKey Tab
+        Wait-PresetFocus '追加して適用'
+        Send-PresetKey Tab
+        Wait-PresetFocus '削除する速度'
+        Send-PresetKey Space
+        Wait-PresetHighlight '1.15×'
+        Send-PresetKey Home
+        Wait-PresetHighlight '0.5×'
+        Send-PresetKey Down
+        Wait-PresetHighlight '0.75×'
+        Send-PresetKey Up
+        Wait-PresetHighlight '0.5×'
+        Wait-PresetValue '削除する速度' '1.15×' | Out-Null
+        Send-PresetKey Enter
+        Wait-PresetValue '削除する速度' '0.5×' | Out-Null
+        Send-PresetKey Tab
+        Wait-PresetFocus '削除'
+        Send-PresetKey Space
+    }
     Test-PresetMenu '1.15×' $edited
     Test-PlaybackSpeed 'Deleted inactive choice' 1.15 0.08
     $at = Pause-PresetPlayer
@@ -230,7 +234,7 @@ Test-PresetPlayer {
     Switch-Danmaku 'On'
     Test-PlaybackSpeed '2× switch with edited choices' 2
     Invoke-PlayerMenuItem '速度を編集'
-    Invoke-PlayerButton '標準に戻す'
+    Use-SettingsWindow { Invoke-PlayerButton '標準に戻す' }
     Test-PresetMenu '2×' $factory
     Test-PlaybackSpeed 'Playing reset kept 2×' 2
 }
@@ -240,16 +244,16 @@ Test-PresetPlayer {
     Test-DanmakuState 'On'
     Test-PresetMenu '2×' $factory
     Invoke-PlayerMenuItem '速度を編集'
-    Invoke-PlayerButton '削除'
+    Use-SettingsWindow { Invoke-PlayerButton '削除' }
     Test-PresetMenu '1×' '0.5× 0.75× 1× 1.25× 1.5× 1.75×'
     Test-PlaybackSpeed 'Deleted active 2×' 1
     Invoke-PlayerMenuItem '速度を編集'
-    Submit-Preset '1.63'
+    Use-SettingsWindow { Submit-Preset '1.63' }
     Wait-PresetValue '再生速度' '1.63×' | Out-Null
     Test-PlaybackSpeed 'Added while playing' 1.63 0.08
     $at = Pause-PresetPlayer
     Invoke-PlayerMenuItem '速度を編集'
-    Invoke-PlayerButton '標準に戻す'
+    Use-SettingsWindow { Invoke-PlayerButton '標準に戻す' }
     Test-PresetMenu '1×' $factory
     Resume-PresetPlayer $at
     Test-PlaybackSpeed 'Paused reset from custom' 1
@@ -260,12 +264,13 @@ $path = New-RateProfile '最後の1件' '{"version":1,"volumePercent":37,"playba
 Test-PresetPlayer {
     $at = Pause-PresetPlayer
     Invoke-PlayerMenuItem '速度を編集'
-    Invoke-PlayerButton '削除'
+    Use-SettingsWindow { Invoke-PlayerButton '削除' }
     Test-PresetMenu '1.15×' '1.15×'
     Invoke-PlayerMenuItem '速度を編集'
-    $delete = Wait-ForControl { Find-NamedElement $window '削除' } 'last preset'
-    if ($delete.Current.IsEnabled -or !(Find-NamedElement $window '最後の1件は削除できません。')) { throw 'Last preset can be deleted' }
-    Invoke-PlayerButton '閉じる'
+    Use-SettingsWindow {
+        $delete = Wait-ForControl { Find-NamedElement $window '削除' } 'last preset'
+        if ($delete.Current.IsEnabled -or !(Find-NamedElement $window '最後の1件は削除できません。')) { throw 'Last preset can be deleted' }
+    }
     Wait-PresetValue '再生速度' '1.15×' | Out-Null
     Resume-PresetPlayer $at
     Test-PlaybackSpeed 'Only remaining choice' 1.15 0.08
@@ -285,7 +290,7 @@ try {
         Test-DanmakuState 'On'
         Test-PresetMenu '1.15×' '1.15×'
         Invoke-PlayerMenuItem '速度を編集'
-        Submit-Preset '1.63'
+        Use-SettingsWindow { Submit-Preset '1.63' }
         Wait-ForControl { Find-NamedElement $window '設定を保存できませんでした。元の設定は変更していません。' } 'preset save refusal' | Out-Null
         Test-PresetMenu '1.63×' '1.15× 1.63×'
         Test-PlaybackSpeed 'Session after denied preset save' 1.63 0.08
@@ -299,7 +304,7 @@ try {
         Wait-ForControl { Find-NamedElement $window '設定を読み込めません。既定値を使い、設定ファイルは上書きしません。' } 'locked profile' | Out-Null
         Test-PresetMenu '1×' $factory
         Invoke-PlayerMenuItem '速度を編集'
-        Submit-Preset '1.15'
+        Use-SettingsWindow { Submit-Preset '1.15' }
         Test-PresetMenu '1.15×' $added
         Test-PlaybackSpeed 'Session edit with locked settings' 1.15 0.08
     }
@@ -310,7 +315,7 @@ Test-PresetPlayer {
     Test-PresetMenu '1.15×' '1.15×'
     Test-PlaybackSpeed 'Restart after denied preset save' 1.15 0.08
     Invoke-PlayerMenuItem '速度を編集'
-    Invoke-PlayerButton '標準に戻す'
+    Use-SettingsWindow { Invoke-PlayerButton '標準に戻す' }
     Test-PresetMenu '1×' $factory
     Test-PlaybackSpeed 'Playing reset from custom' 1
 }

@@ -38,11 +38,14 @@ foreach ($case in @(
             $overlay.Toggle()
             Wait-ForControl { if ($overlay.Current.ToggleState -eq 'Off') { $true } } 'session-only toggle' | Out-Null
             Invoke-PlayerMenuItem '文字サイズ 26'
-            $field = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'font size editor'
-            $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-            $value.SetValue('39')
-            Wait-ForControl { if ($value.Current.Value -eq '39') { $true } } 'typed size' | Out-Null
-            (Find-NamedElement $window '適用').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Use-SettingsWindow {
+                if (!(Find-NamedElement $window $notice)) { throw 'Missing recovery notice in settings' }
+                $field = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'font size editor'
+                $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                $value.SetValue('39')
+                Wait-ForControl { if ($value.Current.Value -eq '39') { $true } } 'typed size' | Out-Null
+                (Find-NamedElement $window '適用').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            }
             Test-PlayerMenuItem '文字サイズ 39'
             if (!(Find-NamedElement $window $notice)) { throw 'Lost recovery notice' }
         }
@@ -74,3 +77,6 @@ foreach ($case in @(
     }
     Write-Output ('{0}: {1}%, notice={2}, visible at size 26 by default, resumed {3:F3}s -> {4:F3}s, no settings write' -f $case.Name, $volume, [bool]$case.Warn, $before, $after)
 }
+
+. "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
+. "$PSScriptRoot/settings-window-smoke.ps1"

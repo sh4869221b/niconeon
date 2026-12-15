@@ -34,33 +34,36 @@ func TestFontSizeEditor(t *testing.T) {
 	view := ui.NewTester(a.draw, 640, 400)
 	view.SetScale(1.5)
 	keyboardMenu(t, view, "文字サイズ 26", ui.KeySpace)
+	editor := settingsView(t, a, view)
 	for _, raw := range []string{"123", "11", "73", "26.5", "26%"} {
-		if !view.Focused("標準文字サイズ") {
-			t.Fatalf("missing input focus: %q", view.Texts())
+		if !editor.Focused("標準文字サイズ") {
+			t.Fatalf("missing input focus: %q", editor.Texts())
 		}
-		view.Type(raw)
-		view.Key(0, ui.KeyEnter)
-		if !view.HasText("範囲内の半角整数を入力してください。") || !p.stream.Paused() ||
+		editor.Type(raw)
+		editor.Key(0, ui.KeyEnter)
+		if !editor.HasText("範囲内の半角整数を入力してください。") || !p.stream.Paused() ||
 			a.settings.values.DanmakuFontSize != 26 || a.settings.queue != nil {
-			t.Fatalf("rejection of %q changed playback or preferences: %q", raw, view.Texts())
+			t.Fatalf("rejection of %q changed playback or preferences: %q", raw, editor.Texts())
 		}
 	}
 	for _, name := range []string{"標準文字サイズ", "適用", "既定値に戻す（26）", "閉じる"} {
-		if el, ok := view.Access(name); !ok || el.Offscreen || el.Bounds.W < 15 || el.Bounds.H < 15 ||
-			el.Bounds.X+el.Bounds.W > 640 || el.Bounds.Y+el.Bounds.H > 400 {
+		if el, ok := editor.Access(name); !ok || el.Offscreen || el.Bounds.W < 15 || el.Bounds.H < 15 ||
+			el.Bounds.X+el.Bounds.W > settingsTestWidth || el.Bounds.Y+el.Bounds.H > settingsTestHeight {
 			t.Errorf("inaccessible %q: %+v", name, el)
 		}
 	}
-	view.Type("39")
-	view.Key(0, ui.KeyEscape)
+	editor.Type("39")
+	dismissSettings(t, a, view, editor)
 	if !controlFocused(view, "メニュー") {
 		t.Fatal("Escape did not return to the original size")
 	}
 	chooseMenu(t, view, "文字サイズ 26")
-	if el, ok := view.Access("標準文字サイズ"); !ok || el.Value != "26" {
+	editor = settingsView(t, a, view)
+	if el, ok := editor.Access("標準文字サイズ"); !ok || el.Value != "26" {
 		t.Fatalf("cancelled draft retained: %+v", el)
 	}
-	click(t, view, "適用")
+	click(t, editor, "適用")
+	dismissSettings(t, a, view, editor)
 	if a.settings.queue != nil || !p.stream.Paused() {
 		t.Fatal("unchanged size caused a write or resumed playback")
 	}
@@ -129,12 +132,14 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			before := slices.Clone(d.active)
 			pixels := movingTextBounds(view.Image())
 			chooseMenu(t, view, "文字サイズ 26")
-			view.Type("39")
-			view.Key(0, ui.KeyEnter)
+			editor := settingsView(t, a, view)
+			editor.Type("39")
+			editor.Key(0, ui.KeyEnter)
+			dismissSettings(t, a, view, editor)
 			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
 			if !p.stream.Paused() || p.stream.Position() != 5*time.Second || !controlFocused(view, "メニュー") {
-				t.Fatalf("size edit: draft %q, open=%t, time=%v, paused=%t, focus on trigger=%t",
-					a.fontEditor.draft, a.fontEditor.open, p.stream.Position(), p.stream.Paused(), controlFocused(view, "メニュー"))
+				t.Fatalf("size edit: time=%v, paused=%t, focus on trigger=%t",
+					p.stream.Position(), p.stream.Paused(), controlFocused(view, "メニュー"))
 			}
 			larger := movingTextBounds(view.Image())
 			t.Logf("device pixel bounds (normal, big, small) %v -> %v", pixels, larger)
@@ -157,16 +162,17 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 				d.active[3].y != d.height-d.active[3].height {
 				t.Fatal("moving or fixed labels did not reflow")
 			}
-			chooseMenu(t, view, "文字サイズ 39")
-			click(t, view, "既定値に戻す（26）")
+			editSetting(t, a, view, "文字サイズ 39", "", "既定値に戻す（26）")
 			if !slices.Equal(d.active, before) || !p.stream.Paused() || movingTextBounds(view.Image()) != pixels {
 				t.Fatal("reset did not restore the paused geometry")
 			}
 			click(t, view, "再生")
 			chooseMenu(t, view, "文字サイズ 26")
-			view.Type("32")
+			editor = settingsView(t, a, view)
+			editor.Type("32")
 			view.Advance(time.Millisecond)
-			click(t, view, "適用")
+			click(t, editor, "適用")
+			dismissSettings(t, a, view, editor)
 			checkSeekRows(t, p, 5001*time.Millisecond, 1, 2, 3, 4, 5)
 			view.Advance(1999 * time.Millisecond)
 			view.Frame()
