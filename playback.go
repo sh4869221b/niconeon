@@ -28,6 +28,7 @@ type playback struct {
 	failure                       string
 	stream                        *ui.VideoPlayer
 	scrub                         ui.SliderScrub
+	density                       commentDensity
 	viewport                      ui.Rect
 	danmaku                       danmakuOverlay
 	cues, textCues, allCues       []danmakuCue
@@ -53,6 +54,7 @@ func (p *playback) cancel() {
 		p.filtering = nil
 	}
 	p.bodies, p.textCues = nil, nil
+	p.density = commentDensity{}
 	p.saving = nil // Ignore notifications from a previous request.
 	p.cancelLookup()
 }
@@ -362,15 +364,27 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 	return current
 }
 
-func drawNativeSeekSlider(c *ui.Context, current, duration time.Duration, preparing bool, scrub *ui.SliderScrub) (time.Duration, bool) {
+func (p *playback) drawSeekSlider(c *ui.Context, current, duration time.Duration, preparing, showDensity bool) (time.Duration, bool) {
 	if preparing || duration <= 0 || !c.WindowActive() {
-		scrub.Cancel()
+		p.scrub.Cancel()
 	}
 	if duration <= 0 {
 		return 0, false
 	}
 	seconds := current.Seconds()
-	slider := ui.ScrubSlider(c, &seconds, 0, duration.Seconds(), scrub).Grow(1).MinWidth(50).Label("再生位置").Value(formatPlaybackTime(current)).Tooltip("矢印: 5秒移動 / Page Up・Down: 30秒移動 / Home・End: 先頭・末尾").Disabled(preparing).KeyboardStep(5, 30)
+	slider := ui.ScrubSlider(c, &seconds, 0, duration.Seconds(), &p.scrub).Grow(1).MinWidth(50).
+		Label("再生位置").Value(formatPlaybackTime(current)).Disabled(preparing).KeyboardStep(5, 30)
+	const keys = "矢印: 5秒移動 / Page Up・Down: 30秒移動 / Home・End: 先頭・末尾"
+	if showDensity {
+		hint := p.drawCommentDensity(c, slider, current, duration)
+		slider.Description(hint + "\n" + keys)
+		if slider.FocusVisible() {
+			hint += "\n" + keys
+		}
+		slider.Tooltip(hint)
+	} else {
+		slider.Tooltip(keys)
+	}
 	changed := slider.Changed()
 	return time.Duration(seconds * float64(time.Second)), changed
 }
@@ -391,6 +405,24 @@ func formatPlaybackDuration(d time.Duration) string {
 		return "—"
 	}
 	return formatPlaybackTime(d)
+}
+
+// The list and seek bar use the original video time. A scrolling cue
+// enters a second before that time, even for a comment recorded at zero.
+func (cue danmakuCue) commentTime() time.Duration {
+	ms := cue.start
+	if cue.style.position == scrollComment {
+		ms += scrollLeadMS
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func formatCommentTime(at time.Duration) string {
+	stamp := formatPlaybackTime(at)
+	if ms := at.Milliseconds() % 1000; ms != 0 {
+		stamp += fmt.Sprintf(".%03d", ms)
+	}
+	return stamp
 }
 
 func formatPlaybackTime(d time.Duration) string {

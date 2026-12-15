@@ -68,9 +68,12 @@ function Set-FirstFramePosition {
             } 'resized seek slider' 4
             Write-Output "Adjusted seek slider to $bounds for a position in frame zero"
         }
-        $left = $bounds.Left + $bounds.Height/2
-        $track = $bounds.Width - $bounds.Height
-        $y = [int]($bounds.Top + $bounds.Height/2)
+        # Both MyGo sliders use the same thumb. The seek slider can
+        # include a comment histogram below its native track.
+        $thumb = (Find-NamedElement $window '音量').Current.BoundingRectangle.Height
+        $left = $bounds.Left + $thumb/2
+        $track = $bounds.Width - $thumb
+        $y = [int]($bounds.Top + $thumb/2)
         foreach ($base in 5, 10, 15) {
             $x = [Math]::Ceiling($left + $track*$base/16)
             [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)

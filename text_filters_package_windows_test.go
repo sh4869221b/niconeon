@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// Keep the synthetic guest request in flight until the editor reports a
-// successful add. Both markers are beside the fixture's temporary certificate.
-func waitForFilterEdit(cert string) error {
+// Hold a synthetic guest response until the package driver has checked
+// the pending UI. Both markers are beside the temporary certificate.
+func waitForGuestReply(cert string) error {
 	if err := os.WriteFile(cert+".pending", nil, 0600); err != nil {
 		return err
 	}
@@ -25,7 +25,7 @@ func waitForFilterEdit(cert string) error {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	return errors.New("player did not register a filter during the pending guest request")
+	return errors.New("package driver did not release the pending guest response")
 }
 
 func TestWindowsPackagedTextFilters(t *testing.T) {
@@ -40,7 +40,7 @@ func TestWindowsPackagedTextFilters(t *testing.T) {
 		t.Helper()
 		var fixture guestFixture
 		if mode == "edit" {
-			fixture.beforeThreads = waitForFilterEdit
+			fixture.beforeThreads = waitForGuestReply
 		}
 		cmd := exec.CommandContext(t.Context(), "pwsh", "-NoProfile", "-File", "tools/text-filters-smoke.ps1",
 			"-Mode", mode, "-Trial", string(base))

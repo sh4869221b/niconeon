@@ -118,6 +118,12 @@ func TestSettingsRefuseOverwriteAfterRecovery(t *testing.T) {
 		"visibility case":      `{"version":1,"DanmakuHidden":true}`,
 		"duplicate visibility": `{"version":1,"danmakuHidden":false,"danmakuHidden":true}`,
 
+		"null density":      `{"version":1,"commentDensityHidden":null}`,
+		"numeric density":   `{"version":1,"commentDensityHidden":1}`,
+		"string density":    `{"version":1,"commentDensityHidden":"true"}`,
+		"density case":      `{"version":1,"CommentDensityHidden":true}`,
+		"duplicate density": `{"version":1,"commentDensityHidden":false,"commentDensityHidden":true}`,
+
 		"null offline":      `{"version":1,"offline":null}`,
 		"numeric offline":   `{"version":1,"offline":1}`,
 		"string offline":    `{"version":1,"offline":"false"}`,
@@ -226,6 +232,30 @@ func TestSettingsDanmakuVisibility(t *testing.T) {
 			}
 		}
 		checkSettingsFile(t, path, legacy)
+	}
+}
+
+func TestSettingsCommentDensity(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, appName, "settings.json")
+	const previous = `{"version":1,"volumePercent":37,"playbackRatePercent":200,"danmakuHidden":true,"offline":true}`
+	for _, body := range []string{previous, `{"commentDensityHidden":false,` + previous[1:]} {
+		writeSettingsFixture(t, path, body)
+		store, values, err := openSettings(root)
+		if err != nil || values.CommentDensityHidden || !values.DanmakuHidden || !values.Offline {
+			t.Fatalf("expected density independent of hidden overlay: %+v (%v)", values, err)
+		}
+		for _, hidden := range []bool{true, false} {
+			values.CommentDensityHidden = hidden
+			if err := store.save(values); err != nil {
+				t.Fatal(err)
+			}
+			_, got, err := openSettings(root)
+			if err != nil || !reflect.DeepEqual(got, values) {
+				t.Fatalf("reload: %+v, want %+v (%v)", got, values, err)
+			}
+		}
+		checkSettingsFile(t, path, previous)
 	}
 }
 

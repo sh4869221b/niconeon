@@ -413,8 +413,9 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 	// Present. Use the normal video slot for the prepared still, without
 	// painting the previous video's comments over it.
 	var at time.Duration
-	if next := a.candidate; next != nil && next.stream.Ready() {
-		next.drawVideo(c)
+	previewing := a.candidate != nil && a.candidate.stream.Ready()
+	if previewing {
+		a.candidate.drawVideo(c)
 		if p.failure != "" {
 			return
 		}
@@ -457,14 +458,19 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 			p.toggle()
 			c.Invalidate()
 		}
-		if target, changed := drawNativeSeekSlider(c, at, duration, s.Preparing(), &p.scrub); changed {
+		showDensity := !previewing && !a.settings.values.CommentDensityHidden
+		if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity); changed {
 			p.seek(target)
 			c.Invalidate()
 		}
 		if preview, ok := p.scrub.Preview(); ok {
 			at = time.Duration(preview * float64(time.Second))
 		}
-		ui.Text(c, formatPlaybackTime(at)+" / "+formatPlaybackDuration(duration))
+		// Reserve the full clock width so crossing 10:00 or 1:00:00
+		// during a drag cannot move the seek target under the pointer.
+		end := formatPlaybackDuration(duration)
+		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
+		ui.Text(c, formatPlaybackTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
 		a.drawRate(c, "再生速度")
 		label := "消音"
 		if a.muted {
