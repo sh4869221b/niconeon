@@ -1,4 +1,5 @@
-# Dot-sourced by rate-smoke.ps1 after the original restart cases.
+# The offline seek test also uses the process-scoped key helpers.
+param([switch]$KeysOnly)
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Use the Windows workflow for this packaged application test.'
 }
@@ -41,6 +42,8 @@ function Send-PresetKey([PresetKey]$Key) {
 function Wait-PresetFocus([string]$Name) {
     Wait-ForControl { if ((Find-NamedElement $window $Name).Current.HasKeyboardFocus) { $true } } "focus on $Name" | Out-Null
 }
+
+if ($KeysOnly) { return }
 
 # Win32 message delivery can finish before MyGo builds the next frame.
 # Wait for the popup's selection, distinct from the committed trigger value.
