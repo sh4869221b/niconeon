@@ -556,3 +556,58 @@ func TestDanmakuMixedFixedWidths(t *testing.T) {
 		t.Logf("placed %d scrolling and %d fixed boxes, staggered=%t, %d fixed groups", len(cues)/2, len(cues)/2, staggered, len(d.placement.fixed))
 	}
 }
+
+// A single second of entrances. The fixed captions have been fitted
+// from different original lengths to the same width. Count merged edges
+// independently of runner speed and ensure every painted height is exact.
+func TestDanmakuFittedHeightBound(t *testing.T) {
+	for _, n := range []int{4000, 8000, nativeCommentLimit} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			items := make([]plannedComment, n)
+			for i := range items {
+				at := int64(i * 1000 / n)
+				c := &items[i]
+				c.commentBox = commentBox{start: at, end: at + scrollLifetime, width: 100, height: 26}
+				if i%2 == 1 {
+					c.position = topComment
+					if i%4 == 3 {
+						c.position = bottomComment
+					}
+					c.width, c.height = 636, 26*636/(680+float32(i)/8)
+					c.end = at + fixedLifetime
+				}
+			}
+			d, cues := measuredOverlay(640, 360, items)
+			peak := 0
+			for i, cue := range cues {
+				b := d.placeCue(cues, i, d.measure(cue))
+				band := d.placement.boxes[i].band
+				if b.row != cue.row || b.start != cue.start || b.end != cue.end || b.width != items[i].width ||
+					b.height != items[i].height || b.y < 0 || b.y+b.height > d.height {
+					t.Fatalf("lost or changed label %d: %+v", i, b)
+				}
+				if band.top > b.y || band.bottom < b.y+b.height || i < exactReservations &&
+					(band.top != b.y || band.bottom != b.y+b.height) {
+					t.Fatalf("bad reservation %d: %+v for %+v", i, band, b)
+				}
+				peak = max(peak, len(d.placement.edges))
+			}
+			// Two exact endpoints per initial reservation and at most
+			// one additional set of shared boundaries in this lifetime.
+			if peak > 3*exactReservations+1 {
+				t.Fatalf("%d fitted heights expanded to %d edges", n/2, peak)
+			}
+			t.Logf("%d placements with %d fitted heights: peak %d edges", n, n/2, peak)
+			if n == nativeCommentLimit {
+				want := slices.Clone(d.placement.boxes)
+				first := d.placement.restart(cues, 999, true)
+				for i := first; i < n; i++ {
+					d.placeCue(cues, i, d.measure(cues[i]))
+				}
+				if first != 0 || !slices.Equal(want, d.placement.boxes) {
+					t.Fatal("cold placement did not reproduce the full burst")
+				}
+			}
+		})
+	}
+}

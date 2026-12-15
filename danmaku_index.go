@@ -6,6 +6,27 @@ import (
 	"slices"
 )
 
+type verticalBand struct{ top, bottom float32 }
+
+// Hundreds of fitted labels can each have a different fractional height.
+// Keep the first reservations in any lifetime exact. Beyond that, bound
+// the number of distinct edges by rounding reservations outwards. This
+// never clears occupied pixels or changes the measured box used to paint.
+// Use the entrance index (not cache state or the number of previous draws)
+// so pre-reserving a fixed caption and replaying it produce the same band.
+const exactReservations = 192
+
+func (c plannedComment) reservation(cues []danmakuCue, i int, height float32) verticalBand {
+	b := verticalBand{c.y, c.y + c.height}
+	if i < exactReservations || c.start-cues[i-exactReservations].start >= scrollLifetime {
+		return b
+	}
+	unit := math.Ceil(float64(height) / exactReservations)
+	b.top = float32(math.Floor(float64(b.top)/unit) * unit)
+	b.bottom = min(height, float32(math.Ceil(float64(b.bottom)/unit)*unit))
+	return b
+}
+
 // Count reservations by their vertical boundaries. Adjacent equal-depth
 // bands need no internal boundary, even when they belong to different cues.
 type coverage []overlapEdge
@@ -22,9 +43,9 @@ func (b *coverage) change(y float32, delta int) {
 	}
 }
 
-func (b *coverage) add(c commentBox, delta int) {
-	b.change(c.y, delta)
-	b.change(c.y+c.height, -delta)
+func (b *coverage) add(c verticalBand, delta int) {
+	b.change(c.top, delta)
+	b.change(c.bottom, -delta)
 }
 
 // Merge sorted boundaries without expanding multiple reservations at
@@ -75,7 +96,7 @@ type scrollIndex struct {
 	released []coverage // Fenwick tree in reverse entrance order
 }
 
-func (s *scrollIndex) release(k int, b commentBox) {
+func (s *scrollIndex) release(k int, b verticalBand) {
 	for j := len(s.released) - 1 - k; j < len(s.released); j += j & -j {
 		s.released[j].add(b, 1)
 	}
@@ -98,9 +119,9 @@ func (s *scrollIndex) collect(p *danmakuPlacement, cues []danmakuCue, i int, wid
 		if b.position == scrollComment && b.end > c.start && b.width > 0 && b.height > 0 {
 			at := b.start + b.clearance(width, margin)
 			if at <= c.start {
-				s.release(k, b.commentBox)
+				s.release(k, b.band)
 			} else {
-				s.entering.add(b.commentBox, 1)
+				s.entering.add(b.band, 1)
 				if j := lowerBound(at); j < len(cues) {
 					s.clearAt[j] = append(s.clearAt[j], k)
 				}
@@ -108,7 +129,7 @@ func (s *scrollIndex) collect(p *danmakuPlacement, cues []danmakuCue, i int, wid
 		}
 		s.next++
 		for _, j := range s.clearAt[s.next] {
-			prev := p.boxes[j].commentBox
+			prev := p.boxes[j].band
 			s.entering.add(prev, -1)
 			s.release(j, prev)
 		}
@@ -149,7 +170,7 @@ func summarizeGroup(boxes []plannedComment, rows []int) *placementGroup {
 		b := boxes[i].commentBox
 		g.first, g.last = min(g.first, i), max(g.last, i)
 		g.minWidth, g.maxWidth = min(g.minWidth, b.width), max(g.maxWidth, b.width)
-		g.bands.add(b, 1)
+		g.bands.add(boxes[i].band, 1)
 	}
 	return g
 }

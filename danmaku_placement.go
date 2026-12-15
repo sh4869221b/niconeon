@@ -9,6 +9,7 @@ import (
 // A fixed caption may be positioned ahead of its turn to paint.
 type plannedComment struct {
 	commentBox
+	band     verticalBand
 	position commentPosition
 	visited  bool
 }
@@ -194,6 +195,7 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 			c.y = p.chooseY(c.height, height)
 		}
 	}
+	c.band = c.reservation(cues, i, height)
 	if c.position != scrollComment {
 		p.fixed = p.addGroup(p.fixed, i)
 	} else if len(p.fixedOrder) > danmakuMeasuresPerFrame {
