@@ -165,7 +165,8 @@ func TestCommentWindowTimesTextAndFiltering(t *testing.T) {
 	updates := make(chan func(), 5)
 	a.post = func(f func()) { updates <- f }
 	a.filters.save = func(textFilters) error { return nil }
-	a.replace(testStream(t), "A.mp4", false)
+	a.settings.values.Offline = true
+	a.replace(testStream(t), "A [sm9].mp4", false)
 	p := a.current
 	long := strings.Repeat("長", 260) + "\n末尾"
 	rows := []timedComment{
@@ -176,7 +177,8 @@ func TestCommentWindowTimesTextAndFiltering(t *testing.T) {
 	}
 	p.allCues, p.bodies = prepareComments(rows)
 	p.filterText(a)
-	p.fileSource = "同名ファイル 4 件（動画ID未照合）"
+	p.autoFetch = false
+	p.fileSource = "同名ファイル 4 件（動画ID一致）"
 	original := slices.Clone(p.cues)
 	player := ui.NewTester(a.draw, 640, 400)
 	click(t, player, "一時停止")
@@ -193,13 +195,19 @@ func TestCommentWindowTimesTextAndFiltering(t *testing.T) {
 	if !list.HasText("1:00:00.123") || !list.HasText("末尾") {
 		t.Fatal("long body or timestamp used the shortened overlay")
 	}
+	list.SetSize(commentTestWidth, commentTestHeight)
 	chooseMenu(t, player, "本文フィルター")
 	player.Type("流れる|末尾")
 	click(t, player, "追加")
 	waitFor(t, updates)()
 	waitFor(t, updates)()
-	click(t, player, "閉じる")
+	player.Key(0, ui.KeyEscape)
 	list.Frame()
+	for _, name := range []string{"オフライン", "本文で非表示 2 件", "表示 2 件"} {
+		if el, ok := list.Access(name); !ok || el.Offscreen || el.Bounds.W <= 0 || el.Bounds.H <= 0 {
+			t.Fatalf("missing or clipped status %q: %+v, %q", name, el, list.Texts())
+		}
+	}
 	if list.HasText("流れる") || list.HasText("末尾") || !list.HasText("本文で非表示 2 件") ||
 		!list.HasText("固定") || !list.HasText("同じ時刻") || !p.stream.Paused() || p.stream.Position() != 0 {
 		t.Fatalf("a saved filter did not reach the paused reading list: %q", list.Texts())

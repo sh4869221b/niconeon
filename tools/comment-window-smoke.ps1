@@ -83,9 +83,16 @@ $value.SetValue('^予告')
 Wait-ForControl { if ($value.Current.Value -ceq '^予告') { $true } } 'filter value' | Out-Null
 Invoke-PlayerButton '追加'
 Wait-CommentText '式を追加しました。'
-Invoke-PlayerButton '閉じる'
-Wait-ListText '本文で非表示 1 件'
+# The owner and the owned window both expose a 閉じる button to UIA.
+# Dismiss just the filter dialog by directing Escape to the player.
+Send-PresetKey Escape
+Wait-PresetFocus 'メニュー'
+if ([TrialPlayerWindow]::Find($app.Id, $handle, 'コメント一覧') -ne $listHandle) {
+    throw 'Dismissing the player filter dialog closed or replaced the list'
+}
+Wait-CommentText '本文で非表示 1 件'
 Wait-ListText '表示 3 件'
+Wait-ListText '本文で非表示 1 件'
 if ((Find-NamedElement $comments '予告12') -or (Find-NamedElement $comments '0:04')) {
     throw 'Text filter left a hidden row in the comment list'
 }
