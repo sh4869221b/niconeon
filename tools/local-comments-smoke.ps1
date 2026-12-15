@@ -1,0 +1,160 @@
+# Only TestWindowsPackagedOffline supplies the isolated profiles and loopback guest.
+param([Parameter(Mandatory)][ValidateSet('playback','limits','pending')][string]$Mode)
+. "$PSScriptRoot/smoke.ps1" -PrepareOnly
+if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
+    !$env:SSL_CERT_FILE -or $env:NO_PROXY) {
+    throw 'No loopback guest fixture'
+}
+
+function Wait-CommentText([string]$Text) {
+    Wait-ForControl { Find-NamedElement $window $Text } $Text 6 | Out-Null
+}
+
+function Open-CommentFile([string]$Path, [string]$Notice) {
+    Select-LocalSample 'コメントを開く' $Path
+    Wait-CommentText $Notice
+    Write-Output "Native picker $([IO.Path]::GetFileName($Path)) -> $Notice"
+}
+
+function Test-FilePlayback {
+    Open-CommentFile $aliasFile $unverified
+    Test-SeekPicture 0 'yellow'
+    Select-Speed '2×'
+    (Get-PlayerRange '再生位置').SetValue(5)
+    Test-SeekPicture 5 'cyan'
+    Invoke-PlayerButton 'NGユーザー'
+    foreach ($index in 2, 3) {
+        $row = Wait-ForControl { Find-NamedElement $window "コメント $index の投稿者を登録" } 'unidentified author'
+        if ($row.Current.IsEnabled) { throw 'Missing or unscoped anonymous author could be registered' }
+    }
+    Invoke-PlayerButton '閉じる'
+    Invoke-PlayerButton '本文フィルター'
+    $field = Wait-ForControl { Find-NamedElement $window '正規表現' } 'regex input'
+    $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $value.SetValue('^予告')
+    Wait-ForControl { if ($value.Current.Value -ceq '^予告') { $true } } 'regex value' | Out-Null
+    Invoke-PlayerButton '追加'
+    Wait-CommentText '式を追加しました。'
+    Invoke-PlayerButton '閉じる'
+    Wait-CommentText '本文で非表示 1 件'
+    Test-SeekPicture 5 'hidden'
+    Open-CommentFile $known $verified
+    Wait-CommentText '本文で非表示 1 件'
+    Test-SeekPicture 5 'hidden'
+    (Get-PlayerRange '再生位置').SetValue(10)
+    Test-SeekPicture 10 'yellow'
+    Invoke-PlayerButton 'NGユーザー'
+    Invoke-PlayerButton 'コメント 3 の投稿者を登録'
+    Wait-CommentText 'NGユーザーを登録しました。'
+    Invoke-PlayerButton '閉じる'
+    Wait-CommentText 'NG非表示 1 件'
+    Test-SeekPicture 10 'hidden'
+    Invoke-PlayerButton 'NG登録を取り消す'
+    Test-SeekPicture 10 'yellow'
+    Invoke-PlayerButton '本文フィルター'
+    Invoke-PlayerButton '式 1 を削除'
+    Wait-CommentText '式を削除しました。'
+    Invoke-PlayerButton '閉じる'
+    (Get-PlayerRange '再生位置').SetValue(5)
+    Test-SeekPicture 5 'cyan'
+    (Get-PlayerRange '再生位置').SetValue(0)
+    Test-SeekPicture 0 'yellow'
+    Invoke-PlayerButton '再生'
+    Test-SeekPicture 0 'yellow' -Playing
+    Test-PlaybackSpeed 'Local file' 2
+    Test-SeekPicture 5 'cyan' -Playing
+
+    Send-LocalDrop $replacement
+    Wait-ForSwitch $replacement
+    Pause-AtStart -Exact | Out-Null
+    Test-SeekPicture 0 'hidden'
+    Open-CommentFile $known $unverified
+    Wait-CommentText '動画ID'
+    Test-SeekPicture 0 'yellow'
+}
+
+function Test-FileLimits {
+    # The first invalid file must leave the cached picture intact.
+    $invalid = Join-Path $folder '壊れた.json'
+    [IO.File]::WriteAllText($invalid, '[{"body":"partial","vposMs":0},')
+    Open-CommentFile $invalid 'yt-dlp のニコニココメント形式ではありません'
+    Wait-CommentText '保存済みコメント 1 件'
+    Test-SeekPicture 0 'cyan'
+    Open-CommentFile $aliasFile $unverified
+    Test-SeekPicture 0 'yellow'
+    Select-Speed '2×'
+    $later = '{"body":"later","vposMs":60000},'
+    $last = '{"body":"LIMIT","commands":["ue","cyan","big"],"vposMs":0}]'
+    $exact = '[' + ($later * 14999) + $last
+    $cases = @(
+        @('空.json', '[]', 'コメントファイルが空です'),
+        @('時刻なし.json', '[{"body":"no clock","postedAt":0}]', 'コメントの本文または再生時刻が不正です'),
+        @('別動画 [nm9].comments.json', $exact, 'コメントファイルの動画IDが一致しません'),
+        @('件数超過.json', ('[' + $later + $exact.Substring(1)), 'コメントは 15,000 件までです'),
+        @('サイズ超過.json', $exact.PadRight(16MB + 1), 'コメントファイルは 16 MiB までです'),
+        @('コマンド超過.json', ('[{"vposMs":0,"body":"x","commands":[' + ('"x",' * 64) + '"ue"]}]'), 'コマンドはコメント 1 件につき 64 個までです')
+    )
+    foreach ($case in $cases) {
+        $path = Join-Path $folder $case[0]
+        [IO.File]::WriteAllText($path, $case[1])
+        Open-CommentFile $path $case[2]
+        Wait-CommentText $unverified
+        Test-SeekPicture 0 'yellow'
+    }
+    $limit = Join-Path $folder '上限 [sm9].json'
+    [IO.File]::WriteAllText($limit, $exact.PadRight(16MB))
+    $label = 'ファイル 15000 件（動画ID一致）'
+    Open-CommentFile $limit $label
+    Test-SeekPicture 0 'cyan'
+    Invoke-PlayerButton '再生'
+    Test-SeekPicture 0 'cyan' -Playing
+    $before = (Get-PlayerRange '再生位置').Current.Value
+    Open-CommentFile $invalid 'yt-dlp のニコニココメント形式ではありません'
+    Wait-CommentText $label
+    if ((Get-PlayerRange '再生位置').Current.Value -lt $before) { throw 'Restarted after a failed import' }
+    Test-PlaybackSpeed 'After malformed file' 2
+    Pause-AtStart -Exact | Out-Null
+    Test-SeekPicture 0 'cyan'
+}
+
+$sample = Join-Path $folder '動画 [SM9].mp4'
+$known = Join-Path $folder '動画 [SM9].comments.json'
+$aliasFile = Join-Path $folder '別名のコメント.json'
+$verified = 'ファイル 4 件（動画ID一致）'
+$unverified = 'ファイル 4 件（動画ID未照合）'
+Copy-Item -LiteralPath $clip -Destination $sample
+Copy-Item -LiteralPath 'testdata/yt-dlp.comments.json' -Destination $known
+Copy-Item -LiteralPath $known -Destination $aliasFile
+$app = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $sample) -WorkingDirectory $folder -PassThru
+$watch = [TrialPicker]::Watch($app)
+try {
+    $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
+    $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+    if ($Mode -eq 'pending') {
+        Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.pending") { $true } } 'pending guest request' 6 | Out-Null
+        Wait-CommentText '取得中…'
+        Open-CommentFile $known $verified
+        Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.canceled") { $true } } 'guest cancellation' 5 | Out-Null
+        Test-PlaybackSpeed 'After canceling guest request' 1
+        Pause-AtStart -Exact | Out-Null
+        foreach ($button in '保存分を表示', 'コメント取得') {
+            $box = Find-NamedElement $window 'オフラインモード'
+            $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Wait-CommentText $button
+            Wait-CommentText $verified
+            Test-SeekPicture 0 'yellow'
+        }
+    } else {
+        # A same-name file already exists. It must not replace the cache until selected.
+        Wait-CommentText 'オフライン'
+        Wait-CommentText '保存済みコメント 1 件'
+        Pause-AtStart -Exact | Out-Null
+        Test-SeekPicture 0 'cyan'
+        if ($Mode -eq 'playback') { Test-FilePlayback } else { Test-FileLimits }
+    }
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Player failed to exit' }
+} finally {
+    $watch.Dispose()
+    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+    $app.Dispose()
+}

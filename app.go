@@ -23,6 +23,7 @@ type application struct {
 	message, title     string
 	settings           appSettings
 	cache              appCommentCache
+	files              commentFileSource
 	posters            appPosters
 	filters            appTextFilters
 	fontEditor         fontSizeEditor
@@ -95,6 +96,17 @@ func (a *application) close() {
 }
 
 func (a *application) choose() {
+	a.pickFile("動画を開く", mygo.FileFilter{Name: "動画ファイル", Extensions: videoExtensions}, func(paths []string, err error) {
+		if err != nil {
+			a.discardCandidate()
+			a.message = "ファイル選択画面を開けませんでした"
+		} else {
+			a.openSelection(paths)
+		}
+	})
+}
+
+func (a *application) pickFile(title string, filter mygo.FileFilter, selected func([]string, error)) {
 	if a.picking || a.closed || a.win == nil {
 		return
 	}
@@ -103,19 +115,12 @@ func (a *application) choose() {
 	win := a.win
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: win, Title: "動画を開く",
-			Filters: []mygo.FileFilter{{Name: "動画ファイル", Extensions: videoExtensions}},
+			Parent: win, Title: title, Filters: []mygo.FileFilter{filter},
 		})
 		win.Update(func() {
 			a.picking = false
-			if a.closed {
-				return
-			}
-			if err != nil {
-				a.discardCandidate()
-				a.message = "ファイル選択画面を開けませんでした"
-			} else {
-				a.openSelection(paths)
+			if !a.closed {
+				selected(paths, err)
 			}
 		})
 	}()
@@ -152,7 +157,7 @@ func (a *application) open(path string, demo bool) {
 }
 
 func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
-	p := &playback{file: name, stream: stream}
+	p := &playback{file: name, stream: stream, demo: demo}
 	if rate := a.settings.values.rate(); rate != stream.Rate() {
 		p.pendingRate = rate
 	}
@@ -200,7 +205,7 @@ func (a *application) setDanmakuVisible(visible bool) {
 
 func (a *application) drawOffline(c *ui.Context) {
 	offline := a.settings.values.Offline
-	if ui.Checkbox(c, &offline, "オフラインモード").Tooltip("通信せず、同じ動画IDの保存済みコメントだけを使います").Changed() {
+	if ui.Checkbox(c, &offline, "オフラインモード").Tooltip("通信せず、保存分や手動で開いたコメントを使います").Changed() {
 		a.setOffline(offline)
 		c.Invalidate()
 	}
@@ -210,9 +215,9 @@ func (a *application) setOffline(offline bool) {
 	if a.closed || a.settings.values.Offline == offline {
 		return
 	}
-	// The demo and files without a selected ID have no external source.
-	// Keep the decoder and any unsubmitted ID edit exactly as they are.
-	if p := a.current; p != nil && p.id != "" {
+	// An explicitly selected file stays in use in both modes. Only
+	// an ID-based lookup needs to change sources on a mode switch.
+	if p := a.current; p != nil && p.id != "" && !p.usingCommentFile() {
 		p.clearComments()
 		p.autoFetch = true
 	}
@@ -336,7 +341,7 @@ func (a *application) draw(c *ui.Context) {
 				a.drawOffline(c)
 				hint := "ファイル名に動画IDがあれば、公開コメントを自動取得します。"
 				if a.settings.values.Offline {
-					hint = "通信せず、同じ動画IDの保存済みコメントだけを使います。"
+					hint = "通信せず、保存分や手動で開いたコメントを使います。"
 				}
 				ui.Text(c, hint).TextColor(t.TextMuted)
 			})
@@ -480,12 +485,19 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 		a.drawOffline(c)
 		a.drawPosters(c)
 		a.drawTextFilters(c)
+		if !p.demo && ui.Button(c, "コメントを開く").Tooltip("yt-dlp のニコニコ .comments.json を選択").
+			Disabled(a.picking || a.candidate != nil).Clicked() {
+			a.chooseComments(p)
+		}
 		if p.autoFetch && (p.visible || a.settings.values.Offline) {
 			p.loadComments(a)
 		}
 		submit, retry := "コメント取得", "再取得"
 		if a.settings.values.Offline {
 			submit, retry = "保存分を表示", "再読み込み"
+		}
+		if p.usingCommentFile() {
+			retry = submit
 		}
 		if p.editing {
 			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(64).Width(150)
@@ -500,13 +512,20 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 				p.draft, p.editing = p.id, true
 				c.Invalidate()
 			}
-			if p.pending == nil && (len(p.allCues) == 0 || p.savedNotice != "") && !p.autoFetch && ui.Button(c, retry).Clicked() {
+			canRetry := p.pending == nil && (len(p.allCues) == 0 || p.savedNotice != "")
+			if (p.usingCommentFile() || canRetry) && !p.autoFetch && ui.Button(c, retry).Clicked() {
 				p.request(p.id, a)
 				c.Invalidate()
 			}
 		}
 		if p.savedNotice != "" {
 			ui.Text(c, p.savedNotice).Role(ui.RoleStatus).Bold()
+		}
+		if p.fileSource != "" {
+			ui.Text(c, p.fileSource).Role(ui.RoleStatus).Bold()
+		}
+		if p.fileStatus != "" {
+			ui.Text(c, p.fileStatus).Role(ui.RoleStatus).Wrap()
 		}
 		if p.filtering != nil {
 			ui.Text(c, "本文を照合中…").Role(ui.RoleStatus)
@@ -516,7 +535,9 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 		if hidden := len(p.textCues) - len(p.cues); hidden > 0 {
 			ui.Text(c, fmt.Sprintf("NG非表示 %d 件", hidden)).Role(ui.RoleStatus)
 		}
-		ui.Text(c, p.notice).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(160).Wrap()
+		if p.notice != "" {
+			ui.Text(c, p.notice).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(160).Wrap()
+		}
 	})
 }
 

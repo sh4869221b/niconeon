@@ -39,7 +39,7 @@ func TestOfflineCacheOnly(t *testing.T) {
 	}
 	view := ui.NewTester(a.draw, 640, 400)
 	click(t, view, offlineControl)
-	if !a.settings.values.Offline || !view.HasText("通信せず、同じ動画IDの保存済みコメントだけを使います。") {
+	if !a.settings.values.Offline || !view.HasText("通信せず、保存分や手動で開いたコメントを使います。") {
 		t.Fatalf("cannot select offline before opening media: %q", view.Texts())
 	}
 	check := func(id, cue, notice string) {

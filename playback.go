@@ -16,6 +16,7 @@ type fetchComments func(context.Context, string) (fetchedComments, error)
 
 type commentJob struct {
 	cancel context.CancelFunc
+	file   bool
 }
 
 // One owner per open file. Every field is UI-thread only. The worker
@@ -33,10 +34,12 @@ type playback struct {
 	bodies                        []string
 	filtering                     context.CancelFunc
 	pending, saving               *commentJob
+	fileSource, fileStatus        string
 	id, draft, notice, rateNotice string
 	savedNotice                   string
 	editor                        rateEditor
 	editing, visible, autoFetch   bool
+	demo                          bool
 	rewindPending                 bool
 }
 
@@ -47,7 +50,14 @@ func (p *playback) cancel() {
 	}
 	p.bodies, p.textCues = nil, nil
 	p.saving = nil // Ignore notifications from a previous request.
+	p.cancelLookup()
+}
+
+func (p *playback) cancelLookup() {
 	if p.pending != nil {
+		if !p.pending.file {
+			p.notice = ""
+		}
 		p.pending.cancel()
 		p.pending = nil
 	}
@@ -94,11 +104,12 @@ func (p *playback) request(raw string, a *application) {
 
 func (p *playback) clearComments() {
 	p.cancel()
+	p.fileSource, p.fileStatus = "", ""
 	p.notice = ""
 	p.cues, p.allCues, p.danmaku, p.savedNotice = nil, nil, danmakuOverlay{}, ""
 }
 
-// All entry points select the source here, including manual IDs and retry.
+// All ID-based entry points select the source here, including manual IDs and retry.
 // A mode change invalidates the job even on an offline → online round trip
 // for the same ID. Workers never consult mutable player or settings state.
 func (p *playback) loadComments(a *application) {
@@ -116,13 +127,7 @@ func (p *playback) loadComments(a *application) {
 	go func() {
 		defer cancel()
 		rows, snapshot, err := cache.lookup(ctx, id, offline, fetch)
-		cues := makeDanmakuCues(rows)
-		// Hold just the original text for future edits, without retaining
-		// the commands, metadata or the whole queued cache snapshot.
-		bodies := make([]string, len(rows))
-		for i := range rows {
-			bodies[i] = rows[i].Body
-		}
+		cues, bodies := prepareComments(rows)
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
 			// the save queue closes but before the current file is released.
@@ -166,12 +171,22 @@ func (p *playback) loadComments(a *application) {
 	}()
 }
 
-// All three sources and successful edits use the same path. Keep the last
+// Hold just the original text for future edits, without retaining
+// the commands, metadata or the whole queued cache snapshot.
+func prepareComments(rows []timedComment) ([]danmakuCue, []string) {
+	bodies := make([]string, len(rows))
+	for i := range rows {
+		bodies[i] = rows[i].Body
+	}
+	return makeDanmakuCues(rows), bodies
+}
+
+// All sources and successful edits use the same path. Keep the last
 // complete overlay during an edit. A new source starts with no visible cues
 // until its text matches are known. Never run regexps in the frame loop.
 func (p *playback) filterText(a *application) {
 	if p.allCues == nil {
-		return // demo, local file or still waiting for a reply
+		return // demo or no comments loaded yet
 	}
 	if p.filtering != nil {
 		p.filtering()
