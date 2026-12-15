@@ -238,7 +238,7 @@ type danmakuOverlay struct {
 
 func (d *danmakuOverlay) invalidateLayout() {
 	clear(d.layouts)
-	d.placement.boxes = nil
+	d.placement = danmakuPlacement{}
 	d.rebuildActive()
 }
 

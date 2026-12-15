@@ -30,10 +30,14 @@ func TestDanmakuCommands(t *testing.T) {
 
 // Inject fractional text metrics independently of installed fonts.
 func placeMeasured(width, height float32, items ...plannedComment) []plannedComment {
-	return measuredPlan(width, height, items, true)
+	d, cues := measuredOverlay(width, height, items)
+	for i, cue := range cues {
+		d.placeCue(cues, i, d.measure(cue))
+	}
+	return d.placement.boxes
 }
 
-func measuredPlan(width, height float32, items []plannedComment, groupBursts bool) []plannedComment {
+func measuredOverlay(width, height float32, items []plannedComment) (danmakuOverlay, []danmakuCue) {
 	cues := make([]danmakuCue, len(items))
 	d := danmakuOverlay{width: width, height: height, measures: make(map[commentMeasureKey]commentMeasure)}
 	for i, item := range items {
@@ -42,15 +46,11 @@ func measuredPlan(width, height float32, items []plannedComment, groupBursts boo
 		d.measures[cues[i].measureKey()] = commentMeasure{width: item.width, height: item.height, fitWidth: width}
 	}
 	d.placement.restart(cues, 0, true)
-	if !groupBursts {
-		for i := range d.placement.boxes {
-			d.placement.boxes[i].burst = nil
-		}
-	}
-	for i, cue := range cues {
-		d.placeCue(cues, i, d.measure(cue))
-	}
-	return d.placement.boxes
+	return d, cues
+}
+
+func (p *danmakuPlacement) addBand(top, bottom float32, crosses bool) {
+	p.include(coverage{{y: top, delta: 1}, {y: bottom, delta: -1}}, !crosses)
 }
 
 func TestDanmakuScrollAvoidsOvertake(t *testing.T) {
@@ -336,7 +336,8 @@ func TestDanmakuHorizontalGap(t *testing.T) {
 						break
 					}
 				}
-				if (moving.horizontalGap(prev, width) < 0) != crosses {
+				indexed := offset < max(prev.clearance(width, 0), moving.clearance(width, 0))
+				if indexed != crosses || (moving.horizontalGap(prev, width) < 0) != crosses {
 					t.Fatalf("viewport %g, text %g, offset %d: sampled crossing %t", width, w, offset, crosses)
 				}
 			}
@@ -363,8 +364,8 @@ func TestDanmakuBurstIndividualPositions(t *testing.T) {
 		}
 	}
 	for _, height := range []float32{180, 360, 480.125} {
-		got := measuredPlan(853.375, height, items, true)
-		want := measuredPlan(853.375, height, items, false)
+		got := placeMeasured(853.375, height, items...)
+		want := individualPositions(853.375, height, items)
 		for i, b := range got {
 			if b.commentBox != want[i].commentBox {
 				t.Fatalf("height %g row %d: burst %+v, individual %+v", height, i, b.commentBox, want[i].commentBox)
@@ -373,25 +374,107 @@ func TestDanmakuBurstIndividualPositions(t *testing.T) {
 	}
 }
 
-// Exercise the full supported simultaneous burst without involving
-// font measurement or rasterization. No wall-clock threshold.
+// Reference for the time indexes. Reserve fixed captions first, then
+// inspect every eligible predecessor at the two shared-time endpoints.
+func individualPositions(width, height float32, items []plannedComment) []plannedComment {
+	boxes := slices.Clone(items)
+	for i := range boxes {
+		boxes[i].row = uint16(i)
+	}
+	var p danmakuPlacement
+	for _, moving := range []bool{false, true} {
+		for i, c := range boxes {
+			if (c.position == scrollComment) != moving || c.height >= height {
+				continue
+			}
+			p.edges = p.edges[:0]
+			for j, b := range boxes {
+				if b.end <= c.start || b.start >= c.end {
+					continue
+				}
+				if b.position == scrollComment {
+					if !moving || j >= i {
+						continue
+					}
+				} else if !moving && j >= i {
+					continue
+				}
+				if gap := c.horizontalGap(b, width); gap < max(4, height/30) {
+					top, bottom := b.y, b.y+b.height
+					if c.position == bottomComment {
+						top, bottom = height-bottom, height-top
+					}
+					p.addBand(top, bottom, gap < labelWidthAllowance)
+				}
+			}
+			y := p.chooseY(c.height, height)
+			if c.position == bottomComment {
+				y = height - c.height - y
+			}
+			boxes[i].y = y
+		}
+	}
+	return boxes
+}
+
+func TestDanmakuIndexAfterSeek(t *testing.T) {
+	var items []plannedComment
+	for i := range 480 {
+		at := int64((i/160)*13000 + (i%160)*30)
+		pos, life := scrollComment, scrollLifetime
+		if i%5 == 1 {
+			pos, life = topComment, fixedLifetime
+		}
+		if i%7 == 3 {
+			pos, life = bottomComment, fixedLifetime
+		}
+		items = append(items, plannedComment{position: pos, commentBox: commentBox{
+			row: uint16(i), start: at, end: at + life, width: float32(303+i*791%9100) / 8, height: float32(122+i*37%230) / 8,
+		}})
+	}
+	const width, height = 640, 360
+	want := individualPositions(width, height, items)
+	d, cues := measuredOverlay(width, height, items)
+	for _, ms := range []int64{28700, 2100, 3300, 14300, 8000, 19000, 34000, 1000, 30270} {
+		first := d.placement.restart(cues, ms, false)
+		for i := first; i < len(cues) && cues[i].start <= ms; i++ {
+			got := d.placeCue(cues, i, d.measure(cues[i]))
+			if got != want[i].commentBox {
+				t.Fatalf("at %d ms row %d: indexed %+v, individual %+v", ms, i, got, want[i].commentBox)
+			}
+		}
+	}
+}
+
+// Check coverage size rather than wall clock. Include nearby starts,
+// where some earlier widths are clear but others still block the path.
 func TestDanmakuFullBurstPlacement(t *testing.T) {
-	cues := make([]danmakuCue, nativeCommentLimit)
-	for i := range cues {
-		cues[i] = danmakuCue{row: uint16(i), end: scrollLifetime}
-	}
-	d := danmakuOverlay{width: 640, height: 360}
-	d.placement.restart(cues, 0, true)
-	peak := 0
-	for i, cue := range cues {
-		b := d.placeCue(cues, i, commentMeasure{width: 100, height: 26})
-		if b.row != cue.row || b.end != scrollLifetime || b.y < 0 || b.y+b.height > d.height {
-			t.Fatalf("missing or clipped placement at %d: %+v", i, b)
+	for _, staggered := range []bool{false, true} {
+		cues := make([]danmakuCue, nativeCommentLimit)
+		for i := range cues {
+			var at int64
+			if staggered {
+				at = int64(i*400/len(cues)) * 10
+			}
+			cues[i] = danmakuCue{row: uint16(i), start: at, end: at + scrollLifetime}
 		}
-		peak = max(peak, len(d.placement.edges))
-		if i >= 512 && peak >= i {
-			t.Fatalf("re-expanded the simultaneous burst at %d: %d edges", i, peak)
+		d := danmakuOverlay{width: 640, height: 360}
+		d.placement.restart(cues, 0, true)
+		peak := 0
+		for i, cue := range cues {
+			w := float32(100)
+			if staggered {
+				w = float32(64+i*791%9100) / 8
+			}
+			b := d.placeCue(cues, i, commentMeasure{width: w, height: 26})
+			if b.row != cue.row || b.end != cue.end || b.y < 0 || b.y+b.height > d.height {
+				t.Fatalf("missing or clipped placement at %d: %+v", i, b)
+			}
+			peak = max(peak, len(d.placement.edges))
+			if i >= 512 && peak >= i {
+				t.Fatalf("re-expanded earlier captions at %d: %d edges", i, peak)
+			}
 		}
+		t.Logf("%d boxes placed at 640x360, staggered=%t, peak %d vertical edges", len(cues), staggered, peak)
 	}
-	t.Logf("%d simultaneous 100x26 boxes placed at 640x360, peak %d vertical edges", len(cues), peak)
 }

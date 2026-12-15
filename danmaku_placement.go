@@ -11,14 +11,15 @@ type plannedComment struct {
 	commentBox
 	position commentPosition
 	visited  bool
-	burst    *placementBurst
 }
 
 type danmakuPlacement struct {
 	boxes     []plannedComment
 	nextFixed int
+	moving    [2]scrollIndex // actual width, then preferred horizontal margin
+	fixed     fixedIndex
 	// Scratch for one placement. No glyphs or source text are retained.
-	edges []overlapEdge
+	edges, scratch []overlapEdge
 }
 
 // An expired caption can have displaced another caption that displaced
@@ -28,21 +29,8 @@ func (p *danmakuPlacement) restart(cues []danmakuCue, ms int64, resized bool) in
 	if resized || len(p.boxes) != len(cues) {
 		p.boxes = slices.Grow(p.boxes[:0], len(cues))[:len(cues)]
 		clear(p.boxes)
-		for first := 0; first < len(cues); {
-			end := first + 1
-			c := cues[first]
-			for end < len(cues) && cues[end].start == c.start && cues[end].end == c.end &&
-				(cues[end].style.position == scrollComment) == (c.style.position == scrollComment) {
-				end++
-			}
-			if end > first+1 {
-				burst := &placementBurst{first: first}
-				for i := first; i < end; i++ {
-					p.boxes[i].burst = burst
-				}
-			}
-			first = end
-		}
+		p.moving = [2]scrollIndex{}
+		p.fixed = fixedIndex{}
 	}
 	first, _ := slices.BinarySearchFunc(cues, ms-scrollLifetime+1, func(c danmakuCue, t int64) int {
 		return cmp.Compare(c.start, t)
@@ -105,96 +93,29 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 		return c.commentBox
 	}
 	if c.height < height {
-		p.collect(cues, i, end, width, max(4, height/30))
+		p.edges = p.edges[:0]
+		margin := max(4, height/30)
+		if c.position == scrollComment {
+			p.moving[0].collect(p, cues, i, width, labelWidthAllowance, false)
+			p.moving[1].collect(p, cues, i, width, margin, true)
+		}
+		p.fixed.collect(p, *c, end, width, margin)
 		if c.position == bottomComment {
 			// Search from the bottom using the same preferred-edge rule.
 			for j := range p.edges {
 				e := &p.edges[j]
-				e.y, e.delta = height-e.y, -e.delta
+				e.y, e.delta, e.extra = height-e.y, -e.delta, -e.extra
 			}
+			slices.Reverse(p.edges)
 			c.y = height - c.height - p.chooseY(c.height, height)
 		} else {
 			c.y = p.chooseY(c.height, height)
 		}
 	}
-	if c.burst != nil {
-		c.burst.add(c.commentBox)
+	if c.position != scrollComment {
+		p.fixed.add(i, 0, len(cues), c.commentBox)
 	}
 	return c.commentBox
-}
-
-// A run of simultaneous entrances has a common lifetime and motion type.
-// Aggregate the vertical coverage as each caption enters.
-// Widths can differ, so later crossings may still need individual boxes.
-type placementBurst struct {
-	first              int
-	minWidth, maxWidth float32
-	edges              []overlapEdge
-}
-
-func (b *placementBurst) add(c commentBox) {
-	if b.minWidth == 0 || c.width < b.minWidth {
-		b.minWidth = c.width
-	}
-	b.maxWidth = max(b.maxWidth, c.width)
-	b.change(c.y, 1)
-	b.change(c.y+c.height, -1)
-}
-
-func (b *placementBurst) change(y float32, delta int) {
-	i, found := slices.BinarySearchFunc(b.edges, y, func(e overlapEdge, y float32) int { return cmp.Compare(e.y, y) })
-	if !found {
-		b.edges = slices.Insert(b.edges, i, overlapEdge{y: y, delta: delta})
-		return
-	}
-	b.edges[i].delta += delta
-	if b.edges[i].delta == 0 {
-		b.edges = slices.Delete(b.edges, i, i+1)
-	}
-}
-
-func (p *danmakuPlacement) collect(cues []danmakuCue, i, end int, width, margin float32) {
-	c := &p.boxes[i]
-	p.edges = p.edges[:0]
-	for end > 0 && cues[end-1].start+scrollLifetime > c.start {
-		first := end - 1
-		burst := p.boxes[first].burst
-		if burst != nil {
-			first = burst.first
-		}
-		group := p.boxes[first:end]
-		end = first
-		b := group[0]
-		// A seek can leave later moving captions cached. They never
-		// take priority over an earlier one or a fixed caption.
-		if b.end <= c.start || b.position == scrollComment && (c.position != scrollComment || first > i) {
-			continue
-		}
-		if burst != nil {
-			// With the same start and end, increasing the width extends
-			// both horizontal edges outwards at any given media time.
-			// If the narrowest crosses, all cross. If even the widest
-			// clears the margin, none need to reserve space.
-			b.width = burst.minWidth
-			if c.horizontalGap(b, width) < labelWidthAllowance {
-				p.edges = append(p.edges, burst.edges...)
-				continue
-			}
-			b.width = burst.maxWidth
-			if c.horizontalGap(b, width) >= margin {
-				continue
-			}
-		}
-		for j := range group {
-			prev := &group[j]
-			if prev == c || prev.width <= 0 || prev.height <= 0 {
-				continue
-			}
-			if gap := c.horizontalGap(*prev, width); gap < margin {
-				p.addBand(prev.y, prev.y+prev.height, gap < labelWidthAllowance)
-			}
-		}
-	}
 }
 
 // The signed gap of two linearly moving intervals over their shared
@@ -211,29 +132,26 @@ func (c plannedComment) horizontalGap(b plannedComment, width float32) float32 {
 // Between two consecutive edges the number of overlapping labels is
 // constant. Optional edges only enforce the preferred horizontal gap.
 type overlapEdge struct {
-	y          float32
-	delta      int
-	marginOnly bool
-}
-
-func (p *danmakuPlacement) addBand(top, bottom float32, crosses bool) {
-	p.edges = append(p.edges, overlapEdge{top, 1, !crosses}, overlapEdge{bottom, -1, !crosses})
+	y            float32
+	delta, extra int
 }
 
 // Keep room for the outline if possible, then retry without margins.
 func (p *danmakuPlacement) chooseY(h, height float32) float32 {
-	slices.SortFunc(p.edges, func(a, b overlapEdge) int { return cmp.Compare(a.y, b.y) })
 	limit := height - h
 	for _, gap := range [...]float32{2 * max(1, height/280), 0} {
 		y, depth := float32(0), 0
 		for _, e := range p.edges {
-			if gap == 0 && e.marginOnly {
+			if gap == 0 && e.delta == 0 {
 				continue
 			}
 			if depth == 0 && y+h+gap <= e.y {
 				break
 			}
 			depth += e.delta
+			if gap != 0 {
+				depth += e.extra
+			}
 			if depth == 0 {
 				y = max(y, e.y+gap)
 			}
@@ -264,7 +182,7 @@ func (p *danmakuPlacement) leastOverlap(h, limit float32) float32 {
 			e.delta = -e.delta
 			top++
 		}
-		if e.marginOnly {
+		if e.delta == 0 {
 			continue
 		}
 		y := min(limit, max(0, e.y))
