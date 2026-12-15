@@ -317,13 +317,13 @@ func (a *application) draw(c *ui.Context) {
 		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "" || a.posters.open)
 		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
 		if p := a.current; p != nil {
-			ui.Row(c).FillWidth().Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
 					a.choose()
 				}
 				// Keep a rejected switch within the header so the active
 				// picture and its comments retain their size and position.
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Height(38).Justify(ui.Center).Children(func() {
 					ui.Text(c, p.file).FillWidth().SingleLine().TruncateMiddle().Tooltip(p.file)
 					status := a.message
 					if status == "" && a.candidate != nil {

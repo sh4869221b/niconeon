@@ -169,7 +169,14 @@ func TestPlayerMenuSwitchAndError(t *testing.T) {
 	if len(view.Menu()) != 0 || hasMenuItem(t, view, "コメントを開く") {
 		t.Fatal("a video switch retained the old movie's menu")
 	}
+	original := a.current.viewport
+	a.openSelection([]string{"bad.webm"})
+	view.Frame()
+	if original.H <= 0 || original != a.current.viewport || !view.HasText(a.current.file) || !view.HasText(errInvalidFile.Error()) {
+		t.Fatalf("rejected switch: viewport %+v -> %+v, controls %q", original, a.current.viewport, view.Texts())
+	}
 	a.current.stream.Close()
+	a.message = ""
 	a.current = &playback{failure: "動画を再生できません"}
 	view.Frame()
 	if !view.HasText(a.current.failure) || !hasMenuItem(t, view, offlineControl) ||
