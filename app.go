@@ -29,6 +29,7 @@ type application struct {
 	filters            appTextFilters
 	preferences        *settingsWindow
 	comments           *commentWindow
+	panel              filePanel
 	menuButton         ui.Handle
 	demoPath           string
 	volume             float64
@@ -40,7 +41,10 @@ type application struct {
 
 func newApplication() *application {
 	values := defaultSettings()
-	return &application{settings: appSettings{values: values}, volume: values.volume(), fetch: commentSource{}.fetch}
+	return &application{
+		settings: appSettings{values: values}, volume: values.volume(), fetch: commentSource{}.fetch,
+		panel: filePanel{width: 260},
+	}
 }
 
 func (a *application) start(args []string) {
@@ -325,12 +329,8 @@ func (a *application) draw(c *ui.Context) {
 		a.prepareSwitch(c, a.candidate)
 	}
 	t := c.Theme()
-	// Give the initial screen and each new movie a keyboard target even
-	// before Tab or a click. MyGo routes Shift+F10 and the Menu key up
-	// from every control to this same context menu.
-	root := ui.Column(c.Key(a.current)).Fill().Background(t.Background).TabStop(false).FocusRing(false).AutoFocus()
 	menuOpen := false
-	root.Children(func() {
+	a.drawPanes(c, func(root ui.Element) {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
@@ -376,7 +376,7 @@ func (a *application) draw(c *ui.Context) {
 				if a.settings.values.Offline {
 					hint = "オフライン：通信せず、同名の .comments.json や保存分を使います。"
 				}
-				ui.Text(c, hint).TextColor(t.TextMuted).Wrap()
+				ui.Text(c, hint).TextColor(t.TextMuted).Padding(0, 12).TextAlign(ui.Center).Wrap()
 			})
 		}
 		a.drawTextFilters(c)
@@ -471,20 +471,24 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 		end := formatPlaybackDuration(duration)
 		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
 		ui.Text(c, formatPlaybackTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
-		a.drawRate(c, "再生速度")
-		label := "消音"
-		if a.muted {
-			label = "消音解除"
-		}
-		if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
-			a.toggleMute(s)
-			c.Invalidate()
-		}
-		volume := a.volume * 100
-		if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
-			a.volume = volume / 100
-			a.applyAudio(s)
-		}
+		// Keep speed, mute and volume together on a second line when the
+		// panel leaves too little room for the full control row.
+		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
+			a.drawRate(c, "再生速度")
+			label := "消音"
+			if a.muted {
+				label = "消音解除"
+			}
+			if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
+				a.toggleMute(s)
+				c.Invalidate()
+			}
+			volume := a.volume * 100
+			if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
+				a.volume = volume / 100
+				a.applyAudio(s)
+			}
+		})
 	})
 	if p.rateNotice != "" {
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()

@@ -110,6 +110,10 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 		e.field.Focus(c)
 	}
 	m.Separator()
+	if m.Item("ファイルパネル").ID("file-panel").Checked(a.panel.open).Chosen() {
+		a.panel.open = !a.panel.open
+		c.Invalidate()
+	}
 	if m.Item("設定").ID("settings").Tooltip("設定を別のウィンドウで開く").Chosen() {
 		a.openSettingsWindow(settingsHome)
 	}

@@ -1,0 +1,42 @@
+name: Verify file panel in the Windows package
+
+on:
+  push:
+    branches: [codex/verify-38-panel-3b1a2fa]
+
+permissions:
+  contents: read
+
+jobs:
+  panel:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: "0"
+      GOARCH: amd64
+      NICONEON_CHECK_PUBLIC: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the UI and build the production ZIP
+        run: |
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^Test(FilePanel|PlayerMenu|CommentDensity)' .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/package.ps1
+      - name: Verify ZIP and run video, splitter, keyboard and window tests
+        run: |
+          . ./tools/smoke.ps1 -PrepareOnly
+          $profileDir = Join-Path $folder 'profile'
+          $panelClip = Join-Path $folder 'sync.mp4'
+          Get-FileHash $exe -Algorithm SHA256 | Format-List
+          . ./tools/menu-smoke.ps1
+          . ./tools/file-panel-smoke.ps1
