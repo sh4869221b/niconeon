@@ -32,30 +32,32 @@ const (
 )
 
 func (o folderOrder) sort(rows []folderEntry) {
-	slices.SortFunc(rows, func(a, b folderEntry) int {
-		// Keep folders reachable at the top in either direction. Their
-		// sizes are all zero: never walk a subtree to calculate a total.
-		if a.dir != b.dir {
-			if a.dir {
-				return -1
-			}
-			return 1
+	slices.SortFunc(rows, o.compare)
+}
+
+func (o folderOrder) compare(a, b folderEntry) int {
+	// Keep folders reachable at the top in either direction. Their
+	// sizes are all zero: never walk a subtree to calculate a total.
+	if a.dir != b.dir {
+		if a.dir {
+			return -1
 		}
-		var d int
-		switch o.column {
-		case byModified:
-			d = a.modified.Compare(b.modified)
-		case bySize:
-			d = cmp.Compare(a.size, b.size)
-		}
-		if d == 0 {
-			d = cmp.Or(cmp.Compare(a.folded, b.folded), cmp.Compare(a.name, b.name))
-		}
-		if o.descending {
-			return -d
-		}
-		return d
-	})
+		return 1
+	}
+	var d int
+	switch o.column {
+	case byModified:
+		d = a.modified.Compare(b.modified)
+	case bySize:
+		d = cmp.Compare(a.size, b.size)
+	}
+	if d == 0 {
+		d = cmp.Or(cmp.Compare(a.folded, b.folded), cmp.Compare(a.name, b.name))
+	}
+	if o.descending {
+		return -d
+	}
+	return d
 }
 
 var (

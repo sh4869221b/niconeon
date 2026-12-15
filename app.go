@@ -526,7 +526,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()
 	}
 	a.drawComments(c, p)
-	if !menuOpen && !c.FocusTakesText() {
+	if !menuOpen && !c.FocusTakesText() && !a.panel.region.FocusWithin(c) {
 		if playerToggleShortcut(c, ui.KeySpace) {
 			p.toggle()
 			c.Invalidate()
