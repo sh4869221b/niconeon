@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: fa3548f91d7e8171562c708fdd1e8aa8894e44f4
+          ref: ae8275d9a25b46dab5ba7b5ce4908ac7d1033d25
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -37,7 +37,7 @@ jobs:
         run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
       - name: Build portable ZIP and SHA-256
         run: |
-          if ((git rev-parse HEAD) -ne 'fa3548f91d7e8171562c708fdd1e8aa8894e44f4') { throw 'Wrong test branch head' }
+          if ((git rev-parse HEAD) -ne 'ae8275d9a25b46dab5ba7b5ce4908ac7d1033d25') { throw 'Wrong test branch head' }
           ./tools/package.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $staged = Join-Path $env:RUNNER_TEMP 'packaged-player-hash'
@@ -72,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: fa3548f91d7e8171562c708fdd1e8aa8894e44f4
+          ref: ae8275d9a25b46dab5ba7b5ce4908ac7d1033d25
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -85,7 +85,7 @@ jobs:
           cache: false
       - name: Read engine flags for the AV fixture in a disposable test copy
         run: |
-          if ((git rev-parse HEAD) -ne 'fa3548f91d7e8171562c708fdd1e8aa8894e44f4') { throw 'Wrong test branch head' }
+          if ((git rev-parse HEAD) -ne 'ae8275d9a25b46dab5ba7b5ce4908ac7d1033d25') { throw 'Wrong test branch head' }
           go mod download
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go mod verify

@@ -16,13 +16,13 @@ import (
 
 func TestPanelEngineReadback(t *testing.T) {
 	type sample struct {
-		engine           video.PanelProbe
-		at               time.Duration
-		overlay          int64
-		videoWidth       float32
-		maximized, panel bool
-		checked          int
-		failure          string
+		engine                           video.PanelProbe
+		at                               time.Duration
+		overlay                          int64
+		videoWidth                       float32
+		maximized, panel, muted, reduced bool
+		checked                          int
+		failure                          string
 	}
 	var last sample
 	a := newApplication()
@@ -58,12 +58,19 @@ func TestPanelEngineReadback(t *testing.T) {
 		if !running {
 			return
 		}
-		if !native.Audio || math.IsNaN(native.Volume) || math.Abs(native.Volume-0.37) > 0.0001 || native.Muted != a.muted {
+		// With animation effects disabled, the player deliberately sets
+		// volume to zero instead of using MF mute so motion can continue.
+		expectedVolume, expectedMute := 0.37, a.muted
+		if a.reduceMotion && a.muted {
+			expectedVolume, expectedMute = 0, false
+		}
+		if !native.Audio || a.volume != 0.37 || math.IsNaN(native.Volume) || math.Abs(native.Volume-expectedVolume) > 0.0001 || native.Muted != expectedMute {
 			last.failure = fmt.Sprintf("unexpected native state at %v, app muted %t, engine %+v", at, a.muted, native)
 			return
 		}
 		last.checked++
 		last.engine = native
+		last.muted, last.reduced = a.muted, a.reduceMotion
 		last.at, last.overlay = at, p.danmaku.last
 		last.videoWidth = p.viewport.W
 		last.maximized, last.panel = a.win.IsMaximized(), a.panel.open
@@ -107,7 +114,7 @@ func TestPanelEngineReadback(t *testing.T) {
 				if (time.Duration(got.overlay)*time.Millisecond - got.at).Abs() > 120*time.Millisecond {
 					t.Fatalf("%s overlay %d at %v", label, got.overlay, got.at)
 				}
-				t.Logf("%s: %+v, time %v overlay %d ms, width %.0f, %d validated frames", label, got.engine, got.at, got.overlay, got.videoWidth, got.checked)
+				t.Logf("%s: %+v, app mute=%t reduced motion=%t, time %v overlay %d ms, width %.0f, %d validated frames", label, got.engine, got.muted, got.reduced, got.at, got.overlay, got.videoWidth, got.checked)
 				return got
 			}
 			time.Sleep(15 * time.Millisecond)
@@ -118,17 +125,19 @@ func TestPanelEngineReadback(t *testing.T) {
 	first := check("initial", nil, func(s sample) bool { return !s.engine.Paused && !s.panel && s.engine.Rate == 1 })
 	open := check("panel opened", func() { a.panel.open = true }, func(s sample) bool { return s.at > first.at && s.videoWidth < first.videoWidth && !s.engine.Paused })
 	wider := check("width changed", func() { a.panel.width += 72 }, func(s sample) bool { return s.at > open.at && s.videoWidth < open.videoWidth-60 && !s.engine.Paused })
-	paused := check("paused and muted", func() { a.current.toggle(); a.toggleMute(stream) }, func(s sample) bool { return s.engine.Muted && s.engine.Paused })
+	paused := check("paused and muted", func() { a.current.toggle(); a.toggleMute(stream) }, func(s sample) bool { return s.muted && s.engine.Paused })
 	hold := func(s sample) bool {
-		return s.engine.Muted && s.engine.Paused && (s.at-paused.at).Abs() < 50*time.Millisecond
+		return s.muted && s.engine.Paused && (s.at-paused.at).Abs() < 50*time.Millisecond
 	}
 	check("hidden while paused", func() { a.panel.open = false }, func(s sample) bool { return !s.panel && hold(s) })
 	check("reopened and narrowed", func() { a.panel.open = true; a.win.SetSize(640, 400) }, func(s sample) bool { return s.panel && s.videoWidth < wider.videoWidth && hold(s) })
 	check("maximized", func() { a.win.Maximize() }, func(s sample) bool { return s.maximized && hold(s) })
+	muted := check("resume muted", func() { a.current.toggle() }, func(s sample) bool { return s.muted && !s.engine.Paused && s.at > paused.at+400*time.Millisecond })
+	check("pause again", func() { a.current.toggle() }, func(s sample) bool { return s.muted && s.engine.Paused && s.at >= muted.at })
 	active := check("unmuted 2x", func() { a.toggleMute(stream); a.current.setRate(2); a.current.toggle() }, func(s sample) bool {
-		return !s.engine.Paused && !s.engine.Muted && s.engine.Rate == 2 && s.at > paused.at+300*time.Millisecond
+		return !s.engine.Paused && !s.muted && !s.engine.Muted && s.engine.Rate == 2 && s.at > muted.at+300*time.Millisecond
 	})
 	check("hide during 2x", func() { a.panel.open = false }, func(s sample) bool {
-		return !s.panel && !s.engine.Paused && s.engine.Rate == 2 && s.at > active.at+450*time.Millisecond
+		return !s.panel && !s.muted && !s.engine.Paused && s.engine.Rate == 2 && s.at > active.at+450*time.Millisecond
 	})
 }
