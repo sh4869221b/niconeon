@@ -173,7 +173,8 @@ func (a *application) drawFilePanel(c *ui.Context) {
 				c.Invalidate()
 			}
 		})
-		ui.Text(c, b.dir).FillWidth().Bold().SingleLine().TruncateMiddle().Label("現在のフォルダー " + b.dir).Tooltip(b.dir)
+		path := ui.Text(c, b.dir).FillWidth().Bold().SingleLine().TruncateMiddle().Label("現在のフォルダー " + b.dir)
+		showFullName(c, path, b.dir)
 		ui.Row(c).FillWidth().Gap(4).Children(func() {
 			order := b.order
 			column := folderColumns[order.column]
@@ -244,7 +245,7 @@ func drawFolderEntry(c *ui.Context, entry *folderEntry) bool {
 	} else {
 		row = ui.Row(c)
 	}
-	row.FillWidth().Padding(5, 10, 5, 4).Tooltip(entry.name).Children(func() {
+	row.FillWidth().Padding(5, 10, 5, 4).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			name := ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle()
 			if entry.dir {
@@ -253,7 +254,11 @@ func drawFolderEntry(c *ui.Context, entry *folderEntry) bool {
 				name.Label("ファイル " + entry.name)
 			}
 			ui.Row(c).FillWidth().Gap(4).FontSize(11).TextColor(t.TextMuted).Children(func() {
-				ui.Text(c, entry.modified.Format("2006/01/02 15:04")).Grow(1).MinWidth(0).SingleLine().Tooltip(entry.modified.Format("2006/01/02 15:04:05"))
+				format := "2006/01/02 15:04"
+				if row.Bounds().W < 180 {
+					format = "06/01/02 15:04"
+				}
+				ui.Text(c, entry.modified.Format(format)).Grow(1).MinWidth(0).SingleLine().Tooltip(entry.modified.Format("2006/01/02 15:04:05"))
 				if !entry.dir {
 					ui.Text(c, folderSize(entry.size)).SingleLine().Tooltip(fmt.Sprintf("%d バイト", entry.size))
 				}
@@ -263,7 +268,24 @@ func drawFolderEntry(c *ui.Context, entry *folderEntry) bool {
 			ui.Text(c, "›").FontSize(18).TextColor(t.TextMuted)
 		}
 	})
+	showFullName(c, row, entry.name)
 	return entry.dir && row.Clicked()
+}
+
+func showFullName(c *ui.Context, anchor ui.Element, name string) {
+	width, height := c.Size()
+	if height >= 600 || name == "" {
+		anchor.Tooltip(name)
+		return
+	}
+	// The standard 320 DIP tip cuts off the last lines of a 255-character
+	// Japanese name near the middle of the minimum-height window.
+	ui.TooltipBase(c, anchor.Description(name), func(tip ui.Element) {
+		t := c.Theme()
+		tip.MaxWidth(min(width-12, 600)).Padding(5, 8).Radius(t.Radius).
+			Background(t.Text).TextColor(t.Background).FontSize(13).
+			Children(func() { ui.Text(c, name) })
+	})
 }
 
 func folderSize(bytes int64) string {

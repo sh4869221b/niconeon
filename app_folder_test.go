@@ -112,6 +112,10 @@ func TestFilePanelQueuedResults(t *testing.T) {
 	a.visitFolder(filepath.Join(dir, "消えた"))
 	lateFailure := waitFor(t, updates)
 	a.visitFolder(dir)
+	lateRead() // Same path as the new request, but a different visit.
+	if a.panel.pending == nil || len(a.panel.rows) != 0 {
+		t.Fatal("a previous visit to the same directory was accepted")
+	}
 	waitFor(t, updates)()
 	v.Frame()
 	click(t, v, "昇順")
@@ -119,12 +123,11 @@ func TestFilePanelQueuedResults(t *testing.T) {
 	empty := t.TempDir()
 	a.visitFolder(empty)
 	lateFailure()
-	lateSort()
 	if a.panel.pending == nil || a.panel.message != "" || len(a.panel.rows) != 0 {
 		t.Fatal("an older result replaced the latest pending visit")
 	}
 	waitFor(t, updates)()
-	lateRead()
+	lateSort()
 	v.Frame()
 	if a.panel.dir != empty || !v.HasText("このフォルダーは空です") || len(a.panel.rows) != 0 {
 		t.Fatalf("stale rows in an empty folder: %q", v.Texts())
@@ -207,5 +210,37 @@ func TestFilePanelVirtualRows(t *testing.T) {
 	v.Frame()
 	if slices.Contains(v.Texts(), "映像 00000.mov") || !v.HasText("映像 00") || len(v.AccessAll()) > 200 {
 		t.Fatalf("list did not scroll: %q", v.Texts())
+	}
+}
+
+func TestFilePanelFullNameInShortWindow(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	name := strings.Repeat("あ", 251) + ".mp4"
+	a.panel.open, a.panel.width = true, 164
+	a.panel.rows = []folderEntry{{name: "A.mp4"}, {name: name}}
+	var wrap, height float32
+	v := ui.NewTester(func(c *ui.Context) {
+		a.draw(c)
+		if wrap > 0 {
+			_, height = c.MeasureText(wrap, ui.Span{Text: name, Size: 13})
+		}
+	}, 620, 360)
+	item, ok := v.Access("ファイル " + name)
+	if !ok || item.Offscreen {
+		t.Fatal("missing long file name")
+	}
+	v.Move(item.Bounds.X+10, item.Bounds.Y+8)
+	v.Advance(time.Second)
+	tip, ok := v.AccessByRole(ui.RoleTooltip, name)
+	if !ok {
+		t.Fatal("no full name on hover")
+	}
+	// Check the rendered height too. Accessibility retains the complete
+	// name even when the bottom lines have been clipped off the screen.
+	wrap = tip.Bounds.W - 16
+	v.Frame()
+	if height <= 0 || tip.Bounds.H < height || tip.Bounds.Y+tip.Bounds.H > 360 {
+		t.Fatalf("tip %+v cannot fit the full %.0f DIP text", tip.Bounds, height)
 	}
 }

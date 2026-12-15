@@ -114,8 +114,12 @@ function Test-PackagedFolders {
         Test-FolderOrder 'ファイル名' '昇順' @($a,$b,$c)
         $r = (Find-NamedElement $window "ファイル $c").Current.BoundingRectangle
         [TrialDrop]::Move($app.Id, $r.Left + 12, $r.Top + $r.Height/2)
-        Wait-ForControl { Find-NamedElement $window $c } 'full Japanese filename on hover' 4 | Out-Null
-        Write-Output "Player HWND $handle, panel $panel, full tooltip $c"
+        $tip = Wait-ForControl {
+            $item = Find-NamedElement $window $c
+            if ($item.Current.ControlType -eq [Windows.Automation.ControlType]::ToolTip -and
+                $window.Current.BoundingRectangle.Contains($item.Current.BoundingRectangle)) { $item.Current.BoundingRectangle }
+        } 'full Japanese filename on hover' 4
+        Write-Output "Player HWND $handle, panel $panel, full tooltip $tip $c"
         [TrialDrop]::Move($app.Id, $panel.Left + 6, $panel.Top + 6)
         Test-FolderOrder 'ファイル名' '降順' @($c,$b,$a)
         Test-FolderOrder '更新日時' '降順' @($a,$c,$b)
@@ -158,7 +162,7 @@ function Test-PackagedFolders {
             !(Find-NamedElement $window '3 件') -or !(Find-NamedElement $window "ファイル $a")) {
             throw 'Stale directory after consecutive navigation'
         }
-        Select-LocalSample 'フォルダーを選ぶ' $gone
+        Select-LocalSample 'フォルダーを選ぶ' $gone -Directory
         Wait-ForControl { Find-NamedElement $window 'このフォルダーは空です' } 'native folder choice' 6 | Out-Null
         if (!(Find-NamedElement $window "現在のフォルダー $gone")) { throw 'Wrong native folder choice' }
         Write-Output 'Native folder picker reached the empty test directory'

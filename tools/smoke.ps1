@@ -341,7 +341,7 @@ function Find-PickerControl($Root, [string]$Id, [string]$ClassName) {
     return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
 }
 
-function Select-LocalSample([string]$Trigger, [string]$Path) {
+function Select-LocalSample([string]$Trigger, [string]$Path, [switch]$Directory) {
     Invoke-PlayerButton $Trigger
     $sameProcess = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
     $class = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
@@ -351,7 +351,23 @@ function Select-LocalSample([string]$Trigger, [string]$Path) {
         if ($null -ne $child) { return $child }
         [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $match)
     } 'native file dialog'
-    $edit = Wait-ForControl { Find-PickerControl $dialog '1148' 'Edit' } 'file name edit'
+    if ($Directory) {
+        # FOS_PICKFOLDERS has a different edit ID. Require a unique visible
+        # edit in the lower part of our dialog, away from address and search.
+        $byClass = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit')
+        $edit = Wait-ForControl {
+            $r = $dialog.Current.BoundingRectangle
+            $edits = @($dialog.FindAll([Windows.Automation.TreeScope]::Descendants, $byClass) | Where-Object {
+                $info = $_.Current
+                $info.ProcessId -eq $app.Id -and $info.NativeWindowHandle -ne 0 -and !$info.IsOffscreen -and
+                    $info.BoundingRectangle.Top -gt $r.Top + $r.Height / 2
+            })
+            if ($edits.Count -eq 1) { $edits[0] }
+        } 'folder path edit' 5
+        Write-Output "Folder picker edit ID $($edit.Current.AutomationId) at $($edit.Current.BoundingRectangle)"
+    } else {
+        $edit = Wait-ForControl { Find-PickerControl $dialog '1148' 'Edit' } 'file name edit'
+    }
     $open = Wait-ForControl { Find-PickerControl $dialog '1' 'Button' } 'open button'
     [TrialPicker]::SelectFile($app.Id, $dialog.Current.NativeWindowHandle, $edit.Current.NativeWindowHandle, $open.Current.NativeWindowHandle, $Path)
 }
