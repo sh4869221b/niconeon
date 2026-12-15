@@ -1,6 +1,6 @@
 # Dot-sourced by comment-cache-smoke.ps1 for testdata/danmaku.json.
 # Only the overlay has these five fills in the silent counter movie.
-function Get-DanmakuBoxes {
+function Get-DanmakuBoxes([switch]$Crossing) {
     # Keep the slider's keyboard hint off the bottom captions.
     $toggle = Find-NamedElement $window '弾幕'
     $toggle.SetFocus()
@@ -36,7 +36,7 @@ function Get-DanmakuBoxes {
                 $boxes[$color] = $fill
             }
         }
-        foreach ($name in $boxes.Keys) { Write-Host "5s $name $($boxes[$name])" }
+        foreach ($name in $boxes.Keys) { Write-Host "$($position.Current.Value)s $name $($boxes[$name])" }
         foreach ($name in 'yellow','red','green','marineblue','magenta') {
             $box = $boxes[$name]
             if (!$box -or $box.Width -lt 20 -or $box.Height -lt 6) { throw "Missing $name caption" }
@@ -47,7 +47,16 @@ function Get-DanmakuBoxes {
         # All five labels share the word TEST. The yellow one adds a second line.
         if ($boxes.yellow.Top -gt $h/6 -or $boxes.yellow.Bottom -ge $boxes.red.Top -or
             $boxes.green.Bottom -lt $h*5/6 -or $boxes.marineblue.Bottom -ge $boxes.green.Top -or
-            $boxes.magenta.Left -le $boxes.yellow.Right) { throw 'Wrong fixed order or scrolling position' }
+            $boxes.magenta.Top -le $boxes.red.Bottom -or $boxes.magenta.Bottom -ge $boxes.marineblue.Top) {
+            throw 'Wrong fixed order or vertical overlap with moving text'
+        }
+        if ($Crossing) {
+            if ($boxes.magenta.Left -ge $boxes.yellow.Right -or $boxes.magenta.Right -le $boxes.yellow.Left) {
+                throw 'Did not capture the moving text crossing the fixed text'
+            }
+        } elseif ($boxes.magenta.Left -le $boxes.yellow.Right) {
+            throw 'Wrong scrolling position at 5s'
+        }
         foreach ($name in 'green','red','yellow','marineblue') {
             $size = if ($name -in 'green','red') { 15 } else { 38 }
             if ([Math]::Abs($boxes[$name].Width / $boxes.magenta.Width - $size/26) -gt 0.12) {
@@ -74,4 +83,22 @@ foreach ($name in $first.Keys) {
     if (!$first[$name].Equals($again[$name])) { throw "Different $name bounds after backward seek" }
 }
 $position.SetValue(0)
+Test-SeekPicture 0 'hidden'
+
+# Run from zero through the crossing. The fixed labels must not move,
+# and the scrolling label must keep the same measured band throughout.
+Invoke-PlayerButton '再生'
+if ($Mode -eq 'danmaku-2x') { Test-PlaybackSpeed 'Danmaku crossing' 2 }
+Wait-ForControl { if ($position.Current.Value -ge 5.75) { $true } } 'moving caption near center' | Out-Null
+Invoke-PlayerButton '一時停止'
+Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused crossing' | Out-Null
+$crossing = Get-DanmakuBoxes -Crossing
+foreach ($name in 'yellow','red','green','marineblue') {
+    if (!$first[$name].Equals($crossing[$name])) { throw "Fixed $name moved during playback" }
+}
+if ([Math]::Abs($first.magenta.Top - $crossing.magenta.Top) -gt 1) { throw 'Moving caption jumped vertically' }
+Wait-ForControl {
+    if ($position.Current.Value -eq 0) { return $true }
+    $position.SetValue(0)
+} 'rewind after crossing' | Out-Null
 Test-SeekPicture 0 'hidden'

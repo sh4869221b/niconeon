@@ -17,11 +17,12 @@ const (
 // Prepared dimensions are kept separate from the normal cache until the
 // corresponding text is drawn. They are owned by the window's UI thread.
 type danmakuPrewarm struct {
-	scanned  int // first cue whose dimensions may still be missing
-	scale    float32
-	frame    time.Time
-	revision uint64
-	prepared map[commentMeasureKey]commentMeasure
+	scanned   int // first cue whose dimensions may still be missing
+	scale     float32
+	frame     time.Time // most recent frame charged for lookahead
+	drawFrame time.Time
+	revision  uint64
+	prepared  map[commentMeasureKey]commentMeasure
 }
 
 func (p *danmakuPrewarm) reset() {

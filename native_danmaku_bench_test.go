@@ -52,7 +52,7 @@ func BenchmarkDanmakuFrame(b *testing.B) {
 			defer rec.Close()
 			rec.Frame(0)
 			// Reset the media clock each block. The backwards seek primes the
-			// same lanes each time and is outside the timed moving workload.
+			// same positions each time and is outside the timed moving workload.
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
@@ -128,12 +128,19 @@ func checkDanmakuSequence(t *testing.T, scale float32) {
 
 // A burst of simultaneous comments exercises both first-fit and overflow.
 func BenchmarkDanmakuLanes(b *testing.B) {
-	var lanes commentLanes
-	lanes.reset(540)
+	var p danmakuPlacement
+	// Repeat a bounded group, retaining the benchmark's mixed heights.
+	cues := make([]danmakuCue, 256)
+	for i := range cues {
+		start := int64(i/16) * 10
+		cues[i] = danmakuCue{start: start, end: start + 3000, style: commentStyle{position: commentPosition(i % 3)}}
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		start := int64(i/16) * 10
-		pos := commentPosition(i % 3)
-		lanes.place(commentBox{start: start, end: start + 3000, width: float32(30 + i%999), height: float32(17 + i%44)}, pos, 960, 540)
+		j := i % len(cues)
+		if j == 0 {
+			p.restart(cues, 0, true)
+		}
+		p.place(cues, j, j, commentMeasure{width: float32(30 + i%999), height: float32(17 + i%44)}, 960, 540)
 	}
 }

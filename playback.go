@@ -203,7 +203,7 @@ func (p *playback) filterText(a *application) {
 
 func (p *playback) seek(at time.Duration) {
 	p.scrub.Cancel()
-	p.danmaku.rebuildLanes()
+	p.danmaku.rebuildActive()
 	p.stream.Seek(max(0, min(at, p.stream.Duration())))
 }
 

@@ -174,99 +174,15 @@ func (c commentBox) x(at int64, areaWidth float32) float32 {
 	return areaWidth - (areaWidth+c.width)*float32(at-c.start)/float32(c.end-c.start)
 }
 
-// A placed box occupies adjacent rows. Remember when its trailing edge
-// clears the entrance gap and where that edge ends. A resize resets
-// every row, so the viewport is constant over the lifetime of a span.
-type laneSpan struct {
-	entered, end int64
-	tail         float32
-	skip         uint16 // preceding rows of this same span (at most 119)
+func (c commentBox) left(at int64, width float32, pos commentPosition) float32 {
+	if pos == scrollComment {
+		return c.x(at, width)
+	}
+	return (width - c.width) / 2
 }
 
-func (c commentBox) enteredAt(width, gap float32) int64 {
-	// The first check only depends on the box already in a row.
-	// Estimate the crossing time, then use the original float32
-	// positions at whole milliseconds on both sides of it.
-	duration := float32(c.end - c.start)
-	at := c.start + int64(min(duration, (c.width+gap)*duration/(width+c.width)))
-	for at < c.end && c.x(at, width)+c.width+gap > width {
-		at++
-	}
-	for at > c.start && c.x(at-1, width)+c.width+gap <= width {
-		at--
-	}
-	return at
-}
-
-type commentLanes struct {
-	rowHeight float32
-	rows      [3][]laneSpan
-	overflow  [3]int
-}
-
-func (l *commentLanes) reset(height float32) {
-	l.rowHeight = max(2, height/120)
-	n := max(1, int(height/l.rowHeight))
-	for i := range l.rows {
-		l.rows[i] = slices.Grow(l.rows[i][:0], n)[:n]
-		clear(l.rows[i])
-	}
-	l.overflow = [3]int{}
-}
-
-func (l *commentLanes) place(c commentBox, pos commentPosition, width, height float32) float32 {
-	rows := l.rows[pos]
-	slots := min(len(rows), max(1, int((c.height+2+l.rowHeight-0.001)/l.rowHeight)))
-	gap := max(4, height/30)
-	conflicts := func(previous *laneSpan) bool {
-		if previous.end <= c.start {
-			return false
-		}
-		// Relative motion is linear. Test the gap at both endpoints
-		// to rule out catching the preceding comment.
-		return pos != scrollComment || c.start < previous.entered || previous.tail > c.x(previous.end, width)
-	}
-	// A conflict at row k rules out every candidate starting from first
-	// through k. Check the far end first so a full lane takes one probe.
-search:
-	for first := 0; first+slots <= len(rows); {
-		end := first + slots
-		for k := end - 1; k >= first; k -= 1 + int(rows[k].skip) {
-			if conflicts(&rows[k]) {
-				first = k + 1
-				continue search
-			}
-		}
-		span := laneSpan{end: c.end}
-		if pos == scrollComment {
-			span.entered = c.enteredAt(width, gap)
-			span.tail = c.x(c.end, width) + c.width + gap
-		}
-		// Cutting through an old span leaves a suffix. Its backward
-		// skips must stop at the new boundary. The prefix is unchanged.
-		for i := end; i < len(rows) && int(rows[i].skip) > i-end; i++ {
-			rows[i].skip = uint16(i - end)
-		}
-		for i := first; i < end; i++ {
-			span.skip = uint16(i - first)
-			rows[i] = span
-		}
-		y := float32(first) * l.rowHeight
-		if pos == bottomComment {
-			y = height - c.height - y
-		}
-		return max(0, y)
-	}
-	// Under saturation, preserve the stream and distribute unavoidable overlaps
-	// across the visible area rather than dropping all comments past a fixed count.
-	alternatives := max(1, len(rows)/slots)
-	offset := float32((l.overflow[pos]%alternatives)*slots) * l.rowHeight
-	l.overflow[pos]++
-	if pos == bottomComment {
-		offset = height - c.height - offset
-	}
-	return max(0, offset)
-}
+// The text layout and its painted rectangle share this width allowance.
+const labelWidthAllowance = 0.5
 
 type drawnComment struct {
 	commentBox
@@ -280,14 +196,11 @@ type drawnComment struct {
 // Both the batch painter and pointer hit testing use the media time of
 // the displayed frame, including the moving label's clipped entrance/exit.
 func (c *drawnComment) bounds(r ui.Rect, ms int64) ui.Rect {
-	x := (r.W - c.width) / 2
-	if c.style.position == scrollComment {
-		x = c.x(ms, r.W)
-	}
+	x := c.left(ms, r.W, c.style.position)
 	if x >= r.W || x+c.width <= 0 {
 		return ui.Rect{}
 	}
-	return ui.Rect{X: r.X + x, Y: r.Y + c.y, W: c.width + 0.5, H: c.height}
+	return ui.Rect{X: r.X + x, Y: r.Y + c.y, W: c.width + labelWidthAllowance, H: c.height}
 }
 
 type commentMeasureKey struct {
@@ -304,12 +217,11 @@ type commentMeasure struct {
 type danmakuOverlay struct {
 	width, height float32
 	fontSize      danmakuFontSize
-	// The last video time and next comment allow incremental playback. On a seek,
-	// prime the lanes from earlier comments instead of depending on wall-clock time.
+	// Placement and the active paint list both use media time.
 	last          int64
 	nextExpiry    int64
 	next          int
-	lanes         commentLanes
+	placement     danmakuPlacement
 	glyphEstimate int
 	active        []drawnComment
 	layouts       []ui.LabelLayout // same order and lifetime as active
@@ -318,7 +230,7 @@ type danmakuOverlay struct {
 	drawLabels    func(*ui.Painter, ui.Rect)
 	drag          posterDrag
 	// A DPI transition can precede the resize notification. Preserve the
-	// current lanes until geometry changes, then discard the old dimensions.
+	// current positions until geometry changes, then discard the old dimensions.
 	metricsScaleChanged bool
 	layoutDirty         bool
 	prewarm             danmakuPrewarm
@@ -326,10 +238,11 @@ type danmakuOverlay struct {
 
 func (d *danmakuOverlay) invalidateLayout() {
 	clear(d.layouts)
-	d.rebuildLanes()
+	d.placement = danmakuPlacement{}
+	d.rebuildActive()
 }
 
-func (d *danmakuOverlay) rebuildLanes() {
+func (d *danmakuOverlay) rebuildActive() {
 	d.drag = posterDrag{}
 	d.prewarm.reset()
 	d.layoutDirty = true
@@ -357,6 +270,7 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 		return
 	}
 	d.labels = ctx.TextLabels()
+	d.prewarm.drawFrame = ctx.Now()
 	if d.prewarm.setScale(ctx.RenderScale()) {
 		d.metricsScaleChanged = true
 	}
@@ -368,7 +282,7 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 		d.metricsScaleChanged = false
 	}
 	var held []ui.LabelLayout
-	if resized || d.layoutDirty || ms < d.last || ms-d.last >= scrollLifetime {
+	if resized || d.layoutDirty || len(d.placement.boxes) != len(comments) || d.placement.outside(ms) || ms < d.last || ms-d.last >= scrollLifetime {
 		d.prewarm.reset()
 		d.layoutDirty = false
 		// Smaller bursts usually fit in the shared text cache. Avoid a
@@ -377,14 +291,11 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 			held = d.liveLayouts(ms)
 		}
 		d.width, d.height = r.W, r.H
-		d.lanes.reset(r.H)
+		d.next = d.placement.restart(comments, ms, resized)
 		clear(d.active)
 		clear(d.layouts)
 		d.layouts = d.layouts[:0]
 		d.active = d.active[:0]
-		d.next, _ = slices.BinarySearchFunc(comments, ms-2*scrollLifetime, func(c danmakuCue, t int64) int {
-			return cmp.Compare(c.start, t)
-		})
 	}
 	d.last = ms
 	// Most frames expire nothing. Only compact the active slice when a
@@ -409,21 +320,21 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 	d.glyphEstimate = d.reserveBurst(comments[d.next:], ms)
 	for d.next < len(comments) && comments[d.next].start <= ms {
 		c := comments[d.next]
-		d.next++
-		style := c.style
-		m, layout := d.measureLayout(c)
-		width, height := m.width, m.height
-		if width <= 0 || height <= 0 {
+		if c.end <= d.placement.cut {
+			// A shorter fixed caption can expire before an earlier
+			// scrolling one. Skip it even inside the surviving run.
+			d.next++
 			continue
 		}
-		box := commentBox{row: c.row, start: c.start, end: c.end, width: width, height: height}
-		box.y = d.lanes.place(box, style.position, r.W, r.H)
-		if c.end > ms {
+		m, layout := d.measureLayout(c)
+		box := d.placeCue(comments, d.next, m)
+		d.next++
+		if c.end > ms && box.width > 0 && box.height > 0 {
 			if len(d.active) == 0 || c.end < d.nextExpiry {
 				d.nextExpiry = c.end
 			}
 			d.active = append(d.active, drawnComment{
-				commentBox: box, body: c.body, fontSize: m.fontSize, style: style, poster: c.poster,
+				commentBox: box, body: c.body, fontSize: m.fontSize, style: c.style, poster: c.poster,
 			})
 			if int(c.row) < len(held) && layout == (ui.LabelLayout{}) {
 				layout = held[c.row]
@@ -444,7 +355,7 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 
 // Shared text cache eviction can otherwise reshape a whole large burst
 // on a small seek. Carry only the layouts still alive at ms
-// into this rebuild. Coordinates and lanes are always calculated anew.
+// into this rebuild. Placement is independent of these shaped layouts.
 func (d *danmakuOverlay) liveLayouts(ms int64) []ui.LabelLayout {
 	maxRow := -1
 	for i := range d.active {
@@ -580,7 +491,7 @@ func measureDanmaku(key commentMeasureKey, viewWidth, viewHeight float32, fontSi
 			width, height = extent(key.body, font, 0, false)
 		}
 		if strings.Contains(key.body, "\n") {
-			width, height = extent(key.body, font, width+0.5, true)
+			width, height = extent(key.body, font, width+labelWidthAllowance, true)
 		}
 	}
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -288,5 +289,56 @@ func TestDanmakuPrewarmsFixedTextAgainAtNewWidth(t *testing.T) {
 	view.Frame()
 	if got, ok := d.cachedMeasure(key); !ok || got != prepared || len(d.measures) != 1 || len(d.prewarm.prepared) != 0 {
 		t.Fatal("fixed text did not replace its single cached value")
+	}
+}
+
+// A whole burst can be inside a moving cue's path before any of its
+// fixed labels are due, even beyond the speculative time horizon.
+func TestDanmakuFixedReservationBudget(t *testing.T) {
+	for _, tc := range []struct {
+		moving   int
+		at       int64
+		distinct bool
+	}{
+		{1, 3999, true}, {64, 2000, true}, {2, 3000, false},
+	} {
+		rows := make([]timedComment, nativeCommentLimit)
+		for i := range rows {
+			if i < tc.moving {
+				rows[i] = timedComment{Body: "流れる", VposMs: 1000}
+				continue
+			}
+			body := "固定"
+			if tc.distinct {
+				body += strconv.Itoa(i)
+			}
+			rows[i] = timedComment{Body: body, VposMs: tc.at, Commands: []string{"ue"}}
+		}
+		cues := makeDanmakuCues(rows)
+		var d danmakuOverlay
+		r := ui.Rect{W: 640, H: 360}
+		var frame time.Time
+		view := ui.NewTesterWith(func(c *ui.Context) {
+			frame = c.Now()
+			d.draw(c, r, cues, 0)
+		}, 640, 360, ui.TesterOptions{Now: time.Unix(1, 0)})
+		view.Frame()
+		if len(d.active) != tc.moving || d.next != tc.moving || d.prewarm.frame != frame {
+			t.Fatalf("changed entrances or did not charge the frame for %+v", tc)
+		}
+		d.prepareFrame(r, d.prewarm.scale, cues, 0, frame, d.prewarm.revision)
+		want := 2
+		if tc.distinct {
+			want = 1 + danmakuMeasuresPerFrame
+		}
+		if len(d.measures) != want || len(d.prewarm.prepared) != 0 {
+			t.Fatalf("%+v: measured %d, prepared %d", tc, len(d.measures), len(d.prewarm.prepared))
+		}
+		for j, b := range d.placement.boxes[tc.moving:] {
+			if (b.end != 0) != (j < danmakuMeasuresPerFrame) {
+				t.Fatalf("%+v: fixed slot %d was reserved incorrectly", tc, j)
+			}
+		}
+		t.Logf("at %d ms, %d moving and %d future fixed labels: %d reserved, %d distinct future measurements", tc.at, tc.moving, len(rows)-tc.moving, danmakuMeasuresPerFrame, len(d.measures)-1)
 	}
 }
