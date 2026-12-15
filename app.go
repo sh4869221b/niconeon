@@ -35,6 +35,7 @@ type application struct {
 	volume             float64
 	muted              bool
 	reduceMotion       bool
+	openVideo          func(string) (*ui.VideoPlayer, error)
 	fetch              fetchComments
 	post               func(func())
 }
@@ -42,7 +43,8 @@ type application struct {
 func newApplication() *application {
 	values := defaultSettings()
 	return &application{
-		settings: appSettings{values: values}, volume: values.volume(), fetch: commentSource{}.fetch,
+		settings: appSettings{values: values}, volume: values.volume(),
+		openVideo: video.Open, fetch: commentSource{}.fetch,
 		panel: filePanel{width: 260},
 	}
 }
@@ -166,7 +168,7 @@ func (a *application) open(path string, demo bool) {
 		a.message = err.Error()
 		return
 	}
-	stream, err := video.Open(abs)
+	stream, err := a.openVideo(abs)
 	if err != nil {
 		a.message = "Windows の動画再生機能で開けませんでした"
 		return
