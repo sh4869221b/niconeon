@@ -72,6 +72,7 @@ function Test-PackagedFilePanel {
         $timer = [Diagnostics.Stopwatch]::StartNew()
         if ($panelClip -ne $clip) {
             $signal = [FilePanelAudio]::Pulses($app.Id, 3500)
+            $observer = Start-Process -FilePath "$PWD/tones.exe" -ArgumentList ('{0} "{1}"' -f $app.Id, $exe) -NoNewWindow -PassThru
         } else {
             Write-Warning 'No Windows audio endpoint. Testing panel input with the silent video only.'
         }
@@ -91,6 +92,9 @@ function Test-PackagedFilePanel {
         } 'Left arrow on focused divider' 5
         Test-PlaybackSpeed 'Playing after drag and Left' 1
         if ($signal) {
+            if (!$observer.WaitForExit(8000)) { throw 'Loopback check timed out' }
+            Write-Output "Process-only loopback result $($observer.ExitCode) (0=tones, 2=no tones, 3=API error)"
+            $observer.Dispose()
             $pulses = $signal.GetAwaiter().GetResult()
             if ($null -eq $pulses) {
                 Write-Warning 'AV playback with no default Windows render endpoint (0x80070490). Audio output unverified.'

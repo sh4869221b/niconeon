@@ -32,6 +32,13 @@ jobs:
           go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^Test(FilePanel|PlayerMenu|CommentDensity)' .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tools/package.ps1
+      - name: Build process-only in-memory audio level check
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing Windows C++ tools' }
+          $cmd = 'call "{0}\VC\Auxiliary\Build\vcvars64.bat" && cl.exe /nologo /std:c++17 /EHsc /W4 .github\verify38\tones.cpp /Fe:tones.exe ole32.lib mmdevapi.lib' -f $vs
+          cmd.exe /d /c $cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify ZIP and run video, splitter, keyboard and window tests
         run: |
           . ./tools/smoke.ps1 -PrepareOnly
