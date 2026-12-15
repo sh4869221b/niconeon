@@ -90,7 +90,9 @@ func (p *playback) drawCommentDensity(c *ui.Context, slider ui.Element, current,
 		}
 		at = time.Duration(float64(duration) * float64(fraction))
 	}
-	slider.Height(t.Space(8.5)).DrawOver(func(painter *ui.Painter, r ui.Rect) {
+	// Keep the target within the existing Windows button row (32 DIPs).
+	// The first 22 DIPs leave the track, pressed thumb and focus ring clear.
+	slider.Height(t.Space(8)).DrawOver(func(painter *ui.Painter, r ui.Rect) {
 		if r.W != previous {
 			c.Invalidate()
 		}
@@ -113,7 +115,7 @@ func (p *playback) drawCommentDensity(c *ui.Context, slider ui.Element, current,
 			}
 			gap := min(1, (right-left)/4)
 			level := float32(math.Sqrt(float64(count) / float64(d.peak)))
-			height := t.Space(0.5 + 2.5*level)
+			height := t.Space(0.5 + 2*level)
 			bar := ui.Rect{X: r.X + inset + left + gap/2, Y: r.Y + r.H - height, W: max(1, right-left-gap), H: height}
 			painter.Fill(bar, color.Mix(t.Background, (1-level)*0.45), 1)
 		}
