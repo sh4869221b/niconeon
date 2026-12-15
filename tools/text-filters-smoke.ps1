@@ -26,14 +26,14 @@ function Test-FilterPictures([string]$AtZero, [string]$AtEnd) {
     if ($Mode -eq 'offline') {
         # Rows 1 and 2 share an author. Only the second is visible and
         # eligible for NG registration. Undo must leave both regex hits hidden.
-        Invoke-PlayerButton 'NGユーザー'
+        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
         Invoke-PlayerButton 'コメント 2 の投稿者を登録'
         Wait-ForFilterText 'NGユーザーを登録しました。'
         Invoke-PlayerButton '閉じる'
         Wait-ForFilterText '本文で非表示 2 件'
         Wait-ForFilterText 'NG非表示 1 件'
         Test-SeekPicture 5 'hidden'
-        Invoke-PlayerButton 'NG登録を取り消す'
+        Invoke-PlayerMenuItem 'NG登録を取り消す'
         Test-SeekPicture 5 'cyan'
         Wait-ForFilterText '本文で非表示 2 件'
         (Get-PlayerRange '再生位置').SetValue(0)
@@ -52,7 +52,7 @@ function Test-RejectedEdits {
     $hash = (Get-FileHash -LiteralPath $list).Hash
     $failure = '本文フィルターを保存できませんでした。一覧は変更していません。'
     foreach ($case in 'syntax','locked','length','read-only') {
-        Invoke-PlayerButton '本文フィルター'
+        Invoke-PlayerMenuItem '本文フィルター'
         if ($case -eq 'locked') {
             $lock = [IO.File]::Open($list, 'Open', 'Read', 'None')
             try {
@@ -94,7 +94,7 @@ function Test-PlayingEdit {
     $position = Get-PlayerRange '再生位置'
     $before = Wait-ForControl { if ($position.Current.Value -gt 0.2) { $position.Current.Value } } 'resume'
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    Invoke-PlayerButton '本文フィルター'
+    Invoke-PlayerMenuItem '本文フィルター'
     Invoke-PlayerButton '式 1 を編集'
     Set-FilterPattern $finalRule $firstRule
     Invoke-PlayerButton '変更を保存'
@@ -128,7 +128,7 @@ try {
     if ($Mode -eq 'edit') {
         Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.pending") { $true } } 'pending guest reply' | Out-Null
         Wait-ForFilterText '取得中…'
-        Invoke-PlayerButton '本文フィルター'
+        Invoke-PlayerMenuItem '本文フィルター'
         Set-FilterPattern $firstRule
         Invoke-PlayerButton '追加'
         Wait-ForFilterText '式を追加しました。'
@@ -163,13 +163,13 @@ try {
         Pause-AtStart -Exact | Out-Null
         Test-FilterPictures 'hidden' 'hidden'
     } elseif ($Mode -in 'separate','removed') {
-        Invoke-PlayerButton '本文フィルター'
+        Invoke-PlayerMenuItem '本文フィルター'
         Wait-ForFilterText '0 / 32 件'
         Invoke-PlayerButton '閉じる'
         Test-FilterPictures 'yellow' 'cyan'
     } else {
         Wait-ForFilterText '本文で非表示 2 件'
-        Invoke-PlayerButton '本文フィルター'
+        Invoke-PlayerMenuItem '本文フィルター'
         Invoke-PlayerButton '式 1 を編集'
         $field = Wait-ForControl { Find-NamedElement $window '正規表現' } 'restored pattern'
         $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
@@ -177,13 +177,12 @@ try {
         Invoke-PlayerButton '閉じる'
         Test-FilterPictures 'hidden' 'hidden'
         if ($Mode -eq 'fallback') {
-            $box = Wait-ForControl { Find-NamedElement $window 'オフラインモード' } 'offline switch'
-            $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            Invoke-PlayerMenuItem 'オフラインモード'
             Wait-ForFilterText 'オフライン'
             Wait-ForFilterText '本文で非表示 2 件'
             Test-SeekPicture 15 'hidden'
         } elseif ($Mode -eq 'offline') {
-            Invoke-PlayerButton '本文フィルター'
+            Invoke-PlayerMenuItem '本文フィルター'
             Invoke-PlayerButton '式 1 を削除'
             Wait-ForFilterText '式を削除しました。'
             Invoke-PlayerButton '閉じる'

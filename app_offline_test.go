@@ -38,8 +38,8 @@ func TestOfflineCacheOnly(t *testing.T) {
 		return fetchedComments{}, errors.New("unexpected network")
 	}
 	view := ui.NewTester(a.draw, 640, 400)
-	click(t, view, offlineControl)
-	if !a.settings.values.Offline || !view.HasText("通信せず、同名の .comments.json や保存分を使います。") {
+	chooseMenu(t, view, offlineControl)
+	if !a.settings.values.Offline || !view.HasText("オフライン：通信せず、同名の .comments.json や保存分を使います。") {
 		t.Fatalf("cannot select offline before opening media: %q", view.Texts())
 	}
 	check := func(id, cue, notice string) {
@@ -47,12 +47,14 @@ func TestOfflineCacheOnly(t *testing.T) {
 		waitFor(t, updates)()
 		view.Frame()
 		p := a.current
+		view.Key(ui.Shift, ui.KeyF10)
 		box, ok := view.Access(offlineControl)
 		if !ok || !box.Checked || box.Offscreen || box.Bounds.Y+box.Bounds.H > 400 ||
 			!p.stream.Playing() || p.id != id || p.pending != nil ||
 			!view.HasText(notice) || !view.HasText("再読み込み") || view.HasText("再取得") || a.cache.queue != nil {
 			t.Fatalf("unexpected offline result for %s: %q", id, view.Texts())
 		}
+		view.Key(0, ui.KeyEscape)
 		if cue == "" {
 			if len(p.cues) != 0 || len(p.danmaku.active) != 0 {
 				t.Fatal("stale or invalid cue")
@@ -67,9 +69,9 @@ func TestOfflineCacheOnly(t *testing.T) {
 	if err := store.save(fixtureSnapshot("sm9", 1, "changed")); err != nil {
 		t.Fatal(err)
 	}
-	click(t, view, "再読み込み")
+	chooseMenu(t, view, "再読み込み")
 	check("sm9", "changed", "保存済みコメント 1 件")
-	click(t, view, "ID 変更")
+	chooseMenu(t, view, "動画IDを指定")
 	click(t, view, "動画ID")
 	view.Key(ui.Ctrl, ui.KeyA)
 	view.Type("NM9")
@@ -77,7 +79,7 @@ func TestOfflineCacheOnly(t *testing.T) {
 	check("nm9", "nm9", "保存済みコメント 1 件")
 	a.replace(testStream(t), "local.mp4", false)
 	view.Frame()
-	click(t, view, "動画ID")
+	chooseMenu(t, view, "動画IDを指定")
 	view.Type("bad")
 	click(t, view, "保存分を表示")
 	if !view.HasText(errInvalidID.Error()) || a.current.pending != nil || len(updates) != 0 {
@@ -99,7 +101,7 @@ func TestOfflineCacheOnly(t *testing.T) {
 	}
 	a.replace(testStream(t), "[sm9].mp4", true)
 	view.Frame()
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	if len(a.current.cues) != 12 || a.current.pending != nil || !view.HasText("同期デモ（合成コメント・通信なし）") {
 		t.Fatal("toggle changed the local demo")
 	}
@@ -121,13 +123,7 @@ func TestOfflineToggleRejectsStaleResults(t *testing.T) {
 	click(t, view, "再生速度")
 	click(t, view, "1.5×")
 	view.Advance(time.Second)
-	for i := 0; i < 20 && !view.Focused(offlineControl); i++ {
-		view.Key(0, ui.KeyTab)
-	}
-	if !view.Focused(offlineControl) {
-		t.Fatal("offline checkbox not keyboard accessible")
-	}
-	view.Key(0, ui.KeySpace) // must not also pause the film
+	keyboardMenu(t, view, offlineControl, ui.KeySpace) // must not also pause the film
 	offline := waitFor(t, updates)
 	offline()
 	online()
@@ -137,10 +133,10 @@ func TestOfflineToggleRejectsStaleResults(t *testing.T) {
 		t.Fatalf("toggling while playing changed the clock, overlay or cache: %q, %v", view.Texts(), s.Position())
 	}
 	click(t, view, "一時停止")
-	click(t, view, "再読み込み")
+	chooseMenu(t, view, "再読み込み")
 	staleRead := waitFor(t, updates)
 	click(t, view, "弾幕")
-	click(t, view, "ID 変更")
+	chooseMenu(t, view, "動画IDを指定")
 	click(t, view, "動画ID")
 	view.Key(ui.Ctrl, ui.KeyA)
 	view.Type("nm42")
@@ -151,6 +147,7 @@ func TestOfflineToggleRejectsStaleResults(t *testing.T) {
 		p.savedNotice != "" || !p.editing || p.draft != "nm42" || p.id != "sm9" {
 		t.Fatal("stale read, premature online request or lost edit while hidden")
 	}
+	view.Key(0, ui.KeyEscape)
 	// Going online uses the selected ID, never an unsubmitted draft. The
 	// existing online-first failure fallback still applies.
 	a.fetch = fail
@@ -162,9 +159,9 @@ func TestOfflineToggleRejectsStaleResults(t *testing.T) {
 		t.Fatalf("lost online fallback or paused state: %q", view.Texts())
 	}
 	a.fetch = syntheticGuest(testWatch, guestThreads(mainThread))
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	staleRead = waitFor(t, updates)
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	waitFor(t, updates)()
 	staleRead()
 	online() // same mode and ID as the original queued result
@@ -187,7 +184,7 @@ func TestOfflineCancelsFetch(t *testing.T) {
 	a.replace(testStream(t), "[sm9].mp4", false)
 	view := ui.NewTester(a.draw, 800, 500)
 	waitFor(t, started)
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	waitFor(t, canceled)
 	waitFor(t, updates)()
 	waitFor(t, updates)()
@@ -224,7 +221,7 @@ func TestOfflineRetiresPendingSaves(t *testing.T) {
 	a.current.request("nm9", a)
 	waitFor(t, updates)() // queued behind sm9
 	view.Frame()
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	waitFor(t, updates)()
 	view.Frame()
 	if !view.HasText("オフライン・動画のみ（保存分なし）") || a.current.saving != nil {
@@ -238,7 +235,7 @@ func TestOfflineRetiresPendingSaves(t *testing.T) {
 	a.current.request("so9", a)
 	waitFor(t, updates)()
 	view.Frame()
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	waitFor(t, updates)() // new session, allowed to save
 	release <- struct{}{}
 	a.close()

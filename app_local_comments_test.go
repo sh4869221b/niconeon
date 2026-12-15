@@ -20,17 +20,19 @@ func TestLocalCommentsAtMediaTime(t *testing.T) {
 	p := a.current
 	view := ui.NewTesterWith(a.draw, 640, 400, ui.TesterOptions{Now: time.Unix(1, 0)})
 	view.SetScale(1.5)
+	view.Key(ui.Shift, ui.KeyF10)
 	if button, ok := view.Access("コメントを開く"); !ok || button.Disabled || button.Offscreen ||
 		button.Bounds.X+button.Bounds.W > 640 || button.Bounds.Y+button.Bounds.H > 400 {
 		t.Fatalf("inaccessible picker: %+v", button)
 	}
+	view.Key(0, ui.KeyEscape)
 	click(t, view, "一時停止")
 	p.setRate(2)
 	p.seek(5 * time.Second)
 	p.selectComments(a, []string{ytComments}, nil)
 	waitFor(t, updates)()
 	view.Frame()
-	if !view.HasText("ファイル 4 件（動画ID未照合）") || p.id != "" || !p.editing || len(p.danmaku.active) != 1 ||
+	if !view.HasText("ファイル 4 件（動画ID未照合）") || p.id != "" || p.editing || len(p.danmaku.active) != 1 ||
 		p.danmaku.active[0].body != "予告12" || !p.stream.Paused() || p.stream.Position() != 5*time.Second || p.stream.Rate() != 2 {
 		t.Fatalf("wrong paused frame or source: %q, %+v", view.Texts(), p.danmaku.active)
 	}
@@ -117,17 +119,17 @@ func TestLocalCommentsSupersedeRequests(t *testing.T) {
 		t.Error("unexpected external request")
 		return fetchedComments{}, errors.New("unexpected")
 	}
-	click(t, view, offlineControl)
-	click(t, view, offlineControl)
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	read(writeComments(t, "[nm9].json", `[]`))()
 	view.Frame()
-	if !view.HasText(errCommentFileID.Error()) || !view.HasText("保存分を表示") ||
+	if !view.HasText(errCommentFileID.Error()) || !hasMenuItem(t, view, "保存分を表示") ||
 		len(p.cues) != 1 || p.cues[0].body != "NEW" || !p.stream.Playing() || len(updates) != 0 {
 		t.Fatalf("mode change or wrong ID replaced the file: %q", view.Texts())
 	}
 	stale = read(ytComments)
-	click(t, view, "保存分を表示")
+	chooseMenu(t, view, "保存分を表示")
 	waitFor(t, updates)()
 	stale()
 	view.Frame()
@@ -138,7 +140,7 @@ func TestLocalCommentsSupersedeRequests(t *testing.T) {
 	a.replace(testStream(t), "switch.mp4", true)
 	stale()
 	view.Frame()
-	if view.HasText("コメントを開く") || a.current.fileSource != "" || len(a.current.cues) != len(demoCues()) {
+	if hasMenuItem(t, view, "コメントを開く") || a.current.fileSource != "" || len(a.current.cues) != len(demoCues()) {
 		t.Fatal("local comments followed a video switch")
 	}
 }
@@ -196,8 +198,8 @@ func TestLocalCommentsWhileHidden(t *testing.T) {
 	}
 	p.selectComments(a, []string{ytComments}, nil)
 	result := waitFor(t, updates)
-	click(t, view, offlineControl)
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	result()
 	view.Frame()
 	if p.visible || p.autoFetch || len(p.cues) != 4 || p.pending != nil || !p.stream.Playing() {

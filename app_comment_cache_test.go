@@ -100,7 +100,7 @@ func TestCommentCacheGuestAcceptance(t *testing.T) {
 			waitFor(t, updates)()
 			view.Frame()
 			if a.cache.queue != nil || !a.current.stream.Playing() || !slices.Equal(a.current.cues, cues) ||
-				!view.HasText("保存済みコメント 3 件") || !view.HasText("再取得") {
+				!view.HasText("保存済みコメント 3 件") || !hasMenuItem(t, view, "再取得") {
 				t.Fatalf("unusable response did not preserve and show the saved cues: %q", view.Texts())
 			}
 		})

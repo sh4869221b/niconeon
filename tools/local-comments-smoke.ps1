@@ -11,6 +11,7 @@ function Wait-CommentText([string]$Text) {
 }
 
 function Open-CommentFile([string]$Path, [string]$Notice) {
+    Open-PlayerMenu
     Select-LocalSample 'コメントを開く' $Path
     Wait-CommentText $Notice
     Write-Output "Native picker $([IO.Path]::GetFileName($Path)) -> $Notice"
@@ -44,7 +45,7 @@ function Test-SameNameComments {
         Write-Output "Reopened by drop -> $same"
         Pause-AtStart -Exact | Out-Null
         Test-SeekPicture 0 'yellow'
-        Invoke-PlayerButton '保存分を表示'
+        Invoke-PlayerMenuItem '保存分を表示'
         Wait-CommentText '保存済みコメント 1 件'
         Test-SeekPicture 0 'cyan'
     }
@@ -67,7 +68,7 @@ function Test-SameNameComments {
         Pause-AtStart -Exact | Out-Null
         Test-SeekPicture 0 $case[4]
         if ($Mode -eq 'retry') {
-            Invoke-PlayerButton '再取得'
+            Invoke-PlayerMenuItem '再取得'
             Wait-CommentText 'コメント 1 件'
             Test-SeekPicture 0 'yellow'
             Write-Output 'Explicit retry -> live comment'
@@ -85,13 +86,13 @@ function Test-FilePlayback {
     Select-Speed '2×'
     (Get-PlayerRange '再生位置').SetValue(5)
     Test-SeekPicture 5 'cyan'
-    Invoke-PlayerButton 'NGユーザー'
+    Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
     foreach ($index in 2, 3) {
         $row = Wait-ForControl { Find-NamedElement $window "コメント $index の投稿者を登録" } 'unidentified author'
         if ($row.Current.IsEnabled) { throw 'Missing or unscoped anonymous author could be registered' }
     }
     Invoke-PlayerButton '閉じる'
-    Invoke-PlayerButton '本文フィルター'
+    Invoke-PlayerMenuItem '本文フィルター'
     $field = Wait-ForControl { Find-NamedElement $window '正規表現' } 'regex input'
     $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue('^予告')
@@ -106,15 +107,15 @@ function Test-FilePlayback {
     Test-SeekPicture 5 'hidden'
     (Get-PlayerRange '再生位置').SetValue(10)
     Test-SeekPicture 10 'yellow'
-    Invoke-PlayerButton 'NGユーザー'
+    Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
     Invoke-PlayerButton 'コメント 3 の投稿者を登録'
     Wait-CommentText 'NGユーザーを登録しました。'
     Invoke-PlayerButton '閉じる'
     Wait-CommentText 'NG非表示 1 件'
     Test-SeekPicture 10 'hidden'
-    Invoke-PlayerButton 'NG登録を取り消す'
+    Invoke-PlayerMenuItem 'NG登録を取り消す'
     Test-SeekPicture 10 'yellow'
-    Invoke-PlayerButton '本文フィルター'
+    Invoke-PlayerMenuItem '本文フィルター'
     Invoke-PlayerButton '式 1 を削除'
     Wait-CommentText '式を削除しました。'
     Invoke-PlayerButton '閉じる'
@@ -132,7 +133,9 @@ function Test-FilePlayback {
     Pause-AtStart -Exact | Out-Null
     Test-SeekPicture 0 'hidden'
     Open-CommentFile $known $unverified
+    Invoke-PlayerMenuItem '動画IDを指定'
     Wait-CommentText '動画ID'
+    Invoke-PlayerButton '閉じる'
     Test-SeekPicture 0 'yellow'
 }
 
@@ -207,9 +210,8 @@ try {
         Test-PlaybackSpeed 'After canceling guest request' 1
         Pause-AtStart -Exact | Out-Null
         foreach ($button in '保存分を表示', 'コメント取得') {
-            $box = Find-NamedElement $window 'オフラインモード'
-            $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-            Wait-CommentText $button
+            Invoke-PlayerMenuItem 'オフラインモード'
+            Test-PlayerMenuItem $button
             Wait-CommentText $verified
             Test-SeekPicture 0 'yellow'
         }

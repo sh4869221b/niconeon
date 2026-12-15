@@ -102,7 +102,7 @@ func TestSidecarPriority(t *testing.T) {
 			} else if len(p.cues) != 1 || p.cues[0].body != tc.body || len(p.danmaku.active) != 1 {
 				t.Fatalf("wrong overlay: %+v", p.cues)
 			}
-			if tc.stem == "IDなし" && (p.id != "" || !p.editing) {
+			if tc.stem == "IDなし" && (p.id != "" || p.draft != "" || p.editing) {
 				t.Fatal("adopted an ID from the file")
 			}
 		})
@@ -140,7 +140,7 @@ func TestSidecarMissingPreservesGuest(t *testing.T) {
 		t.Fatalf("ordinary public lookup was replaced: %q", view.Texts())
 	}
 	a.fetch = unexpectedGuest(t)
-	click(t, view, offlineControl)
+	chooseMenu(t, view, offlineControl)
 	waitFor(t, updates)()
 	view.Frame()
 	if !view.HasText("保存済みコメント 1 件") || len(p.cues) != 1 || p.cues[0].body != "CACHE" || a.cache.queue != nil {

@@ -38,7 +38,8 @@ type playback struct {
 	id, draft, notice, rateNotice string
 	savedNotice                   string
 	editor                        rateEditor
-	editing, visible, autoFetch   bool
+	editing, invalidID            bool
+	visible, autoFetch            bool
 	demo                          bool
 	rewindPending                 bool
 }
@@ -94,8 +95,10 @@ func (p *playback) startExpired(c *ui.Context) bool {
 
 func (p *playback) request(raw string, a *application) {
 	id := strings.ToLower(strings.TrimSpace(raw))
-	if !validID.MatchString(id) {
-		p.notice = errInvalidID.Error()
+	// Validation belongs to the editor. Keep the active source/status intact
+	// if the viewer cancels an invalid edit.
+	p.invalidID = !validID.MatchString(id)
+	if p.invalidID {
 		return
 	}
 	p.id, p.draft, p.editing = id, id, false

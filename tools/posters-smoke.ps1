@@ -19,8 +19,7 @@ function Test-UnidentifiedPoster([int]$Index) {
 }
 
 function Switch-PosterSource {
-    $box = Wait-ForControl { Find-NamedElement $window 'オフラインモード' } 'offline switch'
-    $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Invoke-PlayerMenuItem 'オフラインモード'
 }
 
 function Test-PosterFrames([string]$PublicCue, [string]$AnonymousCue = 'cyan') {
@@ -51,8 +50,8 @@ function Invoke-PosterPointer($From, [string]$Target) {
 }
 
 function Test-PosterList([string]$ExpectedHash, [bool]$Undo) {
+    Test-PlayerMenuItem 'NG登録を取り消す' $Undo
     if ((Get-FileHash -LiteralPath $list).Hash -ne $ExpectedHash -or
-        [bool](Find-NamedElement $window 'NG登録を取り消す') -ne $Undo -or
         (Find-NamedElement $window 'NGユーザーの管理')) {
         throw 'Unexpected list, undo state or dialog'
     }
@@ -70,11 +69,11 @@ function Test-PosterDrag {
     (Get-PlayerRange '再生位置').SetValue(5)
     Test-SeekPicture 5 'yellow'
     # Both LAYER labels coincide. Drag the yellow foreground to a miss,
-    # then to the actual NG button. The cyan author must be revealed.
+    # then to the menu button acting as the NG target. The cyan author must be revealed.
     Invoke-PosterPointer (Get-PictureSamples).YellowPoint '再生位置'
     Test-PosterList $empty $false
     Test-SeekPicture 5 'yellow'
-    Invoke-PosterPointer (Get-PictureSamples).YellowPoint 'NGユーザー'
+    Invoke-PosterPointer (Get-PictureSamples).YellowPoint 'メニュー'
     Wait-ForPosterText 'NG非表示 2 件'
     Test-SeekPicture 5 'cyan'
     $first = (Get-FileHash -LiteralPath $list).Hash
@@ -89,12 +88,12 @@ function Test-PosterDrag {
     # show the same paused frame, filters and undo after both failures.
     $lock = [IO.File]::Open($list, 'Open', 'Read', 'None')
     try {
-        Invoke-PosterPointer (Get-PictureSamples).CyanPoint 'NGユーザー'
+        Invoke-PosterPointer (Get-PictureSamples).CyanPoint 'メニュー'
         Wait-ForPosterText $failure
     } finally { $lock.Dispose() }
     Test-PosterList $first $true
     Test-SeekPicture 5 'cyan'
-    Invoke-PosterPointer (Get-PictureSamples).CyanPoint 'NGユーザー'
+    Invoke-PosterPointer (Get-PictureSamples).CyanPoint 'メニュー'
     Wait-ForPosterText 'NG非表示 4 件'
     Test-SeekPicture 5 'hidden'
     if (Find-NamedElement $window $failure) { throw 'Stale registration failure' }
@@ -104,11 +103,13 @@ function Test-PosterDrag {
     Test-SeekPicture 10 'hidden'
     $lock = [IO.File]::Open($list, 'Open', 'Read', 'None')
     try {
+        Open-PlayerMenu
         Invoke-PosterPointer (Get-PosterControlPoint $undo)
         Wait-ForPosterText $failure
     } finally { $lock.Dispose() }
     Test-PosterList $both $true
     Test-SeekPicture 10 'hidden'
+    Open-PlayerMenu
     Invoke-PosterPointer (Get-PosterControlPoint $undo)
     Wait-ForPosterText 'NG非表示 2 件'
     Test-SeekPicture 10 'cyan'
@@ -118,7 +119,7 @@ function Test-PosterDrag {
 
     (Get-PlayerRange '再生位置').SetValue(15)
     Test-SeekPicture 15 'yellow'
-    Invoke-PosterPointer (Get-PictureSamples).YellowPoint 'NGユーザー'
+    Invoke-PosterPointer (Get-PictureSamples).YellowPoint 'メニュー'
     Test-PosterList $first $false
     Test-SeekPicture 15 'yellow'
     (Get-PlayerRange '再生位置').SetValue(10)
@@ -126,7 +127,7 @@ function Test-PosterDrag {
     $point = (Get-PictureSamples).CyanPoint
     Switch-Danmaku 'Off'
     Test-SeekPicture 10 'hidden'
-    Invoke-PosterPointer $point 'NGユーザー'
+    Invoke-PosterPointer $point 'メニュー'
     Test-PosterList $first $false
     Switch-Danmaku 'On'
     Test-SeekPicture 10 'cyan'
@@ -137,9 +138,8 @@ function Test-PosterDrag {
     Wait-ForSwitch $replacement
     Test-PlaybackSpeed 'External file drop after NG drag' 1.5
     Switch-PosterSource
-    # UIA queues the toggle. On the dropped file without a video ID, the
-    # submit button changes when the player has actually entered offline mode.
-    Wait-ForPosterText '保存分を表示'
+    Wait-ForPosterText 'オフライン'
+    if ((Get-OfflineState) -ne 'On') { throw 'Offline switch after drop failed' }
     Test-PosterList $first $false
     if ((Get-FileHash -LiteralPath $cache).Hash -ne $original) { throw 'Modified the full snapshot' }
 }
@@ -177,7 +177,7 @@ try {
         Test-PosterDrag
     } elseif ($Mode -eq 'drag-restart') {
         Wait-ForPosterText 'NG非表示 2 件'
-        if (Find-NamedElement $window 'NG登録を取り消す') { throw 'Reconstructed undo from disk' }
+        Test-PlayerMenuItem 'NG登録を取り消す' $false
         Test-SeekPicture 0 'hidden'
         (Get-PlayerRange '再生位置').SetValue(5)
         Test-SeekPicture 5 'cyan'
@@ -189,7 +189,7 @@ try {
         Test-SeekPicture 0 'yellow'
         $cache = Join-Path $Trial 'NiconeonMyGo/comments/sm9.json'
         Wait-ForControl { if (Test-Path -LiteralPath $cache) { $true } } 'complete snapshot' | Out-Null
-        Invoke-PlayerButton 'NGユーザー'
+        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
         Test-UnidentifiedPoster 4
         if ($Mode -eq 'separate') {
             # Deny a single edit on the synthetic profile after a successful fetch.
@@ -212,10 +212,10 @@ try {
         Test-SeekPicture 0 'yellow'
         $list = Join-Path $Trial 'NiconeonMyGo/ng-users.json'
         $before = (Get-FileHash -LiteralPath $list).Hash
-        Invoke-PosterPointer (Get-PictureSamples).YellowPoint 'NGユーザー'
+        Invoke-PosterPointer (Get-PictureSamples).YellowPoint 'メニュー'
         Test-PosterList $before $false
         Test-SeekPicture 0 'yellow'
-        Invoke-PlayerButton 'NGユーザー'
+        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
         Test-UnidentifiedPoster 1
         Invoke-PlayerButton '閉じる'
         Test-SeekPicture 0 'yellow'
@@ -224,7 +224,7 @@ try {
         Test-SeekPicture 0 'hidden'
     } elseif ($Mode -eq 'remove') {
         Test-SeekPicture 0 'hidden'
-        Invoke-PlayerButton 'NGユーザー'
+        Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
         Invoke-PlayerButton '登録済み一覧'
         Invoke-PlayerButton '登録 1 を解除'
         Wait-ForPosterText 'NGユーザーを解除しました。'
@@ -234,7 +234,7 @@ try {
         Test-PosterFrames 'yellow'
     } elseif ($Mode -in 'anonymous','anonymous-live') {
         if ($Mode -eq 'anonymous') {
-            Invoke-PlayerButton 'NGユーザー'
+            Invoke-PlayerMenuItem 'コメント一覧・NGユーザー'
             Invoke-PlayerButton 'コメント 3 の投稿者を登録'
             Wait-ForPosterText 'NGユーザーを登録しました。'
             Invoke-PlayerButton '閉じる'

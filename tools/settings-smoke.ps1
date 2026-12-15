@@ -1,36 +1,5 @@
 # Exercise the packaged player's normal startup on a disposable Windows runner.
-$ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-    throw 'Use the Windows workflow for this packaged application test.'
-}
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-
-function Wait-ForPlayer([scriptblock]$Check, [string]$Stage) {
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        $app.Refresh()
-        if ($app.HasExited) { throw "Player exited during $Stage" }
-        $result = & $Check
-        if ($null -ne $result) { return $result }
-        Start-Sleep -Milliseconds 100
-    } while ($clock.Elapsed.TotalSeconds -lt 20)
-    throw "Timed out during $Stage"
-}
-
-function Find-Control([string]$Name) {
-    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
-    return $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-}
-
-$zip = 'dist/NiconeonMyGo-win-x64.zip'
-$expected = ((Get-Content dist/SHA256SUMS.txt -Raw).Trim() -split '  ')[0]
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Bad checksum' }
-$folder = Join-Path $env:RUNNER_TEMP ("Niconeon settings " + [Guid]::NewGuid())
-Expand-Archive -LiteralPath $zip -DestinationPath $folder
-if ((Get-Content "$folder/SOURCE.txt" -Raw).Trim() -ne (git rev-parse HEAD)) { throw 'Wrong source revision' }
-$exe = Join-Path $folder 'NiconeonMyGo.exe'
-$clip = Join-Path $folder '合成 動画.mp4'
-Copy-Item testdata/silent.mp4 $clip
+. "$PSScriptRoot/smoke.ps1" -PrepareOnly
 $notice = '設定を読み込めません。既定値を使い、設定ファイルは上書きしません。'
 foreach ($case in @(
     @{Name='missing'; Volume=50}
@@ -54,40 +23,40 @@ foreach ($case in @(
     try {
         if ($case.Name -eq 'locked') { $lock = [IO.File]::Open($path, 'Open', 'Read', 'None') }
         $app = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $clip) -WorkingDirectory $folder -PassThru
-        $handle = Wait-ForPlayer { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'startup'
+        $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'startup'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-        $slider = Wait-ForPlayer { Find-Control '音量' } 'volume'
+        $slider = Wait-ForControl { Find-NamedElement $window '音量' } 'volume'
         $range = $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
         $volume = $range.Current.Value
-        if ($volume -ne $case.Volume -or [bool](Find-Control $notice) -ne [bool]$case.Warn) {
+        if ($volume -ne $case.Volume -or [bool](Find-NamedElement $window $notice) -ne [bool]$case.Warn) {
             throw "Unexpected volume or settings notice in $($case.Name)"
         }
-        $overlay = (Find-Control '弾幕').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        $overlay = (Find-NamedElement $window '弾幕').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
         if ($overlay.Current.ToggleState -ne 'On') { throw "Expected visible by default in $($case.Name)" }
-        $size = Wait-ForPlayer { Find-Control '文字サイズ 26' } 'default font size'
+        Test-PlayerMenuItem '文字サイズ 26'
         if ($case.Warn) {
             $overlay.Toggle()
-            Wait-ForPlayer { if ($overlay.Current.ToggleState -eq 'Off') { $true } } 'session-only toggle' | Out-Null
-            $size.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-            $field = Wait-ForPlayer { Find-Control '標準文字サイズ' } 'font size editor'
+            Wait-ForControl { if ($overlay.Current.ToggleState -eq 'Off') { $true } } 'session-only toggle' | Out-Null
+            Invoke-PlayerMenuItem '文字サイズ 26'
+            $field = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'font size editor'
             $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
             $value.SetValue('39')
-            Wait-ForPlayer { if ($value.Current.Value -eq '39') { $true } } 'typed size' | Out-Null
-            (Find-Control '適用').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-            Wait-ForPlayer { Find-Control '文字サイズ 39' } 'session-only size change' | Out-Null
-            if (!(Find-Control $notice)) { throw 'Lost recovery notice' }
+            Wait-ForControl { if ($value.Current.Value -eq '39') { $true } } 'typed size' | Out-Null
+            (Find-NamedElement $window '適用').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Test-PlayerMenuItem '文字サイズ 39'
+            if (!(Find-NamedElement $window $notice)) { throw 'Lost recovery notice' }
         }
         if ($case.Name -eq 'valid') {
             $range.SetValue(36)
-            Wait-ForPlayer { if ($range.Current.Value -eq 36) { $true } } 'session volume change' | Out-Null
+            Wait-ForControl { if ($range.Current.Value -eq 36) { $true } } 'session volume change' | Out-Null
         }
         foreach ($label in @('一時停止', '再生')) {
-            $button = Wait-ForPlayer { Find-Control $label } $label
+            $button = Wait-ForControl { Find-NamedElement $window $label } $label
             $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         }
-        $position = (Find-Control '再生位置').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+        $position = (Find-NamedElement $window '再生位置').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
         $before = $position.Current.Value
-        $after = Wait-ForPlayer { if ($position.Current.Value -gt $before + 0.2) { $position.Current.Value } } 'resumed video'
+        $after = Wait-ForControl { if ($position.Current.Value -gt $before + 0.2) { $position.Current.Value } } 'resumed video'
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Player failed to exit' }
     } finally {
         if ($app) {

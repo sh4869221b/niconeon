@@ -112,49 +112,25 @@ func (token posterToken) label() string {
 	return scope + " " + string(token[1:13])
 }
 
+func (a *application) openPosters() {
+	e, p := &a.posters, a.current
+	e.open, e.message = true, ""
+	e.registered = p == nil || len(p.cues) == 0 || p.demo
+	e.list = ui.ListState{}
+	if !e.registered && p.stream != nil {
+		at := p.stream.Position().Milliseconds()
+		i, _ := slices.BinarySearchFunc(p.cues, at, func(c danmakuCue, t int64) int { return int(c.start - t) })
+		e.list.ScrollTo(max(0, i-1), ui.Center)
+	}
+}
+
 func (a *application) drawPosters(c *ui.Context) {
-	e := &a.posters
-	p := a.current
-	label := "NGユーザー"
-	moving := p != nil && p.danmaku.drag.moving && p.danmaku.drag.token != ""
-	if e.writing {
-		label = "NG保存中…"
-	} else if moving {
-		label = "NGにドロップ"
-	}
-	target := ui.Button(c, label).Width(122).Label("NGユーザー").
-		Tooltip("弾幕をここにドラッグしてNG登録。クリックで一覧を開く").Disabled(e.save == nil || e.writing)
-	if p != nil && p.visible && c.WindowActive() && !e.open && !e.writing {
-		if moving {
-			target.BorderColor(c.Theme().Accent)
-			if _, over := ui.DragOver[*posterDrag](target); over {
-				target.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
-			}
-		}
-		if drag, ok := ui.Drop[*posterDrag](target); ok && drag == &p.danmaku.drag {
-			a.changePoster(drag.token, true)
-			c.Invalidate()
-		}
-	}
-	if ui.Button(c, "NG登録を取り消す").Hidden(e.undo == "").Disabled(e.writing).Clicked() {
-		a.changePoster(e.undo, false)
-		c.Invalidate()
-	}
-	if target.Clicked() {
-		e.open, e.message = true, ""
-		e.registered = p == nil || len(p.cues) == 0
-		e.list = ui.ListState{}
-		if !e.registered && p.stream != nil {
-			at := p.stream.Position().Milliseconds()
-			i, _ := slices.BinarySearchFunc(p.cues, at, func(c danmakuCue, t int64) int { return int(c.start - t) })
-			e.list.ScrollTo(max(0, i-1), ui.Center)
-		}
-	}
+	e, p := &a.posters, a.current
 	if !e.open {
 		return
 	}
 	w, h := c.Size()
-	ui.Modal(c, &e.open, func() {
+	ui.Modal(c.Key(e), &e.open, func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "NGユーザー").Bold().FontSize(18)
 			if ui.Button(c, "コメントから登録").Disabled(!e.registered).Clicked() {

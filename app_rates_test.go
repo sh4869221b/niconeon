@@ -18,14 +18,8 @@ func TestRateEditorKeyboard(t *testing.T) {
 	p.stream.Pause()
 	view := ui.NewTester(a.draw, 640, 400)
 	view.SetScale(1.5)
-	for i := 0; i < 20 && !view.Focused("再生速度"); i++ {
-		view.Key(0, ui.KeyTab)
-	}
-	view.Key(0, ui.KeyTab)
-	if !view.Focused("速度を編集") {
-		t.Fatalf("edit button not next to selector: %q", view.Texts())
-	}
-	view.Key(0, ui.KeySpace)
+	tabToControl(t, view, "再生速度")
+	keyboardMenu(t, view, "速度を編集", ui.KeySpace)
 	if !view.Focused("追加する速度") {
 		t.Fatalf("expected input focus: %q", view.Texts())
 	}
@@ -42,10 +36,10 @@ func TestRateEditorKeyboard(t *testing.T) {
 	view.Key(ui.Ctrl, ui.KeyA)
 	view.Type("1.15")
 	view.Key(0, ui.KeyEnter)
-	if !view.Focused("速度を編集") || p.stream.Rate() != 1.15 || !p.stream.Paused() {
-		t.Fatalf("add while paused: rate %g, focus=%t, paused=%t, %q", p.stream.Rate(), view.Focused("速度を編集"), p.stream.Paused(), view.Texts())
+	if !controlFocused(view, "メニュー") || p.stream.Rate() != 1.15 || !p.stream.Paused() {
+		t.Fatalf("add while paused: rate %g, focus=%t, paused=%t, %q", p.stream.Rate(), controlFocused(view, "メニュー"), p.stream.Paused(), view.Texts())
 	}
-	view.Key(ui.Shift, ui.KeyTab)
+	tabToControl(t, view, "再生速度")
 	view.Key(0, ui.KeySpace)
 	var options []string
 	for _, option := range view.AccessAll() {
@@ -61,8 +55,7 @@ func TestRateEditorKeyboard(t *testing.T) {
 	if p.stream.Rate() != 2 || !p.stream.Paused() {
 		t.Fatalf("2× selection: %q", view.Texts())
 	}
-	view.Key(0, ui.KeyTab)
-	view.Key(0, ui.KeyEnter)
+	keyboardMenu(t, view, "速度を編集", ui.KeyEnter)
 	view.Key(0, ui.KeyTab)
 	view.Key(0, ui.KeyTab)
 	if !view.Focused("削除する速度") {
@@ -76,7 +69,7 @@ func TestRateEditorKeyboard(t *testing.T) {
 	if slices.Contains(a.settings.values.RatePresets, 50) || p.stream.Rate() != 2 || !p.stream.Paused() {
 		t.Fatalf("delete non-selected speed: %+v %q", a.settings.values, view.Texts())
 	}
-	click(t, view, "速度を編集")
+	chooseMenu(t, view, "速度を編集")
 	click(t, view, "標準に戻す")
 	if !slices.Equal(a.settings.values.RatePresets, defaultRatePresets()) || p.stream.Rate() != 2 || !p.stream.Paused() {
 		t.Fatalf("reset: %+v %q", a.settings.values, view.Texts())
@@ -109,12 +102,12 @@ func TestPresetSaveSnapshots(t *testing.T) {
 		return nil
 	}
 	view := ui.NewTester(a.draw, 1060, 720)
-	click(t, view, "速度を編集")
+	chooseMenu(t, view, "速度を編集")
 	view.Type("1.15")
 	click(t, view, "追加して適用")
 	waitFor(t, started)
 	click(t, view, "弾幕")
-	click(t, view, "速度を編集")
+	chooseMenu(t, view, "速度を編集")
 	click(t, view, "削除")
 	click(t, view, "再生速度")
 	click(t, view, "2×")
@@ -140,7 +133,7 @@ func TestEditAfterSourceRefusal(t *testing.T) {
 	p := a.current
 	p.pendingRate = -1
 	view := ui.NewTester(a.draw, 640, 400)
-	click(t, view, "速度を編集")
+	chooseMenu(t, view, "速度を編集")
 	click(t, view, "削除する速度")
 	click(t, view, "1.5×")
 	click(t, view, "削除")
@@ -149,7 +142,7 @@ func TestEditAfterSourceRefusal(t *testing.T) {
 		a.settings.values.rate() != 1.15 || !slices.Equal(a.settings.values.RatePresets, []int{115}) {
 		t.Fatalf("unrelated deletion changed actual or preferred rate: %q, %+v", view.Texts(), a.settings.values)
 	}
-	click(t, view, "速度を編集")
+	chooseMenu(t, view, "速度を編集")
 	click(t, view, "標準に戻す")
 	if p.stream.Rate() != 1 || p.rateNotice != "" || !reflect.DeepEqual(a.settings.values, defaultSettings()) {
 		t.Fatalf("reset did not reconcile the preference and playback: %q", view.Texts())

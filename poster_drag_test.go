@@ -64,7 +64,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	}
 	target := func() (float32, float32) {
 		t.Helper()
-		el, ok := view.Access("NGユーザー")
+		el, ok := view.Access("メニュー")
 		r := el.Bounds
 		if !ok || el.Disabled || el.Offscreen || r.X+r.W > 640 || r.Y+r.H > 400 {
 			t.Fatal("missing or inaccessible NG target")
@@ -88,14 +88,19 @@ func TestPosterDragAndUndo(t *testing.T) {
 	check := func(undo posterToken, entries ...posterToken) {
 		t.Helper()
 		if a.posters.writing || !slices.Equal(a.posters.entries, entries) || a.posters.undo != undo ||
-			view.HasText("NG登録を取り消す") != (undo != "") || a.posters.open || len(updates) != 0 {
+			hasMenuItem(t, view, "NG登録を取り消す") != (undo != "") || a.posters.open || len(updates) != 0 {
 			t.Fatal("unexpected NG list, undo, dialog or pending edit")
 		}
 	}
 
+	view.RightClickAt(point(true))
+	if !slices.Contains(view.Menu(), "コメント一覧・NGユーザー") || p.danmaku.drag.held || !p.stream.Paused() {
+		t.Fatal("right click on an identifiable comment toggled or dragged the movie")
+	}
+	view.Key(0, ui.KeyEscape)
 	drag(true)
-	if !a.posters.writing || len(p.cues) != 5 || a.posters.undo != "" {
-		t.Fatal("changed the overlay or undo before publication")
+	if !a.posters.writing || !view.HasText("NG保存中…") || len(p.cues) != 5 || a.posters.undo != "" {
+		t.Fatal("missing save status or changed the overlay or undo before publication")
 	}
 	commit()
 	check(first, first)
@@ -149,7 +154,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	a.changePoster(first, true)
 	check(second, first, second)
 	a.posters.save = deny
-	click(t, view, "NG登録を取り消す")
+	chooseMenu(t, view, "NG登録を取り消す")
 	commit()
 	check(second, first, second)
 	checkSeekRows(t, p, 5*time.Second)
@@ -157,7 +162,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 		t.Fatal("unreported undo failure")
 	}
 	a.posters.save = save
-	click(t, view, "NG登録を取り消す")
+	chooseMenu(t, view, "NG登録を取り消す")
 	commit()
 	check("", first)
 	checkSeekRows(t, p, 5*time.Second, 1)

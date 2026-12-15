@@ -31,7 +31,7 @@ func TestTextFilterEditorAndPausedPicture(t *testing.T) {
 	a.filters.save = save
 	view := ui.NewTester(a.draw, 640, 400)
 	view.SetScale(1.5)
-	click(t, view, "本文フィルター")
+	chooseMenu(t, view, "本文フィルター")
 	if !view.Focused("正規表現") {
 		t.Fatalf("missing input focus: %q", view.Texts())
 	}
@@ -51,7 +51,7 @@ func TestTextFilterEditorAndPausedPicture(t *testing.T) {
 	p.seek(0)
 	view.Frame()
 	full := slices.Clone(p.allCues)
-	click(t, view, "本文フィルター")
+	chooseMenu(t, view, "本文フィルター")
 	if a.filters.draft != "" || !view.Focused("正規表現") || len(full) != 4 {
 		t.Fatalf("wrong initial state: %q", view.Texts())
 	}
@@ -110,7 +110,7 @@ func TestTextFilterEditorAndPausedPicture(t *testing.T) {
 		!p.stream.Paused() || p.stream.Position() != 0 || p.stream.Rate() != 1.5 || saves != 2 {
 		t.Fatal("retry failed to restore the paused picture at the same rate")
 	}
-	click(t, view, "本文フィルター")
+	chooseMenu(t, view, "本文フィルター")
 	click(t, view, "式 1 を削除")
 	deliver()
 	click(t, view, "閉じる")
@@ -200,7 +200,7 @@ func TestTextFiltersAtCommentLimit(t *testing.T) {
 	}
 	waitFor(t, updates)()
 	view.Frame()
-	if len(p.cues) != 0 || len(p.allCues) != nativeCommentLimit || !view.HasText("本文で非表示 15000 件") || view.HasText("再取得") {
+	if len(p.cues) != 0 || len(p.allCues) != nativeCommentLimit || !view.HasText("本文で非表示 15000 件") || hasMenuItem(t, view, "再取得") {
 		t.Fatal("a fully filtered result was treated as empty or failed")
 	}
 }

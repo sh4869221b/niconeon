@@ -106,7 +106,11 @@ func (d *danmakuOverlay) dragSource(c *ui.Context, canvas, picture ui.Rect) (cli
 	})
 	button, held := source.PressedButton()
 	drag.held = held && button == 0
-	drag.moving = source.Dragging()
+	// The menu target is built before the video, including while paused.
+	if moving := source.Dragging(); moving != drag.moving {
+		drag.moving = moving
+		c.Invalidate()
+	}
 	if drag.moving {
 		source.Cursor(ui.CursorGrabbing)
 	}

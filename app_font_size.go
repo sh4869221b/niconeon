@@ -23,11 +23,6 @@ func parseFontSize(raw string) (danmakuFontSize, bool) {
 func (a *application) drawFontSize(c *ui.Context) {
 	e := &a.fontEditor
 	current := a.settings.values.DanmakuFontSize
-	value := strconv.Itoa(int(current))
-	if ui.Button(c, "文字サイズ "+value).Tooltip("弾幕の標準文字サイズを変更").Clicked() {
-		e.open, e.invalid, e.draft = true, false, value
-		e.field.SelectAll(c)
-	}
 	if !e.open {
 		return
 	}
@@ -39,7 +34,7 @@ func (a *application) drawFontSize(c *ui.Context) {
 		e.open = false
 		c.Invalidate()
 	}
-	ui.Modal(c, &e.open, func() {
+	ui.Modal(c.Key(e), &e.open, func() {
 		ui.Text(c, "弾幕の標準文字サイズ").Bold().FontSize(18)
 		ui.Text(c, "映像の高さが 360 論理ピクセルのときの大きさです。")
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

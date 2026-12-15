@@ -61,7 +61,7 @@ func TestCommentFallbackByVideoID(t *testing.T) {
 			view.Frame()
 			p := a.current
 			if !p.stream.Playing() || p.stream.Position() != 1500*time.Millisecond || a.cache.queue != nil ||
-				!view.HasText("ニコニコと通信できませんでした") || !view.HasText("再取得") {
+				!view.HasText("ニコニコと通信できませんでした") || !hasMenuItem(t, view, "再取得") {
 				t.Fatalf("unexpected playback or save after network failure: %q, %v", view.Texts(), p.stream.Position())
 			}
 			if tc.hit {
@@ -140,7 +140,7 @@ func TestCommentFallbackRetryDuringEmptySave(t *testing.T) {
 		t.Fatal("expected a read-only fallback")
 	}
 	a.fetch = syntheticGuest(testWatch, emptyThreads)
-	click(t, view, "再取得")
+	chooseMenu(t, view, "再取得")
 	waitFor(t, updates)()
 	view.Frame()
 	waitFor(t, started)
@@ -201,7 +201,7 @@ func TestCommentFallbackLateResults(t *testing.T) {
 	// A newer request for the very same ID wins, even if it is partial.
 	a.fetch = syntheticGuest(testWatch, guestThreads(mainThread))
 	a.cache.load = store.load
-	click(t, view, "ID 変更")
+	chooseMenu(t, view, "動画IDを指定")
 	click(t, view, "コメント取得")
 	waitFor(t, updates)()
 	release <- struct{}{}

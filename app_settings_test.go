@@ -95,10 +95,10 @@ func TestDanmakuRestartWhileSaving(t *testing.T) {
 	}
 	click(t, view, "弾幕")
 	waitFor(t, started)
-	click(t, view, "文字サイズ 26")
+	chooseMenu(t, view, "文字サイズ 26")
 	view.Type("39")
 	click(t, view, "適用")
-	click(t, view, "速度を編集")
+	chooseMenu(t, view, "速度を編集")
 	view.Type("1.15")
 	click(t, view, "追加して適用")
 	click(t, view, "弾幕")
@@ -128,7 +128,7 @@ func TestDanmakuRestartWhileSaving(t *testing.T) {
 		!slices.Equal(b.settings.values.RatePresets, writes[1].RatePresets) || b.settings.queue != nil {
 		t.Fatalf("first frame: visible=%t, settings=%+v", box.Checked, b.settings.values)
 	}
-	if !view.HasText("文字サイズ 39") || b.settings.values.DanmakuFontSize != 39 {
+	if !hasMenuItem(t, view, "文字サイズ 39") || b.settings.values.DanmakuFontSize != 39 {
 		t.Fatal("hidden restart lost the edited size")
 	}
 	t.Logf("closed with pending writes, restarted hidden at %g× with %v, font size %d", p.stream.Rate(), b.settings.values.RatePresets, b.settings.values.DanmakuFontSize)
@@ -164,15 +164,10 @@ func TestSettingsSaveCompletion(t *testing.T) {
 	writeSettingsFixture(t, path, unexpected)
 	a.saveSettings(defaultSettings())
 	click(t, view, "一時停止")
-	for i := 0; i < 20 && !view.Focused("再生速度"); i++ {
-		view.Key(0, ui.KeyTab)
-	}
-	if !view.Focused("再生速度") {
-		t.Fatal("could not focus the rate selector")
-	}
+	tabToControl(t, view, "再生速度")
 	waitFor(t, updates)()
 	view.Frame()
-	if !a.current.stream.Paused() || !view.HasText(settingsSaveNotice) || !view.Focused("再生速度") {
+	if !a.current.stream.Paused() || !view.HasText(settingsSaveNotice) || !controlFocused(view, "再生速度") {
 		t.Fatalf("write failure lost pause, notification or keyboard focus: %q", view.Texts())
 	}
 	click(t, view, "再生")

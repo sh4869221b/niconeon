@@ -10,32 +10,27 @@ function Wait-ForLabel([string]$Text) {
     Wait-ForControl { Find-NamedElement $window $Text } $Text | Out-Null
 }
 
-function Get-OfflineToggle {
-    $box = Wait-ForControl { Find-NamedElement $window 'オフラインモード' } 'offline checkbox'
-    return $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-}
-
 function Switch-Offline([string]$Expected) {
-    $toggle = Get-OfflineToggle
-    if ($toggle.Current.ToggleState -eq $Expected) { throw "Offline already $Expected" }
-    $toggle.Toggle()
-    Wait-ForControl { if ($toggle.Current.ToggleState -eq $Expected) { $true } } "offline $Expected" | Out-Null
+    if ((Get-OfflineState) -eq $Expected) { throw "Offline already $Expected" }
+    Invoke-PlayerMenuItem 'オフラインモード'
+    if ((Get-OfflineState) -ne $Expected) { throw "Expected offline $Expected" }
     Write-Output "PID $($app.Id) offline $Expected"
 }
 
 function Test-OfflineSource([string]$ID, [string]$Notice) {
     Wait-ForLabel $ID
     Wait-ForLabel $Notice
-    Wait-ForLabel '再読み込み'
+    Test-PlayerMenuItem '再読み込み'
     if ($Notice.StartsWith('保存済みコメント')) { Wait-ForLabel 'オフライン' }
-    if ((Get-OfflineToggle).Current.ToggleState -ne 'On' -or (Find-NamedElement $window '再取得')) {
+    Test-PlayerMenuItem '再取得' $false
+    if ((Get-OfflineState) -ne 'On') {
         throw "Unexpected source for $ID"
     }
     Write-Output "PID $($app.Id) offline $ID $Notice"
 }
 
 function Set-OfflineID([string]$ID, [string]$Notice, [string]$Cue) {
-    if (Find-NamedElement $window 'ID 変更') { Invoke-PlayerButton 'ID 変更' }
+    Invoke-PlayerMenuItem '動画IDを指定'
     $field = Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID field'
     $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue($ID.ToUpperInvariant())
@@ -59,24 +54,39 @@ function Test-PausedState([string]$Visible, [string]$Cue) {
 # Use the measured media position, since the track bounds round to pixels.
 function Set-FirstFramePosition {
     $bounds = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
-    $left = $bounds.Left + $bounds.Height/2
-    $track = $bounds.Width - $bounds.Height
-    $y = [int]($bounds.Top + $bounds.Height/2)
-    foreach ($base in 5, 10, 15) {
-        $x = [Math]::Ceiling($left + $track*$base/16)
-        [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
-        $at = Wait-ForControl {
-            $sample = $position.Current.Value
-            if ([Math]::Abs($sample - $base) -lt 0.1) { $sample }
-        } "pointer near ${base}s" 4
-        if ($at -lt $base + 0.001 -or $at -ge $base + 0.0166) { continue }
-        while ($at -gt 5) {
-            $at -= 5
-            $position.SetValue(0)
-            Wait-ForControl { if ([Math]::Abs($position.Current.Value - $at) -lt 0.00001) { $true } } 'five-second step' 4 | Out-Null
+    $frame = $window.Current.BoundingRectangle
+    # At some widths (e.g. a 480 px track for 16 seconds), every 5 s
+    # boundary lands on an integer pixel and the next pixel is 33 ms
+    # later. Change only the window width to reach the original interval.
+    foreach ($delta in 0..4) {
+        if ($delta) {
+            $beforeWidth = $bounds.Width
+            [TrialWindow]::Resize($app.Id, $handle, $frame.X, $frame.Y, $frame.Width - $delta, $frame.Height)
+            $bounds = Wait-ForControl {
+                $next = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
+                if ($next.Width -gt 0 -and $next.Width -lt $beforeWidth) { $next }
+            } 'resized seek slider' 4
+            Write-Output "Adjusted seek slider to $bounds for a position in frame zero"
         }
-        Test-SeekPicture 0 'cyan'
-        return
+        $left = $bounds.Left + $bounds.Height/2
+        $track = $bounds.Width - $bounds.Height
+        $y = [int]($bounds.Top + $bounds.Height/2)
+        foreach ($base in 5, 10, 15) {
+            $x = [Math]::Ceiling($left + $track*$base/16)
+            [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+            $at = Wait-ForControl {
+                $sample = $position.Current.Value
+                if ([Math]::Abs($sample - $base) -lt 0.1) { $sample }
+            } "pointer near ${base}s" 4
+            if ($at -lt $base + 0.001 -or $at -ge $base + 0.0166) { continue }
+            while ($at -gt 5) {
+                $at -= 5
+                $position.SetValue(0)
+                Wait-ForControl { if ([Math]::Abs($position.Current.Value - $at) -lt 0.00001) { $true } } 'five-second step' 4 | Out-Null
+            }
+            Test-SeekPicture 0 'cyan'
+            return
+        }
     }
     throw "No seek pixel within the first frame after a five-second boundary: $bounds"
 }
@@ -157,11 +167,11 @@ try {
         $path = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo/comments/sm9.json'
         $lock = [IO.File]::Open($path, 'Open', 'Read', 'None')
         try {
-            Invoke-PlayerButton '再読み込み'
+            Invoke-PlayerMenuItem '再読み込み'
             Test-OfflineSource 'sm9' $invalid
             Test-SeekPicture 0 'hidden'
         } finally { $lock.Dispose() }
-        Invoke-PlayerButton '再読み込み'
+        Invoke-PlayerMenuItem '再読み込み'
         Test-OfflineSource 'sm9' $two
         Test-SeekPicture 0 'yellow'
         Set-OfflineID 'sm10' $missing 'hidden'

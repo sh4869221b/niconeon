@@ -4,7 +4,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 
 function Set-CommentSize([int]$From, [string]$To, [switch]$Invalid) {
-    Invoke-PlayerButton "文字サイズ $From"
+    Invoke-PlayerMenuItem "文字サイズ $From"
     $field = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'font size input'
     $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     if ($value.Current.Value -cne "$From") { throw 'Wrong current size in editor' }
@@ -21,7 +21,7 @@ function Set-CommentSize([int]$From, [string]$To, [switch]$Invalid) {
             $To = "$From"
         }
     }
-    Wait-ForControl { Find-NamedElement $window "文字サイズ $To" } "font size $To" | Out-Null
+    Test-PlayerMenuItem "文字サイズ $To"
 }
 
 # The bottom quarter of the movie has no white pixels. Only the demo's
@@ -142,7 +142,7 @@ Test-FontSession {
     Measure-Caption 15 39 $samples.custom (15/26) | Out-Null
     Send-LocalDrop $replacement
     Wait-ForSwitch $replacement
-    Wait-ForControl { Find-NamedElement $window '文字サイズ 39' } 'size after switch' | Out-Null
+    Test-PlayerMenuItem '文字サイズ 39'
     Select-Speed '1.15×'
     Switch-Danmaku 'Off'
 }
