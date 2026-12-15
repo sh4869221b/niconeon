@@ -30,6 +30,10 @@ func TestDanmakuCommands(t *testing.T) {
 
 // Inject fractional text metrics independently of installed fonts.
 func placeMeasured(width, height float32, items ...plannedComment) []plannedComment {
+	return measuredPlan(width, height, items, true)
+}
+
+func measuredPlan(width, height float32, items []plannedComment, groupBursts bool) []plannedComment {
 	cues := make([]danmakuCue, len(items))
 	d := danmakuOverlay{width: width, height: height, measures: make(map[commentMeasureKey]commentMeasure)}
 	for i, item := range items {
@@ -38,6 +42,11 @@ func placeMeasured(width, height float32, items ...plannedComment) []plannedComm
 		d.measures[cues[i].measureKey()] = commentMeasure{width: item.width, height: item.height, fitWidth: width}
 	}
 	d.placement.restart(cues, 0, true)
+	if !groupBursts {
+		for i := range d.placement.boxes {
+			d.placement.boxes[i].burst = nil
+		}
+	}
 	for i, cue := range cues {
 		d.placeCue(cues, i, d.measure(cue))
 	}
@@ -198,10 +207,10 @@ func TestDanmakuFreeBandAndLeastOverlap(t *testing.T) {
 	const height = 8
 	var p danmakuPlacement
 	for mask := 0; mask < 1<<height; mask++ {
-		p.bands = p.bands[:0]
+		p.edges = p.edges[:0]
 		for k := height - 1; k >= 0; k-- {
 			if mask&(1<<k) != 0 {
-				p.bands = append(p.bands, verticalBand{float32(k), float32(k + 1), true})
+				p.addBand(float32(k), float32(k+1), true)
 			}
 		}
 		for h := 1; h <= height; h++ {
@@ -233,11 +242,16 @@ func TestDanmakuFreeBandAndLeastOverlap(t *testing.T) {
 		}
 	}
 	// Account for every caption in a crowded band, including overflows.
-	p.bands = []verticalBand{{0, 5, true}, {0, 5, true}, {5, 8, true}}
+	p.edges = p.edges[:0]
+	p.addBand(0, 5, true)
+	p.addBand(0, 5, true)
+	p.addBand(5, 8, true)
 	if y := p.chooseY(4, height); y != 4 {
 		t.Fatalf("overlapping the crowded edge, got y=%g", y)
 	}
-	p.bands = []verticalBand{{0, 4, false}, {4, 8, true}}
+	p.edges = p.edges[:0]
+	p.addBand(0, 4, false)
+	p.addBand(4, 8, true)
 	if y := p.chooseY(4, height); y != 0 {
 		t.Fatalf("did not give up a margin to prevent an actual collision, got y=%g", y)
 	}
@@ -328,4 +342,56 @@ func TestDanmakuHorizontalGap(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Same start does not imply identical widths. Later labels can pass
+// through part of a burst while clearing the rest of it.
+func TestDanmakuBurstIndividualPositions(t *testing.T) {
+	var items []plannedComment
+	for _, at := range []int64{-1000, 0, 91, 950, 2300, 3200, 4500} {
+		for i := range 31 {
+			pos, lifetime := scrollComment, scrollLifetime
+			if i < 5 && at >= 0 {
+				pos, lifetime = topComment, fixedLifetime
+				if i%2 == 1 {
+					pos = bottomComment
+				}
+			}
+			items = append(items, plannedComment{position: pos, commentBox: commentBox{
+				start: at, end: at + lifetime, width: float32(1+i*157%9600) / 8, height: float32(53+i*17%297) / 4,
+			}})
+		}
+	}
+	for _, height := range []float32{180, 360, 480.125} {
+		got := measuredPlan(853.375, height, items, true)
+		want := measuredPlan(853.375, height, items, false)
+		for i, b := range got {
+			if b.commentBox != want[i].commentBox {
+				t.Fatalf("height %g row %d: burst %+v, individual %+v", height, i, b.commentBox, want[i].commentBox)
+			}
+		}
+	}
+}
+
+// Exercise the full supported simultaneous burst without involving
+// font measurement or rasterization. No wall-clock threshold.
+func TestDanmakuFullBurstPlacement(t *testing.T) {
+	cues := make([]danmakuCue, nativeCommentLimit)
+	for i := range cues {
+		cues[i] = danmakuCue{row: uint16(i), end: scrollLifetime}
+	}
+	d := danmakuOverlay{width: 640, height: 360}
+	d.placement.restart(cues, 0, true)
+	peak := 0
+	for i, cue := range cues {
+		b := d.placeCue(cues, i, commentMeasure{width: 100, height: 26})
+		if b.row != cue.row || b.end != scrollLifetime || b.y < 0 || b.y+b.height > d.height {
+			t.Fatalf("missing or clipped placement at %d: %+v", i, b)
+		}
+		peak = max(peak, len(d.placement.edges))
+		if i >= 512 && peak >= i {
+			t.Fatalf("re-expanded the simultaneous burst at %d: %d edges", i, peak)
+		}
+	}
+	t.Logf("%d simultaneous 100x26 boxes placed at 640x360, peak %d vertical edges", len(cues), peak)
 }

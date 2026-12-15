@@ -11,13 +11,13 @@ type plannedComment struct {
 	commentBox
 	position commentPosition
 	visited  bool
+	burst    *placementBurst
 }
 
 type danmakuPlacement struct {
 	boxes     []plannedComment
 	nextFixed int
 	// Scratch for one placement. No glyphs or source text are retained.
-	bands []verticalBand
 	edges []overlapEdge
 }
 
@@ -28,6 +28,21 @@ func (p *danmakuPlacement) restart(cues []danmakuCue, ms int64, resized bool) in
 	if resized || len(p.boxes) != len(cues) {
 		p.boxes = slices.Grow(p.boxes[:0], len(cues))[:len(cues)]
 		clear(p.boxes)
+		for first := 0; first < len(cues); {
+			end := first + 1
+			c := cues[first]
+			for end < len(cues) && cues[end].start == c.start && cues[end].end == c.end &&
+				(cues[end].style.position == scrollComment) == (c.style.position == scrollComment) {
+				end++
+			}
+			if end > first+1 {
+				burst := &placementBurst{first: first}
+				for i := first; i < end; i++ {
+					p.boxes[i].burst = burst
+				}
+			}
+			first = end
+		}
 	}
 	first, _ := slices.BinarySearchFunc(cues, ms-scrollLifetime+1, func(c danmakuCue, t int64) int {
 		return cmp.Compare(c.start, t)
@@ -68,8 +83,8 @@ func (d *danmakuOverlay) placeCue(cues []danmakuCue, i int, m commentMeasure) co
 	return p.place(cues, i, end, m, d.width, d.height)
 }
 
-// Reserving space is not an entrance. Leave the prepared dimensions
-// available until measureLayout admits that caption to the paint list.
+// Leave prepared dimensions available until measureLayout admits
+// the reserved caption to the paint list.
 func (d *danmakuOverlay) reservationMeasure(c danmakuCue) commentMeasure {
 	key := c.measureKey()
 	if m, ok := d.cachedMeasure(key); ok {
@@ -86,38 +101,104 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 	c := &p.boxes[i]
 	c.commentBox = commentBox{row: cue.row, start: cue.start, end: cue.end, width: m.width, height: m.height}
 	c.position = cue.style.position
-	if c.width <= 0 || c.height <= 0 || c.height >= height {
+	if c.width <= 0 || c.height <= 0 {
 		return c.commentBox
 	}
-	p.bands = p.bands[:0]
-	for j := end - 1; j >= 0 && cues[j].start+scrollLifetime > c.start; j-- {
-		b := &p.boxes[j]
-		// Fixed captions see only earlier fixed captions. A seek can
-		// leave later moving captions cached, but they never take priority.
-		if j == i || b.width <= 0 || b.height <= 0 || b.end <= c.start ||
-			b.position == scrollComment && (c.position != scrollComment || j > i) {
-			continue
-		}
-		gap := c.horizontalGap(*b, width)
-		if gap >= max(4, height/30) {
-			continue
-		}
-		top, bottom := b.y, b.y+b.height
+	if c.height < height {
+		p.collect(cues, i, end, width, max(4, height/30))
 		if c.position == bottomComment {
-			top, bottom = height-bottom, height-top
+			// Search from the bottom using the same preferred-edge rule.
+			for j := range p.edges {
+				e := &p.edges[j]
+				e.y, e.delta = height-e.y, -e.delta
+			}
+			c.y = height - c.height - p.chooseY(c.height, height)
+		} else {
+			c.y = p.chooseY(c.height, height)
 		}
-		p.bands = append(p.bands, verticalBand{top, bottom, gap < labelWidthAllowance})
 	}
-	y := p.chooseY(c.height, height)
-	if c.position == bottomComment {
-		y = height - c.height - y
+	if c.burst != nil {
+		c.burst.add(c.commentBox)
 	}
-	c.y = y
 	return c.commentBox
 }
 
+// A run of simultaneous entrances has a common lifetime and motion type.
+// Aggregate the vertical coverage as each caption enters.
+// Widths can differ, so later crossings may still need individual boxes.
+type placementBurst struct {
+	first              int
+	minWidth, maxWidth float32
+	edges              []overlapEdge
+}
+
+func (b *placementBurst) add(c commentBox) {
+	if b.minWidth == 0 || c.width < b.minWidth {
+		b.minWidth = c.width
+	}
+	b.maxWidth = max(b.maxWidth, c.width)
+	b.change(c.y, 1)
+	b.change(c.y+c.height, -1)
+}
+
+func (b *placementBurst) change(y float32, delta int) {
+	i, found := slices.BinarySearchFunc(b.edges, y, func(e overlapEdge, y float32) int { return cmp.Compare(e.y, y) })
+	if !found {
+		b.edges = slices.Insert(b.edges, i, overlapEdge{y: y, delta: delta})
+		return
+	}
+	b.edges[i].delta += delta
+	if b.edges[i].delta == 0 {
+		b.edges = slices.Delete(b.edges, i, i+1)
+	}
+}
+
+func (p *danmakuPlacement) collect(cues []danmakuCue, i, end int, width, margin float32) {
+	c := &p.boxes[i]
+	p.edges = p.edges[:0]
+	for end > 0 && cues[end-1].start+scrollLifetime > c.start {
+		first := end - 1
+		burst := p.boxes[first].burst
+		if burst != nil {
+			first = burst.first
+		}
+		group := p.boxes[first:end]
+		end = first
+		b := group[0]
+		// A seek can leave later moving captions cached. They never
+		// take priority over an earlier one or a fixed caption.
+		if b.end <= c.start || b.position == scrollComment && (c.position != scrollComment || first > i) {
+			continue
+		}
+		if burst != nil {
+			// With the same start and end, increasing the width extends
+			// both horizontal edges outwards at any given media time.
+			// If the narrowest crosses, all cross. If even the widest
+			// clears the margin, none need to reserve space.
+			b.width = burst.minWidth
+			if c.horizontalGap(b, width) < labelWidthAllowance {
+				p.edges = append(p.edges, burst.edges...)
+				continue
+			}
+			b.width = burst.maxWidth
+			if c.horizontalGap(b, width) >= margin {
+				continue
+			}
+		}
+		for j := range group {
+			prev := &group[j]
+			if prev == c || prev.width <= 0 || prev.height <= 0 {
+				continue
+			}
+			if gap := c.horizontalGap(*prev, width); gap < margin {
+				p.addBand(prev.y, prev.y+prev.height, gap < labelWidthAllowance)
+			}
+		}
+	}
+}
+
 // The signed gap of two linearly moving intervals over their shared
-// lifetime. A nonnegative gap requires the SAME interval to stay to the
+// lifetime. A nonnegative gap requires the same interval to stay to the
 // left at both ends. This catches passes even between two clear endpoints.
 func (c plannedComment) horizontalGap(b plannedComment, width float32) float32 {
 	delta := func(at int64) float32 {
@@ -127,26 +208,35 @@ func (c plannedComment) horizontalGap(b plannedComment, width float32) float32 {
 	return max(min(a, z)-b.width, -max(a, z)-c.width)
 }
 
-type verticalBand struct {
-	top, bottom float32
-	crosses     bool // actual intersection, not just the preferred horizontal margin
+// Between two consecutive edges the number of overlapping labels is
+// constant. Optional edges only enforce the preferred horizontal gap.
+type overlapEdge struct {
+	y          float32
+	delta      int
+	marginOnly bool
 }
 
-// Work from the preferred edge (bottom for shita) in measured coordinates.
-// Keep room for the outline if possible, then try without optional margins.
+func (p *danmakuPlacement) addBand(top, bottom float32, crosses bool) {
+	p.edges = append(p.edges, overlapEdge{top, 1, !crosses}, overlapEdge{bottom, -1, !crosses})
+}
+
+// Keep room for the outline if possible, then retry without margins.
 func (p *danmakuPlacement) chooseY(h, height float32) float32 {
-	slices.SortFunc(p.bands, func(a, b verticalBand) int { return cmp.Compare(a.top, b.top) })
+	slices.SortFunc(p.edges, func(a, b overlapEdge) int { return cmp.Compare(a.y, b.y) })
 	limit := height - h
 	for _, gap := range [...]float32{2 * max(1, height/280), 0} {
-		y := float32(0)
-		for _, b := range p.bands {
-			if gap == 0 && !b.crosses {
+		y, depth := float32(0), 0
+		for _, e := range p.edges {
+			if gap == 0 && e.marginOnly {
 				continue
 			}
-			if y+h+gap <= b.top {
+			if depth == 0 && y+h+gap <= e.y {
 				break
 			}
-			y = max(y, b.bottom+gap)
+			depth += e.delta
+			if depth == 0 {
+				y = max(y, e.y+gap)
+			}
 		}
 		if y <= limit {
 			return y
@@ -155,33 +245,35 @@ func (p *danmakuPlacement) chooseY(h, height float32) float32 {
 	return p.leastOverlap(h, limit)
 }
 
-type overlapEdge struct {
-	y     float32
-	delta int
-}
-
-// With no free band, minimize the sum of intersecting heights, counting
-// each crossing caption (including previous overflows). As the box moves
-// down, the cost grows by the coverage at its lower edge and shrinks by
-// the coverage at its upper edge. Only these four events can change that
-// slope. Equal minima keep the first position from the preferred edge.
+// Minimize the sum of intersecting heights, including prior overflows.
+// The slope of that sum is the coverage at y+h minus the coverage at y.
+// Sweep those two sets of events together, keeping the first minimum.
 func (p *danmakuPlacement) leastOverlap(h, limit float32) float32 {
-	p.edges = p.edges[:0]
-	for _, b := range p.bands {
-		if b.crosses {
-			p.edges = append(p.edges, overlapEdge{b.top - h, 1}, overlapEdge{b.bottom - h, -1},
-				overlapEdge{b.top, -1}, overlapEdge{b.bottom, 1})
-		}
-	}
-	slices.SortFunc(p.edges, func(a, b overlapEdge) int { return cmp.Compare(a.y, b.y) })
 	var prev, best float32
 	var slope int
 	var cost, lowest float64 // relative to cost at zero
-	for _, e := range p.edges {
+	edges := p.edges
+	for top, bottom := 0, 0; top < len(edges); {
+		var e overlapEdge
+		if bottom < len(edges) && edges[bottom].y-h <= edges[top].y {
+			e = edges[bottom]
+			e.y -= h
+			bottom++
+		} else {
+			e = edges[top]
+			e.delta = -e.delta
+			top++
+		}
+		if e.marginOnly {
+			continue
+		}
 		y := min(limit, max(0, e.y))
 		cost += float64(slope) * (float64(y) - float64(prev))
 		if cost < lowest {
 			best, lowest = y, cost
+		}
+		if y == limit {
+			break
 		}
 		slope += e.delta
 		prev = y
