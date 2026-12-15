@@ -270,6 +270,7 @@ func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue,
 		return
 	}
 	d.labels = ctx.TextLabels()
+	d.prewarm.drawFrame = ctx.Now()
 	if d.prewarm.setScale(ctx.RenderScale()) {
 		d.metricsScaleChanged = true
 	}

@@ -374,47 +374,62 @@ func TestDanmakuBurstIndividualPositions(t *testing.T) {
 	}
 }
 
-// Reference for the time indexes. Reserve fixed captions first, then
-// inspect every eligible predecessor at the two shared-time endpoints.
+// Independently sort by placement priority, then inspect every previous
+// caption. A moving label yields to the next four fixed labels. The
+// entrance and paint order is unchanged.
 func individualPositions(width, height float32, items []plannedComment) []plannedComment {
 	boxes := slices.Clone(items)
+	order, priority := make([]int, len(items)), make([]int, len(items))
+	fixed := 0
 	for i := range boxes {
 		boxes[i].row = uint16(i)
-	}
-	var p danmakuPlacement
-	for _, moving := range []bool{false, true} {
-		for i, c := range boxes {
-			if (c.position == scrollComment) != moving || c.height >= height {
-				continue
-			}
-			p.edges = p.edges[:0]
-			for j, b := range boxes {
-				if b.end <= c.start || b.start >= c.end {
-					continue
-				}
-				if b.position == scrollComment {
-					if !moving || j >= i {
-						continue
-					}
-				} else if !moving && j >= i {
-					continue
-				}
-				if gap := c.horizontalGap(b, width); gap < max(4, height/30) {
-					top, bottom := b.y, b.y+b.height
-					if c.position == bottomComment {
-						top, bottom = height-bottom, height-top
-					}
-					p.addBand(top, bottom, gap < labelWidthAllowance)
-				}
-			}
-			y := p.chooseY(c.height, height)
-			if c.position == bottomComment {
-				y = height - c.height - y
-			}
-			boxes[i].y = y
+		order[i] = i
+		if boxes[i].position == scrollComment {
+			priority[i] = 2*(fixed+4) + 1
+		} else {
+			fixed++
+			priority[i] = 2 * fixed
 		}
 	}
+	slices.SortStableFunc(order, func(i, j int) int { return cmp.Compare(priority[i], priority[j]) })
+	var p danmakuPlacement
+	for n, i := range order {
+		c := boxes[i]
+		if c.height >= height {
+			continue
+		}
+		p.edges = p.edges[:0]
+		for _, j := range order[:n] {
+			b := boxes[j]
+			if b.end <= c.start || b.start >= c.end {
+				continue
+			}
+			if gap := c.horizontalGap(b, width); gap < max(4, height/30) {
+				top, bottom := b.y, b.y+b.height
+				if c.position == bottomComment {
+					top, bottom = height-bottom, height-top
+				}
+				p.addBand(top, bottom, gap < labelWidthAllowance)
+			}
+		}
+		y := p.chooseY(c.height, height)
+		if c.position == bottomComment {
+			y = height - c.height - y
+		}
+		boxes[i].y = y
+	}
 	return boxes
+}
+
+func TestDanmakuLaterFixedAvoidsMoving(t *testing.T) {
+	move := plannedComment{commentBox: commentBox{end: scrollLifetime, width: 80, height: 35}}
+	fixed := plannedComment{position: bottomComment, commentBox: commentBox{start: 1000, end: 4000, width: 90, height: 30}}
+	top := fixed
+	top.position = topComment
+	boxes := placeMeasured(640, 360, move, fixed, fixed, fixed, fixed, top)
+	if len(boxes) != 6 || boxes[0].y != 0 || boxes[5].y < move.height || boxes[5].y >= 100 {
+		t.Fatalf("fifth fixed caption did not avoid the earlier crossing: %+v", boxes)
+	}
 }
 
 func TestDanmakuIndexAfterSeek(t *testing.T) {
@@ -520,9 +535,18 @@ func TestDanmakuMixedFixedWidths(t *testing.T) {
 			}
 		}
 		if !staggered {
+			// Later fixed labels query the whole moving group at once.
+			for _, g := range d.placement.scrolling {
+				if g.child[0] != nil {
+					t.Fatal("re-expanded identical moving paths")
+				}
+			}
+			// Check the reverse query independently of the lookahead cap.
 			// Each aggregate splits at most once into all-wide and
 			// all-narrow groups. The paint list retains the input order.
+			d.placement.edges = d.placement.edges[:0]
 			for _, g := range d.placement.fixed {
+				g.collect(&d.placement, d.placement.boxes[0], len(cues), 640, 12)
 				if len(g.rows) > 1 && (g.child[0] == nil || g.child[1] == nil || g.child[0].child[0] != nil || g.child[1].child[0] != nil ||
 					g.child[0].maxWidth != 48 || g.child[1].minWidth != 624) {
 					t.Fatalf("width partition failed for %d fixed captions", len(g.rows))

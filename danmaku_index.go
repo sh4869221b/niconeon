@@ -121,30 +121,30 @@ func (s *scrollIndex) collect(p *danmakuPlacement, cues []danmakuCue, i int, wid
 	}
 }
 
-// Fixed captions can already be reserved beyond the current frame.
-// Keep disjoint power-of-two groups of assigned indices. A new caption
+// For crossings with fixed captions, keep disjoint power-of-two
+// groups of assigned indices of each motion type. A new caption
 // only changes the groups it joins. Within a group we may partition by
 // width as well as time without changing placement or paint order.
-type fixedGroup struct {
+type placementGroup struct {
 	rows               []int
-	child              [2]*fixedGroup
+	child              [2]*placementGroup
 	first, last        int
 	minWidth, maxWidth float32
 	bands              coverage
 }
 
-func (p *danmakuPlacement) indexFixed(i int) {
+func (p *danmakuPlacement) addGroup(groups []*placementGroup, i int) []*placementGroup {
 	rows := []int{i}
-	for n := len(p.fixed); n > 0 && len(p.fixed[n-1].rows) == len(rows); n-- {
-		rows = append(p.fixed[n-1].rows, rows...)
-		p.fixed[n-1] = nil
-		p.fixed = p.fixed[:n-1]
+	for n := len(groups); n > 0 && len(groups[n-1].rows) == len(rows); n-- {
+		rows = append(groups[n-1].rows, rows...)
+		groups[n-1] = nil
+		groups = groups[:n-1]
 	}
-	p.fixed = append(p.fixed, summarizeFixed(p.boxes, rows))
+	return append(groups, summarizeGroup(p.boxes, rows))
 }
 
-func summarizeFixed(boxes []plannedComment, rows []int) *fixedGroup {
-	g := &fixedGroup{rows: rows, first: rows[0], last: rows[0], minWidth: boxes[rows[0]].width}
+func summarizeGroup(boxes []plannedComment, rows []int) *placementGroup {
+	g := &placementGroup{rows: rows, first: rows[0], last: rows[0], minWidth: boxes[rows[0]].width}
 	for _, i := range rows {
 		b := boxes[i].commentBox
 		g.first, g.last = min(g.first, i), max(g.last, i)
@@ -154,7 +154,7 @@ func summarizeFixed(boxes []plannedComment, rows []int) *fixedGroup {
 	return g
 }
 
-func (f *fixedGroup) collect(p *danmakuPlacement, c plannedComment, end int, width, margin float32) {
+func (f *placementGroup) collect(p *danmakuPlacement, c plannedComment, end int, width, margin float32) {
 	if f.first >= end || p.boxes[f.last].end <= c.start {
 		return
 	}
@@ -166,15 +166,18 @@ func (f *fixedGroup) collect(p *danmakuPlacement, c plannedComment, end int, wid
 		return
 	}
 	if f.last < end && a.end > c.start {
-		if c.position != scrollComment {
+		if c.position != scrollComment && a.position != scrollComment {
 			p.include(f.bands, false)
 			return
 		}
-		// The moving label is furthest right at the earliest start
-		// and furthest left at the latest end. Check the widest fixed
-		// text for a guaranteed miss, the narrowest for a guaranteed hit.
-		left := (width - f.maxWidth) / 2
-		best := max(c.x(min(c.end, b.end), width)-left-f.maxWidth, left-c.x(max(c.start, a.start), width)-c.width)
+		// For either crossing direction, delaying the other label
+		// decreases the first signed gap and increases the second.
+		// The widest label bounds both gaps from below, the narrowest
+		// bounds them from above. Descend only if the bounds disagree.
+		a.width, b.width = f.maxWidth, f.maxWidth
+		_, firstGap := c.sideGaps(a, width)
+		lastGap, _ := c.sideGaps(b, width)
+		best := max(firstGap, lastGap)
 		if best >= margin {
 			return
 		}
@@ -190,7 +193,11 @@ func (f *fixedGroup) collect(p *danmakuPlacement, c plannedComment, end int, wid
 	// first and last entries with half the difference in fixed widths.
 	// Split by time at lifetime boundaries.
 	if f.child[0] == nil {
-		dx := float32(b.start-a.start) * (width + c.width) / float32(scrollLifetime)
+		movingWidth := c.width
+		if a.position == scrollComment {
+			movingWidth = f.maxWidth
+		}
+		dx := float32(b.start-a.start) * (width + movingWidth) / float32(scrollLifetime)
 		if f.last < end && a.end > c.start && dx < (f.maxWidth-f.minWidth)/2 {
 			slices.SortFunc(f.rows, func(i, j int) int {
 				if order := cmp.Compare(p.boxes[i].width, p.boxes[j].width); order != 0 {
@@ -202,8 +209,8 @@ func (f *fixedGroup) collect(p *danmakuPlacement, c plannedComment, end int, wid
 			slices.Sort(f.rows)
 		}
 		mid := len(f.rows) / 2
-		f.child[0] = summarizeFixed(p.boxes, f.rows[:mid])
-		f.child[1] = summarizeFixed(p.boxes, f.rows[mid:])
+		f.child[0] = summarizeGroup(p.boxes, f.rows[:mid])
+		f.child[1] = summarizeGroup(p.boxes, f.rows[mid:])
 	}
 	for _, child := range f.child {
 		child.collect(p, c, end, width, margin)

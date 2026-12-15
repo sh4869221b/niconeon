@@ -14,10 +14,10 @@ type plannedComment struct {
 }
 
 type danmakuPlacement struct {
-	boxes     []plannedComment
-	nextFixed int
-	moving    [2]scrollIndex // actual width, then preferred horizontal margin
-	fixed     []*fixedGroup
+	boxes            []plannedComment
+	fixedOrder       []int
+	moving           [2]scrollIndex // actual width, then preferred horizontal margin
+	fixed, scrolling []*placementGroup
 	// Scratch for one placement. No glyphs or source text are retained.
 	edges, scratch []overlapEdge
 }
@@ -30,7 +30,13 @@ func (p *danmakuPlacement) restart(cues []danmakuCue, ms int64, resized bool) in
 		p.boxes = slices.Grow(p.boxes[:0], len(cues))[:len(cues)]
 		clear(p.boxes)
 		p.moving = [2]scrollIndex{}
-		p.fixed = nil
+		p.fixed, p.scrolling = nil, nil
+		p.fixedOrder = p.fixedOrder[:0]
+		for i, c := range cues {
+			if c.style.position != scrollComment {
+				p.fixedOrder = append(p.fixedOrder, i)
+			}
+		}
 	}
 	first, _ := slices.BinarySearchFunc(cues, ms-scrollLifetime+1, func(c danmakuCue, t int64) int {
 		return cmp.Compare(c.start, t)
@@ -43,7 +49,6 @@ func (p *danmakuPlacement) restart(cues []danmakuCue, ms int64, resized bool) in
 			first--
 		}
 	}
-	p.nextFixed = first
 	return first
 }
 
@@ -53,20 +58,22 @@ func (d *danmakuOverlay) placeCue(cues []danmakuCue, i int, m commentMeasure) co
 	if p.boxes[i].end != 0 {
 		return p.boxes[i].commentBox
 	}
-	// Reserve fixed captions in their own entrance order, including any
-	// that start during this crossing. Only the moving text yields to
-	// them. No visible caption has to jump when a new one appears.
+	// Grant priority to the next four fixed captions along this path.
+	// All entrances processed in a frame refer to at most the same four
+	// still-future slots. Count slots even on cache hits so a cold seek
+	// and warm playback make exactly the same decisions.
 	end := i
 	if cues[i].style.position == scrollComment {
-		p.nextFixed = max(p.nextFixed, i+1)
-		for p.nextFixed < len(cues) && cues[p.nextFixed].start < cues[i].end {
-			j := p.nextFixed
-			p.nextFixed++
-			if cues[j].style.position != scrollComment && p.boxes[j].end == 0 {
-				p.place(cues, j, j, d.reservationMeasure(cues[j]), d.width, d.height)
+		first, _ := slices.BinarySearch(p.fixedOrder, i)
+		for _, j := range p.fixedOrder[first:min(first+danmakuMeasuresPerFrame, len(p.fixedOrder))] {
+			if cues[j].start >= cues[i].end {
+				break
 			}
+			if p.boxes[j].end == 0 {
+				p.place(cues, j, i, d.reservationMeasure(cues[j]), d.width, d.height)
+			}
+			end = j + 1
 		}
-		end = p.nextFixed
 	}
 	return p.place(cues, i, end, m, d.width, d.height)
 }
@@ -81,7 +88,13 @@ func (d *danmakuOverlay) reservationMeasure(c danmakuCue) commentMeasure {
 	if m, ok := d.prewarm.prepared[key]; ok {
 		return m
 	}
-	return d.measureUncached(key)
+	// Required geometry gets this frame's lookahead allowance. Do not
+	// start an additional speculative pass. Cache the numeric result so
+	// repeated text and the eventual entrance do not measure it again.
+	if c.start > d.last {
+		d.prewarm.frame = d.prewarm.drawFrame
+	}
+	return d.measure(c)
 }
 
 func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure, width, height float32) commentBox {
@@ -95,12 +108,20 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 	if c.height < height {
 		p.edges = p.edges[:0]
 		margin := max(4, height/30)
+		fixedEnd := i
 		if c.position == scrollComment {
+			fixedEnd = end
 			p.moving[0].collect(p, cues, i, width, labelWidthAllowance, false)
 			p.moving[1].collect(p, cues, i, width, margin, true)
+		} else {
+			// A later fixed caption avoids moving labels that were already
+			// placed before it got priority. Never move a visible comment.
+			for _, group := range p.scrolling {
+				group.collect(p, *c, end, width, margin)
+			}
 		}
 		for _, group := range p.fixed {
-			group.collect(p, *c, end, width, margin)
+			group.collect(p, *c, fixedEnd, width, margin)
 		}
 		if c.position == bottomComment {
 			// Search from the bottom using the same preferred-edge rule.
@@ -115,7 +136,9 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 		}
 	}
 	if c.position != scrollComment {
-		p.indexFixed(i)
+		p.fixed = p.addGroup(p.fixed, i)
+	} else if len(p.fixedOrder) > danmakuMeasuresPerFrame {
+		p.scrolling = p.addGroup(p.scrolling, i)
 	}
 	return c.commentBox
 }
@@ -124,11 +147,16 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 // lifetime. A nonnegative gap requires the same interval to stay to the
 // left at both ends. This catches passes even between two clear endpoints.
 func (c plannedComment) horizontalGap(b plannedComment, width float32) float32 {
+	left, right := c.sideGaps(b, width)
+	return max(left, right)
+}
+
+func (c plannedComment) sideGaps(b plannedComment, width float32) (float32, float32) {
 	delta := func(at int64) float32 {
 		return c.left(at, width, c.position) - b.left(at, width, b.position)
 	}
 	a, z := delta(max(c.start, b.start)), delta(min(c.end, b.end))
-	return max(min(a, z)-b.width, -max(a, z)-c.width)
+	return min(a, z) - b.width, -max(a, z) - c.width
 }
 
 // Between two consecutive edges the number of overlapping labels is
