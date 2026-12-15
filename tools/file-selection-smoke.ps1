@@ -138,6 +138,9 @@ function Test-PackagedSelection {
     Wait-FileSelection 2043 1
     Click-FileRow 2047 -Ctrl
     Wait-FileSelection 2047 2
+    # The last row can overlap the next test player's seek bar on screen.
+    # Move off it so a hover hint cannot cover the caption measurement.
+    [TrialDrop]::Move($app.Id, $panel.Left + 6, $panel.Top + 6)
     Invoke-PlayerButton '昇順'
     Wait-ForControl {
         $first = (Find-NamedElement $window $fileLabels[2047]).Current.BoundingRectangle
@@ -162,10 +165,20 @@ function Test-PackagedSelection {
             $panel.Equals((Get-FilePanel))) { $true }
     } 'F11 restored maximized player and panel' 5 | Out-Null
     $position = Get-PlayerRange '再生位置'
-    Wait-FileSelection 2047 2 -IgnoreFocus
+    Wait-FileSelection 2047 2
     Wait-FileSelection 2043 2 -IgnoreFocus
-    Write-Output "Selected files 2047 and 2043 kept across sort, focus transfer and F11 to $screen and back to $bounds"
+    [TrialDrop]::Chord($app.Id, $handle, $false, [PresetKey]::Down)
+    Wait-FileSelection 2046 2
+    Wait-FileSelection 2047 2 -IgnoreFocus
+    Wait-FileSelection 2043 2 -Removed -IgnoreFocus
+    Write-Output "Selected 2047 and 2043 through sort, focus transfer and F11 to $screen and back to $bounds. Shift+Down selected 2047 and 2046"
     Test-FolderPlayback 'Selection through sort, focus and F11'
+    # End the continuity measurement before deliberately rewinding. Verify
+    # actual overlay pixels again in the restored split, not just the toggle.
+    Pause-AtStart -Exact | Out-Null
+    Test-SeekPicture 0 'yellow' -Split
+    Invoke-PlayerButton '再生'
+    Test-SeekPicture 0 'yellow' -Split -Playing
     Invoke-PlayerButton '親フォルダーへ'
     Wait-ForControl { Find-NamedElement $window '選択 0 件' } 'no selection in parent folder' 5 | Out-Null
 }

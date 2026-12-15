@@ -246,10 +246,38 @@ func TestFolderSelectionTabAndArrow(t *testing.T) {
 	if b.dir != child.path || b.list != nil || !a.current.stream.Playing() {
 		t.Fatalf("wrong folder or playback after Space on the folder button: %q", b.dir)
 	}
+	v.Key(0, ui.KeySpace)
+	if !a.current.stream.Playing() || !controlFocused(v, "ファイル一覧") {
+		t.Fatal("folder navigation leaked Space to playback while reading")
+	}
 	waitFor(t, updates)()
 	v.Frame()
-	if !v.HasText("このフォルダーは空です") {
-		t.Fatal("did not reach the chosen child")
+	v.Key(0, ui.KeySpace)
+	if !v.HasText("このフォルダーは空です") || !a.current.stream.Playing() {
+		t.Fatal("lost panel focus in the empty child")
+	}
+
+	if err := os.WriteFile(filepath.Join(child.path, "本編.mp4"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, leave := range []bool{false, true} {
+		click(t, v, "親フォルダーへ")
+		waitFor(t, updates)()
+		v.Frame()
+		click(t, v, "フォルダー "+child.name)
+		if leave {
+			tabToControl(t, v, "再生位置")
+		}
+		waitFor(t, updates)()
+		v.Frame()
+		if leave {
+			if !controlFocused(v, "再生位置") {
+				t.Fatal("a delayed read took focus from the player")
+			}
+		} else {
+			v.Key(0, ui.KeyDown)
+			checkSelection(t, v, b, filepath.Join(child.path, "本編.mp4"))
+		}
 	}
 }
 
@@ -302,6 +330,34 @@ func TestFileSelectionSortWhileMoving(t *testing.T) {
 	if s := a.current.stream; !s.Playing() || s.Position() != 2*time.Second || s.Rate() != 2 {
 		t.Fatal("sorting or moving in the list affected playback")
 	}
+}
+
+func TestFileSelectionRestoreSplit(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	b := &a.panel
+	b.open, b.rows = true, selectionRows(200)
+	show := true
+	v := ui.NewTester(func(c *ui.Context) {
+		a.drawPanes(c, show, func(ui.Element) { ui.Button(c, "開く") })
+	}, 1060, 720)
+	roundTrip := func() {
+		show = false
+		v.Frame()
+		v.Key(ui.Ctrl, ui.KeyA)
+		show = true
+		v.Frame()
+	}
+	click(t, v, "ファイル "+b.rows[0].name)
+	v.Key(0, ui.KeyEnd)
+	roundTrip()
+	checkSelection(t, v, b, b.rows[199].path)
+	v.Key(ui.Shift, ui.KeyUp)
+	checkSelection(t, v, b, b.rows[198].path, b.rows[199].path)
+	click(t, v, "開く")
+	roundTrip()
+	v.Key(0, ui.KeyUp)
+	checkSelection(t, v, b, b.rows[198].path, b.rows[199].path)
 }
 
 func TestFileSelectionVisitAndRefresh(t *testing.T) {

@@ -28,9 +28,10 @@ type filePanel struct {
 // One visit owns the selection. A new visit, even a refresh of the
 // same path, must not inherit a press, a range anchor or missing files.
 type folderList struct {
-	state    ui.ListState
-	selected ui.Selection[string]
-	cursor   int
+	state        ui.ListState
+	selected     ui.Selection[string]
+	cursor       int
+	restoreFocus bool
 }
 
 type folderJob struct {
@@ -157,6 +158,11 @@ func (b *filePanel) publishRows(rows []folderEntry) {
 }
 
 func (a *application) drawPanes(c *ui.Context, showPanel bool, player func(ui.Element)) {
+	// F11 only hides the list. Remember who held focus before the
+	// full-screen root takes the keys.
+	if l := a.panel.list; !showPanel && l != nil && l.state.Handle.FocusWithin(c) {
+		l.restoreFocus = true
+	}
 	// A new movie or a change of layout replaces the focused controls.
 	// Keep Shift+F10 and the Menu key available before any click or Tab.
 	layout := struct {
@@ -186,7 +192,7 @@ var folderColumns = []string{byName: "ファイル名", byModified: "更新日�
 
 func (a *application) drawFilePanel(c *ui.Context) {
 	b := &a.panel
-	ui.Column(c).Fill().Role(ui.RoleRegion).Label("ファイル一覧").Bind(&b.region).Padding(8).Gap(6).Children(func() {
+	ui.Column(c).Fill().Role(ui.RoleRegion).Label("ファイル一覧").Bind(&b.region).TabStop(false).Padding(8).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(4).Children(func() {
 			parent := filepath.Dir(b.dir)
 			if ui.Button(c, "親へ").Padding(6, 4).Grow(1).Label("親フォルダーへ").Disabled(b.dir == "" || parent == b.dir).Clicked() {
@@ -280,10 +286,19 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
 		if drawFolderEntry(r, entry, r.Index == l.cursor) {
+			// The folder button will disappear. Keep its focus in the
+			// panel while reading, including an empty or failed visit.
+			a.panel.region.Focus(c)
 			a.visitFolder(entry.path)
 			c.Invalidate()
 		}
 	})
+	// Restore after F11 or a folder visit. A delayed read must not
+	// reclaim focus if the user went back to the player in the meantime.
+	if l.restoreFocus || fresh && a.panel.region.Focused(c) {
+		list.Focus()
+		l.restoreFocus = false
+	}
 	if list.Changed() {
 		// Arrow keys also work from a folder's button. Don't leave Space
 		// or Enter targeting the old folder after moving to another row.
