@@ -139,6 +139,9 @@ func TestGuestDanmakuReproducesPicture(t *testing.T) {
 		}
 	}
 	p.toggle()
+	// As in the player controls, draw the pause before time advances.
+	// The single-frame decoder accounts for elapsed time on its next draw.
+	same("first paused frame")
 	view.Advance(time.Second)
 	same("pause")
 	p.setVisible(false)
