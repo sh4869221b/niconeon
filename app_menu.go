@@ -146,8 +146,9 @@ func (a *application) drawVideoID(c *ui.Context, p *playback) {
 				p.request(p.draft, a)
 				c.Invalidate()
 			}
-			if ui.Button(c, "閉じる").Clicked() {
+			if ui.Button(c, "閉じる").Clicked() || input.Shortcut(0, ui.KeyEscape) {
 				p.editing = false
+				c.Invalidate()
 			}
 		})
 		if p.invalidID {

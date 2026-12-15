@@ -96,13 +96,15 @@ function Test-PackagedMenu {
         Send-PresetKey Enter
         Wait-PresetFocus '動画ID'
         Send-PresetKey Escape
-        Wait-ForControl { if (!(Find-NamedElement $window '動画ID')) { $true } } 'dismissed ID editor' 4 | Out-Null
         try {
+            Wait-ForControl { if (!(Find-NamedElement $window '動画ID')) { $true } } 'dismissed ID editor' 4 | Out-Null
             Wait-ForControl { if ((Find-NamedElement $window 'メニュー').Current.HasKeyboardFocus) { $true } } 'focus on menu' 4 | Out-Null
         } catch {
             $focused = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
             $target = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $focused)
-            throw "Escape from ID editor returned focus to '$($target.Current.Name)' ($($target.Current.ControlType.ProgrammaticName))"
+            $controls = $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+            $names = ($controls | ForEach-Object { $_.Current.Name }) -join ' / '
+            throw "$_ Focus '$($target.Current.Name)' ($($target.Current.ControlType.ProgrammaticName)), controls $names"
         }
         Write-Output 'Escape restored focus to the seek slider from the menu and to the menu button from the ID editor'
         Test-PlaybackSpeed 'After canceling ID input' 1
