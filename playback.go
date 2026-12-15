@@ -22,7 +22,7 @@ type commentJob struct {
 // One owner per open file. Every field is UI-thread only. The worker
 // publishes a complete immutable cue slice through Window.Update.
 type playback struct {
-	file, sidecar                 string
+	file, folder, sidecar         string
 	startDeadline                 time.Duration
 	pendingRate                   float64
 	failure                       string

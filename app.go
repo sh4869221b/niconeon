@@ -96,6 +96,7 @@ func (a *application) close() {
 		return
 	}
 	a.closed = true
+	a.panel.cancel()
 	a.preferences, a.comments = nil, nil
 	if a.cache.queue != nil {
 		close(a.cache.queue)
@@ -122,16 +123,18 @@ func (a *application) choose() {
 }
 
 func (a *application) pickFile(title string, filter mygo.FileFilter, selected func([]string, error)) {
+	a.pick(mygo.OpenDialogOptions{Title: title, Filters: []mygo.FileFilter{filter}}, selected)
+}
+
+func (a *application) pick(opts mygo.OpenDialogOptions, selected func([]string, error)) {
 	if a.picking || a.closed || a.win == nil {
 		return
 	}
 	a.picking = true
 	// Dialog.Open can run a nested event loop. Keep it outside the frame.
-	win := a.win
+	opts.Parent = a.win
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: win, Title: title, Filters: []mygo.FileFilter{filter},
-		})
+		paths, err := mygo.Dialog.Open(opts)
 		a.post(func() {
 			a.picking = false
 			if !a.closed {
@@ -173,6 +176,9 @@ func (a *application) open(path string, demo bool) {
 
 func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) {
 	p := &playback{file: filepath.Base(path), stream: stream, demo: demo}
+	if filepath.IsAbs(path) {
+		p.folder = filepath.Dir(path)
+	}
 	if rate := a.settings.values.rate(); rate != stream.Rate() {
 		p.pendingRate = rate
 	}
