@@ -14,9 +14,11 @@ public static class TrialWindow {
     static extern int GetSystemMetrics(int index);
 
     public static void Compact(uint playerId, IntPtr window) {
-        const uint SWP_NOMOVE = 2, SWP_NOZORDER = 4;
+        // Centering the original 1060-wide window on a 1024-wide runner can
+        // put its left edge offscreen. Use a fully visible restore target.
+        const uint SWP_NOZORDER = 4;
         if (GetWindowThreadProcessId(window, out uint owner) == 0 || owner != playerId ||
-            !SetWindowPos(window, IntPtr.Zero, 0, 0, 680, 458, SWP_NOMOVE | SWP_NOZORDER))
+            !SetWindowPos(window, IntPtr.Zero, 32, 40, 680, 458, SWP_NOZORDER))
             throw new InvalidOperationException("Could not resize the test player");
     }
 
@@ -26,14 +28,15 @@ public static class TrialWindow {
 }
 '@
 
-function Test-PrimaryControls {
+function Test-PrimaryControls([string]$PlayLabel) {
     $bounds = $window.Current.BoundingRectangle
-    foreach ($name in '開く','再生位置','再生速度','音量','消音','弾幕','メニュー') {
-        $item = Wait-ForControl { Find-NamedElement $window $name } $name
-        $r = $item.Current.BoundingRectangle
-        if (!$item.Current.IsEnabled -or $r.Width -lt 10 -or $r.Height -lt 10 -or !$bounds.Contains($r)) {
-            throw "Unusable $name ($r) in $bounds"
-        }
+    foreach ($name in '開く',$PlayLabel,'再生位置','再生速度','音量','消音','弾幕','メニュー') {
+        # Native window bounds can update before MyGo commits the new layout.
+        Wait-ForControl {
+            $item = Find-NamedElement $window $name
+            $r = $item.Current.BoundingRectangle
+            if ($item.Current.IsEnabled -and $r.Width -ge 10 -and $r.Height -ge 10 -and $bounds.Contains($r)) { $true }
+        } "usable $name in $bounds" 5 | Out-Null
     }
     foreach ($name in '動画ID','コメントを開く','文字サイズ 26','速度を編集','本文フィルター','コメント一覧・NGユーザー','オフラインモード') {
         if (Find-NamedElement $window $name) { throw "Auxiliary control outside menu: $name" }
@@ -67,7 +70,7 @@ function Test-PackagedMenu {
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         Select-LocalSample '動画を開く' $sample
         Wait-ForControl { Find-NamedElement $window '同名ファイル 4 件（動画ID未照合）' } 'automatic comments' | Out-Null
-        Test-PrimaryControls
+        Test-PrimaryControls '一時停止'
         $seek = Find-NamedElement $window '再生位置'
         $seek.SetFocus()
         Wait-PresetFocus '再生位置'
@@ -93,7 +96,15 @@ function Test-PackagedMenu {
         Send-PresetKey Enter
         Wait-PresetFocus '動画ID'
         Send-PresetKey Escape
-        Wait-PresetFocus 'メニュー'
+        Wait-ForControl { if (!(Find-NamedElement $window '動画ID')) { $true } } 'dismissed ID editor' 4 | Out-Null
+        try {
+            Wait-ForControl { if ((Find-NamedElement $window 'メニュー').Current.HasKeyboardFocus) { $true } } 'focus on menu' 4 | Out-Null
+        } catch {
+            $focused = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
+            $target = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $focused)
+            throw "Escape from ID editor returned focus to '$($target.Current.Name)' ($($target.Current.ControlType.ProgrammaticName))"
+        }
+        Write-Output 'Escape restored focus to the seek slider from the menu and to the menu button from the ID editor'
         Test-PlaybackSpeed 'After canceling ID input' 1
 
         Pause-AtStart -Exact | Out-Null
@@ -110,8 +121,7 @@ function Test-PackagedMenu {
             $r = $window.Current.BoundingRectangle
             if ($r.Width -lt $bounds.Width -and $r.Height -lt $bounds.Height -and $r.Width -gt 0) { $r }
         } 'compact player'
-        Wait-ForControl { if ($small.Contains((Find-NamedElement $window 'メニュー').Current.BoundingRectangle)) { $true } } 'reflow' | Out-Null
-        Test-PrimaryControls
+        Test-PrimaryControls '再生'
         Send-PresetKey Apps
         Wait-PresetFocus '動画を開く'
         Send-PresetKey End
@@ -123,7 +133,7 @@ function Test-PackagedMenu {
             $r = $window.Current.BoundingRectangle
             if ([TrialWindow]::CoversScreen($r.Width, $r.Height)) { $r }
         } 'full screen'
-        Test-PrimaryControls
+        Test-PrimaryControls '再生'
         Send-PresetKey Apps
         Wait-PresetFocus '動画を開く'
         $full = Find-NamedElement $window '全画面'
@@ -139,7 +149,7 @@ function Test-PackagedMenu {
         Wait-ForControl { if ($screen.Equals($window.Current.BoundingRectangle)) { $true } } 'F11 full screen' | Out-Null
         Send-PresetKey F11
         Wait-ForControl { if ($small.Equals($window.Current.BoundingRectangle)) { $true } } 'F11 restore' | Out-Null
-        Test-PrimaryControls
+        Test-PrimaryControls '再生'
         Write-Output "Outside click kept pause. Menu, Escape and F11 restored $small from $screen"
         if ((Get-PlayerRange '再生位置').Current.Value -ne 0 -or !$app.MainWindowTitle.Contains('一時停止')) {
             throw 'Menu or window transitions changed the paused position'

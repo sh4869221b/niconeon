@@ -26,6 +26,16 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		}
 	}
 
+	// A chosen item disappears before its editor closes. Restore focus to
+	// the visible button on the first build without that editor. Tying this
+	// to the button also drops the request when the movie changes.
+	hadEditor := ui.Local(button, "player-editor", func() bool { return false })
+	editing := a.fontEditor.open || a.filters.open || a.posters.open || p != nil && (p.editing || p.editor.open)
+	if *hadEditor && !editing {
+		button.Focus()
+	}
+	*hadEditor = editing
+
 	shown := false
 	build := func(m *ui.Menu) {
 		if !shown {
@@ -36,7 +46,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 				ui.Box(c.Key("dismiss-player-menu")).Absolute().Fill().KeepFocus().AccessHidden(true).Clicked()
 			})
 		}
-		a.playerMenu(c, m, button)
+		a.playerMenu(c, m)
 	}
 	panel := func(panel ui.Element) { panel.Label("プレーヤーメニュー") }
 	if c.WindowActive() {
@@ -46,7 +56,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 	return shown
 }
 
-func (a *application) playerMenu(c *ui.Context, m *ui.Menu, button ui.Element) {
+func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	p := a.current
 	ready := p != nil && p.stream != nil && p.stream.Ready() && !p.stream.Preparing() && p.stream.Err() == nil
 	if m.Item("動画を開く").Shortcut(ui.Ctrl, ui.KeyO).Disabled(a.picking).Chosen() {
@@ -61,7 +71,6 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu, button ui.Element) {
 			a.chooseComments(p)
 		}
 		if m.Item("動画IDを指定").Trailing(p.id).Chosen() {
-			button.Focus()
 			p.draft, p.editing, p.invalidID = p.id, true, false
 		}
 		canRetry := p.pending == nil && (len(p.allCues) == 0 || p.savedNotice != "")
@@ -79,18 +88,15 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu, button ui.Element) {
 		}
 	}
 	// An asynchronous lookup can add or remove the retry item. Keep the
-	// highlight on the same action and return focus to the visible trigger
-	// when an editor closes, not to the disposed menu item.
+	// highlight on the same action as the list changes.
 	m.Separator()
 	if m.Item("コメント一覧・NGユーザー").ID("posters").Disabled(a.posters.save == nil || a.posters.writing).Chosen() {
-		button.Focus()
 		a.openPosters()
 	}
 	if a.posters.undo != "" && m.Item("NG登録を取り消す").ID("undo").Disabled(a.posters.writing).Chosen() {
 		a.changePoster(a.posters.undo, false)
 	}
 	if m.Item("本文フィルター").ID("filters").Disabled(a.filters.save == nil || a.filters.writing).Chosen() {
-		button.Focus()
 		e := &a.filters
 		e.open, e.number, e.draft, e.message = true, 0, "", ""
 		e.list = ui.ListState{}
@@ -104,13 +110,11 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu, button ui.Element) {
 	if p != nil {
 		value := strconv.Itoa(int(a.settings.values.DanmakuFontSize))
 		if m.Item("文字サイズ " + value).ID("size").Tooltip("弾幕の標準文字サイズを変更").Chosen() {
-			button.Focus()
 			e := &a.fontEditor
 			e.open, e.invalid, e.draft = true, false, value
 			e.field.SelectAll(c)
 		}
 		if m.Item("速度を編集").ID("rates").Disabled(!ready).Tooltip("再生速度を追加・削除・初期化").Chosen() {
-			button.Focus()
 			p.editor = rateEditor{open: true, remove: rateLabel(a.settings.values.rate())}
 		}
 	}

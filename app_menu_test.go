@@ -107,6 +107,14 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	if !controlFocused(view, "再生位置") || !p.stream.Playing() || p.stream.Position() != time.Second {
 		t.Fatal("right click, menu navigation or Escape moved the underlying slider")
 	}
+	keyboardMenu(t, view, "動画IDを指定", ui.KeyEnter)
+	if !controlFocused(view, "動画ID") {
+		t.Fatal("ID field did not take focus while playing")
+	}
+	view.Key(0, ui.KeyEscape)
+	if !controlFocused(view, "メニュー") || !p.stream.Playing() {
+		t.Fatal("canceling from the seek slider while playing lost focus or stopped playback")
+	}
 	view.Key(0, ui.KeyContextMenu)
 	if !slices.Equal(items, view.Menu()) {
 		t.Fatalf("Menu key gave %q", view.Menu())
