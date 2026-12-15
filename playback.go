@@ -37,6 +37,7 @@ type playback struct {
 	savedNotice                   string
 	editor                        rateEditor
 	editing, visible, autoFetch   bool
+	rewindPending                 bool
 }
 
 func (p *playback) cancel() {
@@ -204,10 +205,34 @@ func (p *playback) filterText(a *application) {
 func (p *playback) seek(at time.Duration) {
 	p.scrub.Cancel()
 	p.danmaku.rebuildActive()
-	p.stream.Seek(max(0, min(at, p.stream.Duration())))
+	s := p.stream
+	at = max(0, min(at, s.Duration()))
+	s.Seek(at)
+	p.rewindPending = at == 0
+	p.finishRewind()
+}
+
+// Media Foundation can confirm a short rewind without moving its clock.
+// Only defer the check while paused. A playing clock may legitimately
+// have advanced by the next frame.
+func (p *playback) finishRewind() {
+	if !p.rewindPending {
+		return
+	}
+	s := p.stream
+	pos, ok := s.ConfirmedPosition()
+	p.rewindPending = !ok && s.Paused() && s.Err() == nil
+	// On a confirmed miss, move just over MyGo's 1/60 s video tick,
+	// then request zero immediately. Later user input always wins.
+	const step = 17 * time.Millisecond
+	if ok && pos > 0 && pos < step && pos+step < s.Duration() {
+		s.Seek(pos + step)
+		s.Seek(0)
+	}
 }
 
 func (p *playback) toggle() {
+	p.rewindPending = false
 	p.scrub.Cancel()
 	p.danmaku.prewarm.reset()
 	if p.stream.Playing() {
@@ -252,6 +277,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 	ui.Box(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
 		view := ui.Video(c, s).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))
 		p.applyPendingRate()
+		p.finishRewind()
 		current = s.Position()
 		vw, vh := s.Size()
 		if !s.Ready() || s.Preparing() || s.Err() != nil || vw <= 0 || vh <= 0 {

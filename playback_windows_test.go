@@ -304,6 +304,84 @@ func TestWindowsPlayback(t *testing.T) {
 			p.setVisible(true)
 			frame()
 			check("shown after resume", true, true, 2, 3, 4, 5, 6)
+
+			// A seek can finish on the correct video frame while the native
+			// clock still shows a 1 ms cue. Read all three independently.
+			p.toggle()
+			p.cues = makeDanmakuCues([]timedComment{{Body: "MARK", VposMs: 1, Commands: []string{"ue", "cyan"}}})
+			checkMarker := func(want time.Duration, rows ...uint16) {
+				t.Helper()
+				picture := acquirePicture()
+				pos, ok := s.ConfirmedPosition()
+				_, cyan, below, _ := count()
+				t.Logf("rewind %g× paused=%t confirmed=%v draw=%v picture=%v rows=%d cyan=%d", s.Rate(), s.Paused(), pos, at, picture, len(p.danmaku.active), cyan)
+				if !ok || below != 0 || len(rows) == 1 && cyan < 20 || len(rows) == 0 && cyan != 0 {
+					t.Fatal("wrong 1 ms cue or unconfirmed clock")
+				}
+				if s.Paused() && (pos != want || at != want || picture != 0) {
+					t.Fatalf("want paused clock at %v and first video frame", want)
+				}
+				checkSeekRows(t, p, at, rows...)
+			}
+			rewind := func() {
+				t.Helper()
+				p.seek(0)
+				poll("confirmed zero", func() bool {
+					pos, ok := s.ConfirmedPosition()
+					return ok && pos == 0 && at == 0
+				})
+				if !s.Paused() {
+					t.Fatal("rewind resumed playback")
+				}
+				checkMarker(0)
+			}
+			for _, rate := range []float64{1, 2} {
+				if !p.setRate(rate) {
+					t.Fatal(p.rateNotice)
+				}
+				// The ZIP failures left these sub-frame offsets after a 5 s step.
+				for _, from := range []time.Duration{5 * time.Second, 2_094_400, 5_296_700, 11_555_300, 16 * time.Millisecond} {
+					land(5*time.Second + from)
+					land(from)
+					if from < time.Second {
+						checkMarker(from, 0)
+					}
+					rewind()
+					if s.Rate() != rate {
+						t.Fatal("rewind changed rate")
+					}
+				}
+				resume()
+				checkMarker(at, 0)
+				measure("resume after exact rewind", rate)
+				p.toggle()
+
+				// Issue the same rewind as playback starts. Position must
+				// accept zero, then the native clock and the picture advance.
+				land(5*time.Second + 16*time.Millisecond)
+				land(16 * time.Millisecond)
+				p.toggle()
+				p.seek(0)
+				if !s.Playing() || s.Position() != 0 || s.Rate() != rate {
+					t.Fatalf("playing rewind: %v playing=%t rate=%g", s.Position(), s.Playing(), s.Rate())
+				}
+				poll("playing from zero", func() bool {
+					pos, ok := s.ConfirmedPosition()
+					return ok && pos > 200*time.Millisecond && at > 200*time.Millisecond
+				})
+				checkMarker(at, 0)
+				measure("rewind during playback", rate)
+				p.toggle()
+				// Do not draw or wait between these two requests.
+				land(5*time.Second + 16*time.Millisecond)
+				p.seek(16 * time.Millisecond)
+				rewind()
+				// A later nonzero target must cancel the pending zero check.
+				p.seek(5 * time.Second)
+				p.seek(0)
+				land(16 * time.Millisecond)
+				checkMarker(16*time.Millisecond, 0)
+			}
 		})
 	}
 }

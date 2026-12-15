@@ -33,6 +33,12 @@ func TestWindowsPackagedOffline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	mark := fixtureSnapshot("sm13", 0, "MARK")
+	mark.rows[0].VposMs = 1
+	mark.rows[0].Commands = []string{"ue", "cyan", "big"}
+	if err := store.save(mark); err != nil {
+		t.Fatal(err)
+	}
 	read := func(id string) []byte {
 		t.Helper()
 		data, err := os.ReadFile(cacheFile(store, id))
@@ -47,7 +53,7 @@ func TestWindowsPackagedOffline(t *testing.T) {
 		}
 	}
 	files := make(map[string][]byte)
-	for _, id := range []string{"sm9", "nm9", "so9", "sm11", "sm12"} {
+	for _, id := range []string{"sm9", "nm9", "so9", "sm11", "sm12", "sm13"} {
 		files[id] = read(id)
 	}
 
@@ -60,6 +66,7 @@ func TestWindowsPackagedOffline(t *testing.T) {
 	}{
 		{"enable", 0, 0, true, true},
 		{"restart", 0, 0, true, false},
+		{"rewind", 0, 0, true, false},
 		{"resume", 2, 0, false, false},
 		{"cancelWatch", 1, 1, true, false},
 		{"cancelThreads", 2, 2, true, false},
