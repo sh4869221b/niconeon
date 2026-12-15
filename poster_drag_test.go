@@ -99,8 +99,8 @@ func TestPosterDragAndUndo(t *testing.T) {
 	}
 	view.Key(0, ui.KeyEscape)
 	drag(true)
-	if !a.posters.writing || len(p.cues) != 5 || a.posters.undo != "" {
-		t.Fatal("changed the overlay or undo before publication")
+	if !a.posters.writing || !view.HasText("NG保存中…") || len(p.cues) != 5 || a.posters.undo != "" {
+		t.Fatal("missing save status or changed the overlay or undo before publication")
 	}
 	commit()
 	check(first, first)

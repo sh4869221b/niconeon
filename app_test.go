@@ -279,6 +279,9 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	if app.current.visible || !app.settings.values.DanmakuHidden || app.message == "" {
 		t.Fatal("invalid selection changed visibility")
 	}
+	if !view.HasText(app.message) || !view.HasText(app.current.file) {
+		t.Fatal("rejection should show both the error and the active filename")
+	}
 	app.replace(testStream(t), "非表示 [sm42].mp4", false)
 	view.Frame()
 	if app.current.visible || app.current.pending != nil || !app.current.autoFetch {

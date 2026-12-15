@@ -316,19 +316,17 @@ func (a *application) draw(c *ui.Context) {
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
 		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "" || a.posters.open)
 		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
+		status := a.message
+		if status == "" && a.candidate != nil {
+			status = "次の動画を準備中…"
+		}
+		ui.Text(c, status).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(status == "")
 		if p := a.current; p != nil {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
 					a.choose()
 				}
-				switch {
-				case a.message != "":
-					ui.Text(c, a.message).Grow(1).MinWidth(0).Role(ui.RoleStatus).Wrap().Tooltip(p.file)
-				case a.candidate != nil:
-					ui.Text(c, "次の動画を準備中…").Grow(1).Role(ui.RoleStatus)
-				default:
-					ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
-				}
+				ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
 				visible := p.visible
 				if ui.Checkbox(c, &visible, "弾幕").Changed() {
 					a.setDanmakuVisible(visible)
@@ -338,7 +336,6 @@ func (a *application) draw(c *ui.Context) {
 			a.drawFontSize(c)
 			a.drawPlayer(c, p, menuOpen)
 		} else {
-			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
 			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "Niconeon").Bold().FontSize(32)
 				ui.Text(c, "動画をここにドロップ  ·  MP4 / M4V / MOV").TextColor(t.TextMuted)
@@ -521,6 +518,9 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 		}
 		if p.fileStatus != "" {
 			ui.Text(c, p.fileStatus).Role(ui.RoleStatus).Wrap()
+		}
+		if a.posters.writing && !a.posters.open {
+			ui.Text(c, "NG保存中…").Role(ui.RoleStatus)
 		}
 		if p.filtering != nil {
 			ui.Text(c, "本文を照合中…").Role(ui.RoleStatus)

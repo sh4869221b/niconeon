@@ -22,7 +22,17 @@ function Wait-ForControl([scriptblock]$Find, [string]$Description, [int]$Seconds
 
 function Find-NamedElement($Root, [string]$Name) {
     $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
-    return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    try {
+        return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    } catch {
+        # Opening or dismissing an editor replaces the UIA subtree during
+        # enumeration. Repeat only this read, never a click or a key press.
+        $app.Refresh()
+        if ($app.HasExited) { throw }
+        Write-Host "Repeat UIA lookup for $Name after $($_.Exception.GetBaseException().Message)"
+        Start-Sleep -Milliseconds 100
+        return $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    }
 }
 
 function Invoke-PlayerButton([string]$Name) {
