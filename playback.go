@@ -15,14 +15,14 @@ import (
 type fetchComments func(context.Context, string) (fetchedComments, error)
 
 type commentJob struct {
-	cancel context.CancelFunc
-	file   bool
+	cancel     context.CancelFunc
+	manualFile bool
 }
 
 // One owner per open file. Every field is UI-thread only. The worker
 // publishes a complete immutable cue slice through Window.Update.
 type playback struct {
-	file                          string
+	file, sidecar                 string
 	startDeadline                 time.Duration
 	pendingRate                   float64
 	failure                       string
@@ -55,7 +55,7 @@ func (p *playback) cancel() {
 
 func (p *playback) cancelLookup() {
 	if p.pending != nil {
-		if !p.pending.file {
+		if !p.pending.manualFile {
 			p.notice = ""
 		}
 		p.pending.cancel()
@@ -99,6 +99,7 @@ func (p *playback) request(raw string, a *application) {
 		return
 	}
 	p.id, p.draft, p.editing = id, id, false
+	p.sidecar = "" // An explicit ID or retry bypasses automatic detection.
 	p.loadComments(a)
 }
 
@@ -109,16 +110,27 @@ func (p *playback) clearComments() {
 	p.cues, p.allCues, p.danmaku, p.savedNotice = nil, nil, danmakuOverlay{}, ""
 }
 
+func (p *playback) loadComments(a *application) {
+	if p.sidecar != "" {
+		p.readCommentFile(a, p.sidecar, true)
+		return
+	}
+	p.lookupID(a, false)
+}
+
 // All ID-based entry points select the source here, including manual IDs and retry.
 // A mode change invalidates the job even on an offline → online round trip
 // for the same ID. Workers never consult mutable player or settings state.
-func (p *playback) loadComments(a *application) {
+func (p *playback) lookupID(a *application, localFallback bool) {
 	p.clearComments()
 	p.autoFetch = false
 	id, offline := p.id, a.settings.values.Offline
+	cacheOnly := offline || localFallback
 	p.notice = "取得中…"
 	if offline {
 		p.notice = "オフライン・保存分を確認中…"
+	} else if cacheOnly {
+		p.notice = "保存分を確認中…"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &commentJob{cancel: cancel}
@@ -126,7 +138,7 @@ func (p *playback) loadComments(a *application) {
 	fetch, cache, post := a.fetch, a.cache.reader(id), a.post
 	go func() {
 		defer cancel()
-		rows, snapshot, err := cache.lookup(ctx, id, offline, fetch)
+		rows, snapshot, err := cache.lookup(ctx, id, cacheOnly, fetch)
 		cues, bodies := prepareComments(rows)
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
@@ -139,14 +151,20 @@ func (p *playback) loadComments(a *application) {
 				p.allCues, p.bodies = cues, bodies
 				p.filterText(a)
 			}
-			if offline || err != nil {
+			if cacheOnly || err != nil {
+				prefix := ""
+				if offline {
+					prefix = "オフライン・"
+				}
 				switch {
-				case offline && errors.Is(err, os.ErrNotExist):
-					p.notice = "オフライン・動画のみ（保存分なし）"
-				case offline && err != nil:
-					p.notice = "オフライン・動画のみ（保存分を使えません）"
+				case cacheOnly && errors.Is(err, os.ErrNotExist):
+					p.notice = prefix + "動画のみ（保存分なし）"
+				case cacheOnly && err != nil:
+					p.notice = prefix + "動画のみ（保存分を使えません）"
 				case offline:
 					p.notice = "オフライン"
+				case cacheOnly:
+					p.notice = ""
 				case errors.Is(err, context.DeadlineExceeded):
 					p.notice = "コメント取得がタイムアウトしました"
 				case errors.Is(err, context.Canceled):

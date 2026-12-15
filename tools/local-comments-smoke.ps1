@@ -1,5 +1,5 @@
 # Only TestWindowsPackagedOffline supplies the isolated profiles and loopback guest.
-param([Parameter(Mandatory)][ValidateSet('playback','limits','pending')][string]$Mode)
+param([Parameter(Mandatory)][ValidateSet('sidecar','retry','playback','limits','pending')][string]$Mode)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
     !$env:SSL_CERT_FILE -or $env:NO_PROXY) {
@@ -14,6 +14,69 @@ function Open-CommentFile([string]$Path, [string]$Notice) {
     Select-LocalSample 'コメントを開く' $Path
     Wait-CommentText $Notice
     Write-Output "Native picker $([IO.Path]::GetFileName($Path)) -> $Notice"
+}
+
+function Test-SameNameComments {
+    $same = "同名$verified"
+    Select-LocalSample '動画を開く' $sample
+    Wait-CommentText $same
+    Write-Output "Native video picker -> $same"
+    $position = Pause-AtStart -Exact
+    Test-SeekPicture 0 'yellow'
+    if ($Mode -eq 'sidecar') {
+        Select-Speed '2×'
+        $position.SetValue(5)
+        Test-SeekPicture 5 'cyan'
+        $position.SetValue(0)
+        Test-SeekPicture 0 'yellow'
+        Invoke-PlayerButton '再生'
+        Test-PlaybackSpeed 'Same-name file' 2
+        Test-SeekPicture 5 'cyan' -Playing
+        Pause-AtStart -Exact | Out-Null
+
+        # A manual choice overrides automatic comments for this open only.
+        $manual = Join-Path $folder '手動指定.json'
+        [IO.File]::WriteAllText($manual, '[{"body":"MANUAL","vposMs":0,"commands":["ue","big","cyan"]}]')
+        Open-CommentFile $manual 'ファイル 1 件（動画ID未照合）'
+        Test-SeekPicture 0 'cyan'
+        Send-LocalDrop $sample
+        Wait-CommentText $same
+        Write-Output "Reopened by drop -> $same"
+        Pause-AtStart -Exact | Out-Null
+        Test-SeekPicture 0 'yellow'
+        Invoke-PlayerButton '保存分を表示'
+        Wait-CommentText '保存済みコメント 1 件'
+        Test-SeekPicture 0 'cyan'
+    }
+
+    $mismatch = '[{"body":"WRONG","videoId":"nm9","vposMs":0,"commands":["ue","big","yellow"]}]'
+    $broken = '[{"body":"PARTIAL","vposMs":0,"commands":["ue","big","yellow"]},'
+    $cases = @(
+        @('別作品 [sm9]', $mismatch, 'コメントファイルの動画IDが一致しません', '保存済みコメント 1 件', 'cyan'),
+        @('途中 [sm9]', $broken, 'yt-dlp のニコニココメント形式ではありません', '保存済みコメント 1 件', 'cyan'),
+        @('保存なし [sm10]', $mismatch, 'コメントファイルの動画IDが一致しません', 'オフライン・動画のみ（保存分なし）', 'hidden')
+    )
+    foreach ($case in $cases) {
+        $base = Join-Path $folder $case[0]
+        Copy-Item -LiteralPath $clip -Destination "$base.mp4"
+        [IO.File]::WriteAllText("$base.comments.json", $case[1])
+        Send-LocalDrop "$base.mp4"
+        Wait-CommentText ("同名ファイル：" + $case[2])
+        Wait-CommentText $case[3]
+        Write-Output "$($case[2]) -> $($case[3])"
+        Pause-AtStart -Exact | Out-Null
+        Test-SeekPicture 0 $case[4]
+        if ($Mode -eq 'retry') {
+            Invoke-PlayerButton '再取得'
+            Wait-CommentText 'コメント 1 件'
+            Test-SeekPicture 0 'yellow'
+            Write-Output 'Explicit retry -> live comment'
+            break
+        }
+    }
+    if ((Get-FileHash -LiteralPath $known).Hash -ne (Get-FileHash -LiteralPath $aliasFile).Hash) {
+        throw 'Same-name file changed'
+    }
 }
 
 function Test-FilePlayback {
@@ -117,20 +180,26 @@ function Test-FileLimits {
     Test-SeekPicture 0 'cyan'
 }
 
-$sample = Join-Path $folder '動画 [SM9].mp4'
-$known = Join-Path $folder '動画 [SM9].comments.json'
+$sample = Join-Path $folder '動画.part.1 [SM9].mp4'
+$known = Join-Path $folder '動画.part.1 [SM9].comments.json'
 $aliasFile = Join-Path $folder '別名のコメント.json'
 $verified = 'ファイル 4 件（動画ID一致）'
 $unverified = 'ファイル 4 件（動画ID未照合）'
+$automatic = $Mode -in 'sidecar','retry'
+if (!$automatic) { $sample = Join-Path $folder '別の動画 [SM9].mp4' }
 Copy-Item -LiteralPath $clip -Destination $sample
 Copy-Item -LiteralPath 'testdata/yt-dlp.comments.json' -Destination $known
 Copy-Item -LiteralPath $known -Destination $aliasFile
-$app = Start-Process -FilePath $exe -ArgumentList ('"{0}"' -f $sample) -WorkingDirectory $folder -PassThru
+$start = @{FilePath=$exe; WorkingDirectory=$folder; PassThru=$true}
+if (!$automatic) { $start.ArgumentList = ('"{0}"' -f $sample) }
+$app = Start-Process @start
 $watch = [TrialPicker]::Watch($app)
 try {
     $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-    if ($Mode -eq 'pending') {
+    if ($automatic) {
+        Test-SameNameComments
+    } elseif ($Mode -eq 'pending') {
         Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.pending") { $true } } 'pending guest request' 6 | Out-Null
         Wait-CommentText '取得中…'
         Open-CommentFile $known $verified
@@ -145,7 +214,7 @@ try {
             Test-SeekPicture 0 'yellow'
         }
     } else {
-        # A same-name file already exists. It must not replace the cache until selected.
+        # Different basename, same ID. Only the manual picker may import it.
         Wait-CommentText 'オフライン'
         Wait-CommentText '保存済みコメント 1 件'
         Pause-AtStart -Exact | Out-Null

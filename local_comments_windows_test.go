@@ -35,7 +35,7 @@ func TestWindowsLocalCommentPaths(t *testing.T) {
 	if _, _, err := files.read(t.Context(), path, "sm9"); err != errCommentFileRead {
 		t.Fatalf("locked file: %v", err)
 	}
-	if _, _, err := files.read(t.Context(), path+".missing.json", "sm9"); err != errCommentFileRead {
+	if _, _, err := files.read(t.Context(), path+".missing.json", "sm9"); err != errCommentFileMissing {
 		t.Fatalf("missing file: %v", err)
 	}
 	dir := path + ".dir.json"

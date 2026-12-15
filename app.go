@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -153,20 +154,31 @@ func (a *application) open(path string, demo bool) {
 		a.message = "Windows の動画再生機能で開けませんでした"
 		return
 	}
-	a.replace(stream, filepath.Base(abs), demo)
+	a.replace(stream, abs, demo)
 }
 
-func (a *application) replace(stream *ui.VideoPlayer, name string, demo bool) {
-	p := &playback{file: name, stream: stream, demo: demo}
+func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) {
+	p := &playback{file: filepath.Base(path), stream: stream, demo: demo}
 	if rate := a.settings.values.rate(); rate != stream.Rate() {
 		p.pendingRate = rate
 	}
 	if demo {
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
-	} else if id := detectID(name); id != "" {
-		p.id, p.draft, p.autoFetch = id, id, true
 	} else {
-		p.notice, p.editing = "ID なし・ローカル再生", true
+		id, conflict := fileVideoID(p.file)
+		p.id, p.draft, p.editing = id, id, id == ""
+		if conflict {
+			p.notice = "動画IDが複数あるため、動画のみ再生します"
+		} else if id == "" {
+			p.notice = "ID なし・ローカル再生"
+		}
+		// Derive just one sibling from the validated absolute video path.
+		// Don't open it until the candidate becomes the active player.
+		ext := filepath.Ext(path)
+		if !conflict && p.file != ext && a.files.open != nil && filepath.IsAbs(path) {
+			p.sidecar = strings.TrimSuffix(path, ext) + ".comments.json"
+		}
+		p.autoFetch = id != "" || p.sidecar != ""
 	}
 	stream.PrepareStart(0)
 	if a.current != nil && a.current.stream != nil && !stream.Ready() {
@@ -205,7 +217,7 @@ func (a *application) setDanmakuVisible(visible bool) {
 
 func (a *application) drawOffline(c *ui.Context) {
 	offline := a.settings.values.Offline
-	if ui.Checkbox(c, &offline, "オフラインモード").Tooltip("通信せず、保存分や手動で開いたコメントを使います").Changed() {
+	if ui.Checkbox(c, &offline, "オフラインモード").Tooltip("通信せず、コメントファイルや保存分を使います").Changed() {
 		a.setOffline(offline)
 		c.Invalidate()
 	}
@@ -215,9 +227,9 @@ func (a *application) setOffline(offline bool) {
 	if a.closed || a.settings.values.Offline == offline {
 		return
 	}
-	// An explicitly selected file stays in use in both modes. Only
-	// an ID-based lookup needs to change sources on a mode switch.
-	if p := a.current; p != nil && p.id != "" && !p.usingCommentFile() {
+	// Keep a loaded file or a manual selection. Restart automatic work,
+	// including a pending sibling read for a video without an ID.
+	if p := a.current; p != nil && (p.id != "" || p.sidecar != "") && !p.usingCommentFile() {
 		p.clearComments()
 		p.autoFetch = true
 	}
@@ -339,9 +351,9 @@ func (a *application) draw(c *ui.Context) {
 					a.drawTextFilters(c)
 				})
 				a.drawOffline(c)
-				hint := "ファイル名に動画IDがあれば、公開コメントを自動取得します。"
+				hint := "同名の .comments.json がなければ、動画IDから公開コメントを取得します。"
 				if a.settings.values.Offline {
-					hint = "通信せず、保存分や手動で開いたコメントを使います。"
+					hint = "通信せず、同名の .comments.json や保存分を使います。"
 				}
 				ui.Text(c, hint).TextColor(t.TextMuted)
 			})
@@ -489,7 +501,7 @@ func (a *application) drawComments(c *ui.Context, p *playback) {
 			Disabled(a.picking || a.candidate != nil).Clicked() {
 			a.chooseComments(p)
 		}
-		if p.autoFetch && (p.visible || a.settings.values.Offline) {
+		if p.autoFetch && (p.sidecar != "" || p.visible || a.settings.values.Offline) {
 			p.loadComments(a)
 		}
 		submit, retry := "コメント取得", "再取得"
