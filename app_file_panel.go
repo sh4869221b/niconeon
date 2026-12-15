@@ -12,15 +12,25 @@ import (
 )
 
 type filePanel struct {
-	open  bool
-	width float32
+	open   bool
+	width  float32
+	region ui.Handle
 
 	openDir func(string) (*os.File, error)
 	dir     string
 	order   folderOrder
 	rows    []folderEntry
+	list    *folderList
 	message string
 	pending *folderJob
+}
+
+// One visit owns the selection. A new visit, even a refresh of the
+// same path, must not inherit a press, a range anchor or missing files.
+type folderList struct {
+	state    ui.ListState
+	selected ui.Selection[string]
+	cursor   int
 }
 
 type folderJob struct {
@@ -44,7 +54,7 @@ func (a *application) toggleFilePanel(c *ui.Context) {
 	b.open = !b.open
 	if !b.open {
 		b.cancel()
-		b.rows = nil
+		b.rows, b.list = nil, nil
 	} else if b.openDir != nil {
 		dir := b.dir
 		if dir == "" {
@@ -74,7 +84,7 @@ func (a *application) chooseFolder() {
 func (a *application) visitFolder(path string) {
 	b := &a.panel
 	b.cancel()
-	b.dir, b.message, b.rows = path, "", nil
+	b.dir, b.message, b.rows, b.list = path, "", nil, nil
 	a.loadFolder(nil)
 }
 
@@ -122,10 +132,28 @@ func (a *application) loadFolder(rows []folderEntry) {
 			} else if order != b.order && len(rows) > 1 {
 				a.loadFolder(rows)
 			} else {
-				b.rows = rows
+				b.publishRows(rows)
 			}
 		})
 	}()
+}
+
+func (b *filePanel) publishRows(rows []folderEntry) {
+	if l := b.list; l != nil {
+		// Only sorting reuses a visit. Resolve the latest cursor when the
+		// result arrives, even if the user moved during the sort. MyGo's
+		// nearby key search alone can miss a reversal of a large list.
+		if l.cursor >= 0 {
+			entry := b.rows[l.cursor]
+			i, ok := slices.BinarySearchFunc(rows, entry, b.order.compare)
+			l.cursor = -1
+			if ok && rows[i].path == entry.path {
+				l.cursor = i
+			}
+		}
+		l.state = ui.ListState{}
+	}
+	b.rows = rows
 }
 
 func (a *application) drawPanes(c *ui.Context, showPanel bool, player func(ui.Element)) {
@@ -158,7 +186,7 @@ var folderColumns = []string{byName: "ファイル名", byModified: "更新日�
 
 func (a *application) drawFilePanel(c *ui.Context) {
 	b := &a.panel
-	ui.Column(c).Fill().Role(ui.RoleRegion).Label("ファイル一覧").Padding(8).Gap(6).Children(func() {
+	ui.Column(c).Fill().Role(ui.RoleRegion).Label("ファイル一覧").Bind(&b.region).Padding(8).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(4).Children(func() {
 			parent := filepath.Dir(b.dir)
 			if ui.Button(c, "親へ").Padding(6, 4).Grow(1).Label("親フォルダーへ").Disabled(b.dir == "" || parent == b.dir).Clicked() {
@@ -208,15 +236,7 @@ func (a *application) drawFilePanel(c *ui.Context) {
 				ui.Spacer(c)
 			}
 		} else {
-			// Keep deferred row builds on one snapshot. A newly published
-			// list starts at the top and cannot inherit an old press.
-			ui.List(c.Key(&rows[0]), nil, len(rows), func(i int) {
-				row := &rows[i]
-				if drawFolderEntry(c, row) {
-					a.visitFolder(row.path)
-					c.Invalidate()
-				}
-			}).FillWidth().Grow(1).MinHeight(0).Label("フォルダーの内容")
+			a.drawFolderList(c, rows)
 			if b.pending != nil {
 				status = "並べ替え中…"
 			}
@@ -224,7 +244,12 @@ func (a *application) drawFilePanel(c *ui.Context) {
 		ui.Divider(c)
 		// Hide stays the last tab stop before the splitter.
 		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, status).Role(ui.RoleStatus).FontSize(12).Grow(1).MinWidth(0).SingleLine()
+			ui.Column(c).Grow(1).MinWidth(0).FontSize(12).Children(func() {
+				ui.Text(c, status).Role(ui.RoleStatus).SingleLine()
+				if b.list != nil {
+					ui.Text(c, fmt.Sprintf("選択 %d 件", b.list.selected.Len())).Role(ui.RoleStatus).SingleLine()
+				}
+			})
 			if ui.Button(c, "隠す").Label("ファイルパネルを隠す").Clicked() {
 				a.toggleFilePanel(c)
 			}
@@ -232,28 +257,60 @@ func (a *application) drawFilePanel(c *ui.Context) {
 	})
 }
 
-func drawFolderEntry(c *ui.Context, entry *folderEntry) bool {
-	t := c.Theme()
-	var row ui.Element
-	if entry.dir {
-		row = ui.ButtonBase(c).Label("フォルダー " + entry.name).Radius(t.Radius).Gap(4)
-		if row.Pressed() {
-			row.Background(t.SurfacePressed)
-		} else if row.Hovered() {
-			row.Background(t.SurfaceHover)
-		}
-	} else {
-		row = ui.Row(c)
+func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
+	if a.panel.list == nil {
+		a.panel.list = &folderList{cursor: -1}
 	}
-	row.FillWidth().Padding(5, 10, 5, 4).Children(func() {
+	l := a.panel.list
+	s := &l.state
+	fresh := s.Selected == nil
+	if fresh {
+		// Deferred row builds and lookups share this immutable snapshot.
+		s.Key = func(i int) any { return rows[i].path }
+		s.Label = func(i int) string {
+			if rows[i].dir {
+				return "フォルダー項目 " + rows[i].name
+			}
+			return "ファイル " + rows[i].name
+		}
+		s.Selected, s.Selection = &l.cursor, &l.selected
+		s.MenuKeepsSelection = true
+	}
+	list := ui.List(c.Key(l), s, len(rows)).FillWidth().Grow(1).MinHeight(0).Label("フォルダーの内容")
+	list.Rows(func(r ui.ListRow) {
+		entry := &rows[r.Index]
+		if drawFolderEntry(r, entry) {
+			a.visitFolder(entry.path)
+			c.Invalidate()
+		}
+	})
+	if fresh && l.cursor >= 0 && !list.Changed() {
+		// After a sort, start the next Shift range at the relocated cursor.
+		// ExtendTo sets the anchor on a fresh list. Keep the actual set
+		// intact, including a cursor toggled off with Ctrl+click.
+		s.Selection = &ui.Selection[string]{}
+		s.ExtendTo(l.cursor)
+		s.Selection = &l.selected
+	}
+}
+
+func drawFolderEntry(r ui.ListRow, entry *folderEntry) bool {
+	c := r.Context
+	t := c.Theme()
+	detail := t.TextMuted
+	if r.Emphasized() {
+		detail = t.AccentText
+	}
+	open := false
+	row := ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Padding(5, 10, 5, 4)
+	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			name := ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle()
+			// The list item already exposes the complete name.
+			name := ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle().AccessHidden(true)
 			if entry.dir {
 				name.Bold()
-			} else {
-				name.Label("ファイル " + entry.name)
 			}
-			ui.Row(c).FillWidth().Gap(4).FontSize(11).TextColor(t.TextMuted).Children(func() {
+			ui.Row(c).FillWidth().Gap(4).FontSize(11).TextColor(detail).Children(func() {
 				format := "2006/01/02 15:04"
 				if row.Bounds().W < 180 {
 					format = "06/01/02 15:04"
@@ -265,11 +322,12 @@ func drawFolderEntry(c *ui.Context, entry *folderEntry) bool {
 			})
 		})
 		if entry.dir {
-			ui.Text(c, "›").FontSize(18).TextColor(t.TextMuted)
+			open = ui.Button(c, "›").FontSize(18).Padding(6, 4).Width(32).
+				Label("フォルダー " + entry.name).Tooltip("このフォルダーへ移動").Clicked()
 		}
 	})
 	showFullName(c, row, entry.name)
-	return entry.dir && row.Clicked()
+	return open
 }
 
 func showFullName(c *ui.Context, anchor ui.Element, name string) {

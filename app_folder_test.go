@@ -198,7 +198,8 @@ func TestFilePanelVirtualRows(t *testing.T) {
 	b.open = true
 	b.rows = make([]folderEntry, 50000)
 	for i := range b.rows {
-		b.rows[i].name = fmt.Sprintf("映像 %05d.mov", i)
+		name := fmt.Sprintf("映像 %05d.mov", i)
+		b.rows[i] = folderEntry{name: name, path: filepath.Join("録画", name)}
 	}
 	v := ui.NewTester(a.draw, 1060, 720)
 	list, ok := v.Access("フォルダーの内容")
@@ -218,7 +219,7 @@ func TestFilePanelFullNameInShortWindow(t *testing.T) {
 	defer a.close()
 	name := strings.Repeat("あ", 251) + ".mp4"
 	a.panel.open, a.panel.width = true, 164
-	a.panel.rows = []folderEntry{{name: "A.mp4"}, {name: name}}
+	a.panel.rows = []folderEntry{{name: "A.mp4", path: "A.mp4"}, {name: name, path: name}}
 	var wrap, height float32
 	v := ui.NewTester(func(c *ui.Context) {
 		a.draw(c)

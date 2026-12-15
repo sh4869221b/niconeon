@@ -216,11 +216,15 @@ public sealed class TrialDrop : IDropSource {
     [DllImport("user32.dll")]
     static extern IntPtr WindowFromPoint(long point);
     [DllImport("user32.dll")]
-    static extern uint SendInput(uint count, ref MouseInput input, int size);
-    // INPUT containing MOUSEINPUT on the x64 runner.
+    static extern uint SendInput(uint count, Input[] input, int size);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    // INPUT containing MOUSEINPUT or KEYBDINPUT on the x64 runner.
     [StructLayout(LayoutKind.Explicit, Size = 40)]
-    struct MouseInput {
+    struct Input {
         [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public ushort key;
+        [FieldOffset(12)] public uint keyFlags;
         [FieldOffset(20)] public uint flags;
     }
     [DllImport("kernel32.dll")]
@@ -239,8 +243,29 @@ public sealed class TrialDrop : IDropSource {
     }
 
     static void MouseButton(uint flag) {
-        var input = new MouseInput { type = 0, flags = flag };
-        if (SendInput(1, ref input, Marshal.SizeOf<MouseInput>()) != 1) throw new InvalidOperationException("Mouse input failed");
+        var input = new Input { type = 0, flags = flag };
+        if (SendInput(1, new[] { input }, Marshal.SizeOf<Input>()) != 1) throw new InvalidOperationException("Mouse input failed");
+    }
+
+    // MyGo reads modifiers via GetKeyState. Send the whole chord in one
+    // batch on this isolated runner, only with our player in front.
+    public static void Chord(uint appId, IntPtr player, bool ctrl, ushort key) {
+        bool click = key == 0;
+        if (GetForegroundWindow() != player || TrialPicker.GetWindowThreadProcessId(player, out uint owner) == 0 ||
+            owner != appId || (click && !OverPlayer(appId))) throw new InvalidOperationException("Unexpected chord target");
+        var modifier = new Input { type = 1, key = (ushort)(ctrl ? 17 : 16) };
+        var down = click ? new Input { flags = 2 } : new Input { type = 1, key = key, keyFlags = key == 65 ? 0u : 1u };
+        var up = down;
+        if (click) up.flags = 4; else up.keyFlags |= 2;
+        var release = modifier;
+        release.keyFlags = 2;
+        int size = Marshal.SizeOf<Input>();
+        uint sent = SendInput(4, new[] { modifier, down, up, release }, size);
+        if (sent != 4) {
+            if (sent == 2) SendInput(1, new[] { up }, size);
+            if (sent > 0) SendInput(1, new[] { release }, size);
+            throw new InvalidOperationException("Incomplete chord");
+        }
     }
 
     public static void RightClick(uint appId, int x, int y) {

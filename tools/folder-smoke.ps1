@@ -4,9 +4,11 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'Use the Windows workflow for this packaged application test.'
 }
 
+. "$PSScriptRoot/file-selection-smoke.ps1"
+
 function Enter-TestFolder([string]$Path, [switch]$Mouse) {
     $name = 'フォルダー ' + [IO.Path]::GetFileName($Path)
-    # The containing list item can have the same name as the button.
+    # The row selects the folder. Only its arrow button enters it.
     $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
         [Windows.Automation.ControlType]::Button)
     $label = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -75,6 +77,8 @@ function Test-PackagedFolders {
     $large = Join-Path $root "$prefix B $suffix"
     $gone = Join-Path $root '消える場所'
     foreach ($path in $env:APPDATA,$root,$small,$large,$gone) { [IO.Directory]::CreateDirectory($path) | Out-Null }
+    $selectionDir = Join-Path $root '選択の確認'
+    $fileLabels = New-SelectionFiles $selectionDir
     $movie = Join-Path $root '一覧確認.mp4'
     Copy-Item -LiteralPath $clip -Destination $movie
     Copy-Item -LiteralPath 'testdata/yt-dlp.comments.json' -Destination "$root/一覧確認.comments.json"
@@ -162,6 +166,7 @@ function Test-PackagedFolders {
             !(Find-NamedElement $window '3 件') -or !(Find-NamedElement $window "ファイル $a")) {
             throw 'Stale directory after consecutive navigation'
         }
+        Test-PackagedSelection
         Select-LocalSample 'フォルダーを選ぶ' $gone -Directory
         Wait-ForControl { Find-NamedElement $window 'このフォルダーは空です' } 'native folder choice' 6 | Out-Null
         if (!(Find-NamedElement $window "現在のフォルダー $gone")) { throw 'Wrong native folder choice' }
