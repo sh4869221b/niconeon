@@ -8,6 +8,24 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// Tester.Focused also counts ancestors. The player itself receives
+// initial focus, so check the individual accessible control here.
+func controlFocused(view *ui.Tester, name string) bool {
+	item, ok := view.Access(name)
+	return ok && item.Focused
+}
+
+func tabToControl(t *testing.T, view *ui.Tester, name string) {
+	t.Helper()
+	for range 20 {
+		if controlFocused(view, name) {
+			return
+		}
+		view.Key(0, ui.KeyTab)
+	}
+	t.Fatalf("cannot reach %q by Tab", name)
+}
+
 func chooseMenu(t *testing.T, view *ui.Tester, name string) {
 	t.Helper()
 	click(t, view, "メニュー")
@@ -73,12 +91,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	if len(view.Menu()) != 0 {
 		t.Fatal("Escape did not dismiss the menu")
 	}
-	for i := 0; i < 16 && !view.Focused("再生位置"); i++ {
-		view.Key(0, ui.KeyTab)
-	}
-	if !view.Focused("再生位置") {
-		t.Fatal("seek slider could not take focus")
-	}
+	tabToControl(t, view, "再生位置")
 	view.RightClickAt(960, 520)
 	if !slices.Equal(items, view.Menu()) {
 		t.Fatalf("secondary click gave %q, keyboard %q", view.Menu(), items)
@@ -91,7 +104,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 		t.Fatalf("inaccessible after resize: %+v", item)
 	}
 	view.Key(0, ui.KeyEscape)
-	if !view.Focused("再生位置") || !p.stream.Playing() || p.stream.Position() != time.Second {
+	if !controlFocused(view, "再生位置") || !p.stream.Playing() || p.stream.Position() != time.Second {
 		t.Fatal("right click, menu navigation or Escape moved the underlying slider")
 	}
 	view.Key(0, ui.KeyContextMenu)
@@ -107,7 +120,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 		t.Fatal("ordinary video click was lost after menu dismissal")
 	}
 	keyboardMenu(t, view, "動画IDを指定", ui.KeyEnter)
-	if !view.Focused("動画ID") {
+	if !controlFocused(view, "動画ID") {
 		t.Fatalf("ID field did not take focus: %q", view.Texts())
 	}
 	view.Type("m 9")
@@ -119,7 +132,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	if view.HasText(errInvalidID.Error()) || !view.HasText("ID なし・ローカル再生") {
 		t.Fatal("canceled ID edit replaced the current status")
 	}
-	if !view.Focused("メニュー") || !p.stream.Paused() || a.muted || p.pending != nil || p.id != "" {
+	if !controlFocused(view, "メニュー") || !p.stream.Paused() || a.muted || p.pending != nil || p.id != "" {
 		t.Fatal("canceling an ID edit did not return safely to the menu trigger")
 	}
 	view.Key(0, ui.KeySpace)
@@ -127,7 +140,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 		t.Fatal("menu button Space did not open the same menu")
 	}
 	view.Key(0, ui.KeyTab)
-	if len(view.Menu()) != 0 || !view.Focused("メニュー") {
+	if len(view.Menu()) != 0 || !controlFocused(view, "メニュー") {
 		t.Fatal("Tab did not return focus to the menu trigger")
 	}
 }

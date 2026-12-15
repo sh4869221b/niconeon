@@ -130,7 +130,7 @@ func (a *application) drawPosters(c *ui.Context) {
 		return
 	}
 	w, h := c.Size()
-	ui.Modal(c, &e.open, func() {
+	ui.Modal(c.Key(e), &e.open, func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "NGユーザー").Bold().FontSize(18)
 			if ui.Button(c, "コメントから登録").Disabled(!e.registered).Clicked() {

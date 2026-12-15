@@ -53,7 +53,7 @@ func TestFontSizeEditor(t *testing.T) {
 	}
 	view.Type("39")
 	view.Key(0, ui.KeyEscape)
-	if !view.Focused("メニュー") {
+	if !controlFocused(view, "メニュー") {
 		t.Fatal("Escape did not return to the original size")
 	}
 	chooseMenu(t, view, "文字サイズ 26")
@@ -132,8 +132,9 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			view.Type("39")
 			view.Key(0, ui.KeyEnter)
 			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
-			if !p.stream.Paused() || p.stream.Position() != 5*time.Second || !view.Focused("メニュー") {
-				t.Fatal("edit moved or resumed the movie, or lost focus")
+			if !p.stream.Paused() || p.stream.Position() != 5*time.Second || !controlFocused(view, "メニュー") {
+				t.Fatalf("size edit: draft %q, open=%t, time=%v, paused=%t, focus on trigger=%t",
+					a.fontEditor.draft, a.fontEditor.open, p.stream.Position(), p.stream.Paused(), controlFocused(view, "メニュー"))
 			}
 			larger := movingTextBounds(view.Image())
 			t.Logf("device pixel bounds (normal, big, small) %v -> %v", pixels, larger)

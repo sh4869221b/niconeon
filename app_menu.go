@@ -33,7 +33,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 			// A press outside dismisses the menu. Don't also send it to a
 			// video, a slider or an identifiable comment underneath.
 			ui.Overlay(c, func() {
-				ui.Box(c).Absolute().Fill().KeepFocus().AccessHidden(true).Clicked()
+				ui.Box(c.Key("dismiss-player-menu")).Absolute().Fill().KeepFocus().AccessHidden(true).Clicked()
 			})
 		}
 		a.playerMenu(c, m, button)
@@ -126,8 +126,11 @@ func (a *application) commentAction() string {
 	return "コメント取得"
 }
 
+// Key each editor independently of its position in the overlay. During
+// selection it shares the layer with the closing menu for one build.
+// The next build must retain both the opener and the input selection.
 func (a *application) drawVideoID(c *ui.Context, p *playback) {
-	ui.Modal(c, &p.editing, func() {
+	ui.Modal(c.Key(p), &p.editing, func() {
 		ui.Text(c, "動画IDを指定").Bold().FontSize(18)
 		a.drawOffline(c)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

@@ -18,9 +18,7 @@ func TestRateEditorKeyboard(t *testing.T) {
 	p.stream.Pause()
 	view := ui.NewTester(a.draw, 640, 400)
 	view.SetScale(1.5)
-	for i := 0; i < 20 && !view.Focused("再生速度"); i++ {
-		view.Key(0, ui.KeyTab)
-	}
+	tabToControl(t, view, "再生速度")
 	keyboardMenu(t, view, "速度を編集", ui.KeySpace)
 	if !view.Focused("追加する速度") {
 		t.Fatalf("expected input focus: %q", view.Texts())
@@ -38,12 +36,10 @@ func TestRateEditorKeyboard(t *testing.T) {
 	view.Key(ui.Ctrl, ui.KeyA)
 	view.Type("1.15")
 	view.Key(0, ui.KeyEnter)
-	if !view.Focused("メニュー") || p.stream.Rate() != 1.15 || !p.stream.Paused() {
-		t.Fatalf("add while paused: rate %g, focus=%t, paused=%t, %q", p.stream.Rate(), view.Focused("メニュー"), p.stream.Paused(), view.Texts())
+	if !controlFocused(view, "メニュー") || p.stream.Rate() != 1.15 || !p.stream.Paused() {
+		t.Fatalf("add while paused: rate %g, focus=%t, paused=%t, %q", p.stream.Rate(), controlFocused(view, "メニュー"), p.stream.Paused(), view.Texts())
 	}
-	for i := 0; i < 20 && !view.Focused("再生速度"); i++ {
-		view.Key(0, ui.KeyTab)
-	}
+	tabToControl(t, view, "再生速度")
 	view.Key(0, ui.KeySpace)
 	var options []string
 	for _, option := range view.AccessAll() {

@@ -77,7 +77,7 @@ func (a *application) drawRateEditor(c *ui.Context, e *rateEditor, values player
 		}
 		c.Invalidate()
 	}
-	ui.Modal(c, &e.open, func() {
+	ui.Modal(c.Key(e), &e.open, func() {
 		ui.Text(c, "再生速度の編集").Bold().FontSize(18)
 		ui.Text(c, "0.5～2 の範囲で、小数第2位まで指定できます。")
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

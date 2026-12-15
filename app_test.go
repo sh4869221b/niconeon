@@ -517,12 +517,7 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	p.stream.Pause()
 	view := ui.NewTester(app.draw, 800, 500)
 	view.SetScale(1.5)
-	for i := 0; i < 20 && !view.Focused("再生速度"); i++ {
-		view.Key(0, ui.KeyTab)
-	}
-	if !view.Focused("再生速度") {
-		t.Fatal("rate selector not accessible")
-	}
+	tabToControl(t, view, "再生速度")
 	view.Key(0, ui.KeySpace)
 	for range 4 {
 		view.Key(0, ui.KeyDown)

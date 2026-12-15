@@ -76,7 +76,7 @@ func (a *application) drawTextFilters(c *ui.Context) {
 	}
 	w, h := c.Size()
 	width := min(640, w-100)
-	ui.Modal(c, &e.open, func() {
+	ui.Modal(c.Key(e), &e.open, func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "本文フィルター").Bold().FontSize(18)
 			ui.Text(c, fmt.Sprintf("%d / %d 件", len(e.rules), maxTextFilters)).TextColor(c.Theme().TextMuted)
