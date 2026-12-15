@@ -250,6 +250,7 @@ func (a *application) configureComments(cache commentCache, current func() bool)
 		a.posters.entries, a.posters.save = users, store.save
 	}
 	a.fetch = (commentSource{key: access.key}).fetch
+	a.files = commentFileSource{open: openCommentFile, key: access.key}
 	a.cache.load = func(id string) (commentSnapshot, error) {
 		if !current() {
 			return commentSnapshot{}, errProfileDir

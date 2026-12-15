@@ -24,8 +24,14 @@ func asciiAlnum(b byte) bool {
 // Only the basename participates. Japanese titles and separators such as
 // '_' can border an ID, ASCII words and different IDs are ambiguous.
 func detectID(path string) string {
+	id, _ := fileVideoID(path)
+	return id
+}
+
+// A manual import may lack an ID, but must not silently treat two
+// contradictory IDs in a filename as a file with no ID.
+func fileVideoID(path string) (id string, conflict bool) {
 	name := path[strings.LastIndexAny(path, "/\\")+1:]
-	var id string
 	for _, m := range fileID.FindAllStringIndex(name, -1) {
 		i, j := m[0], m[1]
 		if i > 0 && asciiAlnum(name[i-1]) || j < len(name) && asciiAlnum(name[j]) {
@@ -36,11 +42,11 @@ func detectID(path string) string {
 			continue
 		}
 		if id != "" && id != candidate {
-			return ""
+			return "", true
 		}
 		id = candidate
 	}
-	return id
+	return id, false
 }
 
 func videoExtension(path string) bool {
