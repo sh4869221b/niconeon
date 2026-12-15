@@ -1,4 +1,4 @@
-name: Verify file panel in the Windows package
+name: Verify Windows package for file panel
 
 on:
   push:
@@ -8,42 +8,56 @@ permissions:
   contents: read
 
 jobs:
-  panel:
+  windows:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       CGO_ENABLED: "0"
       GOARCH: amd64
       NICONEON_CHECK_PUBLIC: "0"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: 765d4af831459e8b1517f58dbf1193532a948bd5
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check the UI and build the production ZIP
+      - name: Verify dependencies
         run: |
           go mod download
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go mod verify
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^Test(FilePanel|PlayerMenu|CommentDensity)' .
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code -- go.mod go.sum
+      - name: Test player, Media Foundation and Direct3D 11
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
+      - name: Vet
+        run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
+      - name: Build portable ZIP and SHA-256
+        run: |
+          if ((git rev-parse HEAD) -ne '765d4af831459e8b1517f58dbf1193532a948bd5') { throw 'Wrong test branch head' }
           ./tools/package.ps1
-      - name: Build process-only in-memory audio level check
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw 'Missing Windows C++ tools' }
-          $cmd = 'call "{0}\VC\Auxiliary\Build\vcvars64.bat" && cl.exe /nologo /std:c++17 /EHsc /W4 .github\verify38\tones.cpp /Fe:tones.exe ole32.lib mmdevapi.lib' -f $vs
-          cmd.exe /d /c $cmd
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Verify ZIP and run video, splitter, keyboard and window tests
-        run: |
-          . ./tools/smoke.ps1 -PrepareOnly
-          $profileDir = Join-Path $folder 'profile'
-          $panelClip = Join-Path $folder 'sync.mp4'
-          Get-FileHash $exe -Algorithm SHA256 | Format-List
-          . ./tools/menu-smoke.ps1
-          . ./tools/file-panel-smoke.ps1
+          $staged = Join-Path $env:RUNNER_TEMP 'packaged-player-hash'
+          Expand-Archive -LiteralPath ./dist/NiconeonMyGo-win-x64.zip -DestinationPath $staged
+          if ((Get-Content "$staged/SOURCE.txt" -Raw).Trim() -ne (git rev-parse HEAD)) { throw 'Incorrect ZIP source' }
+          $hash=(Get-FileHash "$staged/NiconeonMyGo.exe" -Algorithm SHA256).Hash
+          Write-Output "Packaged EXE SHA-256 $hash"
+      - name: Test playback rate across extracted EXE restarts
+        run: ./tools/rate-smoke.ps1
+      - name: Test the extracted EXE
+        run: ./tools/smoke.ps1
+      - name: Test isolated settings in the extracted EXE
+        run: ./tools/settings-smoke.ps1
+      - name: Test regex filters, failed writes and cached playback in the extracted EXE
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedTextFilters$' .
+      - name: Test public comment storage across extracted EXE restarts
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedCommentCache$' .
+      - name: Test offline playback and guest cancellation in the extracted EXE
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedOffline$' .
+      - name: Test trial profiles and rejected startup paths in the extracted EXE
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedProfile$' .
+      - name: Test local poster blocking, profiles and legacy comments in the extracted EXE
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedPosters$' .
