@@ -124,7 +124,7 @@ func TestPlayerClockAndControls(t *testing.T) {
 	if p.danmaku.height < 120 || p.danmaku.width > 640 {
 		t.Fatalf("bad compact layout: %+v", p.viewport)
 	}
-	for _, label := range []string{"動画ID", "コメント取得", "再生速度", "再生位置", "音量", "弾幕"} {
+	for _, label := range []string{"開く", "一時停止", "再生速度", "再生位置", "消音", "音量", "弾幕", "メニュー"} {
 		if info, ok := view.Access(label); !ok || info.Offscreen || info.Bounds.W < 15 {
 			t.Fatalf("control %q not usable: %+v", label, info)
 		}
@@ -160,13 +160,13 @@ func TestManualIDAndOfflineRetry(t *testing.T) {
 	app.replace(testStream(t), "旅行の記録.mp4", false)
 	p := app.current
 	view := ui.NewTester(app.draw, 800, 500)
-	if !p.editing || p.pending != nil || len(calls) != 0 || !p.stream.Playing() {
+	if p.editing || p.pending != nil || len(calls) != 0 || !p.stream.Playing() {
 		t.Fatal("file without ID should play offline")
 	}
-	click(t, view, "動画ID")
+	chooseMenu(t, view, "動画IDを指定")
 	view.Type("bad")
 	view.Key(0, ui.KeyEnter)
-	if p.notice != errInvalidID.Error() || p.pending != nil || len(calls) != 0 {
+	if !view.HasText(errInvalidID.Error()) || p.notice != "ID なし・ローカル再生" || p.pending != nil || len(calls) != 0 {
 		t.Fatal("invalid manual ID made a request")
 	}
 	view.Key(ui.Ctrl, ui.KeyA)
@@ -182,13 +182,13 @@ func TestManualIDAndOfflineRetry(t *testing.T) {
 	}
 	click(t, view, "弾幕")
 	click(t, view, "弾幕")
-	if _, shown := view.Find("オフライン"); !shown || !view.HasText("再取得") || p.pending != nil || p.autoFetch || len(calls) != 0 {
+	if _, shown := view.Find("オフライン"); !shown || !hasMenuItem(t, view, "再取得") || p.pending != nil || p.autoFetch || len(calls) != 0 {
 		t.Fatal("a visibility change retried or cleared the failed lookup")
 	}
 	app.fetch = func(ctx context.Context, id string) (fetchedComments, error) {
 		return fetchedComments{rows: []timedComment{{Body: "retry", VposMs: 1000}}}, nil
 	}
-	click(t, view, "再取得")
+	chooseMenu(t, view, "再取得")
 	waitFor(t, updates)()
 	view.Frame()
 	if !p.stream.Playing() || p.pending != nil || len(p.cues) == 0 || len(p.danmaku.active) == 0 {
@@ -271,7 +271,7 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	app.replace(testStream(t), "デモ.mp4", true)
 	view := ui.NewTester(app.draw, 800, 500)
 	click(t, view, "弾幕")
-	click(t, view, "文字サイズ 26")
+	chooseMenu(t, view, "文字サイズ 26")
 	view.Type("39")
 	click(t, view, "適用")
 	app.openSelection([]string{"bad.webm"})
@@ -596,10 +596,10 @@ func TestChangeIDWhilePaused(t *testing.T) {
 	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "sm9" {
 		t.Fatal("missing initial cue")
 	}
-	click(t, view, "文字サイズ 26")
+	chooseMenu(t, view, "文字サイズ 26")
 	view.Type("35")
 	click(t, view, "適用")
-	click(t, view, "ID 変更")
+	chooseMenu(t, view, "動画IDを指定")
 	click(t, view, "動画ID")
 	view.Key(ui.Ctrl, ui.KeyA)
 	view.Type("so75")

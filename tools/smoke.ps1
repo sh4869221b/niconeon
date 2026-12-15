@@ -30,6 +30,42 @@ function Invoke-PlayerButton([string]$Name) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Open-PlayerMenu {
+    $button = Wait-ForControl { Find-NamedElement $window 'メニュー' } 'player menu button'
+    $button.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Wait-ForControl { Find-NamedElement $window 'プレーヤーメニュー' } 'open player menu' | Out-Null
+}
+
+function Wait-PlayerMenuClosed {
+    Wait-ForControl { if (!(Find-NamedElement $window 'プレーヤーメニュー')) { $true } } 'closed player menu' | Out-Null
+}
+
+function Close-PlayerMenu {
+    $button = Find-NamedElement $window 'メニュー'
+    $button.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
+    Wait-PlayerMenuClosed
+}
+
+function Invoke-PlayerMenuItem([string]$Name) {
+    Open-PlayerMenu
+    Invoke-PlayerButton $Name
+    Wait-PlayerMenuClosed
+}
+
+function Test-PlayerMenuItem([string]$Name, [bool]$Expected = $true) {
+    Open-PlayerMenu
+    if ([bool](Find-NamedElement $window $Name) -ne $Expected) { throw "Unexpected menu item state for $Name" }
+    Close-PlayerMenu
+}
+
+function Get-OfflineState {
+    Open-PlayerMenu
+    $item = Find-NamedElement $window 'オフラインモード'
+    $state = $item.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+    Close-PlayerMenu
+    return $state
+}
+
 function Select-Speed([string]$Label) {
     $selector = Wait-ForControl { Find-NamedElement $window '再生速度' } 'rate selector'
     $selector.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
@@ -163,22 +199,29 @@ public sealed class TrialDrop : IDropSource {
         Thread.Sleep(60);
     }
 
-    static void LeftButton(uint flag) {
+    static void MouseButton(uint flag) {
         var input = new MouseInput { type = 0, flags = flag };
         if (SendInput(1, ref input, Marshal.SizeOf<MouseInput>()) != 1) throw new InvalidOperationException("Mouse input failed");
+    }
+
+    public static void RightClick(uint appId, int x, int y) {
+        Move(appId, x, y);
+        MouseButton(8);
+        try { Thread.Sleep(60); }
+        finally { MouseButton(16); }
     }
 
     // Keep the system pointer over our own EXE for both clicks and drags.
     public static void Pointer(uint appId, int x, int y, int destX, int destY) {
         Move(appId, x, y);
-        LeftButton(2);
+        MouseButton(2);
         try {
             Thread.Sleep(60);
             if (x != destX || y != destY) {
                 Move(appId, (x + destX) / 2, (y + destY) / 2);
                 Move(appId, destX, destY);
             }
-        } finally { LeftButton(4); }
+        } finally { MouseButton(4); }
         Thread.Sleep(100);
     }
 
@@ -285,7 +328,7 @@ function Wait-ForSwitch([string]$Path) {
     Wait-ForControl {
         if ($app.MainWindowTitle.Contains($name) -and $app.MainWindowTitle.Contains('再生中')) { $true }
     } "playing $name" | Out-Null
-    Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input after switch' | Out-Null
+    Wait-ForControl { Find-NamedElement $window 'ID なし・ローカル再生' } 'local playback after switch' | Out-Null
     if (Find-NamedElement $window '同期デモ（合成コメント・通信なし）') { throw 'Demo state leaked into next file' }
     foreach ($text in $mediaErrors) {
         if (Find-NamedElement $window $text) { throw "Old error leaked into $name" }
@@ -582,7 +625,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         if ($mode -eq 'picker') { Select-LocalSample '動画を開く' $clip }
-        if ($mode -eq 'bundled') { Invoke-PlayerButton '同期デモ' }
+        if ($mode -eq 'bundled') { Invoke-PlayerMenuItem '同期デモ' }
         if ($mode -eq 'restored') { Test-DanmakuState 'Off' }
         $state = Wait-ForControl {
             if ($app.MainWindowTitle.Contains('再生中')) { return 'playing' }
@@ -595,7 +638,7 @@ foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
         } else {
             if ($mode -eq 'local' -or $mode -eq 'picker') {
                 if (!$app.MainWindowTitle.Contains('動作確認 #01.mp4')) { throw 'Different file selected' }
-                Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input' | Out-Null
+                Wait-ForControl { Find-NamedElement $window 'ID なし・ローカル再生' } 'local playback' | Out-Null
             } else {
                 Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
             }
@@ -706,4 +749,5 @@ foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
 if (Test-Path "$profileDir/*/NiconicoDesktopMyGo") { throw 'Unexpected legacy profile' }
 if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequested save in local playback' }
 
+. "$PSScriptRoot/menu-smoke.ps1"
 . "$PSScriptRoot/font-size-smoke.ps1"

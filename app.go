@@ -166,7 +166,7 @@ func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) {
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
 	} else {
 		id, conflict := fileVideoID(p.file)
-		p.id, p.draft, p.editing = id, id, id == ""
+		p.id, p.draft = id, id
 		if conflict {
 			p.notice = "動画IDが複数あるため、動画のみ再生します"
 		} else if id == "" {
@@ -305,37 +305,40 @@ func (a *application) draw(c *ui.Context) {
 		a.prepareSwitch(c, a.candidate)
 	}
 	t := c.Theme()
-	ui.Column(c.Key(a)).Fill().Background(t.Background).Children(func() {
+	// Give the initial screen and each new movie a keyboard target even
+	// before Tab or a click. MyGo routes Shift+F10 and the Menu key up
+	// from every control to this same context menu.
+	root := ui.Column(c.Key(a.current)).Fill().Background(t.Background).TabStop(false).FocusRing(false).AutoFocus()
+	menuOpen := false
+	root.Children(func() {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
 		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "" || a.posters.open)
 		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
-		if a.current != nil {
-			ui.Row(c).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).Children(func() {
+		if p := a.current; p != nil {
+			ui.Row(c).FillWidth().Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
 					a.choose()
 				}
-				p := a.current
-				if a.message != "" {
-					ui.Text(c, a.message).Role(ui.RoleStatus).Wrap()
-				} else if a.candidate != nil {
-					ui.Text(c, "次の動画を準備中…").Role(ui.RoleStatus)
+				switch {
+				case a.message != "":
+					ui.Text(c, a.message).Grow(1).MinWidth(0).Role(ui.RoleStatus).Wrap().Tooltip(p.file)
+				case a.candidate != nil:
+					ui.Text(c, "次の動画を準備中…").Grow(1).Role(ui.RoleStatus)
+				default:
+					ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
 				}
-				ui.Text(c, p.file).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(p.file)
 				visible := p.visible
 				if ui.Checkbox(c, &visible, "弾幕").Changed() {
 					a.setDanmakuVisible(visible)
 				}
-				a.drawFontSize(c)
+				menuOpen = a.drawPlayerMenu(c, root)
 			})
-		}
-		if a.current == nil && a.message != "" {
-			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap()
-		}
-		if p := a.current; p != nil {
-			a.drawPlayer(c, p)
+			a.drawFontSize(c)
+			a.drawPlayer(c, p, menuOpen)
 		} else {
+			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
 			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "Niconeon").Bold().FontSize(32)
 				ui.Text(c, "動画をここにドロップ  ·  MP4 / M4V / MOV").TextColor(t.TextMuted)
@@ -343,28 +346,35 @@ func (a *application) draw(c *ui.Context) {
 					if ui.PrimaryButton(c, "動画を開く").Tooltip("Ctrl+O").Disabled(a.picking).Clicked() {
 						a.choose()
 					}
-					if a.demoPath != "" && ui.Button(c, "同期デモ").Clicked() {
-						a.open(a.demoPath, true)
-						c.Invalidate()
-					}
-					a.drawPosters(c)
-					a.drawTextFilters(c)
+					menuOpen = a.drawPlayerMenu(c, root)
 				})
-				a.drawOffline(c)
+				ui.Text(c, "右クリック または Shift+F10 でメニューを開く").TextColor(t.TextMuted)
 				hint := "同名の .comments.json がなければ、動画IDから公開コメントを取得します。"
 				if a.settings.values.Offline {
-					hint = "通信せず、同名の .comments.json や保存分を使います。"
+					hint = "オフライン：通信せず、同名の .comments.json や保存分を使います。"
 				}
-				ui.Text(c, hint).TextColor(t.TextMuted)
+				ui.Text(c, hint).TextColor(t.TextMuted).Wrap()
 			})
 		}
+		a.drawPosters(c)
+		a.drawTextFilters(c)
 	})
+	if menuOpen {
+		return
+	}
 	if c.Shortcut(ui.Ctrl, ui.KeyO) && !c.ShortcutRepeated() {
 		a.choose()
 	}
+	if a.win != nil {
+		if playerToggleShortcut(c, ui.KeyF11) {
+			a.win.Update(a.win.ToggleFullScreen)
+		} else if playerToggleShortcut(c, ui.KeyEscape) && a.win.IsFullScreen() {
+			a.win.Update(func() { a.win.SetFullScreen(false) })
+		}
+	}
 }
 
-func (a *application) drawPlayer(c *ui.Context, p *playback) {
+func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 	s := p.stream
 	if p.failure == "" {
 		p.failure = p.startFailure(c)
@@ -450,7 +460,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback) {
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()
 	}
 	a.drawComments(c, p)
-	if !c.FocusTakesText() {
+	if !menuOpen && !c.FocusTakesText() {
 		if playerToggleShortcut(c, ui.KeySpace) {
 			p.toggle()
 			c.Invalidate()
@@ -485,50 +495,23 @@ func (a *application) applyAudio(s *ui.VideoPlayer) {
 }
 
 func (a *application) drawPlayerStatus(c *ui.Context, notice string) {
-	ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-		a.drawOffline(c)
-		ui.Text(c, notice).Role(ui.RoleStatus).Wrap()
-	})
+	ui.Text(c, notice).Role(ui.RoleStatus).Padding(10, 12).Wrap()
 }
 
 func (a *application) drawComments(c *ui.Context, p *playback) {
-	ui.Row(c).FillWidth().Padding(6, 12, 10, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		// Apply a toggle before choosing the source for the first ready frame.
-		a.drawOffline(c)
-		a.drawPosters(c)
-		a.drawTextFilters(c)
-		if !p.demo && ui.Button(c, "コメントを開く").Tooltip("yt-dlp のニコニコ .comments.json を選択").
-			Disabled(a.picking || a.candidate != nil).Clicked() {
-			a.chooseComments(p)
+	// Loading and source/error reporting never depend on opening the menu.
+	if p.autoFetch && (p.sidecar != "" || p.visible || a.settings.values.Offline) {
+		p.loadComments(a)
+	}
+	if p.editing {
+		a.drawVideoID(c, p)
+	}
+	ui.Row(c).FillWidth().Padding(2, 12, 8, 12).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		if a.settings.values.Offline && !strings.HasPrefix(p.notice, "オフライン") {
+			ui.Text(c, "オフライン").Role(ui.RoleStatus)
 		}
-		if p.autoFetch && (p.sidecar != "" || p.visible || a.settings.values.Offline) {
-			p.loadComments(a)
-		}
-		submit, retry := "コメント取得", "再取得"
-		if a.settings.values.Offline {
-			submit, retry = "保存分を表示", "再読み込み"
-		}
-		if p.usingCommentFile() {
-			retry = submit
-		}
-		if p.editing {
-			input := ui.TextInput(c.Key(p), &p.draft).Placeholder("例  sm9").Label("動画ID").MaxLength(64).Width(150)
-			clicked := ui.Button(c, submit).Clicked()
-			if input.Submitted() || clicked {
-				p.request(p.draft, a)
-				c.Invalidate()
-			}
-		} else if p.id != "" {
+		if p.id != "" {
 			ui.Text(c, p.id).Bold()
-			if ui.Button(c, "ID 変更").Clicked() {
-				p.draft, p.editing = p.id, true
-				c.Invalidate()
-			}
-			canRetry := p.pending == nil && (len(p.allCues) == 0 || p.savedNotice != "")
-			if (p.usingCommentFile() || canRetry) && !p.autoFetch && ui.Button(c, retry).Clicked() {
-				p.request(p.id, a)
-				c.Invalidate()
-			}
 		}
 		if p.savedNotice != "" {
 			ui.Text(c, p.savedNotice).Role(ui.RoleStatus).Bold()

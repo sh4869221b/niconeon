@@ -40,7 +40,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 		t.Fatal("missing starting overlay")
 	}
 	full := slices.Clone(p.cues)
-	click(t, view, "NGユーザー")
+	chooseMenu(t, view, "コメント一覧・NGユーザー")
 	for _, button := range []string{"コメント 1 の投稿者を登録", "登録済み一覧", "閉じる"} {
 		if el, ok := view.Access(button); !ok || el.Disabled || el.Offscreen || el.Bounds.X+el.Bounds.W > 640 ||
 			el.Bounds.Y+el.Bounds.H > 400 || el.Bounds.W < 15 || el.Bounds.H < 15 {
@@ -70,7 +70,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	if len(p.danmaku.active) != 0 {
 		t.Fatal("a second cue by the same poster survived a seek")
 	}
-	click(t, view, "NGユーザー")
+	chooseMenu(t, view, "コメント一覧・NGユーザー")
 	click(t, view, "登録済み一覧")
 	click(t, view, "登録 1 を解除")
 	waitFor(t, updates)()
@@ -94,7 +94,7 @@ func TestPosterEditFailureAndLateDelivery(t *testing.T) {
 	a.posters.entries = []posterToken{token}
 	a.posters.save = func([]posterToken) error { return errors.New("private path") }
 	view := ui.NewTester(a.draw, 800, 500)
-	click(t, view, "NGユーザー")
+	chooseMenu(t, view, "コメント一覧・NGユーザー")
 	click(t, view, "登録 1 を解除")
 	waitFor(t, updates)()
 	view.Frame()
@@ -156,7 +156,7 @@ func TestPosterPartialHiddenDoesNotFallback(t *testing.T) {
 	waitFor(t, updates)()
 	view.Frame()
 	p := a.current
-	if !view.HasText("コメント 1 件") || !view.HasText("NG非表示 1 件") || view.HasText("再取得") ||
+	if !view.HasText("コメント 1 件") || !view.HasText("NG非表示 1 件") || hasMenuItem(t, view, "再取得") ||
 		len(p.cues) != 0 || len(p.allCues) != 1 || p.savedNotice != "" || a.cache.queue != nil {
 		t.Fatal("treated filtered live data as a failure or authoritative zero")
 	}

@@ -71,11 +71,6 @@ func (a *application) changeTextFilter(number int, pattern string, remove bool) 
 
 func (a *application) drawTextFilters(c *ui.Context) {
 	e := &a.filters
-	if ui.Button(c, "本文フィルター").Tooltip("正規表現でコメントを非表示にする").Disabled(e.save == nil || e.writing).Clicked() {
-		e.open, e.number, e.draft, e.message = true, 0, "", ""
-		e.list = ui.ListState{}
-		e.field.Focus(c)
-	}
 	if !e.open {
 		return
 	}

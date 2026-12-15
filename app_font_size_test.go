@@ -33,10 +33,7 @@ func TestFontSizeEditor(t *testing.T) {
 	p.stream.Pause()
 	view := ui.NewTester(a.draw, 640, 400)
 	view.SetScale(1.5)
-	for i := 0; i < 20 && !view.Focused("文字サイズ 26"); i++ {
-		view.Key(0, ui.KeyTab)
-	}
-	view.Key(0, ui.KeySpace)
+	keyboardMenu(t, view, "文字サイズ 26", ui.KeySpace)
 	for _, raw := range []string{"123", "11", "73", "26.5", "26%"} {
 		if !view.Focused("標準文字サイズ") {
 			t.Fatalf("missing input focus: %q", view.Texts())
@@ -56,10 +53,10 @@ func TestFontSizeEditor(t *testing.T) {
 	}
 	view.Type("39")
 	view.Key(0, ui.KeyEscape)
-	if !view.Focused("文字サイズ 26") {
+	if !view.Focused("メニュー") {
 		t.Fatal("Escape did not return to the original size")
 	}
-	click(t, view, "文字サイズ 26")
+	chooseMenu(t, view, "文字サイズ 26")
 	if el, ok := view.Access("標準文字サイズ"); !ok || el.Value != "26" {
 		t.Fatalf("cancelled draft retained: %+v", el)
 	}
@@ -131,11 +128,11 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
 			before := slices.Clone(d.active)
 			pixels := movingTextBounds(view.Image())
-			click(t, view, "文字サイズ 26")
+			chooseMenu(t, view, "文字サイズ 26")
 			view.Type("39")
 			view.Key(0, ui.KeyEnter)
 			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
-			if !p.stream.Paused() || p.stream.Position() != 5*time.Second || !view.Focused("文字サイズ 39") {
+			if !p.stream.Paused() || p.stream.Position() != 5*time.Second || !view.Focused("メニュー") {
 				t.Fatal("edit moved or resumed the movie, or lost focus")
 			}
 			larger := movingTextBounds(view.Image())
@@ -159,13 +156,13 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 				d.active[3].y != d.height-d.active[3].height {
 				t.Fatal("moving or fixed labels did not reflow")
 			}
-			click(t, view, "文字サイズ 39")
+			chooseMenu(t, view, "文字サイズ 39")
 			click(t, view, "既定値に戻す（26）")
 			if !slices.Equal(d.active, before) || !p.stream.Paused() || movingTextBounds(view.Image()) != pixels {
 				t.Fatal("reset did not restore the paused geometry")
 			}
 			click(t, view, "再生")
-			click(t, view, "文字サイズ 26")
+			chooseMenu(t, view, "文字サイズ 26")
 			view.Type("32")
 			view.Advance(time.Millisecond)
 			click(t, view, "適用")

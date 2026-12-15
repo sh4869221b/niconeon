@@ -22,6 +22,7 @@ try {
     $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
     if ($Mode -eq 'manual') {
+        Invoke-PlayerMenuItem '動画IDを指定'
         $field = Wait-ForControl { Find-NamedElement $window '動画ID' } 'ID input'
         $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
         $value.SetValue($VideoID.ToUpperInvariant())
@@ -30,7 +31,7 @@ try {
     }
     Wait-ForControl { Find-NamedElement $window $Notice } $Notice | Out-Null
     if ($Notice.StartsWith('保存済みコメント')) {
-        Wait-ForControl { Find-NamedElement $window '再取得' } 'retry after fallback' | Out-Null
+        Test-PlayerMenuItem '再取得'
     }
     # Check that playback continued without asking the player to restart it.
     $position = Get-PlayerRange '再生位置'

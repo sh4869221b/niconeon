@@ -10,7 +10,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
-public enum PresetKey { Tab = 9, Enter = 13, Escape = 27, Space = 32, End = 35, Home = 36, Up = 38, Down = 40 }
+public enum PresetKey { Tab = 9, Enter = 13, Escape = 27, Space = 32, End = 35, Home = 36, Up = 38, Down = 40, M = 77, Apps = 93, F11 = 122 }
 
 public static class PresetKeys {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -158,7 +158,11 @@ $path = New-RateProfile 'プリセット' $old
 Test-PresetPlayer {
     $at = Pause-PresetPlayer
     Test-PresetMenu '2×' $factory
-    Send-PresetKey Tab
+    Send-PresetKey Apps
+    Wait-PresetFocus '動画を開く'
+    Send-PresetKey End
+    Wait-PresetFocus '全画面'
+    Send-PresetKey Up
     Wait-PresetFocus '速度を編集'
     Send-PresetKey Space
     foreach ($bad in '1.50','NaN','1.234','1000') {
@@ -170,7 +174,7 @@ Test-PresetPlayer {
     Send-PresetKey Escape
     Test-PresetMenu '2×' $factory
     if ([IO.File]::ReadAllText($path) -cne $old) { throw 'Rejected edit changed the file' }
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Submit-Preset '1.15'
     Test-PresetMenu '1.15×' $added
     Switch-Danmaku 'Off'
@@ -187,7 +191,7 @@ Test-PresetPlayer {
     Test-DanmakuState 'Off'
     Test-PlaybackSpeed 'Custom after restart' 1.15 0.08
     Test-PresetMenu '1.15×' $added
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Wait-PresetFocus '追加する速度'
     Send-PresetKey Tab
     Wait-PresetFocus '追加して適用'
@@ -225,7 +229,7 @@ Test-PresetPlayer {
     Test-DanmakuState 'Off'
     Switch-Danmaku 'On'
     Test-PlaybackSpeed '2× switch with edited choices' 2
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Invoke-PlayerButton '標準に戻す'
     Test-PresetMenu '2×' $factory
     Test-PlaybackSpeed 'Playing reset kept 2×' 2
@@ -235,16 +239,16 @@ Test-SavedPresets 200
 Test-PresetPlayer {
     Test-DanmakuState 'On'
     Test-PresetMenu '2×' $factory
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Invoke-PlayerButton '削除'
     Test-PresetMenu '1×' '0.5× 0.75× 1× 1.25× 1.5× 1.75×'
     Test-PlaybackSpeed 'Deleted active 2×' 1
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Submit-Preset '1.63'
     Wait-PresetValue '再生速度' '1.63×' | Out-Null
     Test-PlaybackSpeed 'Added while playing' 1.63 0.08
     $at = Pause-PresetPlayer
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Invoke-PlayerButton '標準に戻す'
     Test-PresetMenu '1×' $factory
     Resume-PresetPlayer $at
@@ -255,10 +259,10 @@ Test-SavedPresets 100
 $path = New-RateProfile '最後の1件' '{"version":1,"volumePercent":37,"playbackRatePercent":200,"playbackRatePresetsPercent":[115,200]}'
 Test-PresetPlayer {
     $at = Pause-PresetPlayer
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Invoke-PlayerButton '削除'
     Test-PresetMenu '1.15×' '1.15×'
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     $delete = Wait-ForControl { Find-NamedElement $window '削除' } 'last preset'
     if ($delete.Current.IsEnabled -or !(Find-NamedElement $window '最後の1件は削除できません。')) { throw 'Last preset can be deleted' }
     Invoke-PlayerButton '閉じる'
@@ -280,7 +284,7 @@ try {
     Test-PresetPlayer {
         Test-DanmakuState 'On'
         Test-PresetMenu '1.15×' '1.15×'
-        Invoke-PlayerButton '速度を編集'
+        Invoke-PlayerMenuItem '速度を編集'
         Submit-Preset '1.63'
         Wait-ForControl { Find-NamedElement $window '設定を保存できませんでした。元の設定は変更していません。' } 'preset save refusal' | Out-Null
         Test-PresetMenu '1.63×' '1.15× 1.63×'
@@ -294,7 +298,7 @@ try {
     Test-PresetPlayer {
         Wait-ForControl { Find-NamedElement $window '設定を読み込めません。既定値を使い、設定ファイルは上書きしません。' } 'locked profile' | Out-Null
         Test-PresetMenu '1×' $factory
-        Invoke-PlayerButton '速度を編集'
+        Invoke-PlayerMenuItem '速度を編集'
         Submit-Preset '1.15'
         Test-PresetMenu '1.15×' $added
         Test-PlaybackSpeed 'Session edit with locked settings' 1.15 0.08
@@ -305,7 +309,7 @@ if ([IO.File]::ReadAllText($path) -cne $original) { throw 'Recovery changed orig
 Test-PresetPlayer {
     Test-PresetMenu '1.15×' '1.15×'
     Test-PlaybackSpeed 'Restart after denied preset save' 1.15 0.08
-    Invoke-PlayerButton '速度を編集'
+    Invoke-PlayerMenuItem '速度を編集'
     Invoke-PlayerButton '標準に戻す'
     Test-PresetMenu '1×' $factory
     Test-PlaybackSpeed 'Playing reset from custom' 1

@@ -107,11 +107,9 @@ try {
     if ($Mode -eq 'fallbackB') {
         Wait-ForControl { Find-NamedElement $window 'コメントを取得できませんでした（HTTP 503）' } 'online failure' | Out-Null
     }
-    $box = Wait-ForControl { Find-NamedElement $window 'オフラインモード' } 'offline checkbox'
-    $offline = $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     $expected = if ($Mode -in 'offlineA','normal') { 'On' } else { 'Off' }
     $volume = if ($Mode -eq 'normal') { 37 } else { 50 }
-    if ($offline.Current.ToggleState -ne $expected -or (Get-PlayerRange '音量').Current.Value -ne $volume) {
+    if ((Get-OfflineState) -ne $expected -or (Get-PlayerRange '音量').Current.Value -ne $volume) {
         throw "Wrong profile in $Mode"
     }
     $rate = switch ($Mode) { 'offlineA' { 1.5 } 'fallbackB' { 1.25 } 'demoB' { 1.25 } 'normal' { 0.75 } default { 1 } }
@@ -125,7 +123,7 @@ try {
         $path = Join-Path $Trial 'NiconeonMyGo/comments/sm9.json'
         Wait-ForControl { if (Test-Path -LiteralPath $path) { $true } } 'first published comment file' | Out-Null
         Select-Speed '1.5×'
-        $offline.Toggle()
+        Invoke-PlayerMenuItem 'オフラインモード'
         Wait-ForControl { Find-NamedElement $window '保存済みコメント 1 件' } 'offline A after toggle' | Out-Null
     } elseif ($Mode -eq 'createB') {
         Select-Speed '1.25×'

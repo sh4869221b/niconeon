@@ -60,9 +60,6 @@ func (a *application) drawRate(c *ui.Context) {
 			c.Invalidate()
 		}
 	}
-	if ui.Button(c, "編集").Label("速度を編集").Tooltip("再生速度を追加・削除・初期化").Clicked() {
-		p.editor = rateEditor{open: true, remove: rateLabel(values.rate())}
-	}
 	if p.editor.open {
 		a.drawRateEditor(c, &p.editor, values, labels)
 	}
