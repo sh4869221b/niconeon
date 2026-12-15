@@ -10,8 +10,12 @@ function New-SelectionFiles([string]$Directory) {
 }
 
 function Click-FileRow([int]$Index, [switch]$Ctrl, [switch]$Shift) {
-    $row = Wait-ForControl { Find-NamedElement $window $fileLabels[$Index] } "file row $Index" 5
-    $r = $row.Current.BoundingRectangle
+    $r = Wait-ForControl {
+        $row = Find-NamedElement $window $fileLabels[$Index]
+        if ($row -and !$row.Current.IsOffscreen -and $row.Current.BoundingRectangle.Height -ge $rowHeight - 1) {
+            $row.Current.BoundingRectangle
+        }
+    } "visible file row $Index" 5
     $x = $r.Left + $r.Width/2
     $y = $r.Top + $r.Height/2
     if ($Ctrl -or $Shift) {
@@ -37,12 +41,23 @@ function Wait-FilePage([int]$From, [int]$Direction, [int]$Anchor = -1) {
     # Read the real page size from the focused item. The available height
     # depends on DPI, window chrome, font metrics and the taskbar.
     $focus = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
-    $index = Wait-ForControl {
-        $row = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $focus)
-        if (!$row) { return }
-        $i = [Array]::IndexOf($fileLabels, $row.Current.Name)
-        if ($i -ge 0 -and ($i - $From) * $Direction -gt 1) { $i }
-    } "page move from $From in direction $Direction" 5
+    $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [Windows.Automation.ControlType]::ListItem)
+    $match = [Windows.Automation.AndCondition]::new($type, $focus)
+    try {
+        $index = Wait-ForControl {
+            $row = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+            if (!$row) { return }
+            $i = [Array]::IndexOf($fileLabels, $row.Current.Name)
+            if ($i -ge 0 -and ($i - $From) * $Direction -gt 1) { $i }
+        } "page move from $From in direction $Direction" 5
+    } catch {
+        foreach ($item in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $type)) {
+            $number = [Array]::IndexOf($fileLabels, $item.Current.Name)
+            Write-Host "Row $number, focus=$($item.Current.HasKeyboardFocus), bounds=$($item.Current.BoundingRectangle)"
+        }
+        throw
+    }
     $count = if ($Anchor -ge 0) { [Math]::Abs($index - $Anchor) + 1 } else { 1 }
     Wait-FileSelection $index $count
     Write-Host "Page from $From to $index, anchor $Anchor, selected $count"
@@ -90,6 +105,11 @@ function Test-PackagedSelection {
     Send-PresetKey M
     Send-PresetKey Enter
     Send-PresetKey Right
+    # A check for the same selection can see the previous frame. Require
+    # a round trip through the next row before starting the page moves.
+    Send-PresetKey Down
+    Wait-FileSelection 1 1
+    Send-PresetKey Up
     Wait-FileSelection 0 1
     Send-PresetKey PageDown
     $first = Wait-FilePage 0 1
@@ -111,6 +131,9 @@ function Test-PackagedSelection {
     Wait-FileSelection 2041 1
     Test-FolderPlayback 'Selection, both page boundaries and repeated movement'
 
+    # On shorter screens the step to 2040 can scroll the last row out.
+    Send-PresetKey End
+    Wait-FileSelection 2047 1
     Click-FileRow 2043
     Wait-FileSelection 2043 1
     Click-FileRow 2047 -Ctrl

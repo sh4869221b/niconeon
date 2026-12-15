@@ -161,6 +161,8 @@ func TestFileSelectionPagesAndEnds(t *testing.T) {
 	check(0, 0)
 	v.Key(0, ui.KeyPageUp)
 	check(0, 0)
+	v.Key(0, ui.KeySpace)
+	check(0, 0)
 	_, page := b.list.state.Visible()
 	if page < 2 || page > 10 {
 		t.Fatalf("unexpected page boundary %d", page)
@@ -207,6 +209,47 @@ func TestFileSelectionPagesAndEnds(t *testing.T) {
 		if !b.list.selected.Has(entry.path) {
 			t.Fatalf("missed %q in select all", entry.path)
 		}
+	}
+}
+
+func TestFolderSelectionTabAndArrow(t *testing.T) {
+	dir := t.TempDir()
+	a, updates := folderPlayer(t, dir)
+	b := &a.panel
+	b.open, b.dir, b.rows = true, dir, selectionRows(200)
+	for i := range b.rows {
+		b.rows[i].dir = true
+		b.rows[i].path = filepath.Join(dir, b.rows[i].name)
+	}
+	child := b.rows[2]
+	if err := os.Mkdir(child.path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	v := ui.NewTester(a.draw, 1060, 720)
+	click(t, v, "フォルダー項目 "+b.rows[1].name)
+	v.Key(0, ui.KeyTab)
+	if !controlFocused(v, "フォルダー "+b.rows[1].name) {
+		t.Fatal("Tab did not reach the selected folder's button")
+	}
+	v.Key(0, ui.KeyDown)
+	checkSelection(t, v, b, child.path)
+	if !controlFocused(v, "フォルダー項目 "+child.name) {
+		t.Fatal("a previous folder button kept focus after moving")
+	}
+	v.Key(0, ui.KeyTab)
+	v.Key(0, ui.KeyTab)
+	if !controlFocused(v, "ファイルパネルを隠す") {
+		t.Fatal("Tab stepped through unrelated folders")
+	}
+	v.Key(ui.Shift, ui.KeyTab)
+	v.Key(0, ui.KeySpace)
+	if b.dir != child.path || b.list != nil || !a.current.stream.Playing() {
+		t.Fatalf("wrong folder or playback after Space on the folder button: %q", b.dir)
+	}
+	waitFor(t, updates)()
+	v.Frame()
+	if !v.HasText("このフォルダーは空です") {
+		t.Fatal("did not reach the chosen child")
 	}
 }
 

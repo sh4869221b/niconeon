@@ -279,12 +279,18 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	list := ui.List(c.Key(l), s, len(rows)).FillWidth().Grow(1).MinHeight(0).Label("フォルダーの内容")
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
-		if drawFolderEntry(r, entry) {
+		if drawFolderEntry(r, entry, r.Index == l.cursor) {
 			a.visitFolder(entry.path)
 			c.Invalidate()
 		}
 	})
-	if fresh && l.cursor >= 0 && !list.Changed() {
+	if list.Changed() {
+		// Arrow keys also work from a folder's button. Don't leave Space
+		// or Enter targeting the old folder after moving to another row.
+		if list.FocusWithin() && !list.Focused() {
+			list.Focus()
+		}
+	} else if fresh && l.cursor >= 0 {
 		// After a sort, start the next Shift range at the relocated cursor.
 		// ExtendTo sets the anchor on a fresh list. Keep the actual set
 		// intact, including a cursor toggled off with Ctrl+click.
@@ -292,9 +298,14 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 		s.ExtendTo(l.cursor)
 		s.Selection = &l.selected
 	}
+	// An unclaimed Space scrolls a whole page. Keep the cursor in view
+	// and leave the separate folder button's own Space activation intact.
+	if list.Focused() && list.Shortcut(0, ui.KeySpace) && l.cursor >= 0 {
+		s.ScrollIntoView(l.cursor)
+	}
 }
 
-func drawFolderEntry(r ui.ListRow, entry *folderEntry) bool {
+func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) bool {
 	c := r.Context
 	t := c.Theme()
 	detail := t.TextMuted
@@ -303,6 +314,17 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry) bool {
 	}
 	open := false
 	row := ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Padding(5, 10, 5, 4)
+	if current && r.ListFocused() {
+		// Several adjacent selections share one background. Mark the row
+		// the next key will move, even after Ctrl+click removed it.
+		color := t.Accent
+		if r.Emphasized() {
+			color = t.AccentText
+		}
+		row.DrawOver(func(p *ui.Painter, box ui.Rect) {
+			p.Fill(ui.Rect{X: box.X + 1, Y: box.Y + 7, W: 2, H: box.H - 14}, color, 1)
+		})
+	}
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			// The list item already exposes the complete name.
@@ -322,8 +344,9 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry) bool {
 			})
 		})
 		if entry.dir {
-			open = ui.Button(c, "›").FontSize(18).Padding(6, 4).Width(32).
-				Label("フォルダー " + entry.name).Tooltip("このフォルダーへ移動").Clicked()
+			arrow := ui.Button(c, "›").FontSize(18).Padding(6, 4).Width(32).TabStop(current && r.Selected()).
+				Label("フォルダー " + entry.name).Tooltip("このフォルダーへ移動")
+			open = arrow.Clicked() && arrow.ClickModifiers() == 0
 		}
 	})
 	showFullName(c, row, entry.name)
