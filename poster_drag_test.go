@@ -10,11 +10,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// At 5 s the two LAYER labels have identical text, time and position.
-// The moving one enters one second earlier. The fixed one paints last.
+// At 5 s the two LAYER lines coincide. Make the moving box taller than
+// the picture so this remains a genuine unavoidable overlap. Its last
+// line is outside the clip. The fixed comment still paints last.
 func dragPosterReply() string {
 	const rows = `{"body":"FIRST","vposMs":0,"commands":["ue","yellow","big"],"userId":"` + testAccount + `"},
-{"body":"LAYER","vposMs":4000,"commands":["cyan","big","184"],"userId":"` + testAnonymous + `"},
+{"body":"LAYER\n\n\n\n\n\n\n\n\n\n\nX","vposMs":4000,"commands":["cyan","big","184"],"userId":"` + testAnonymous + `"},
 {"body":"LAYER","vposMs":4000,"commands":["ue","yellow","big"],"userId":"` + testAccount + `"},
 {"body":"OTHER","vposMs":10000,"commands":["ue","cyan","big","184"],"userId":"` + testAnonymous + `"},
 {"body":"FIRST","vposMs":15000,"commands":["ue","yellow","big"]}`
@@ -40,6 +41,9 @@ func TestPosterDragAndUndo(t *testing.T) {
 	p.seek(5 * time.Second)
 	view.Frame()
 	checkSeekRows(t, p, 5*time.Second, 1, 2)
+	if p.danmaku.active[0].y != p.danmaku.active[1].y || p.danmaku.active[0].height <= p.danmaku.height {
+		t.Fatal("drag must target an actual overlap")
+	}
 	first, second := p.allCues[0].poster, p.allCues[1].poster
 
 	// Drive the actual player from the rendered color, independent of the

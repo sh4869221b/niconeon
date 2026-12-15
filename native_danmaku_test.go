@@ -28,24 +28,32 @@ func TestDanmakuCommands(t *testing.T) {
 	}
 }
 
+// Inject fractional text metrics independently of installed fonts.
+func placeMeasured(width, height float32, items ...plannedComment) []plannedComment {
+	cues := make([]danmakuCue, len(items))
+	d := danmakuOverlay{width: width, height: height, measures: make(map[commentMeasureKey]commentMeasure)}
+	for i, item := range items {
+		cues[i] = danmakuCue{body: strconv.Itoa(i), row: uint16(i), start: item.start, end: item.end,
+			style: commentStyle{position: item.position}}
+		d.measures[cues[i].measureKey()] = commentMeasure{width: item.width, height: item.height, fitWidth: width}
+	}
+	d.placement.restart(cues, 0, true)
+	for i, cue := range cues {
+		d.placeCue(cues, i, d.measure(cue))
+	}
+	return d.placement.boxes
+}
+
 func TestDanmakuScrollAvoidsOvertake(t *testing.T) {
-	var l commentLanes
-	l.reset(360)
-	a := commentBox{start: 0, end: scrollLifetime, width: 64, height: 26}
+	a := commentBox{start: 0, end: scrollLifetime, width: 64, height: 26.125}
 	b := commentBox{start: 800, end: 800 + scrollLifetime, width: 350, height: 26}
-	y := l.place(a, scrollComment, 640, 360)
-	if b.x(b.start, 640) <= a.x(b.start, 640)+a.width {
-		t.Fatal("test setup: no initial gap")
-	}
-	if b.x(a.end, 640) >= 4 {
-		t.Fatal("test setup: does not overtake")
-	}
-	if got := l.place(b, scrollComment, 640, 360); got < y+a.height {
-		t.Fatalf("catch-up in same lane: y=%v", got)
-	}
 	c := commentBox{start: 1800, end: 1800 + scrollLifetime, width: 50, height: 26}
-	if got := l.place(c, scrollComment, 640, 360); got != y {
-		t.Fatalf("available first lane not reused: y=%v", got)
+	if b.x(b.start, 640) <= a.x(b.start, 640)+a.width || b.x(a.end, 640) >= 0 {
+		t.Fatal("test setup: expected a clear entrance followed by a pass")
+	}
+	boxes := placeMeasured(640, 360, plannedComment{commentBox: a}, plannedComment{commentBox: b}, plannedComment{commentBox: c})
+	if boxes[0].y != 0 || boxes[1].y != a.height+2*float32(360)/280 || boxes[2].y != 0 {
+		t.Fatalf("expected exact measured offset for catch-up and reuse for safe motion: %+v", boxes)
 	}
 	if a.x(a.start, 640) != 640 || a.x(a.end, 640) != -a.width {
 		t.Fatal("wrong timeline endpoints")
@@ -53,29 +61,38 @@ func TestDanmakuScrollAvoidsOvertake(t *testing.T) {
 }
 
 func TestDanmakuFixedStackAndSaturation(t *testing.T) {
-	var l commentLanes
-	l.reset(360)
-	a := commentBox{start: 0, end: fixedLifetime, width: 85, height: 30}
-	top := l.place(a, topComment, 640, 360)
-	bottom := l.place(a, bottomComment, 640, 360)
-	if top != 0 || bottom != 330 {
-		t.Fatalf("fixed anchors top=%v bottom=%v", top, bottom)
-	}
-	if got := l.place(a, topComment, 640, 360); got < a.height {
-		t.Fatalf("fixed overlap y=%v", got)
-	}
-	if got := l.place(a, bottomComment, 640, 360); got+a.height > bottom {
-		t.Fatalf("fixed overlap y=%v", got)
-	}
-	last := a
-	last.start, last.end = a.end, a.end+fixedLifetime
-	if got := l.place(last, bottomComment, 640, 360); got != bottom {
-		t.Fatalf("expired fixed lane not reused: y=%v", got)
-	}
+	top := plannedComment{position: topComment, commentBox: commentBox{end: fixedLifetime, width: 85, height: 30}}
+	bottom := top
+	bottom.position = bottomComment
+	items := []plannedComment{top, bottom, top, bottom}
+	bottom.start, bottom.end = fixedLifetime, 2*fixedLifetime
 	for range 100 {
-		if got := l.place(last, bottomComment, 640, 360); got < 0 || got+last.height > 360 {
-			t.Fatalf("overflow clipped y=%v", got)
+		items = append(items, bottom)
+	}
+	boxes := placeMeasured(640, 360, items...)
+	if boxes[0].y != 0 || boxes[1].y != 330 || boxes[2].y < 30 || boxes[3].y > 300 || boxes[4].y != 330 {
+		t.Fatalf("fixed anchors, stacking or expiry changed: %+v", boxes[:5])
+	}
+	for _, b := range boxes {
+		if b.y < 0 || b.y+b.height > 360 {
+			t.Fatalf("overflow clipped: %+v", b)
 		}
+	}
+}
+
+func TestDanmakuFixedDuringCrossing(t *testing.T) {
+	move := plannedComment{commentBox: commentBox{end: scrollLifetime, width: 80, height: 35}}
+	top := plannedComment{position: topComment, commentBox: commentBox{start: 500, end: 3500, width: 100, height: 40}}
+	// The moving label passes entirely through the fixed one. Both endpoints
+	// are clear, but the boxes would coincide at 2 s if placed at the same Y.
+	boxes := placeMeasured(640, 360, move, top)
+	if boxes[0].y < top.height || boxes[1].y != 0 {
+		t.Fatalf("a later fixed label should have the top and a clear path: %+v", boxes)
+	}
+	top.start, top.end = 3300, 6300
+	boxes = placeMeasured(640, 360, move, top)
+	if boxes[0].y != 0 || boxes[1].y != 0 {
+		t.Fatalf("disjoint paths did not share a band: %+v", boxes)
 	}
 }
 
@@ -174,36 +191,55 @@ func TestDanmakuTextKeepsOutlineAndClip(t *testing.T) {
 	}
 }
 
-// Exhaust every pattern of holes in a short lane, including end-of-array
-// fits. First-fit and the fallback offset are observable on a saturated video.
-func TestDanmakuFirstFreeRun(t *testing.T) {
-	const rows = 8
-	for mask := 0; mask < 1<<rows; mask++ {
-		for slots := 2; slots <= rows; slots++ {
-			var lanes commentLanes
-			lanes.reset(16)
-			for k := range lanes.rows[topComment] {
-				if mask&(1<<k) != 0 {
-					lanes.rows[topComment][k].end = 100
-				}
-			}
-			want := -1
-			for i := 0; i+slots <= rows; i++ {
-				if mask&(((1<<slots)-1)<<i) == 0 {
-					want = i
-					break
-				}
-			}
-			box := commentBox{start: 0, end: 100, width: 16, height: float32(slots*2 - 2)}
-			y := lanes.place(box, topComment, 64, 16)
-			if want < 0 {
-				if lanes.overflow[topComment] != 1 || y != 0 {
-					t.Fatalf("mask %08b, slots %d: missing overflow", mask, slots)
-				}
-			} else if y != float32(want*2) || lanes.overflow[topComment] != 0 {
-				t.Fatalf("mask %08b, slots %d: got y=%v, want %d", mask, slots, y, want*2)
+// Exhaust all patterns of holes in a short viewport. For integer heights,
+// all slope changes occur at integer coordinates. Score every pixel as
+// an independent reference for both the free fit and the overflow rule.
+func TestDanmakuFreeBandAndLeastOverlap(t *testing.T) {
+	const height = 8
+	var p danmakuPlacement
+	for mask := 0; mask < 1<<height; mask++ {
+		p.bands = p.bands[:0]
+		for k := height - 1; k >= 0; k-- {
+			if mask&(1<<k) != 0 {
+				p.bands = append(p.bands, verticalBand{float32(k), float32(k + 1), true})
 			}
 		}
+		for h := 1; h <= height; h++ {
+			want, least := 0, height+1
+			for y := 0; y+h <= height; y++ {
+				overlap, margin := 0, true
+				for k := range height {
+					if mask&(1<<k) == 0 {
+						continue
+					}
+					if k >= y && k < y+h {
+						overlap++
+					}
+					if k >= y-2 && k < y+h+2 {
+						margin = false
+					}
+				}
+				if margin {
+					want = y
+					break
+				}
+				if overlap < least {
+					want, least = y, overlap
+				}
+			}
+			if got := p.chooseY(float32(h), height); got != float32(want) {
+				t.Fatalf("mask %08b height %d: got y=%g, want %d", mask, h, got, want)
+			}
+		}
+	}
+	// Account for every caption in a crowded band, including overflows.
+	p.bands = []verticalBand{{0, 5, true}, {0, 5, true}, {5, 8, true}}
+	if y := p.chooseY(4, height); y != 4 {
+		t.Fatalf("overlapping the crowded edge, got y=%g", y)
+	}
+	p.bands = []verticalBand{{0, 4, false}, {4, 8, true}}
+	if y := p.chooseY(4, height); y != 0 {
+		t.Fatalf("did not give up a margin to prevent an actual collision, got y=%g", y)
 	}
 }
 
@@ -269,60 +305,26 @@ func TestSharedDanmakuExtentMatchesShapedText(t *testing.T) {
 	}
 }
 
-// A rounded estimate alone can be one millisecond early or late.
-// Include exact ties, fractional widths and the largest valid timestamp.
-func TestDanmakuLaneEntryMatchesPosition(t *testing.T) {
-	for _, width := range []float32{10, 640, 853.375, 1920, 3840} {
-		for _, gap := range []float32{4, 12, 18.75, 72} {
-			for _, w := range []float32{0.25, 52, 64, 317.625, 640, 1920, 24448.5} {
-				c := commentBox{start: 86_399_000, end: 86_399_000 + scrollLifetime, width: w}
-				at := c.enteredAt(width, gap)
-				for ms := c.start; ms < c.end; ms++ {
-					if (ms < at) != (c.x(ms, width)+w+gap > width) {
-						t.Fatalf("width %g, gap %g, text %g at %d, entered %d", width, gap, w, ms, at)
+// Check the relative-motion predicate against the actual positions at every
+// media millisecond, including fractional widths and a late timestamp.
+func TestDanmakuHorizontalGap(t *testing.T) {
+	const at = 86_399_000
+	for _, width := range []float32{640, 853.375, 1920, 3840} {
+		for _, w := range []float32{0.25, 52, 317.625, 640, 1920, 24448.5} {
+			prev := plannedComment{commentBox: commentBox{start: at, end: at + scrollLifetime, width: w}}
+			for _, offset := range []int64{0, 800, 1999, 3000, 3999} {
+				moving := plannedComment{commentBox: commentBox{start: at + offset, end: at + offset + scrollLifetime, width: 350}}
+				crosses := false
+				for ms := moving.start; ms < prev.end; ms++ {
+					x, y := moving.x(ms, width), prev.x(ms, width)
+					if x < y+w && y < x+moving.width {
+						crosses = true
+						break
 					}
 				}
-			}
-		}
-	}
-}
-
-// Compare to the original two position tests on each row independently.
-// Varying heights split existing spans on both sides of the inserted box.
-func TestDanmakuLaneSpans(t *testing.T) {
-	const w, h = float32(853.375), float32(480)
-	gap := max(4, h/30)
-	var lanes commentLanes
-	for _, step := range []int64{0, 10, 25, 167, 473} {
-		lanes.reset(h)
-		rows := make([]commentBox, len(lanes.rows[scrollComment]))
-		overflow := 0
-		for i := range 3400 {
-			at := int64(i)*step - 1000
-			c := commentBox{start: at, end: at + scrollLifetime, width: float32(1+i*157%9600) / 8, height: float32(5 + i*17%95)}
-			n := min(len(rows), max(1, int((c.height+2+lanes.rowHeight-0.001)/lanes.rowHeight)))
-			first, free := 0, 0
-			for _, prev := range rows {
-				if prev.end > at && (prev.x(at, w)+prev.width+gap > w || prev.x(prev.end, w)+prev.width+gap > c.x(prev.end, w)) {
-					first += free + 1
-					free = 0
-					continue
+				if (moving.horizontalGap(prev, width) < 0) != crosses {
+					t.Fatalf("viewport %g, text %g, offset %d: sampled crossing %t", width, w, offset, crosses)
 				}
-				if free++; free == n {
-					break
-				}
-			}
-			if free < n {
-				first = (overflow % (len(rows) / n)) * n
-				overflow++
-			} else {
-				for k := first; k < first+n; k++ {
-					rows[k] = c
-				}
-			}
-			got := lanes.place(c, scrollComment, w, h)
-			if got != float32(first)*lanes.rowHeight || lanes.overflow[scrollComment] != overflow {
-				t.Fatalf("step %d item %d: y=%g, want row %d, overflow %d, want %d", step, i, got, first, lanes.overflow[scrollComment], overflow)
 			}
 		}
 	}

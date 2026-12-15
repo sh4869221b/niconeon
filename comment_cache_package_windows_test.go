@@ -257,4 +257,7 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(config, appName, "settings.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unexpected settings write")
 	}
+	// Let the UI save its 2x selection in a separate settings directory.
+	config = t.TempDir()
+	run("danmaku-2x", "sm14", "", "保存済みコメント 10 件", "hidden")
 }
