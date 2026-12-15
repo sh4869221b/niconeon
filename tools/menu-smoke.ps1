@@ -2,32 +2,6 @@
 # checksum- and source-verified player, native picker and OLE source.
 . "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
 
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class TrialWindow {
-    [DllImport("user32.dll")]
-    static extern uint GetWindowThreadProcessId(IntPtr window, out uint owner);
-    [DllImport("user32.dll")]
-    static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
-    [DllImport("user32.dll")]
-    static extern int GetSystemMetrics(int index);
-
-    public static void Compact(uint playerId, IntPtr window) {
-        // Centering the original 1060-wide window on a 1024-wide runner can
-        // put its left edge offscreen. Use a fully visible restore target.
-        const uint SWP_NOZORDER = 4;
-        if (GetWindowThreadProcessId(window, out uint owner) == 0 || owner != playerId ||
-            !SetWindowPos(window, IntPtr.Zero, 32, 40, 680, 458, SWP_NOZORDER))
-            throw new InvalidOperationException("Could not resize the test player");
-    }
-
-    public static bool CoversScreen(int width, int height) {
-        return width == GetSystemMetrics(0) && height == GetSystemMetrics(1);
-    }
-}
-'@
-
 function Test-PrimaryControls([string]$PlayLabel) {
     $bounds = $window.Current.BoundingRectangle
     foreach ($name in '開く',$PlayLabel,'再生位置','再生速度','音量','消音','弾幕','メニュー') {
@@ -118,7 +92,9 @@ function Test-PackagedMenu {
         [TrialDrop]::Pointer($app.Id, $outside, $y, $outside, $y)
         Wait-PlayerMenuClosed
         Test-SeekPicture 0 'yellow'
-        [TrialWindow]::Compact($app.Id, $handle)
+        # The default window can extend beyond a smaller runner screen.
+        # Use a fully visible restore target with a known top-left corner.
+        [TrialWindow]::Resize($app.Id, $handle, 32, 40, 680, 458)
         $small = Wait-ForControl {
             $r = $window.Current.BoundingRectangle
             if ($r.Width -lt $bounds.Width -and $r.Height -lt $bounds.Height -and $r.Width -gt 0) { $r }

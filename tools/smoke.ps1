@@ -157,6 +157,24 @@ public static class TrialPicker {
     }
 }
 
+public static class TrialWindow {
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
+
+    public static void Resize(uint playerId, IntPtr window, int x, int y, int width, int height) {
+        const uint SWP_NOZORDER = 4;
+        if (TrialPicker.GetWindowThreadProcessId(window, out uint owner) == 0 || owner != playerId ||
+            !SetWindowPos(window, IntPtr.Zero, x, y, width, height, SWP_NOZORDER))
+            throw new InvalidOperationException("Could not resize the test player");
+    }
+
+    public static bool CoversScreen(int width, int height) {
+        return width == GetSystemMetrics(0) && height == GetSystemMetrics(1);
+    }
+}
+
 // Shell-style OLE source for the synthetic local file. A private STA
 // keeps the drag loop independent of the PowerShell host's COM mode.
 [ComVisible(true), Guid("00000121-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

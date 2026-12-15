@@ -54,24 +54,39 @@ function Test-PausedState([string]$Visible, [string]$Cue) {
 # Use the measured media position, since the track bounds round to pixels.
 function Set-FirstFramePosition {
     $bounds = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
-    $left = $bounds.Left + $bounds.Height/2
-    $track = $bounds.Width - $bounds.Height
-    $y = [int]($bounds.Top + $bounds.Height/2)
-    foreach ($base in 5, 10, 15) {
-        $x = [Math]::Ceiling($left + $track*$base/16)
-        [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
-        $at = Wait-ForControl {
-            $sample = $position.Current.Value
-            if ([Math]::Abs($sample - $base) -lt 0.1) { $sample }
-        } "pointer near ${base}s" 4
-        if ($at -lt $base + 0.001 -or $at -ge $base + 0.0166) { continue }
-        while ($at -gt 5) {
-            $at -= 5
-            $position.SetValue(0)
-            Wait-ForControl { if ([Math]::Abs($position.Current.Value - $at) -lt 0.00001) { $true } } 'five-second step' 4 | Out-Null
+    $frame = $window.Current.BoundingRectangle
+    # At some widths (e.g. a 480 px track for 16 seconds), every 5 s
+    # boundary lands on an integer pixel and the next pixel is 33 ms
+    # later. Change only the window width to reach the original interval.
+    foreach ($delta in 0..4) {
+        if ($delta) {
+            $beforeWidth = $bounds.Width
+            [TrialWindow]::Resize($app.Id, $handle, $frame.X, $frame.Y, $frame.Width - $delta, $frame.Height)
+            $bounds = Wait-ForControl {
+                $next = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
+                if ($next.Width -gt 0 -and $next.Width -lt $beforeWidth) { $next }
+            } 'resized seek slider' 4
+            Write-Output "Adjusted seek slider to $bounds for a position in frame zero"
         }
-        Test-SeekPicture 0 'cyan'
-        return
+        $left = $bounds.Left + $bounds.Height/2
+        $track = $bounds.Width - $bounds.Height
+        $y = [int]($bounds.Top + $bounds.Height/2)
+        foreach ($base in 5, 10, 15) {
+            $x = [Math]::Ceiling($left + $track*$base/16)
+            [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+            $at = Wait-ForControl {
+                $sample = $position.Current.Value
+                if ([Math]::Abs($sample - $base) -lt 0.1) { $sample }
+            } "pointer near ${base}s" 4
+            if ($at -lt $base + 0.001 -or $at -ge $base + 0.0166) { continue }
+            while ($at -gt 5) {
+                $at -= 5
+                $position.SetValue(0)
+                Wait-ForControl { if ([Math]::Abs($position.Current.Value - $at) -lt 0.00001) { $true } } 'five-second step' 4 | Out-Null
+            }
+            Test-SeekPicture 0 'cyan'
+            return
+        }
     }
     throw "No seek pixel within the first frame after a five-second boundary: $bounds"
 }
