@@ -58,7 +58,11 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		a.playerMenu(c, m)
 	}
 	panel := func(panel ui.Element) { panel.Label("プレーヤーメニュー") }
-	root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
+	// Opening the keyboard menu takes pointer capture away from a moving
+	// comment. Let the drag finish before the panel can replace its source.
+	if p == nil || !p.danmaku.drag.moving {
+		root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
+	}
 	button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Panel: panel})
 	return shown
 }
@@ -111,8 +115,7 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	}
 	m.Separator()
 	if m.Item("ファイルパネル").ID("file-panel").Checked(a.panel.open).Chosen() {
-		a.panel.open = !a.panel.open
-		c.Invalidate()
+		a.toggleFilePanel(c)
 	}
 	if m.Item("設定").ID("settings").Tooltip("設定を別のウィンドウで開く").Chosen() {
 		a.openSettingsWindow(settingsHome)

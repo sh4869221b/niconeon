@@ -7,6 +7,16 @@ type filePanel struct {
 	width float32
 }
 
+func (a *application) toggleFilePanel(c *ui.Context) {
+	// The keyboard menu can replace the slider while a pointer is held
+	// down. The old slider will never receive the release in that case.
+	if p := a.current; p != nil {
+		p.scrub.Cancel()
+	}
+	a.panel.open = !a.panel.open
+	c.Invalidate()
+}
+
 func (a *application) drawPanes(c *ui.Context, player func(ui.Element)) {
 	// A new movie or a change of layout replaces the focused controls.
 	// Keep Shift+F10 and the Menu key available before any click or Tab.
@@ -39,8 +49,7 @@ func (a *application) drawFilePanel(c *ui.Context) {
 			ui.Text(c, "ファイル").Bold()
 			ui.Spacer(c)
 			if ui.Button(c, "隠す").Label("ファイルパネルを隠す").Clicked() {
-				a.panel.open = false
-				c.Invalidate()
+				a.toggleFilePanel(c)
 			}
 		})
 		if a.current == nil {

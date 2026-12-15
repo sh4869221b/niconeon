@@ -112,6 +112,24 @@ func TestFilePanelPlayback(t *testing.T) {
 	check(2*time.Second, false, false, true)
 	click(t, v, "弾幕")
 	check(2*time.Second, false, true, true)
+
+	// An outstanding seek preview belongs to the old slider. Opening the
+	// menu from the keyboard must not leave a stale preview or seek on release.
+	for _, open := range []bool{false, true} {
+		slider, _ := v.Access("再生位置")
+		r := slider.Bounds
+		x, y := r.X+r.W*0.7, r.Y+r.H/2
+		v.Press(x, y)
+		if _, held := p.scrub.Preview(); !held {
+			t.Fatal("seek preview did not start")
+		}
+		keyboardMenu(t, v, "ファイルパネル", ui.KeyEnter)
+		v.Release(x, y)
+		if _, held := p.scrub.Preview(); held || a.panel.open != open {
+			t.Fatalf("panel open=%t, stale preview=%t", a.panel.open, held)
+		}
+		check(2*time.Second, false, true, true)
+	}
 }
 
 func TestFilePanelNarrowWindow(t *testing.T) {
