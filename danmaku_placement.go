@@ -17,7 +17,7 @@ type danmakuPlacement struct {
 	boxes     []plannedComment
 	nextFixed int
 	moving    [2]scrollIndex // actual width, then preferred horizontal margin
-	fixed     fixedIndex
+	fixed     []*fixedGroup
 	// Scratch for one placement. No glyphs or source text are retained.
 	edges, scratch []overlapEdge
 }
@@ -30,7 +30,7 @@ func (p *danmakuPlacement) restart(cues []danmakuCue, ms int64, resized bool) in
 		p.boxes = slices.Grow(p.boxes[:0], len(cues))[:len(cues)]
 		clear(p.boxes)
 		p.moving = [2]scrollIndex{}
-		p.fixed = fixedIndex{}
+		p.fixed = nil
 	}
 	first, _ := slices.BinarySearchFunc(cues, ms-scrollLifetime+1, func(c danmakuCue, t int64) int {
 		return cmp.Compare(c.start, t)
@@ -99,7 +99,9 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 			p.moving[0].collect(p, cues, i, width, labelWidthAllowance, false)
 			p.moving[1].collect(p, cues, i, width, margin, true)
 		}
-		p.fixed.collect(p, *c, end, width, margin)
+		for _, group := range p.fixed {
+			group.collect(p, *c, end, width, margin)
+		}
 		if c.position == bottomComment {
 			// Search from the bottom using the same preferred-edge rule.
 			for j := range p.edges {
@@ -113,7 +115,7 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 		}
 	}
 	if c.position != scrollComment {
-		p.fixed.add(i, 0, len(cues), c.commentBox)
+		p.indexFixed(i)
 	}
 	return c.commentBox
 }

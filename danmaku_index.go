@@ -122,41 +122,40 @@ func (s *scrollIndex) collect(p *danmakuPlacement, cues []danmakuCue, i int, wid
 }
 
 // Fixed captions can already be reserved beyond the current frame.
-// Index them separately by entrance order, so a query can exclude an
-// entire time range, or include its coverage without visiting each label.
-type fixedIndex struct {
-	child              [2]*fixedIndex
+// Keep disjoint power-of-two groups of assigned indices. A new caption
+// only changes the groups it joins. Within a group we may partition by
+// width as well as time without changing placement or paint order.
+type fixedGroup struct {
+	rows               []int
+	child              [2]*fixedGroup
 	first, last        int
 	minWidth, maxWidth float32
 	bands              coverage
 }
 
-func (f *fixedIndex) add(i, lo, hi int, b commentBox) {
-	if f.minWidth == 0 {
-		f.first, f.last, f.minWidth = i, i, b.width
+func (p *danmakuPlacement) indexFixed(i int) {
+	rows := []int{i}
+	for n := len(p.fixed); n > 0 && len(p.fixed[n-1].rows) == len(rows); n-- {
+		rows = append(p.fixed[n-1].rows, rows...)
+		p.fixed[n-1] = nil
+		p.fixed = p.fixed[:n-1]
 	}
-	f.first, f.last = min(f.first, i), max(f.last, i)
-	f.minWidth, f.maxWidth = min(f.minWidth, b.width), max(f.maxWidth, b.width)
-	f.bands.add(b, 1)
-	if hi-lo <= 1 {
-		return
-	}
-	mid := (lo + hi) / 2
-	n := 0
-	if i < mid {
-		hi = mid
-	} else {
-		n = 1
-		lo = mid
-	}
-	if f.child[n] == nil {
-		f.child[n] = new(fixedIndex)
-	}
-	f.child[n].add(i, lo, hi, b)
+	p.fixed = append(p.fixed, summarizeFixed(p.boxes, rows))
 }
 
-func (f *fixedIndex) collect(p *danmakuPlacement, c plannedComment, end int, width, margin float32) {
-	if f == nil || f.minWidth == 0 || f.first >= end || p.boxes[f.last].end <= c.start {
+func summarizeFixed(boxes []plannedComment, rows []int) *fixedGroup {
+	g := &fixedGroup{rows: rows, first: rows[0], last: rows[0], minWidth: boxes[rows[0]].width}
+	for _, i := range rows {
+		b := boxes[i].commentBox
+		g.first, g.last = min(g.first, i), max(g.last, i)
+		g.minWidth, g.maxWidth = min(g.minWidth, b.width), max(g.maxWidth, b.width)
+		g.bands.add(b, 1)
+	}
+	return g
+}
+
+func (f *fixedGroup) collect(p *danmakuPlacement, c plannedComment, end int, width, margin float32) {
+	if f.first >= end || p.boxes[f.last].end <= c.start {
 		return
 	}
 	a, b := p.boxes[f.first], p.boxes[f.last]
@@ -185,6 +184,26 @@ func (f *fixedIndex) collect(p *danmakuPlacement, c plannedComment, end int, wid
 			p.include(f.bands, best >= labelWidthAllowance)
 			return
 		}
+	}
+	// Only ambiguous groups need children. Split on the larger
+	// horizontal spread. Compare the distance travelled between the
+	// first and last entries with half the difference in fixed widths.
+	// Split by time at lifetime boundaries.
+	if f.child[0] == nil {
+		dx := float32(b.start-a.start) * (width + c.width) / float32(scrollLifetime)
+		if f.last < end && a.end > c.start && dx < (f.maxWidth-f.minWidth)/2 {
+			slices.SortFunc(f.rows, func(i, j int) int {
+				if order := cmp.Compare(p.boxes[i].width, p.boxes[j].width); order != 0 {
+					return order
+				}
+				return cmp.Compare(i, j)
+			})
+		} else {
+			slices.Sort(f.rows)
+		}
+		mid := len(f.rows) / 2
+		f.child[0] = summarizeFixed(p.boxes, f.rows[:mid])
+		f.child[1] = summarizeFixed(p.boxes, f.rows[mid:])
 	}
 	for _, child := range f.child {
 		child.collect(p, c, end, width, margin)

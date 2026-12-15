@@ -478,3 +478,57 @@ func TestDanmakuFullBurstPlacement(t *testing.T) {
 		t.Logf("%d boxes placed at 640x360, staggered=%t, peak %d vertical edges", len(cues), staggered, peak)
 	}
 }
+
+// In the simultaneous case the short fixed labels start after the
+// moving label has passed them. Wide labels still cross its path.
+// The second case varies both times and widths.
+func mixedFixedCues(n int, staggered bool) []plannedComment {
+	items := make([]plannedComment, 2*n)
+	for i := range n {
+		start, at := int64(0), int64(3600)
+		width, fixedWidth := float32(100), float32(48)
+		if i%2 != 0 {
+			fixedWidth = 624
+		}
+		if staggered {
+			start = int64(i * 400 / n)
+			at = 3400 + start
+			width = float32(64 + i*31%310)
+			fixedWidth = float32(16 + i*131%610)
+		}
+		items[i] = plannedComment{commentBox: commentBox{start: start, end: start + scrollLifetime, width: width, height: 26}}
+		items[n+i] = plannedComment{position: topComment, commentBox: commentBox{start: at, end: at + fixedLifetime, width: fixedWidth, height: 26}}
+	}
+	return items
+}
+
+func TestDanmakuMixedFixedWidths(t *testing.T) {
+	for _, staggered := range []bool{false, true} {
+		sample := mixedFixedCues(96, staggered)
+		want := individualPositions(640, 360, sample)
+		for i, b := range placeMeasured(640, 360, sample...) {
+			if b.commentBox != want[i].commentBox {
+				t.Fatalf("staggered=%t row %d: indexed %+v, individual %+v", staggered, i, b.commentBox, want[i].commentBox)
+			}
+		}
+		items := mixedFixedCues(nativeCommentLimit/2, staggered)
+		d, cues := measuredOverlay(640, 360, items)
+		for i, cue := range cues {
+			b := d.placeCue(cues, i, d.measure(cue))
+			if b.row != cue.row || b.start != cue.start || b.end != cue.end || b.y < 0 || b.y+b.height > d.height {
+				t.Fatalf("lost or clipped mixed cue %d: %+v", i, b)
+			}
+		}
+		if !staggered {
+			// Each aggregate splits at most once into all-wide and
+			// all-narrow groups. The paint list retains the input order.
+			for _, g := range d.placement.fixed {
+				if len(g.rows) > 1 && (g.child[0] == nil || g.child[1] == nil || g.child[0].child[0] != nil || g.child[1].child[0] != nil ||
+					g.child[0].maxWidth != 48 || g.child[1].minWidth != 624) {
+					t.Fatalf("width partition failed for %d fixed captions", len(g.rows))
+				}
+			}
+		}
+		t.Logf("placed %d scrolling and %d fixed boxes, staggered=%t, %d fixed groups", len(cues)/2, len(cues)/2, staggered, len(d.placement.fixed))
+	}
+}
