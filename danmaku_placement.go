@@ -60,12 +60,25 @@ func (d *danmakuOverlay) placeCue(cues []danmakuCue, i int, m commentMeasure) co
 			j := p.nextFixed
 			p.nextFixed++
 			if cues[j].style.position != scrollComment && p.boxes[j].end == 0 {
-				p.place(cues, j, j, d.measure(cues[j]), d.width, d.height)
+				p.place(cues, j, j, d.reservationMeasure(cues[j]), d.width, d.height)
 			}
 		}
 		end = p.nextFixed
 	}
 	return p.place(cues, i, end, m, d.width, d.height)
+}
+
+// Reserving space is not an entrance. Leave the prepared dimensions
+// available until measureLayout admits that caption to the paint list.
+func (d *danmakuOverlay) reservationMeasure(c danmakuCue) commentMeasure {
+	key := c.measureKey()
+	if m, ok := d.cachedMeasure(key); ok {
+		return m
+	}
+	if m, ok := d.prewarm.prepared[key]; ok {
+		return m
+	}
+	return d.measureUncached(key)
 }
 
 func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure, width, height float32) commentBox {
@@ -93,7 +106,7 @@ func (p *danmakuPlacement) place(cues []danmakuCue, i, end int, m commentMeasure
 		if c.position == bottomComment {
 			top, bottom = height-bottom, height-top
 		}
-		p.bands = append(p.bands, verticalBand{top, bottom, gap < 0})
+		p.bands = append(p.bands, verticalBand{top, bottom, gap < labelWidthAllowance})
 	}
 	y := p.chooseY(c.height, height)
 	if c.position == bottomComment {

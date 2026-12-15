@@ -181,6 +181,9 @@ func (c commentBox) left(at int64, width float32, pos commentPosition) float32 {
 	return (width - c.width) / 2
 }
 
+// The text layout and its painted rectangle share this width allowance.
+const labelWidthAllowance = 0.5
+
 type drawnComment struct {
 	commentBox
 	body     string
@@ -197,7 +200,7 @@ func (c *drawnComment) bounds(r ui.Rect, ms int64) ui.Rect {
 	if x >= r.W || x+c.width <= 0 {
 		return ui.Rect{}
 	}
-	return ui.Rect{X: r.X + x, Y: r.Y + c.y, W: c.width + 0.5, H: c.height}
+	return ui.Rect{X: r.X + x, Y: r.Y + c.y, W: c.width + labelWidthAllowance, H: c.height}
 }
 
 type commentMeasureKey struct {
@@ -481,7 +484,7 @@ func measureDanmaku(key commentMeasureKey, viewWidth, viewHeight float32, fontSi
 			width, height = extent(key.body, font, 0, false)
 		}
 		if strings.Contains(key.body, "\n") {
-			width, height = extent(key.body, font, width+0.5, true)
+			width, height = extent(key.body, font, width+labelWidthAllowance, true)
 		}
 	}
 

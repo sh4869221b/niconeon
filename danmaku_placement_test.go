@@ -216,14 +216,17 @@ func TestDanmakuPlacementComparison(t *testing.T) {
 			view := ui.NewTester(func(c *ui.Context) { d.draw(c, r, tc.cues, ms) }, 640, 360)
 			var items []drawnComment
 			for len(items) < len(tc.cues) {
-				ms = tc.cues[len(items)].start
+				start := tc.cues[len(items)].start
+				// Scrolling labels are still at the right edge at entrance.
+				// Count only labels that have actually reached the canvas.
+				ms = start + 250
 				view.Frame()
 				for _, c := range d.active {
-					if c.start == ms {
+					if c.start == start && c.bounds(r, ms).W > 0 && c.y < r.H {
 						items = append(items, c)
 					}
 				}
-				if len(items) < len(tc.cues) && tc.cues[len(items)].start == ms {
+				if len(items) < len(tc.cues) && tc.cues[len(items)].start == start {
 					t.Fatalf("lost cue at %d ms", ms)
 				}
 			}

@@ -90,9 +90,10 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 			}
 			seek(1250 * time.Millisecond)
-			// The synthetic movie has no yellow or cyan in the top strip.
+			// No cyan in the top half of the synthetic movie. Distinguish
+			// the demo's top path from the one below three fixed labels.
 			// The large white counter in its center is part of the video.
-			count := func() (yellow, cyan, white int) {
+			count := func() (yellow, cyanTop, cyanBelow, white int) {
 				for y := 0; y < height; y++ {
 					for x := 0; x < width; x++ {
 						i := 4 * (y*width + x)
@@ -100,8 +101,12 @@ func TestWindowsPlayback(t *testing.T) {
 						if y < height/6 && r > 190 && g > 190 && b < 65 {
 							yellow++
 						}
-						if y < height/6 && b > 190 && g > 190 && r < 65 {
-							cyan++
+						if y < height/2 && b > 190 && g > 190 && r < 65 {
+							if y < height/6 {
+								cyanTop++
+							} else {
+								cyanBelow++
+							}
 						}
 						if y > height/3 && y < height*2/3 && x > width/3 && x < width*2/3 && r > 180 && g > 180 && b > 180 {
 							white++
@@ -110,23 +115,23 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 				return
 			}
-			yellow, _, white := count()
+			yellow, _, _, white := count()
 			if yellow < 20 || white < 100 {
 				t.Fatalf("expected video counter and fixed cue: white=%d yellow=%d", white, yellow)
 			}
 			p.setVisible(false)
 			frame()
-			if yellow, _, white := count(); yellow != 0 || white < 100 {
+			if yellow, _, _, white := count(); yellow != 0 || white < 100 {
 				t.Fatalf("hidden overlay did not leave video alone: white=%d yellow=%d", white, yellow)
 			}
 			p.setVisible(true)
 			seek(4250 * time.Millisecond)
-			if yellow, cyan, _ := count(); yellow != 0 || cyan < 20 {
+			if yellow, cyan, _, _ := count(); yellow != 0 || cyan < 20 {
 				t.Fatalf("expected scrolling cue after seek: yellow=%d cyan=%d", yellow, cyan)
 			}
 			seek(1250 * time.Millisecond)
-			if yellow, cyan, _ := count(); yellow < 20 || cyan != 0 {
-				t.Fatalf("backward seek did not restore fixed cue: yellow=%d cyan=%d", yellow, cyan)
+			if yellow, cyan, below, _ := count(); yellow < 20 || cyan != 0 || below != 0 {
+				t.Fatalf("backward seek did not restore fixed cue: yellow=%d cyanTop=%d cyanBelow=%d", yellow, cyan, below)
 			}
 			t.Logf("readback: %d counter pixels and %d yellow cue pixels; overlay toggle and bidirectional paused seek passed", white, yellow)
 			// Read the picture independently of the player's clock. In
@@ -239,13 +244,13 @@ func TestWindowsPlayback(t *testing.T) {
 			check := func(stage string, wantYellow, wantCyan bool, rows ...uint16) {
 				t.Helper()
 				pos, ok := s.ConfirmedPosition()
-				yellow, cyan, white := count()
-				t.Logf("%s: confirmed=%v frame=%v paused=%t visible=%t yellow=%d cyan=%d counter=%d",
-					stage, pos, at, s.Paused(), p.visible, yellow, cyan, white)
+				yellow, top, cyan, white := count()
+				t.Logf("%s: confirmed=%v frame=%v paused=%t visible=%t yellow=%d cyanTop=%d cyanBelow=%d counter=%d",
+					stage, pos, at, s.Paused(), p.visible, yellow, top, cyan, white)
 				if !ok || (pos-at).Abs() > 100*time.Millisecond || s.Rate() != 2 {
 					t.Fatalf("%s: lost media clock or rate", stage)
 				}
-				if white < 100 || wantYellow && yellow < 20 || !wantYellow && yellow != 0 ||
+				if white < 100 || top != 0 || wantYellow && yellow < 20 || !wantYellow && yellow != 0 ||
 					wantCyan && cyan < 20 || !wantCyan && cyan != 0 {
 					t.Fatalf("%s: unexpected video or overlay pixels", stage)
 				}
