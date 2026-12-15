@@ -41,6 +41,7 @@ try {
     Write-Output "PID $($app.Id) $Notice, uninterrupted video $before -> $($position.Current.Value)s"
     $position = Pause-AtStart -Exact
     Test-SeekPicture 0 $Cue
+    if ($Mode -eq 'danmaku') { . "$PSScriptRoot/danmaku-smoke.ps1" }
     Invoke-PlayerButton '再生'
     Wait-ForControl { if ($position.Current.Value -gt 0.25) { $true } } 'continuing video' | Out-Null
     Write-Output "PID $($app.Id) $Notice, video advanced to $($position.Current.Value)s"

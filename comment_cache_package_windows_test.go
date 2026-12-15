@@ -251,6 +251,9 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	if !check("sm9", "UPDATED").fetchedAt.After(first.fetchedAt) {
 		t.Fatal("normal refresh did not replace the old entry")
 	}
+	// Reopen the same mixed display from disk on a synthetic 503.
+	run("danmaku", "sm14", danmakuThreads, "コメント 10 件", "hidden")
+	run("danmaku", "sm14", "", "保存済みコメント 10 件", "hidden")
 	if _, err := os.Stat(filepath.Join(config, appName, "settings.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unexpected settings write")
 	}
