@@ -15,23 +15,30 @@ function Get-DanmakuBoxes {
     try {
         $graphics.CopyFromScreen([int]($bounds.X + ($bounds.Width-$w)/2), [int]$top, 0, 0, $image.Size)
         $boxes = @{}
-        for ($y = 0; $y -lt $h; $y += 2) {
-            for ($x = 0; $x -lt $w; $x += 2) {
+        for ($y = 0; $y -lt $h; $y++) {
+            $last = ''
+            $run = 0
+            for ($x = 0; $x -lt $w; $x++) {
                 $p = $image.GetPixel($x, $y)
                 if ($p.R -gt 210 -and $p.G -gt 210 -and $p.B -lt 40) { $color = 'yellow' }
                 elseif ($p.R -gt 210 -and $p.G -lt 40 -and $p.B -lt 40) { $color = 'red' }
                 elseif ($p.R -lt 40 -and $p.G -gt 210 -and $p.B -lt 40) { $color = 'green' }
                 elseif ($p.R -gt 210 -and $p.G -lt 40 -and $p.B -gt 210) { $color = 'magenta' }
                 elseif ($p.R -ge 35 -and $p.R -le 65 -and $p.G -ge 130 -and $p.G -le 170 -and $p.B -gt 220) { $color = 'marineblue' }
-                else { continue }
-                $dot = [Drawing.Rectangle]::new($x, $y, 1, 1)
-                if ($boxes.ContainsKey($color)) { $dot = [Drawing.Rectangle]::Union($boxes[$color], $dot) }
-                $boxes[$color] = $dot
+                else { $run = 0; continue }
+                # ClearType can leave a red edge on the magenta label.
+                # Measure horizontal runs of fill, never isolated subpixels.
+                if ($color -ne $last) { $run = 0; $last = $color }
+                $run++
+                if ($run -lt 3) { continue }
+                $fill = [Drawing.Rectangle]::new($x-2, $y, 3, 1)
+                if ($boxes.ContainsKey($color)) { $fill = [Drawing.Rectangle]::Union($boxes[$color], $fill) }
+                $boxes[$color] = $fill
             }
         }
+        foreach ($name in $boxes.Keys) { Write-Host "5s $name $($boxes[$name])" }
         foreach ($name in 'yellow','red','green','marineblue','magenta') {
             $box = $boxes[$name]
-            Write-Host "5s $name $box"
             if (!$box -or $box.Width -lt 20 -or $box.Height -lt 6) { throw "Missing $name caption" }
             if ($name -ne 'magenta' -and [Math]::Abs($box.X + $box.Width/2 - $w/2) -gt 10) {
                 throw "Fixed $name caption not centered"
