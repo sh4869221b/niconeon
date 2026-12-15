@@ -459,7 +459,11 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 			c.Invalidate()
 		}
 		showDensity := !previewing && !a.settings.values.CommentDensityHidden
-		if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity); changed {
+		minSeek := float32(50)
+		if a.panel.open {
+			minSeek = 96
+		}
+		if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity, minSeek); changed {
 			p.seek(target)
 			c.Invalidate()
 		}
@@ -471,9 +475,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 		end := formatPlaybackDuration(duration)
 		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
 		ui.Text(c, formatPlaybackTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
-		// Keep speed, mute and volume together on a second line when the
-		// panel leaves too little room for the full control row.
-		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
+		drawRateAndAudio := func() {
 			a.drawRate(c, "再生速度")
 			label := "消音"
 			if a.muted {
@@ -488,7 +490,15 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 				a.volume = volume / 100
 				a.applyAudio(s)
 			}
-		})
+		}
+		// Keep speed, mute and volume together when the panel leaves too
+		// little room for a single line. Preserve the original wrapping
+		// and seek range for long videos with the panel hidden.
+		if a.panel.open {
+			ui.Row(c).Gap(9).AlignItems(ui.Center).Children(drawRateAndAudio)
+		} else {
+			drawRateAndAudio()
+		}
 	})
 	if p.rateNotice != "" {
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()

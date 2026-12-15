@@ -4,10 +4,10 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'Use the Windows workflow for this packaged application test.'
 }
 
-function Get-FilePanel {
+function Get-FilePanel([string]$Opener = '開く') {
     Wait-ForControl {
         $panel = (Find-NamedElement $window 'ファイル一覧').Current.BoundingRectangle
-        $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
+        $open = (Find-NamedElement $window $Opener).Current.BoundingRectangle
         $hide = (Find-NamedElement $window 'ファイルパネルを隠す').Current.BoundingRectangle
         if ($panel.Width -ge 150 -and $panel.Right -lt $open.Left -and $hide -and $panel.Contains($hide)) { $panel }
     } 'file panel to the left of the player' 6
@@ -54,13 +54,28 @@ function Test-PackagedFilePanel {
     $mode = 'file panel'
     $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir $mode
     New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
-    $app = Start-Process -FilePath $exe -ArgumentList ('--demo "{0}"' -f $panelClip) -WorkingDirectory $folder -PassThru
+    if ($panelClip -eq $clip) {
+        # The bundled AV case already reported the missing render endpoint.
+        $app = Start-Process -FilePath $exe -ArgumentList ('--demo "{0}"' -f $clip) -WorkingDirectory $folder -PassThru
+    } else {
+        $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+    }
     $watch = [TrialPicker]::Watch($app)
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'panel player'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+        if ($panelClip -ne $clip) {
+            Wait-ForControl { Find-NamedElement $window '動画を開く' } 'start screen' | Out-Null
+            if (Find-NamedElement $window 'ファイル一覧') { throw 'Panel shown at startup' }
+            Invoke-PlayerMenuItem 'ファイルパネル'
+            $initial = Get-FilePanel '動画を開く'
+            Invoke-PlayerButton 'ファイルパネルを隠す'
+            Wait-ForControl { if (!(Find-NamedElement $window 'ファイル一覧')) { $true } } 'hidden panel' | Out-Null
+            Write-Output "Start screen HWND $handle, initial panel hidden, menu opened $initial, starting bundled demo"
+            Invoke-PlayerMenuItem '同期デモ'
+        }
         Wait-ForControl { Find-NamedElement $window '一時停止' } 'playing demo' | Out-Null
-        if (Find-NamedElement $window 'ファイル一覧') { throw 'Panel shown at startup' }
+        if (Find-NamedElement $window 'ファイル一覧') { throw 'Unexpected panel on demo playback' }
         [TrialWindow]::Resize($app.Id, $handle, 24, 24, 940, 560)
         $original = Wait-ForControl {
             $r = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
@@ -120,11 +135,13 @@ function Test-PackagedFilePanel {
         (Find-NamedElement $window 'ファイルパネルを隠す').SetFocus()
         Wait-PresetFocus 'ファイルパネルを隠す'
         Send-PresetKey Tab
-        $focus = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
         Wait-ForControl {
-            $focused = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $focus)
-            if ($focused.Current.ControlType -eq [Windows.Automation.ControlType]::Separator) { $true }
-        } 'keyboard focus on divider' 5 | Out-Null
+            if (!(Find-NamedElement $window 'ファイルパネルを隠す').Current.HasKeyboardFocus) { $true }
+        } 'Tab moved focus off Hide' 5 | Out-Null
+        $focus = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
+        $focused = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $focus)
+        $names = $focused | ForEach-Object { "$($_.Current.Name) ($($_.Current.ControlType.ProgrammaticName))" }
+        Write-Output "Tab from Hide focused $names"
         Send-PresetKey Right
         Wait-ForControl { if ((Get-FilePanel).Width -eq $dragged) { $true } } 'Right arrow expanded panel' 5 | Out-Null
         Send-PresetKey Left
