@@ -41,6 +41,12 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 
 	shown := false
 	build := func(m *ui.Menu) {
+		// Dismiss on deactivation, but keep both triggers registered.
+		// MyGo dispatches the press that returns from settings using
+		// the last frame, when the player was still inactive.
+		if !c.WindowActive() {
+			return
+		}
 		if !shown {
 			shown = true
 			// A press outside dismisses the menu. Don't also send it to a
@@ -52,10 +58,8 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		a.playerMenu(c, m)
 	}
 	panel := func(panel ui.Element) { panel.Label("プレーヤーメニュー") }
-	if c.WindowActive() {
-		root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
-		button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Panel: panel})
-	}
+	root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
+	button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Panel: panel})
 	return shown
 }
 

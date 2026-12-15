@@ -153,6 +153,29 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	}
 }
 
+func TestPlayerMenuReactivation(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "動画.mp4", true)
+	view := ui.NewTester(a.draw, 1060, 720)
+	view.RightClickAt(960, 520)
+	if !slices.Contains(view.Menu(), "設定") {
+		t.Fatal("missing settings on right click")
+	}
+	view.SetWindowActive(false)
+	if button, ok := view.Access("メニュー"); !ok || button.Role != ui.RoleMenuButton || len(view.Menu()) != 0 {
+		t.Fatalf("lost the menu trigger or left its panel open during deactivation: %+v", button)
+	}
+	view.SetWindowActive(true)
+	if len(view.Menu()) != 0 {
+		t.Fatal("previous menu reappeared on activation")
+	}
+	chooseMenu(t, view, "設定")
+	if a.preferences == nil {
+		t.Fatal("could not open settings on return to player")
+	}
+}
+
 func TestPlayerMenuSwitchAndError(t *testing.T) {
 	a := newApplication()
 	defer a.close()

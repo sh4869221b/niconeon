@@ -56,6 +56,11 @@ function Test-SettingsWindow {
                 $x = $button.X + $button.Width/2
                 $y = $button.Y + $button.Height/2
                 [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+                Wait-ForControl {
+                    if ([TrialSettings]::GetForegroundWindow() -eq $handle) {
+                        Find-NamedElement $window 'プレーヤーメニュー'
+                    }
+                } "menu on first click at ($x, $y) in player $handle with settings $first open" 6 | Out-Null
                 Invoke-PlayerButton '速度を編集'
                 Wait-PlayerMenuClosed
                 if ((Wait-SettingsHandle) -ne $first -or $field.Current.Value -cne '39') {
