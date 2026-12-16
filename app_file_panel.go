@@ -16,6 +16,8 @@ type filePanel struct {
 	width    float32
 	region   ui.Handle
 	menuOpen bool
+	memory   panelMemory
+	place    folderPlace // last published folder, even during a new read
 
 	openDir   func(string) (*os.File, error)
 	dir       string
@@ -34,7 +36,9 @@ type folderList struct {
 	state        ui.ListState
 	selected     ui.Selection[string]
 	cursor       int
+	single       int // cached lookup when Ctrl moves the cursor off the selection
 	restoreFocus bool
+	restoreTop   *int
 }
 
 type folderJob struct {
@@ -57,20 +61,34 @@ func (a *application) toggleFilePanel(c *ui.Context) {
 	b := &a.panel
 	b.open = !b.open
 	if !b.open {
+		b.rememberRows()
 		b.cancel()
 		b.rows, b.list = nil, nil
-	} else if b.openDir != nil {
-		dir := b.dir
-		if dir == "" {
-			if p := a.current; p != nil && p.folder != "" {
-				dir = p.folder
-			} else if exe, err := os.Executable(); err == nil {
-				dir = filepath.Dir(exe)
-			}
-		}
-		a.visitFolder(dir)
+	} else {
+		a.showPanelFolder()
 	}
 	c.Invalidate()
+}
+
+func (a *application) showPanelFolder() {
+	b := &a.panel
+	if b.openDir == nil {
+		return
+	}
+	if place := b.place; place.Folder != "" {
+		b.dir, b.message = place.Folder, ""
+		a.loadFolder(nil, &place)
+		return
+	}
+	dir := b.dir
+	if dir == "" {
+		if p := a.current; p != nil && p.folder != "" {
+			dir = p.folder
+		} else if exe, err := os.Executable(); err == nil {
+			dir = filepath.Dir(exe)
+		}
+	}
+	a.visitFolder(dir)
 }
 
 func (a *application) chooseFolder() {
@@ -87,9 +105,10 @@ func (a *application) chooseFolder() {
 
 func (a *application) visitFolder(path string) {
 	b := &a.panel
+	b.rememberRows()
 	b.cancel()
 	b.dir, b.message, b.rows, b.list = path, "", nil, nil
-	a.loadFolder(nil)
+	a.loadFolder(nil, nil)
 }
 
 func (a *application) changeFolderOrder(order folderOrder) {
@@ -98,16 +117,17 @@ func (a *application) changeFolderOrder(order folderOrder) {
 	// Coalesce changes during a read or sort. Only the final order gets
 	// published, without restarting a large directory scan.
 	if b.pending == nil && len(b.rows) > 1 {
-		a.loadFolder(b.rows)
+		a.loadFolder(b.rows, nil)
 	}
 }
 
-func (a *application) loadFolder(rows []folderEntry) {
+func (a *application) loadFolder(rows []folderEntry, restore *folderPlace) {
 	b := &a.panel
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &folderJob{cancel}
 	b.pending = job
 	path, order, open, post := b.dir, b.order, b.openDir, a.post
+	identify := b.memory.identify
 	go func() {
 		defer cancel()
 		var err error
@@ -121,6 +141,10 @@ func (a *application) loadFolder(rows []folderEntry) {
 			return
 		}
 		order.sort(rows)
+		var restored *folderList
+		if restore != nil && len(rows) != 0 && ctx.Err() == nil {
+			restored = restore.resolve(rows, identify)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -134,9 +158,13 @@ func (a *application) loadFolder(rows []folderEntry) {
 			if err != nil {
 				b.message = folderError(err)
 			} else if order != b.order && len(rows) > 1 {
-				a.loadFolder(rows)
+				a.loadFolder(rows, restore)
 			} else {
 				b.publishRows(rows)
+				if restored != nil {
+					b.list = restored
+					b.rememberRows()
+				}
 			}
 		})
 	}()
@@ -156,6 +184,9 @@ func (b *filePanel) publishRows(rows []folderEntry) {
 			}
 		}
 		l.state = ui.ListState{}
+		l.restoreTop = nil
+	} else {
+		b.place = folderPlace{Folder: b.dir}
 	}
 	b.rows = rows
 }
@@ -190,7 +221,7 @@ func (a *application) drawPanes(c *ui.Context, showPanel bool, player func(ui.El
 			a.drawFilePanel(c)
 		}, func() {
 			ui.Column(c).Direction(dir).Fill().Children(func() { player(root) })
-		}).Fill().SplitLimits(ui.SplitLimits{FirstMin: 164, SecondMin: 432})
+		}).Fill().SplitLimits(ui.SplitLimits{FirstMin: minPanelWidth, SecondMin: 432})
 	})
 }
 
@@ -351,6 +382,12 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 		s.Selection = &ui.Selection[string]{}
 		s.ExtendTo(l.cursor)
 		s.Selection = &l.selected
+	}
+	if l.restoreTop != nil {
+		// ExtendTo also reveals the cursor. The previous viewport takes
+		// precedence on restart, including a fallback to the first row.
+		s.ScrollTo(*l.restoreTop, ui.Start)
+		l.restoreTop = nil
 	}
 	// An unclaimed Space scrolls a whole page. Keep the cursor in view
 	// and leave the separate folder button's own Space activation intact.

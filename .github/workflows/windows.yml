@@ -42,6 +42,13 @@ jobs:
         run: ./tools/rate-smoke.ps1
       - name: Test the extracted EXE
         run: ./tools/smoke.ps1
+      - name: Save synthetic file panel restart snapshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: File-panel-restart
+          path: dist/panel-restore/
+          if-no-files-found: error
+          retention-days: 7
       - name: Test isolated settings in the extracted EXE
         run: ./tools/settings-smoke.ps1
       - name: Test regex filters, failed writes and cached playback in the extracted EXE

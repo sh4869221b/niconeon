@@ -245,6 +245,7 @@ func (a *application) runRecycle(batch *recycleBatch) {
 				b.message = folderError(err)
 			}
 			b.rows, b.list = rows, list
+			b.place = folderPlace{Folder: dir}
 		})
 	}()
 }
