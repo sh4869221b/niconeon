@@ -96,6 +96,34 @@ $state = [hashtable]::Synchronized(@{count=0;wrong=0;stage=0;unknown=0;unavailab
 $worker = $null
 $timeouts=0
 $timeoutMessage='動画の準備がタイムアウトしました。別の動画を開いてください。'
+$locks=Join-Path $report 'exits.csv'
+'session,pid,hwnd,exitCode,requestedMs,readAtMs,observedMs,exe,A,B,C,window,player' | Set-Content $locks
+function Close-AndObserve29([int]$Index) {
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Exit failed' }
+    $closing=[Diagnostics.Stopwatch]::StartNew()
+    $unavailable=0
+    foreach ($ms in 0,20,50,100,200,350,500,750,1000,1500,2000,3000,5000,10000) {
+        $remaining=$ms-$closing.ElapsedMilliseconds
+        if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
+        $readAt=$closing.ElapsedMilliseconds
+        $codes=foreach ($path in $exe,"$folder/A.mp4","$folder/B.mp4","$folder/C.mp4") {
+            try { [IO.File]::Open($path,'Open','Read','None').Dispose(); 0 }
+            catch { $_.Exception.GetBaseException().HResult -band 65535 }
+        }
+        $observed=$closing.ElapsedMilliseconds
+        $exists=[View29]::IsWindow($handle)
+        $another=[bool](Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue)
+        $row="$Index,$($app.Id),$handle,$($app.ExitCode),$ms,$readAt,$observed,$($codes -join ','),$exists,$another"
+        Add-Content $locks $row
+        if ($exists -or $another) { throw "Player or its window remains $row" }
+        if (@($codes | Where-Object { $_ -ne 0 }).Count) {
+            $unavailable++
+            Write-Host "LOCK $row"
+        }
+    }
+    Write-Host "EXIT-MEASURE session=$Index PID=$($app.Id) HWND=$handle exit=0 unavailable=$unavailable of 14 checks at 0 to 10000ms"
+    if (@($codes | Where-Object { $_ -ne 0 }).Count) { throw "Sustained sharing failure $row" }
+}
 function Wait-Scene29 {
     Wait-ForControl {
         if ($state.fault) { throw $state.fault }
@@ -167,12 +195,33 @@ try {
     $state.stop=$true
     [void]$worker.EndInvoke($async)
     $worker.Dispose(); $worker=$null
-    if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Exit failed' }
-    if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Player remains' }
-    if ([View29]::IsWindow($handle)) { throw 'Player window remains' }
-    foreach ($path in $exe,"$folder/A.mp4","$folder/B.mp4","$folder/C.mp4") { [IO.File]::Open($path,'Open','Read','None').Dispose() }
+    Close-AndObserve29 1
     Write-Host "Normal exit 0, $i changes, $($state.count) observations, $($state.unknown) unknown, $($state.unavailable) unavailable, $($state.wrong) mismatches"
     if ($state.fault -or $state.wrong) { throw "Review transitions: $($state.fault)" }
+    foreach ($index in 2,3,4,5) {
+        $app.Dispose()
+        $app=Start-Process $exe -PassThru -WorkingDirectory $folder -ArgumentList ('--profile-dir "{0}"' -f $profile)
+        $handle=Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'new player'
+        $window=[Windows.Automation.AutomationElement]::FromHandle($handle)
+        Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player on relaunch' 30 | Out-Null
+        [TrialWindow]::Resize($app.Id,$handle,40,40,1060,720)
+        Show-Player29
+        if ($index -ge 3) {
+            $to=@('C','A','B')[$index-3]
+            Select-LocalSample '動画を開く' "$folder/$to.mp4"
+            Wait-ForControl {
+                if ($app.MainWindowTitle.StartsWith("$to.mp4  ・  再生中")) { $true }
+                foreach ($errorText in $mediaErrors) { if (Find-NamedElement $window $errorText) { throw $errorText } }
+            } 'new film after clean exit' 35 | Out-Null
+            Wait-ForControl { if ((Get-PlayerRange '再生位置').Current.Value -gt 0.5) { $true } } 'media advancing' 10 | Out-Null
+            if ($index -eq 4) {
+                Invoke-PlayerButton '一時停止'
+                Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause before close' 8 | Out-Null
+            }
+        }
+        Write-Host "RELAUNCH session=$index title=$($app.MainWindowTitle) PID=$($app.Id) HWND=$handle"
+        Close-AndObserve29 $index
+    }
     if ($timeouts) { throw "Recovered after $timeouts timeouts, review observations and retry" }
 } finally {
     $state.stop=$true
