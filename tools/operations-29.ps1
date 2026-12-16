@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . ./tools/smoke.ps1 -PrepareOnly
+. ./tools/player-display.ps1
 $report = (New-Item -ItemType Directory dist/evidence).FullName
 Start-Transcript -Path "$report/operations.txt"
 $profile = Join-Path $folder '隔離した操作試験 29'
@@ -50,6 +51,8 @@ public static class View29 {
 function Show-Player29 {
     # The hosted ARM shell can cover the initial player. Only touch our own
     # window, before the file dialog, and re-check the focus before sampling.
+    $active = [Windows.Automation.AutomationElement]::FromHandle([TrialPlayerWindow]::GetForegroundWindow())
+    Write-Host "Foreground process $((Get-Process -Id $active.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName), class $($active.Current.ClassName), player $($window.Current.BoundingRectangle)"
     [View29]::Raise($handle,$app.Id)
     Start-Sleep -Milliseconds 550
     if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
@@ -110,6 +113,15 @@ function Close-Player29 {
 }
 Write-Host "Source $(Get-Content "$folder/SOURCE.txt"), EXE $((Get-FileHash $exe).Hash)"
 $mode = 'repeat'
+$dpiContext = [PlayerDisplay]::SetThreadDpiAwarenessContext([IntPtr](-4))
+$initialDisplay = [PlayerDisplay]::Current()
+$resizeDisplay = $initialDisplay.Width -lt 1500 -or $initialDisplay.Height -lt 950
+try {
+if ($resizeDisplay) {
+    [PlayerDisplay]::Resize(1920,1080)
+    Start-Sleep -Milliseconds 1100
+}
+Write-Host "Display $initialDisplay -> $([PlayerDisplay]::Current())"
 $front = [TrialPlayerWindow]::GetForegroundWindow()
 if ($front -ne [IntPtr]::Zero) {
     $element = [Windows.Automation.AutomationElement]::FromHandle($front)
@@ -130,6 +142,7 @@ foreach ($session in 1,2) {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player' | Out-Null
+        [TrialWindow]::Resize($app.Id,$handle,40,40,1060,720)
         Write-Host "Session $session, PID $($app.Id), HWND $handle, foreground $([TrialPlayerWindow]::GetForegroundWindow())"
         Show-Player29
         if ($session -eq 2) {
@@ -194,4 +207,8 @@ foreach ($session in 1,2) {
     }
 }
 Write-Host 'All rounds completed; minimize/restore only. See powercfg /a for sleep capability.'
-Stop-Transcript
+} finally {
+    if ($resizeDisplay) { [PlayerDisplay]::Resize($initialDisplay.Width,$initialDisplay.Height) }
+    [void][PlayerDisplay]::SetThreadDpiAwarenessContext($dpiContext)
+    Stop-Transcript
+}
