@@ -148,6 +148,137 @@ func TestPanelRestartIndependentRows(t *testing.T) {
 	}
 }
 
+// Read the last frame. The folder worker may already have replaced b.rows
+// while the screen still shows the preceding order.
+func firstPanelFile(t *testing.T, v *ui.Tester) string {
+	t.Helper()
+	var top ui.AccessInfo
+	for _, row := range v.AccessAll() {
+		if row.Role != ui.RoleListItem || row.Offscreen || row.Bounds.H <= 0 || !strings.HasPrefix(row.Name, "ファイル ") {
+			continue
+		}
+		if top.Name == "" || row.Bounds.Y < top.Bounds.Y {
+			top = row
+		}
+	}
+	if top.Name == "" {
+		t.Fatal("no visible file")
+	}
+	return strings.TrimPrefix(top.Name, "ファイル ")
+}
+
+func TestPanelCloseDuringSort(t *testing.T) {
+	for _, n := range []int{2, 128} {
+		dir := t.TempDir()
+		for i := range n {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%03d.mp4", i)), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, phase := range []string{"unchanged", "pending", "published", "drawn", "settled"} {
+			t.Run(fmt.Sprintf("%d/%s", n, phase), func(t *testing.T) {
+				checkPanelSortClose(t, dir, n, phase)
+			})
+		}
+	}
+}
+
+func checkPanelSortClose(t *testing.T, dir string, n int, phase string) {
+	base := t.TempDir()
+	a, updates := panelSession(t, base)
+	b := &a.panel
+	b.dir = dir
+	v := ui.NewTester(a.draw, 1060, 720)
+	chooseMenu(t, v, "ファイルパネル")
+	waitFor(t, updates)()
+	v.Frame()
+	if len(b.rows) != n {
+		t.Fatalf("got %d rows, want %d", len(b.rows), n)
+	}
+	original := make(map[string]folderEntry, n)
+	for _, row := range b.rows {
+		original[row.name] = row
+	}
+	var choice panelItem
+	var selected []string
+	if n > 2 {
+		list, _ := v.Access("フォルダーの内容")
+		v.Scroll(list.Bounds.X+20, list.Bounds.Y+10, 0, 1500)
+		v.Frame()
+		first, last := b.list.state.Visible()
+		if first <= last-first || first+4 > last || last >= n-1 {
+			t.Fatalf("expected the middle of the list, got %d..%d", first, last)
+		}
+		row := b.rows[first+4]
+		click(t, v, "ファイル "+row.name)
+		choice = panelItem{Name: row.name, ID: panelItemID(row)}
+		selected = []string{row.path}
+	}
+	checkSelection(t, v, b, selected...)
+	before := firstPanelFile(t, v)
+	descending := phase != "unchanged"
+	drawn := phase == "drawn" || phase == "settled"
+	var late func()
+	if descending {
+		click(t, v, "昇順")
+		publish := waitFor(t, updates)
+		if phase == "pending" {
+			late = publish
+		} else {
+			publish()
+			if b.pending != nil || b.rows[0].name != fmt.Sprintf("%03d.mp4", n-1) {
+				t.Fatal("sort was not published")
+			}
+		}
+		if drawn {
+			v.Frame()
+		}
+		if phase == "settled" {
+			v.Advance(750 * time.Millisecond)
+			v.Frame()
+		}
+	}
+	top := firstPanelFile(t, v)
+	if (top != before) != drawn || top == choice.Name {
+		t.Fatalf("unexpected view change %q -> %q, choice %q", before, top, choice.Name)
+	}
+	if choice.Name != "" {
+		row, ok := v.Access("ファイル " + choice.Name)
+		if !ok || row.Offscreen || !row.Selected {
+			t.Fatalf("selection missing from last frame: %v", row)
+		}
+	}
+	closePanelSession(t, a)
+	if late != nil {
+		late()
+	}
+	saved := savedPanel(t, base)
+	want := panelItem{Name: top, ID: panelItemID(original[top])}
+	if saved.Descending != descending || saved.Top != want || saved.Selected != choice {
+		t.Fatalf("saved %v, want descending=%t top=%v selected=%v", saved, descending, want, choice)
+	}
+
+	a, updates = panelSession(t, base)
+	v = ui.NewTester(a.draw, 1060, 720)
+	a.showPanelFolder()
+	waitFor(t, updates)()
+	v.Frame()
+	if n == 2 && descending {
+		// Both files fit. The old first file is now the second one.
+		top = "001.mp4"
+		if row, ok := v.Access("ファイル " + before); !ok || row.Offscreen || row.Bounds.H <= 0 {
+			t.Fatal("previous first row disappeared")
+		}
+	}
+	if got := firstPanelFile(t, v); got != top {
+		t.Fatalf("first restart frame shows %q, want %q", got, top)
+	}
+	if a.panel.order.descending != descending {
+		t.Fatal("sort direction changed on restart")
+	}
+	checkSelection(t, v, &a.panel, selected...)
+}
+
 func TestPanelRestartIdentityAndStaleReads(t *testing.T) {
 	dir := folderFixture(t)
 	rows, err := readFolder(t.Context(), dir, openLocalFolder)
