@@ -43,13 +43,16 @@ type recycleBatch struct {
 	summary string
 }
 
+func (e folderEntry) kind() string {
+	if e.dir {
+		return "フォルダー"
+	}
+	return "ファイル"
+}
+
 func (b *recycleBatch) label(i int) string {
 	e := b.targets[i]
-	kind := "ファイル"
-	if e.dir {
-		kind = "フォルダー"
-	}
-	label := kind + "　" + e.name
+	label := e.kind() + "　" + e.name
 	if b.results != nil {
 		label += "　" + b.results[i].label()
 	}
@@ -63,11 +66,7 @@ func (a *application) recycleMenu(c *ui.Context, m *ui.Menu, index int) {
 	enabled := b.moveToBin != nil && !a.picking && a.candidate == nil && b.pending == nil && b.recycle == nil
 	detail := fmt.Sprintf("選択した %d 件", n)
 	if n <= 1 {
-		kind := "ファイル"
-		if entry.dir {
-			kind = "フォルダー"
-		}
-		detail = kind + " 1 件　" + entry.name
+		detail = entry.kind() + " 1 件　" + entry.name
 	} else if !l.selected.Has(entry.path) {
 		// Do not apply a multi-selection to an unrelated right-click.
 		detail = fmt.Sprintf("選択した %d 件の上で右クリックしてください", n)
@@ -126,12 +125,8 @@ func (a *application) drawRecycle(c *ui.Context) {
 		batch.list.Label = batch.label
 		ui.List(c, &batch.list, n, func(i int) {
 			entry := batch.targets[i]
-			kind := "ファイル"
-			if entry.dir {
-				kind = "フォルダー"
-			}
 			ui.Column(c).FillWidth().Padding(4).Children(func() {
-				ui.Text(c, kind+"　"+entry.name).FillWidth().Wrap()
+				ui.Text(c, entry.kind()+"　"+entry.name).FillWidth().Wrap()
 				if done {
 					ui.Text(c, batch.results[i].label()).FillWidth().Wrap().Role(ui.RoleStatus)
 				}
@@ -214,7 +209,13 @@ func (a *application) runRecycle(batch *recycleBatch) {
 			if ctx.Err() != nil {
 				return
 			}
-			results[i] = move(ctx, entry, player)
+			// A cancellation from the Shell also cancels the unstarted
+			// remainder. A failure affects only the current item.
+			if cancelled > 0 {
+				results[i].cancelled = true
+			} else {
+				results[i] = move(ctx, entry, player)
+			}
 			if results[i].moved {
 				moved++
 			}

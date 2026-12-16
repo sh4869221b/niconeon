@@ -125,6 +125,28 @@ func TestRecycleMixedResults(t *testing.T) {
 	checkSelection(t, v, &a.panel, filepath.Join(a.panel.dir, "B.mp4"), filepath.Join(a.panel.dir, "C.mp4"))
 }
 
+func TestRecycleCancelSkipsRemainingItems(t *testing.T) {
+	a, v, updates := listedPlayer(t, "A.mp4", "B.mp4", "C.mp4")
+	calls := 0
+	a.panel.moveToBin = func(context.Context, folderEntry, *recyclePlayer) recycleResult {
+		calls++
+		return recycleResult{cancelled: true}
+	}
+	click(t, v, "ファイル A.mp4")
+	v.Key(ui.Ctrl, ui.KeyA)
+	openRecycleConfirmation(t, v, "ファイル C.mp4", 3)
+	click(t, v, "3 件をごみ箱に移す")
+	waitFor(t, updates)()
+	v.Frame()
+	if calls != 1 || !v.HasText("成功 0 件　失敗 0 件　キャンセル 3 件") {
+		t.Fatalf("unexpected %d calls or summary %q", calls, v.Texts())
+	}
+	click(t, v, "閉じる")
+	if a.panel.list.selected.Len() != 3 || len(a.panel.rows) != 3 {
+		t.Fatal("cancelled batch changed the selection")
+	}
+}
+
 func TestRecycleStopAndRefresh(t *testing.T) {
 	a, v, updates := listedPlayer(t, "A.mp4", "B.mp4", "C.mp4")
 	p := a.current

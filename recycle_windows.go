@@ -151,7 +151,7 @@ func checkRecycleFolder(ctx context.Context, path string, expected os.FileInfo) 
 		return err
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || !os.SameFile(info, expected) {
+	if info, err := f.Stat(); err != nil || !info.IsDir() || !os.SameFile(info, expected) {
 		return errBinChanged
 	}
 	for {
@@ -303,13 +303,15 @@ func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (stri
 		return "", err
 	}
 	defer target.Close()
-	if !matchesEntry(target, e) {
-		return "", errBinChanged
-	}
 	if e.dir {
+		// Check the directory ID and tree before comparing timestamps.
+		// A new junction can also change the directory's write time.
 		if err := checkRecycleFolder(ctx, e.path, e.info); err != nil {
 			return "", err
 		}
+	}
+	if !matchesEntry(target, e) {
+		return "", errBinChanged
 	}
 	dst, err := recycleShell(e.path, func() error {
 		if ctx.Err() != nil {

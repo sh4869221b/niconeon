@@ -105,7 +105,7 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
     New-Item -ItemType Directory -Path $root,$env:APPDATA,$paths[0],([IO.Path]::GetDirectoryName($child)) | Out-Null
     foreach ($f in @($child) + $paths[1..4]) { [IO.File]::Copy($clip,$f) }
     $isParent = $Mode.StartsWith('parent')
-    $unrelated = $Mode -in 'unrelated','replaced'
+    $unrelated = $Mode -in 'unrelated','replaced','denied'
     $playing = if ($isParent) { $child } else { $paths[1] }
     $app = Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList ('"{0}"' -f $playing) -PassThru
     $watch = [TrialPicker]::Watch($app)
@@ -116,6 +116,10 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
         Wait-ForSwitch $playing
         [TrialWindow]::Maximize($app.Id,$handle,$true)
         Wait-ForControl { if ([TrialWindow]::IsZoomed($handle)) { $true } } 'maximized player' 5 | Out-Null
+        if ($Mode -eq 'paused') {
+            Invoke-PlayerButton '一時停止'
+            Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused before recycling' 5 | Out-Null
+        }
         Invoke-PlayerMenuItem 'ファイルパネル'
         if ($isParent) {
             foreach ($dir in $paths[0],$root) {
@@ -159,7 +163,22 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
             [IO.File]::Copy($saved,$target)
             [IO.File]::SetLastWriteTimeUtc($target,[IO.File]::GetLastWriteTimeUtc($saved))
         }
-        Confirm-Recycle $Indices $Moved $Failure
+        if ($Mode -eq 'denied') {
+            # Deny enumeration only on this synthetic directory. Restore its
+            # original permissions even if the per-item assertion fails.
+            $originalAcl = Get-Acl -LiteralPath $paths[0]
+            $restricted = Get-Acl -LiteralPath $paths[0]
+            $restricted.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                [Security.Principal.WindowsIdentity]::GetCurrent().User, 'ListDirectory', 'Deny'))
+            try {
+                Set-Acl -LiteralPath $paths[0] -AclObject $restricted
+                Confirm-Recycle $Indices $Moved $Failure
+            } finally {
+                Set-Acl -LiteralPath $paths[0] -AclObject $originalAcl
+            }
+        } else {
+            Confirm-Recycle $Indices $Moved $Failure
+        }
         if ($lock) { $lock.Dispose(); $lock = $null }
         Wait-FileSelection $Focus 1
         if ($unrelated) {
@@ -207,8 +226,11 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
 $releaseError = '動画を停止しましたがファイルの解放を確認できません。使用中のアプリを閉じてください'
 Test-PackagedRecycle unrelated @(0,2,3) @(0,2) 3 '他のアプリが使用中です'
 Test-PackagedRecycle single @(1) @(1) 2
+Test-PackagedRecycle paused @(1) @(1) 2
 Test-PackagedRecycle batch @(1,2) @(1,2) 3
 Test-PackagedRecycle parent @(0) @(0) 1
+Test-PackagedRecycle parent-batch @(0,2) @(0,2) 3
+Test-PackagedRecycle denied @(0,2) @(2) 0 'アクセスが拒否されました'
 Test-PackagedRecycle locked @(1) @() 1 $releaseError
 Test-PackagedRecycle parent-locked @(0,2) @(2) 0 $releaseError
 Test-PackagedRecycle replaced @(2) @() 3 '一覧の表示後に対象が変わりました'
