@@ -140,33 +140,36 @@ function Test-ClipboardInput {
 
 function Test-ExplorerDrop {
     [TrialWindow]::Resize($app.Id, $handle, 835, 55, 1040, 820)
-    $shell = New-Object -ComObject Shell.Application
     $target = Join-Path $videoDir.FullName $secondName
-    Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $target)
-    $explorer = Wait-ForControl {
-        foreach ($item in $shell.Windows()) {
-            if ($item.Document.Folder.Self.Path -eq $videoDir.FullName -and
-                $item.Document.SelectedItems().Count -eq 1 -and
-                $item.Document.SelectedItems().Item(0).Path -ceq $target) { return $item }
+    $cabinet = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'CabinetWClass')
+    $itemType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [Windows.Automation.ControlType]::ListItem)
+    Start-Process explorer.exe -ArgumentList ('"{0}"' -f $videoDir.FullName)
+    $root = Wait-ForControl {
+        $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $cabinet)
+        foreach ($candidate in $windows) {
+            if ($candidate.Current.Name.Contains($videoDir.Name) -and
+                (Get-Process -Id $candidate.Current.ProcessId).ProcessName -eq 'explorer') { return $candidate }
         }
-    } 'only the synthetic second clip selected in Explorer' 15
+    } 'synthetic folder open in File Explorer' 12
     try {
-        $source = [IntPtr]$explorer.HWND
-        $root = [Windows.Automation.AutomationElement]::FromHandle($source)
+        $source = [IntPtr]$root.Current.NativeWindowHandle
         $ownerId = $root.Current.ProcessId
-        if ((Get-Process -Id $ownerId).ProcessName -ne 'explorer' -or $root.Current.ClassName -ne 'CabinetWClass') {
-            throw 'Expected the Windows File Explorer window'
-        }
+        Write-Host "Windows Explorer $($root.Current.Name) PID $ownerId"
         [TrialWindow]::Resize($ownerId, $source, 10, 55, 805, 820)
         [InputDesktop]::Raise($source, $ownerId, $true)
         Start-Sleep -Milliseconds 600
         $row = Wait-ForControl {
-            foreach ($label in $secondName, [IO.Path]::GetFileNameWithoutExtension($secondName)) {
-                $el = Find-NamedElement $root $label
-                if ($el -and !$el.Current.IsOffscreen -and $el.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem -and
-                    $el.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return $el }
+            $items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $itemType)
+            foreach ($item in $items) {
+                if (!$item.Current.IsOffscreen -and $item.Current.Name -cin @($secondName, [IO.Path]::GetFileNameWithoutExtension($secondName))) {
+                    return $item
+                }
             }
-        } 'visible selected Explorer list item' 8
+        } 'visible synthetic movie in Explorer' 8
+        $selection = $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+        $selection.Select()
+        Wait-ForControl { if ($selection.Current.IsSelected) { $true } } 'selected movie in Explorer' 5 | Out-Null
         $from = $row.Current.BoundingRectangle
         $dest = $window.Current.BoundingRectangle
         $x = $from.X + [Math]::Min(52, $from.Width/2)
@@ -181,7 +184,7 @@ function Test-ExplorerDrop {
             throw 'Drag modified the source'
         }
         Write-Host "$dpi DPI Explorer mouse drop -> $($app.MainWindowTitle) $start to $after seconds, source unchanged"
-    } finally { $explorer.Quit() }
+    } finally { $root.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() }
 }
 
 Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
@@ -210,13 +213,13 @@ Test-DisplayScales {
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
         $active = [InputDesktop]::ForegroundPid()
         Write-Host "Foreground PID $active ($((Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName)), player $($app.Id), UIA $($window.Current.ProcessId)"
-        if ((Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName -eq 'WWAHost') {
-            $front = [Windows.Automation.AutomationElement]::FromHandle([TrialPlayerWindow]::GetForegroundWindow())
-            $buttons = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
-                [Windows.Automation.ControlType]::Button)
-            Write-Host "Hosted Windows shell window $($front.Current.ClassName), $($front.Current.Name)"
-            $names = $front.FindAll([Windows.Automation.TreeScope]::Descendants, $buttons) | ForEach-Object { $_.Current.Name }
-            Write-Host "Windows shell buttons: $($names -join ', ')"
+        # The fresh hosted image can offer a Microsoft account at first sign-in.
+        # Only request normal closure of that specific optional welcome window.
+        $frontProcess = Get-Process -Id $active -ErrorAction SilentlyContinue
+        if ($frontProcess.ProcessName -eq 'WWAHost' -and $frontProcess.MainWindowTitle -eq 'Microsoft account' -and
+            $frontProcess.MainWindowHandle -eq [TrialPlayerWindow]::GetForegroundWindow()) {
+            Write-Host "Close optional welcome window: $($frontProcess.CloseMainWindow())"
+            Start-Sleep -Milliseconds 1500
         }
         [InputDesktop]::Raise($handle, $app.Id, $true)
         Start-Sleep -Milliseconds 500
