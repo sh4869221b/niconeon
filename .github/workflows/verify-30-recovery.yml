@@ -75,7 +75,7 @@ jobs:
           $env:TEMP = $env:TMP = $env:RUNNER_TEMP
           Copy-Item ../tools/recovery-30.ps1 tools/
           Copy-Item ../comment_cache_package_windows_test.go,../recovery_package_windows_test.go .
-          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -timeout 7m -count=1 -v -run '^TestWindowsPackagedRecovery$' .
+          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -timeout 7m -count=1 -v -run '^TestWindowsPackagedRecovery(FrameControl)?$' .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Upload cropped synthetic player evidence
         if: always()

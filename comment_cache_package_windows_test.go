@@ -33,6 +33,7 @@ import (
 type guestFixture struct {
 	disconnectFirst       int32
 	waitOnLastDisconnect  bool
+	waitOnFirstRequest    bool
 	hold                  int32
 	beforeThreads         func(string) error
 	connections, requests atomic.Int32
@@ -72,24 +73,26 @@ func (f *guestFixture) start(t *testing.T, store commentCache, configDir, id, th
 			return
 		}
 		defer conn.Close()
+		if f.waitOnFirstRequest && n == 1 || f.waitOnLastDisconnect && n == f.disconnectFirst {
+			if err := os.WriteFile(certPath+".waiting", nil, 0600); err != nil {
+				t.Error(err)
+				return
+			}
+			deadline := time.Now().Add(12 * time.Second)
+			for {
+				if _, err := os.Stat(certPath + ".drop"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Error("timed out waiting for the player measurement")
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
 		if n <= f.disconnectFirst {
 			if r.Host != watch+":443" {
 				t.Error("unexpected interrupted host")
-			}
-			if f.waitOnLastDisconnect && n == f.disconnectFirst {
-				// Give the UI time to render and play before closing only this local request.
-				if err := os.WriteFile(certPath+".waiting", nil, 0600); err != nil {
-					t.Error(err)
-					return
-				}
-				deadline := time.Now().Add(12 * time.Second)
-				for time.Now().Before(deadline) {
-					if _, err := os.Stat(certPath + ".drop"); err == nil {
-						return
-					}
-					time.Sleep(25 * time.Millisecond)
-				}
-				t.Error("timed out waiting for the player measurement")
 			}
 			return // close the loopback transport without an HTTP response
 		}

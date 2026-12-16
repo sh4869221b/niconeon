@@ -147,3 +147,58 @@ func TestWindowsPackagedRecovery(t *testing.T) {
 	sameCache()
 	t.Log("restarted: recovered cache and preferences and quarantined corrupt file unchanged")
 }
+
+// Balance fresh-process ordering and collect frame traces around the same playback point.
+func TestWindowsPackagedRecoveryFrameControl(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatal("requires an isolated GitHub-hosted Windows runner")
+	}
+	for _, mode := range []string{"healthy", "faults", "faults", "healthy"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			store := commentCache(root)
+			dir := filepath.Join(root, appName)
+			if err := os.MkdirAll(filepath.Join(dir, "comments"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			original := []byte(`{"version":1,"volumePercent":37,"playbackRatePercent":100,"playbackRatePresetsPercent":[75,100,125,150],"danmakuFontSize":31,"commentDensityHidden":true}`)
+			path := filepath.Join(dir, "settings.json")
+			if err := os.WriteFile(path, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+			f := guestFixture{waitOnFirstRequest: true}
+			want := int32(2)
+			broken := []byte(`{"version":1,"videoID":"sm9","comments":[`)
+			if mode == "faults" {
+				f.disconnectFirst, want = 1, 1
+				if err := os.WriteFile(cacheFile(store, "sm9"), broken, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), "pwsh", "-NoProfile", "-File", "tools/recovery-30.ps1", "-Mode", mode)
+			cmd.Env = append(f.start(t, store, root, "sm9", emptyThreads), "E3_PROFILE="+root)
+			output, err := cmd.CombinedOutput()
+			assertNoPosterIDs(t, output)
+			t.Logf("%s: %s", mode, output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.check(t, want)
+			if mode == "faults" {
+				if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, original) {
+					t.Fatal("changed original settings")
+				}
+				if b, err := os.ReadFile(cacheFile(store, "sm9")); err != nil || !bytes.Equal(b, broken) {
+					t.Fatal("overwrote damaged cache")
+				}
+			} else {
+				if _, s, err := openSettings(root); err != nil || s.PlaybackRatePercent != 150 {
+					t.Fatal("control settings not saved")
+				}
+				if s, err := store.load("sm9"); err != nil || len(s.rows) != 0 {
+					t.Fatal("control failed to cache complete zero")
+				}
+			}
+		})
+	}
+}

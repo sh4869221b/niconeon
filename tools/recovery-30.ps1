@@ -1,4 +1,4 @@
-param([ValidateSet('absent','denied','recover','rebuild','restart')][string]$Mode)
+param([ValidateSet('absent','denied','recover','rebuild','restart','healthy','faults')][string]$Mode)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
     !$env:SSL_CERT_FILE -or $env:NO_PROXY) {
@@ -106,7 +106,7 @@ function Get-PlayerPeak([int]$Milliseconds, $FirstFrame = $null) {
     return $data.peak / 32768.0
 }
 
-function Test-AV([string]$Stage,[double]$Rate) {
+function Test-AV([string]$Stage,[double]$Rate,[int]$Milliseconds = 1450) {
     $position = Get-PlayerRange '再生位置'
     $speed = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     if ($speed.Current.Value -ne ("$Rate" + '×') -or (Get-PlayerRange '音量').Current.Value -ne 37 -or
@@ -120,7 +120,7 @@ function Test-AV([string]$Stage,[double]$Rate) {
     try {
         # Use the same first-changing-frame rule as the standard playing rate tests.
         $first = Get-AdvancingFrame
-        $peak = Get-PlayerPeak 1450 $first
+        $peak = Get-PlayerPeak $Milliseconds $first
         $last = Get-AdvancingFrame
     } finally { $graphics.Dispose(); $image.Dispose() }
     $actual = ($last.Media-$first.Media)/($last.ClockTime-$first.ClockTime)
@@ -175,6 +175,34 @@ try {
     Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中') -and $app.MainWindowTitle.Contains('障害復旧 [sm9].mp4')) { $true } } 'playing the AV fixture' | Out-Null
     $initial = if ($Mode -in 'rebuild','restart') { 1.25 } else { 1.0 }
     $expectedExit = 0
+    if ($Mode -in 'healthy','faults') {
+        Wait-ForControl { if (Test-Path -LiteralPath ($env:SSL_CERT_FILE + '.waiting')) { $true } } 'initial connection pending' 5 | Out-Null
+        Assert-Visible '取得中…'
+        Test-AV 'paired initial' 1.0
+        if ($Mode -eq 'faults') {
+            $lock = [IO.File]::Open($settings, 'Open', 'Read', 'Read')
+            $expectedExit = 2
+        }
+        Select-Speed '1.5×'
+        if ($Mode -eq 'faults') { Assert-Visible $writeError }
+        Test-AV 'paired pending' 1.5 2150
+        [IO.File]::WriteAllText($env:SSL_CERT_FILE + '.drop','')
+        if ($Mode -eq 'faults') {
+            Test-Notice $true
+            Assert-Visible $writeError
+        } else {
+            Assert-Visible '表示できるコメントはありません'
+            if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $cacheError) -or (Find-NamedElement $window $writeError)) {
+                throw 'Unexpected failure in the healthy control'
+            }
+        }
+        Test-AV 'paired after response' 1.5 3900
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne $expectedExit) {
+            throw "Expected exit $expectedExit, got $($app.ExitCode)"
+        }
+        Write-Host "PID $($app.Id) exit $($app.ExitCode)"
+        return
+    }
     Assert-Visible $network
     if (Find-NamedElement $window $writeError) { throw 'Stale save error on startup' }
     Test-PlayerMenuItem '文字サイズ 31'
