@@ -21,6 +21,7 @@ public static class InputDesktop {
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] events, int size);
     [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint key, uint map);
     [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+    [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[] layouts);
     [StructLayout(LayoutKind.Explicit, Size=40)]
     struct Input {
         [FieldOffset(0)] public uint type;
@@ -56,6 +57,20 @@ public static class InputDesktop {
 
     public static int Language(IntPtr hwnd, uint pid) =>
         (int)(GetKeyboardLayout(ThreadOf(hwnd, pid)).ToInt64() & 0xffff);
+
+    // A shell shortcut can open another panel. Ask only the test HWND
+    // to select an installed input profile, never to commit any text.
+    public static void RequestLanguage(IntPtr hwnd, uint pid, int language) {
+        ThreadOf(hwnd, pid);
+        if (GetForegroundWindow() != hwnd) throw new InvalidOperationException("Player not foreground");
+        var layouts = new IntPtr[GetKeyboardLayoutList(0, null)];
+        int count = GetKeyboardLayoutList(layouts.Length, layouts);
+        for (int i=0; i<count; i++) {
+            if ((layouts[i].ToInt64() & 0xffff) == language &&
+                PostMessageW(hwnd, 0x0050, new IntPtr(1), layouts[i])) return;
+        }
+        throw new InvalidOperationException($"No installed layout {language}");
+    }
 
     static Input Key(ushort key, bool up) =>
         new Input { type=1, key=key, scan=(ushort)MapVirtualKeyW(key,0), keyFlags=(up ? 2u : 0u) | (key == 91 || (key >= 33 && key <= 40) ? 1u : 0u) };

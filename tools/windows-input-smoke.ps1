@@ -46,17 +46,63 @@ function Assert-OriginalVideo {
     Wait-FileSelection 0 1 -IgnoreFocus
 }
 
+function Get-InputState {
+    $front = [TrialPlayerWindow]::GetForegroundWindow()
+    $active = [InputDesktop]::ForegroundPid()
+    $name = (Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName
+    $field = Find-NamedElement $window '正規表現'
+    $keyboard = [InputDesktop]::Language($handle, $app.Id)
+    return ('foreground={0} ({1}), player={2}, target={3}, field focus={4}, keyboard={5:x4}' -f
+        $active,$name,$app.Id,($front -eq $handle),$field.Current.HasKeyboardFocus,$keyboard)
+}
+
 function Select-InputLanguage([int]$Language) {
     $current = [InputDesktop]::Language($handle, $app.Id)
-    Write-Host ('Keyboard language {0:x4} -> {1:x4}' -f $current, $Language)
-    if ($current -ne $Language) {
-        Send-InputKey 32 91 # Win+Space switches the two configured input profiles.
-        Wait-ForControl {
-            if ([InputDesktop]::Language($handle, $app.Id) -eq $Language -and
-                [TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true }
-        } "input language $Language" 8 | Out-Null
-        Start-Sleep -Milliseconds 900
+    Write-Host ('Keyboard language {0:x4} -> {1:x4}, {2}' -f $current,$Language,(Get-InputState))
+    if ($current -eq $Language) { return }
+    Send-InputKey 32 91 # Win+Space switches the two configured input profiles.
+    # The shell may own the foreground while the language picker opens.
+    # Do not send text to it. Record any loss of focus before starting IME.
+    $until = [DateTime]::UtcNow.AddSeconds(7)
+    $last = ''
+    do {
+        Start-Sleep -Milliseconds 300
+        $state = Get-InputState
+        if ($state -ne $last) { Write-Host "Input switch: $state"; $last = $state }
+        if ([InputDesktop]::Language($handle, $app.Id) -eq $Language -and
+            [TrialPlayerWindow]::GetForegroundWindow() -eq $handle -and
+            (Find-NamedElement $window '正規表現').Current.HasKeyboardFocus) {
+            Start-Sleep -Milliseconds 1200
+            if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle -and
+                (Find-NamedElement $window '正規表現').Current.HasKeyboardFocus) { break }
+        }
+    } while ([DateTime]::UtcNow -lt $until)
+    if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+        # Never refocus during composition or after Enter. This is only
+        # the input-profile switch before typing or after successful save.
+        Write-Host "Before text input, returning from the shell to the player: $(Get-InputState)"
+        $field = Find-NamedElement $window '正規表現'
+        if (!$field -or $field.Current.IsOffscreen -or $field.Current.ProcessId -ne $app.Id) {
+            throw 'No player field on return from the shell'
+        }
+        [InputDesktop]::Raise($handle, $app.Id, $true)
+        Start-Sleep -Milliseconds 300
+        $bounds = $field.Current.BoundingRectangle
+        $x = $bounds.X + $bounds.Width/2
+        $y = $bounds.Y + $bounds.Height/2
+        [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+        Start-Sleep -Milliseconds 500
     }
+    if ([InputDesktop]::Language($handle, $app.Id) -ne $Language -and
+        [TrialPlayerWindow]::GetForegroundWindow() -eq $handle) {
+        Write-Host "Shell shortcut did not change the profile. Requesting the installed keyboard on the player HWND."
+        [InputDesktop]::RequestLanguage($handle, $app.Id, $Language)
+        Start-Sleep -Milliseconds 1200
+    }
+    Write-Host "Input switch ended: $(Get-InputState)"
+    if ([InputDesktop]::Language($handle, $app.Id) -ne $Language -or
+        [TrialPlayerWindow]::GetForegroundWindow() -ne $handle -or
+        !(Find-NamedElement $window '正規表現').Current.HasKeyboardFocus) { throw 'Input switch did not reach the focused editor' }
 }
 
 function Test-JapaneseInput {
@@ -85,12 +131,17 @@ function Test-JapaneseInput {
         Start-Sleep -Milliseconds 700
     }
     Save-InputView '1-preedit'
+    $app.Refresh()
+    if (!$app.MainWindowTitle.StartsWith("$firstName  ・  一時停止") -or !(Find-NamedElement $window '0 / 32 件') -or
+        (Test-Path -LiteralPath $filters)) { throw 'Preedit changed playback or added a rule' }
     Wait-InputText '' # MyGo exposes only committed text through UIA Value.
     Send-InputKey 32 # conversion
     Start-Sleep -Milliseconds 700
     Save-InputView '2-conversion'
     Wait-InputText ''
-    if (!(Find-NamedElement $window '0 / 32 件') -or (Test-Path -LiteralPath $filters)) { throw 'Conversion added a rule' }
+    $app.Refresh()
+    if (!$app.MainWindowTitle.StartsWith("$firstName  ・  一時停止") -or !(Find-NamedElement $window '0 / 32 件') -or
+        (Test-Path -LiteralPath $filters)) { throw 'Conversion changed playback or added a rule' }
     Send-InputKey 13 # accept the IME candidate, keep the modal open
     Wait-InputText '日本語'
     Start-Sleep -Milliseconds 350
@@ -275,11 +326,14 @@ Test-DisplayScales {
             if ($JapaneseIME) { Test-JapaneseInput }
             Test-ClipboardInput
         } catch {
+            Write-Warning "Input stopped: $_ $($_.ScriptStackTrace), $(Get-InputState)"
             $field = Find-NamedElement $window '正規表現'
             if ($field) {
                 $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
                 Write-Host "Field value [$value], focus=$($field.Current.HasKeyboardFocus)"
-                Save-InputView 'input-failure'
+                if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) {
+                    try { Save-InputView 'input-failure' } catch { Write-Warning "No failure view: $_" }
+                }
             }
             throw
         }
