@@ -5,7 +5,6 @@ if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -
     !([IO.Path]::GetFullPath($env:APPDATA).StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP) + '\',[StringComparison]::OrdinalIgnoreCase))) {
     throw 'Missing loopback fixture or disposable profile'
 }
-Add-Type -Path "$PSScriptRoot/player-meter.cs"
 . "$PSScriptRoot/playing-rate-smoke.ps1"
 $evidence = New-Item -Force -ItemType Directory -Path dist/recovery-30
 $sample = Join-Path $folder '障害復旧 [sm9].mp4'
@@ -71,7 +70,7 @@ function Test-AV([string]$Stage,[double]$Rate) {
     $rendered = ($last.Marker-$first.Marker)/($last.PictureTime-$first.PictureTime)
     Write-Host ("PID {0} {1}: media {2:F3} -> {3:F3}s, clock {4:F2}x, marker {5:F3} -> {6:F3}s, frames {7:F2}x, audio session peak {8:F6} at 37%" -f
         $app.Id,$Stage,$first.Media,$last.Media,$actual,$first.Marker,$last.Marker,$rendered,$peak)
-    if ([Math]::Abs($actual-$Rate) -gt 0.25 -or [Math]::Abs($rendered-$Rate) -gt 0.35 -or ($null -ne $peak -and $peak -le 0.0001)) {
+    if ([Math]::Abs($actual-$Rate) -gt 0.25 -or [Math]::Abs($rendered-$Rate) -gt 0.35 -or ($null -eq $peak -or $peak -le 0.002)) {
         throw "No confirmed video and audio in $Stage"
     }
 }
@@ -127,7 +126,7 @@ try {
             Start-Sleep -Milliseconds 220
             $muted = Get-PlayerPeak 1100
             Write-Host "Muted PID $($app.Id) session peak $muted"
-            if ($muted -gt 0.0001) { throw 'Unexpected sound when muted' }
+            if ($null -eq $muted -or $muted -gt 0.0001) { throw 'Unexpected sound when muted' }
             Invoke-PlayerButton '消音解除'
             Assert-Visible '消音'
             $position = Pause-AtStart -Exact
