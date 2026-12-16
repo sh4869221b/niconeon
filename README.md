@@ -2,22 +2,32 @@
 
 Windows x64 のローカル動画に、ニコニコ動画の公開コメントを重ねる試作プレーヤーです。H.264 / AAC の MP4 を基準にしています。M4V も MOV も選択でき、対応形式は Windows の Media Foundation と導入済みのデコーダーに依存します。
 
-## 試用 ZIP
+## Windows ZIP の確認
 
-1. [Windows x64 prototype の成功した実行](https://github.com/sh4869221b/niconeon-mygo/actions/workflows/windows.yml)で、対象コミットを確認し、Artifacts の **NiconeonMyGo-win-x64** をダウンロードします。GitHub へのサインインが必要です。保存期間は 14 日です。
-2. ダウンロードした外側の ZIP を新しいフォルダーに展開します。中にある `NiconeonMyGo-win-x64.zip` と `SHA256SUMS.txt` を同じ場所に置き、その場所で PowerShell を開きます。
-3. 次の操作で照合し、内側の ZIP を未使用のフォルダーに展開します。
+- **公開版** は [Releases](https://github.com/sh4869221b/niconeon-mygo/releases) で同じ版の ZIP と `SHA256SUMS.txt` を入手します。例えば [v0.1.11](https://github.com/sh4869221b/niconeon-mygo/releases/tag/v0.1.11) の ZIP は `NiconeonMyGo-0.1.11-win-x64.zip`、コミットは `a77ef5454b817385d71323b1987f60d13b1d27b7` です。
+- **試用版** は [Windows x64 prototype の成功した実行](https://github.com/sh4869221b/niconeon-mygo/actions/workflows/windows.yml) で対象コミットを確認し、Artifacts の **NiconeonMyGo-win-x64** をダウンロードします。GitHub へのサインインが必要で、保存期間は 14 日です。外側の ZIP を展開し、中の `NiconeonMyGo-win-x64.zip` と `SHA256SUMS.txt` を使います。
+
+ZIP と照合ファイルだけを同じ場所に置き、そこで PowerShell を開きます。以下の操作で照合し、未使用のフォルダーに展開します。
 
 ```powershell
-$zip = '.\NiconeonMyGo-win-x64.zip'
 $line = (Get-Content .\SHA256SUMS.txt -Raw).Trim()
-if ($line -notmatch '^([0-9a-fA-F]{64})  NiconeonMyGo-win-x64\.zip$') { throw 'Invalid checksum file' }
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'SHA-256 mismatch' }
+if ($line -cnotmatch '^([0-9a-fA-F]{64})  (NiconeonMyGo(?:-[0-9]+\.[0-9]+\.[0-9]+)?-win-x64\.zip)$') { throw 'Invalid checksum file' }
+$zip = Join-Path . $Matches[2]
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'SHA-256 mismatch' }
 Expand-Archive -LiteralPath $zip -DestinationPath .\NiconeonTrial
 Get-Content .\NiconeonTrial\SOURCE.txt
 ```
 
 `SOURCE.txt` が実行対象のコミットと一致することを確認してください。EXE は未署名です。照合はファイルの整合性を確認するためのものです。発行元や配布経路が確認できない場合、Windows が起動をブロックした場合は起動を中止してください。
+
+## バージョンと診断情報
+
+初期画面か映像を **右クリック → バージョン情報** で別ウィンドウを開きます。メニューキー、Shift+F10、**メニュー** からも選べます。Esc で閉じます。
+
+- **概要** に版、リポジトリ、40 桁のコミット、梱包時の EXE 署名、再生方式と対応形式を表示します。試用版は同じ版番号でもコミットが異なる場合があります。公開版はタグ・ZIP 名の版と `SOURCE.txt` も確認してください。v0.1.11 以前にはこの画面がないので、上の手順で確認できます。
+- **依存ライセンス** で依存先を選ぶと、同梱の許諾本文と該当する特許許諾を読めます。MyGo は改修版です。置き換え元と改修範囲は [NOTICES.md](NOTICES.md) にあります。
+- **診断情報を表示** を押すと、版・コミット、Windows のバージョンとアーキテクチャ（取得できた範囲）、アプリのアーキテクチャ、再生方式・経路、処理の段階、経過秒数、エラー分類を確認できます。再生経路は起動時の指定、ファイル選択、ドロップ、ファイルパネル、同期デモの区別です。動画を開けなかったときは、前の動画が再生中でも失敗した操作の段階と失敗までの時間を表示します。**更新** で取り直します。
+- **表示内容をコピー** を押したときだけ、確認した内容をクリップボードに入れます。アプリは診断情報をファイルに保存したり送信したりしません。ファイル名・パス・起動引数、再生位置、動画 ID、コメント、利用者や端末の名前、認証情報、キャッシュの内容、生のエラー文字列は含めません。Windows には履歴と端末間同期からの除外を指定しますが、他のアプリからは読み取れるため、共有前に内容を確認してください。
 
 ## 普段の設定とコメントを分けて試す
 
@@ -256,12 +266,16 @@ Go 標準の正規表現を 32 件まで、1 件につき 128 文字まで登録
 
 配布用ビルドは `mygo_nowebview` と `mygo_noinspector` を指定して WebView2 ローダーと UI インスペクターを除外します。Go 1.27.5、Windows x64、PowerShell 7 を使用します。MyGo の固定先と流用範囲、第三者ライセンスは [NOTICES.md](NOTICES.md) に記載しています。
 
+配布用 ZIP はクリーンなチェックアウトから作ります。公開する版は先に `VERSION` を更新して確定し、`tools/package.ps1` で版と Git HEAD を EXE に埋め込みます。同じ HEAD が `SOURCE.txt` に入ります。公開時はそのコミットの CI 成果物を使い、タグと ZIP 名の版を `VERSION` に合わせます。通常の `go build` は「開発ビルド」と表示します。
+
 ```powershell
 $env:CGO_ENABLED = '0'
 go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
 go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
 ./tools/package.ps1
 ```
+
+Windows CI は展開した EXE で、概要を `VERSION`・`SOURCE.txt`・Authenticode の状態と、依存表示を `go version -m`・同梱の許諾本文と照合します。合成データの目印が診断画面とコピーに含まれないこと、表示とコピーの一致、試験プロファイルの保存内容と更新時刻、ループバック試験の接続数も確認します。
 
 コメント密度の試験では、展開した EXE で合成動画を開き、画面に描いた棒の位置と高さ、時間帯ごとの件数を確認します。1×・2×・一時停止、リサイズ、表示の切替、クリックとドラッグ、キー操作、遅延応答と 0 件への更新も試します。
 

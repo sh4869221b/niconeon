@@ -20,18 +20,18 @@
 
 `github.com/egoist/mygo` [v0.11.1](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) の指定を、上記アプリの [dependencies/mygo](https://github.com/sh4869221b/niconico-desktop-mygo/tree/4a491beca97f3e2786b1ead1ea36210c37f03670/dependencies/mygo)（Git tree `fe092b3e7ccaacb41f988add71c026b75ba0c33d`）で置き換えています。Go がこのサブモジュールを直接取得し、`go.sum` で照合します。上流そのままの版とは異なり、`ui/video/mf_windows.go` と `mf_start_windows.go`、`ui/engine_video.go`、`ui/slider_scrub.go`、`ui/text_label.go`、`internal/text`、`internal/gpu/d3d11` 等の改修を含みます。
 
-ライセンス本文と付随する特許許諾は同梱の `third_party/` を参照してください。
+ライセンス本文と付随する特許許諾は同梱の `third_party/` にあります。プレーヤーの **右クリック → バージョン情報 → 依存ライセンス** でも、ビルド時に同じファイルから取り込んだ本文を読めます。
 
 | 依存関係 | ファイル |
 | --- | --- |
 | MyGo（MIT） | mygo-LICENSE |
-| Go 1.27.5 | go-LICENSE, go-PATENTS |
-| github.com/ebitengine/purego v0.11.3 | purego-LICENSE |
-| github.com/go-text/typesetting v0.3.5 | go-text-typesetting-LICENSE |
-| golang.org/x/image v0.48.0 | golang-x-image-LICENSE, golang-x-image-PATENTS |
-| golang.org/x/net v0.65.0 | golang-x-net-LICENSE, golang-x-net-PATENTS |
-| golang.org/x/text v0.45.0 | golang-x-text-LICENSE, golang-x-text-PATENTS |
-| [Unicode データ](https://www.unicode.org/license.txt) | Unicode-LICENSE |
-| [Public Suffix List のソース](https://github.com/publicsuffix/list/blob/d6c92f1bbb7433e5db7b8405c25d4035fb8ff376/public_suffix_list.dat)（x/net/publicsuffix の生成元） | public-suffix-list-LICENSE |
+| Go 1.27.5（BSD-3-Clause） | go-LICENSE, go-PATENTS |
+| github.com/ebitengine/purego v0.11.3（Apache-2.0） | purego-LICENSE |
+| github.com/go-text/typesetting v0.3.5（Unlicense OR BSD-3-Clause） | go-text-typesetting-LICENSE |
+| golang.org/x/image v0.48.0（BSD-3-Clause） | golang-x-image-LICENSE, golang-x-image-PATENTS |
+| golang.org/x/net v0.65.0（BSD-3-Clause） | golang-x-net-LICENSE, golang-x-net-PATENTS |
+| golang.org/x/text v0.45.0（BSD-3-Clause） | golang-x-text-LICENSE, golang-x-text-PATENTS |
+| [Unicode データ](https://www.unicode.org/license.txt)（Unicode License v3） | Unicode-LICENSE |
+| [Public Suffix List のソース](https://github.com/publicsuffix/list/blob/d6c92f1bbb7433e5db7b8405c25d4035fb8ff376/public_suffix_list.dat)（x/net/publicsuffix の生成元、MPL-2.0） | public-suffix-list-LICENSE |
 
 Windows Media Foundation、Direct3D 11、DirectWrite、Win32 のファイル選択などは Windows にあるシステム機能を MyGo から呼び出します。Windows の DLL、コーデック、フォント、FFmpeg 本体は同梱しません。ニコニコの動画・取得コメントはテスト素材に含めていません。
