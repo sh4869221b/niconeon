@@ -1,5 +1,5 @@
 # Only the hosted VM provisions the disposable local account. No product runs here.
-param([Parameter(Mandatory)][ValidateSet('clean','upgrade','recovery','roundtrip')][string]$Case)
+param([Parameter(Mandatory)][ValidateSet('clean','upgrade','recovery','roundtrip','timing')][string]$Case)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:GITHUB_REPOSITORY_ID -ne '1496335049' -or $env:GITHUB_REF -ne 'refs/heads/verify/31-scoop-lifecycle-20261216') {
@@ -61,10 +61,13 @@ try {
         }
     }
     Write-Host "User processes: $(($started | Sort-Object -Unique) -join ', ')"
+    $allowed = 'powershell.exe','conhost.exe','attrib.exe','Robocopy.exe','niconeon-mygo.exe','NiconeonMyGo.exe'
+    $unexpected = @($started | Where-Object { $_ -notin $allowed })
     if ($started -notcontains 'powershell.exe' -or $started -notcontains 'NiconeonMyGo.exe' -or
-        $started -match '^(go|git|gcc|cl|clang|msbuild|devenv|dotnet|node|npm|python|py|qmake|cmake|ffmpeg|7z|aria2c)\.exe$') {
+        $started -notcontains 'niconeon-mygo.exe' -or $unexpected.Count) {
         throw 'Missing process evidence or unexpected external build utility'
     }
+    Write-Host 'PASS standard-user process trace contained only Scoop shims, the installed player and Windows utilities'
 } finally {
     if ($trace) { Unregister-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue }
     # The VM is also discarded by the hosted runner after this job.

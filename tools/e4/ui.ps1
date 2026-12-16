@@ -367,12 +367,14 @@ function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$
                 Wait-Text 'ファイル 合成 動画.mp4'
                 Invoke-PlayerButton '昇順'
                 Confirm-Panel $true
-                # The sort and the durable top row are published asynchronously.
-                Wait-ForControl {
-                    if (![IO.File]::Exists("$local\file-panel.json")) { return }
-                    $panelState = Read-Json "$local\file-panel.json"
-                    if ($panelState.visible -and $panelState.descending -and $panelState.top.name -and $panelState.folder -eq $media) { $true }
-                } 'sorted panel committed by the application' 10 | Out-Null
+                if ($Case -ne 'timing') {
+                    # The sort and the durable top row are published asynchronously.
+                    Wait-ForControl {
+                        if (![IO.File]::Exists("$local\file-panel.json")) { return }
+                        $panelState = Read-Json "$local\file-panel.json"
+                        if ($panelState.visible -and $panelState.descending -and $panelState.top.name -and $panelState.folder -eq $media) { $true }
+                    } 'sorted panel committed by the application' 10 | Out-Null
+                }
             }
         }
         if ($HidePanel) {

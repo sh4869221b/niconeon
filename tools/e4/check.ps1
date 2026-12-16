@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExpectedSid, [ValidateSet('clean','upgrade','recovery','roundtrip')][string]$Case)
+﻿param([Parameter(Mandatory)][string]$ExpectedSid, [ValidateSet('clean','upgrade','recovery','roundtrip','timing')][string]$Case)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 function Report([string]$Message) {
@@ -14,7 +14,7 @@ function Confirm-User {
         $env:USERPROFILE -ine [Environment]::GetFolderPath('UserProfile') -or $env:APPDATA -ine "$env:USERPROFILE\AppData\Roaming" -or
         $env:LOCALAPPDATA -ine "$env:USERPROFILE\AppData\Local" -or $env:APPDATA -ine [Environment]::GetFolderPath('ApplicationData') -or
         $env:LOCALAPPDATA -ine [Environment]::GetFolderPath('LocalApplicationData')) { throw 'Wrong known folders' }
-    foreach ($cmd in 'go','git','gcc','cl','clang','msbuild','devenv','dotnet','node','npm','python','py','qmake','cmake','ffmpeg','7z','aria2c') {
+    foreach ($cmd in 'go','git','gcc','cl','clang','csc','cvtres','msbuild','devenv','dotnet','node','npm','python','py','qmake','cmake','ffmpeg','7z','aria2c') {
         if (Get-Command $cmd -CommandType Application -ErrorAction SilentlyContinue) { throw "Unexpected tool $cmd ($((Get-Command $cmd -CommandType Application).Source))" }
     }
 }
@@ -74,7 +74,7 @@ try {
     Confirm-User
     Report "SID=$ExpectedSid standard user, no administrator group, Windows $([Environment]::OSVersion.Version), PS=$($PSVersionTable.PSVersion)"
     Report "PROFILE=$env:USERPROFILE APPDATA=$env:APPDATA LOCALAPPDATA=$env:LOCALAPPDATA PATH=$env:PATH"
-    Report 'Tool lookup empty: go git gcc cl clang msbuild devenv dotnet node npm python py qmake cmake ffmpeg 7z aria2c'
+    Report 'Tool lookup empty: go git gcc cl clang csc cvtres msbuild devenv dotnet node npm python py qmake cmake ffmpeg 7z aria2c'
     $work = Join-Path $env:USERPROFILE 'E4'
     $bucket = "$env:SCOOP\buckets\e4\bucket"
     $pkg = "$env:SCOOP\apps\niconeon-mygo"
@@ -92,6 +92,12 @@ try {
     Receive-Checked "https://codeload.github.com/ScoopInstaller/Scoop/zip/$core" "$work\core.zip" '54ba36ba836d4046fddac0f45fe8a38306d2a1de0ed4b48f519a33a6d98d07d8'
     Expand-Archive -LiteralPath "$work\core.zip" -DestinationPath $work
     Move-Item -LiteralPath "$work\Scoop-$core" -Destination "$env:SCOOP\apps\scoop\current"
+    # A normal per-user Scoop setup has already registered the shims folder.
+    # Without it, Scoop broadcasts a PATH change using PowerShell Add-Type.
+    # Register just this fresh account's shim folder as part of Scoop setup.
+    [Environment]::SetEnvironmentVariable('Path', "$env:SCOOP\shims", 'User')
+    if ([Environment]::GetEnvironmentVariable('Path','User') -ine "$env:SCOOP\shims") { throw 'Wrong disposable user path' }
+    Report 'Scoop shims registered in disposable user PATH; no machine PATH changes'
     $source = 'https://raw.githubusercontent.com/sh4869221b/scoop-bucket'
     $previous = 'fd9b90c72f452ef617ef5e5ce95de5d7d6c6419f'
     $currentBucket = 'f1fc55cc67f19bbda3d83d4372fdc484f8144106'
@@ -156,6 +162,27 @@ try {
     }
     Confirm-Profile 'v0.1.11 wrote panel state' $true
     $final = (Get-Inventory @($roaming, $local)) -join "`n"
+    if ($Case -eq 'timing') {
+        # Observe the *first* restart after immediately closing a freshly sorted panel.
+        # Keep the user's logical choices mandatory; compare the physical files too.
+        $before = Read-Json "$local\file-panel.json"
+        Invoke-Player 'first launch following immediate close' '0.1.11' $true -ShortcutTest
+        Confirm-Profile 'rapid close and first restart' $true
+        $later = (Get-Inventory @($roaming, $local)) -join "`n"
+        if ($later -cne $final) {
+            $after = Read-Json "$local\file-panel.json"
+            foreach ($entry in (Compare-Object ($final -split "`n") ($later -split "`n"))) {
+                $parts = $entry.InputObject.Split('|')
+                if ($parts[0] -ine "$local\file-panel.json") { throw 'A non-panel file changed on the first restart' }
+                Report "OBSERVE $($entry.SideIndicator) file-panel.json timestamp=$($parts[1]) sha256=$($parts[2])"
+            }
+            if ($before.width -ne $after.width -or $before.column -ne $after.column -or $before.selected -or $after.selected) {
+                throw 'Changed width, sort column or selection on the first restart'
+            }
+            Report "OBSERVE first visible row: [$($before.top.name)] -> [$($after.top.name)] with the same folder, width, visibility and ordering"
+        } else { Report 'OBSERVE first restart after immediate close: all app-owned bytes and timestamps identical' }
+        $final = $later
+    }
     # Extra control: a real v0.1.11 profile passes through a v0.1.10 install.
     # This tests retention of an unknown file. It cannot replace a future
     # upgrade from v0.1.11 to a newer published version.
