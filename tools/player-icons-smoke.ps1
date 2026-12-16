@@ -126,6 +126,47 @@ function Test-PlayerHint([string]$Name) {
     }
 }
 
+# The sync demo has three recorded comments between 4 and 5 seconds.
+# Stay in the same wrapped layout from hover through the decoded frame.
+function Test-WrappedDensity {
+    $slider = Get-PlayerControl '再生位置'
+    $r = $slider.Current.BoundingRectangle
+    $thumb = (Get-PlayerControl '音量').Current.BoundingRectangle.Height
+    if ($r.Height -le $thumb -or (Get-PlayerControl '再生速度').Current.BoundingRectangle.Top -lt $r.Bottom) {
+        throw 'Expected density track above wrapped speed selector'
+    }
+    $position = Get-PlayerRange '再生位置'
+    $x = [int]($r.Left + $thumb/2 + ($r.Width - $thumb)*4.5/16)
+    $y = [int]($r.Bottom - 3*$scale)
+    $hint = '0:04～0:05　コメント 3 件（読み込み分）'
+    [TrialDrop]::Move($app.Id, $x, $y)
+    $tip = Wait-ForControl {
+        $item = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $tooltip)
+        if ($item -and $item.Current.Name -eq $hint -and $slider.Current.HelpText.StartsWith($hint)) {
+            $item.Current.BoundingRectangle
+        }
+    } "visible density hint $hint" 5
+    if (!$window.Current.BoundingRectangle.Contains($tip) -or $tip.Bottom -gt $r.Top -or
+        $position.Current.Value -ne 0 -or !$app.MainWindowTitle.Contains('一時停止')) { throw 'Obscured seek or hover moved media' }
+    Save-PlayerView 'split-density'
+    [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+    Wait-PresetFocus '再生位置'
+    # Off the slider the same interval must now come from playback time.
+    [TrialDrop]::Move($app.Id, $r.Left, $r.Top - 40*$scale)
+    $clicked = Wait-ForControl {
+        $at = $position.Current.Value
+        if ([Math]::Abs($at-4.5) -gt 0.15 -or !$app.MainWindowTitle.Contains('一時停止') -or
+            !$slider.Current.BoundingRectangle.Equals($r) -or !$slider.Current.HelpText.StartsWith($hint) -or
+            !(Find-NamedElement $window '0:04 / 0:16')) { return }
+        $frame = Get-PictureSamples -Split
+        if ($frame.Cyan -ge 5 -and $frame.Yellow -eq 0) { $at }
+    } 'same density interval, paused clock and cyan cue' 5
+    Save-PlayerView 'split-density-seek'
+    Write-Host "$dpi DPI wrapped seek $r, tooltip $tip $hint, paused click at $clicked s, cyan cue visible"
+    Send-PresetKey Home
+    Wait-ForControl { if ($position.Current.Value -eq 0) { $true } } 'Home after density click' 5 | Out-Null
+}
+
 function Test-IconInput([string]$Layout) {
     Click-PlayerControl 'メニュー'
     Get-PlayerControl 'プレーヤーメニュー' | Out-Null
@@ -238,6 +279,7 @@ function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
         Get-PlayerControl 'ファイル 動作確認 02.mp4' | Out-Null
         Test-PlayerView 'split' -Split
         if (!$Baseline) {
+            Test-WrappedDensity
             Test-IconInput 'split'
             Click-PlayerControl '全画面にする'
             Wait-PresetFocus '全画面を終了'
