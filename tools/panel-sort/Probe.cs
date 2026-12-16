@@ -1,0 +1,283 @@
+// Read-only observer for the verified release on GitHub-hosted Windows.
+// Never touch the user's desktop or files. Only capture this process's visible list.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+using AE = System.Windows.Automation.AutomationElement;
+
+class Probe {
+    [StructLayout(LayoutKind.Sequential)] struct FileData {
+        public uint attrs, createLow, createHigh, accessLow, accessHigh, modifiedLow, modifiedHigh;
+        public uint volume, sizeHigh, sizeLow, links, indexHigh, indexLow;
+    }
+    [DllImport("kernel32.dll")] static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out FileData f);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
+    class Item {
+        public string name { get; set; }
+        public string id { get; set; }
+        public override string ToString() { return name; }
+    }
+    class Panel {
+        public int version { get; set; }
+        public string folder { get; set; }
+        public bool visible { get; set; }
+        public int column { get; set; }
+        public bool descending { get; set; }
+        public double width { get; set; }
+        public Item top { get; set; }
+        public Item selected { get; set; }
+    }
+    class View {
+        public string top, next, selected, pixel;
+        public int visibleRows;
+        public double firstHeight;
+        public override string ToString() {
+            return String.Format("{0}/{1}({2:0.#}px) sel={3} visible={4} png={5}", top, next, firstHeight, selected ?? "-", visibleRows, pixel ?? "-");
+        }
+    }
+    static readonly JavaScriptSerializer json = new JavaScriptSerializer();
+    static readonly Dictionary<string,Item> files = new Dictionary<string,Item>();
+    static string exe, root, kind, output, dir, profile, path, prefix, selection;
+    static bool small;
+    static Process player;
+    static AE window;
+    static IntPtr hwnd;
+    static Rectangle area;
+    static int count;
+    static string target, other;
+    static Stopwatch time;
+    static void Require(bool ok, string error) { if (!ok) throw new Exception(error); }
+    static void Log(string message) {
+        Console.WriteLine("{0} {1,5}ms {2}", prefix, time == null ? -1 : time.ElapsedMilliseconds, message);
+    }
+    static Item Identity(string name) {
+        if (name == null) return null;
+        using (var f = File.OpenRead(Path.Combine(dir, name))) {
+            FileData d;
+            Require(GetFileInformationByHandle(f.SafeFileHandle, out d), "read NTFS identity");
+            return new Item { name=name, id=String.Format("{0:x8}{1:x8}{2:x8}{3:x8}{4:x8}",
+                d.volume, d.indexHigh, d.indexLow, d.createHigh, d.createLow) };
+        }
+    }
+    static void Verify(Item i) {
+        if (i == null) return;
+        Require(files.ContainsKey(i.name) && files[i.name].id == i.id && Identity(i.name).id == i.id, "wrong NTFS identity " + i.name);
+    }
+    static void Setup(bool descending) {
+        profile = Path.Combine(root, "profile-" + prefix);
+        string app = Path.Combine(profile, "NiconeonMyGo");
+        Directory.CreateDirectory(app);
+        path = Path.Combine(app, "file-panel.json");
+        string movie = "合成 動画.mp4", comments = "合成 動画.comments.json";
+        target = small ? (descending ? movie : comments) : (descending ? "084.mp4" : "043.mp4");
+        other = small ? (descending ? comments : movie) : null;
+        selection = small ? null : (descending ? "080.mp4" : "047.mp4");
+        var initial = new Panel { version=1, folder=dir, visible=true, column=0, descending=descending, width=260, top=files[target], selected=small ? null : files[selection] };
+        File.WriteAllText(path, json.Serialize(initial));
+        File.Copy(path, Path.Combine(output, prefix + "-seed.json"));
+    }
+    static Panel Saved(string stage, bool descending) {
+        string raw = File.ReadAllText(path);
+        File.Copy(path, Path.Combine(output, prefix + "-" + stage + ".json"));
+        var p = json.Deserialize<Panel>(raw);
+        Log(stage + " " + raw);
+        Require(p.folder == dir && p.version == 1 && p.width == 260 && p.column == 0 && p.descending == descending && p.visible, "wrong panel settings " + raw);
+        Require(p.top != null && (small ? p.selected == null : p.selected != null && p.selected.name == selection), "wrong selection or missing top " + raw);
+        Verify(p.top);
+        Verify(p.selected);
+        return p;
+    }
+    static AE Find(string name) {
+        return window.FindFirst(TreeScope.Descendants, new PropertyCondition(AE.NameProperty, name));
+    }
+    static void Wait(Func<bool> check, string why) {
+        var watch = Stopwatch.StartNew();
+        do {
+            if (player.HasExited) throw new Exception("unexpected exit " + player.ExitCode);
+            try { if (check()) return; } catch (ElementNotAvailableException) {}
+            Thread.Sleep(5);
+        } while (watch.ElapsedMilliseconds < 10000);
+        throw new Exception("timeout: " + why);
+    }
+    static string Dir(bool down) { return down ? "降順" : "昇順"; }
+    static View Open(bool descending) {
+        player = Process.Start(new ProcessStartInfo(exe, "--profile-dir \"" + profile + "\"") {
+            UseShellExecute=false, WorkingDirectory=Path.GetDirectoryName(exe)
+        });
+        Wait(delegate { player.Refresh(); hwnd=player.MainWindowHandle; return hwnd != IntPtr.Zero; }, "main window");
+        window = AE.FromHandle(hwnd);
+        Require(window.Current.ProcessId == player.Id, "wrong UI owner");
+        AE list=null;
+        Wait(delegate { list=Find("フォルダーの内容"); return list != null && !list.Current.IsOffscreen && list.Current.BoundingRectangle.Height>130; }, "first folder view");
+        var box=list.Current.BoundingRectangle;
+        Require(window.Current.BoundingRectangle.Contains(box) && box.Width>140 && box.Width<640 && box.Height<1800, "invalid clip " + box);
+        area=new Rectangle((int)Math.Ceiling(box.Left)+1,(int)Math.Ceiling(box.Top)+1,(int)box.Width-25,(int)box.Height-3);
+        var first=ReadRows();
+        Require(Find(Dir(descending)) != null && Find("現在のフォルダー " + dir) != null && Find(count+" 件") != null && Find(small ? "選択 0 件" : "選択 1 件") != null, "missing UI settings or count");
+        Wait(delegate { return Foreground(); }, "foreground");
+        return first;
+    }
+    static bool Foreground() {
+        uint pid;
+        return hwnd != IntPtr.Zero && GetForegroundWindow()==hwnd && GetWindowThreadProcessId(hwnd, out pid)!=0 && pid==player.Id;
+    }
+    static void Close() {
+        Require(Foreground(), "not foreground at close");
+        long instant = time.ElapsedMilliseconds;
+        Require(player.CloseMainWindow() && player.WaitForExit(10000) && player.ExitCode==0, "normal close failed");
+        Log("CloseMainWindow at " + instant + "ms exit=0");
+        player.Dispose();
+        player=null;
+    }
+    static View ReadRows() {
+        var req=new CacheRequest();
+        req.TreeScope=TreeScope.Element;
+        req.Add(AE.NameProperty);
+        req.Add(AE.BoundingRectangleProperty);
+        req.Add(AE.IsOffscreenProperty);
+        req.Add(SelectionItemPattern.IsSelectedProperty);
+        var visible=new SortedDictionary<double,string>();
+        View v=new View();
+        double y=Double.MaxValue;
+        using (req.Activate()) {
+            var all=window.FindAll(TreeScope.Descendants, new PropertyCondition(AE.ControlTypeProperty, ControlType.ListItem));
+            foreach (AE item in all) {
+                var data=item.Cached;
+                if (!data.Name.StartsWith("ファイル ")) continue;
+                string name=data.Name.Substring("ファイル ".Length);
+                Require(files.ContainsKey(name), "non-fixture UI row");
+                object sel=item.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true);
+                if (sel is bool && (bool)sel) {
+                    Require(v.selected==null,"unexpected multiple selection");
+                    v.selected=name;
+                }
+                var b=data.BoundingRectangle;
+                if (data.IsOffscreen || b.Height<=0 || b.Bottom<=area.Top-1 || b.Top>=area.Bottom+2) continue;
+                visible.Add(b.Top,name);
+                if (b.Top<y) { y=b.Top; v.firstHeight=b.Height; }
+            }
+        }
+        Require(visible.Count>=2,"need two visible rows");
+        v.top=visible.Values.First();
+        v.next=visible.Values.Skip(1).First();
+        v.visibleRows=visible.Count;
+        return v;
+    }
+    static Bitmap Picture() {
+        Require(Foreground(),"wrong window for list");
+        var bitmap=new Bitmap(area.Width, area.Height);
+        using (var g=Graphics.FromImage(bitmap)) g.CopyFromScreen(area.Left, area.Top, 0, 0, area.Size);
+        Require(Foreground(), "foreground changed");
+        return bitmap;
+    }
+    static string WritePicture(Bitmap image, string stage) {
+        string file=Path.Combine(output,prefix+"-"+stage+".png");
+        using (image) image.Save(file, ImageFormat.Png);
+        using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(file))).Replace("-","").Substring(0,16);
+    }
+    static void CheckRows(View v, bool desc) {
+        Require((String.CompareOrdinal(v.top,v.next)>0)==desc, "wrong visible order: " + v);
+        Require(v.selected==selection || (!small && v.selected==null && (desc ? String.CompareOrdinal(selection,v.top)>0 : String.CompareOrdinal(selection,v.top)<0)),
+                "wrong selected row: " + v);
+        Verify(files[v.top]);
+        if (v.selected != null) Verify(files[v.selected]);
+    }
+    static void Run(string mode, int index, bool descending) {
+        prefix=String.Format("{0:D2}-{1}-{2}",index,mode,descending ? "down" : "up");
+        Setup(descending);
+        time=Stopwatch.StartNew();
+        View first=Open(descending);
+        Log("initial " + first);
+        Thread.Sleep(150);
+        var before=ReadRows();
+        before.pixel=WritePicture(Picture(),"before");
+        Log("before " + before);
+        CheckRows(before,descending);
+        Require(first.top==target && before.top==target && before.selected==selection, "fixture didn't start at distinct anchors");
+        bool sort=mode!="control";
+        bool finalDown=sort ? !descending : descending;
+        var button=(InvokePattern)Find(Dir(descending)).GetCurrentPattern(InvokePattern.Pattern);
+        View early=null, last=null;
+        time.Restart();
+        long directionAt=-1;
+        if (sort) {
+            button.Invoke();
+            Wait(delegate { return Find(Dir(finalDown)) != null; }, "direction label");
+            directionAt=time.ElapsedMilliseconds;
+        }
+        if (mode!="button") {
+            early=ReadRows();
+            if (mode=="settled" || mode=="drawn") {
+                Wait(delegate {
+                    last=ReadRows();
+                    return (String.CompareOrdinal(last.top,last.next)>0)==finalDown && Find(count+" 件")!=null;
+                },"new visible order");
+                if(mode=="settled") Thread.Sleep(750);
+            }
+            last=ReadRows();
+        }
+        var image=Picture();
+        long sampleAt=time.ElapsedMilliseconds;
+        Close();
+        var pixel=WritePicture(image,"close");
+        Log(String.Format("direction {0}ms, after-button {1}, last UIA {2}, list png at {3}ms {4} ({5})", directionAt, early, last, sampleAt,pixel,pixel==before.pixel?"pre-sort":"other"));
+        if (mode=="control" || mode=="drawn" || mode=="settled") CheckRows(last,finalDown);
+        Panel saved=Saved("save",finalDown);
+        var restart=Open(finalDown);
+        Log("first non-empty UIA on restart " + restart);
+        Thread.Sleep(220);
+        var stable=ReadRows();
+        stable.pixel=WritePicture(Picture(),"restart");
+        Log("restart " + stable);
+        Close();
+        var next=Saved("again",finalDown);
+        CheckRows(stable,finalDown);
+        var record=new { prefix, directionAt, sampleAt, first, before, early, last, pixel, saved, restart, stable, next };
+        File.AppendAllText(Path.Combine(output,"results.ndjson"),json.Serialize(record)+"\n");
+        Log(String.Format("RESULT pre={0} early={1} lastUIA={2} pixels={3} save={4} firstRestart={5} settled={6} reSave={7} selected={8}/{9}/{10}/{11}",
+          before.top,early==null?"-":early.top,last==null?"-":last.top,pixel==before.pixel?"old":"changed",saved.top,restart.top,stable.top,next.top,before.selected,saved.selected,restart.selected,next.selected));
+        Require(restart.top==stable.top && stable.top==next.top.name, "first view did not persist");
+        if (small) Require(stable.top==(sort?other:target) && stable.visibleRows==2, "two-row layout");
+        else Require(stable.top==saved.top.name, "unexpected middle restore");
+        if (mode=="settled" || mode=="drawn" || mode=="control") Require(saved.top.name==last.top,"stable view did not save");
+    }
+    [MTAThread] static int Main(string[] args) {
+        try {
+            Require(Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted" && Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true","Windows Actions only");
+            SetProcessDPIAware();
+            exe=args[0]; root=args[1]; kind=args[2]; output=args[3];
+            small=kind=="two";
+            dir=Path.Combine(root,"合成素材");
+            Directory.CreateDirectory(dir);
+            count=small?2:128;
+            for (int i=0; i<count; ++i) {
+                string name=small ? (i==0?"合成 動画.comments.json":"合成 動画.mp4") : i.ToString("D3")+".mp4";
+                File.WriteAllBytes(Path.Combine(dir,name),new byte[i+1]);
+                files[name]=Identity(name);
+            }
+            Require(files.Values.Select(f=>f.id).Distinct().Count()==count,"duplicate identities");
+            File.WriteAllText(Path.Combine(output,"file-ids.json"),json.Serialize(files));
+            var modes = new [] { "control","settled","drawn","rows","button","button","button","button","button","button","button","button" };
+            int n=0;
+            foreach (string m in modes) for (int i=0;i<2;i++) Run(m,++n,i==0);
+            return 0;
+        } catch (Exception ex) {
+            Console.Error.WriteLine(ex);
+            return 1;
+        } finally {
+            if(player!=null && !player.HasExited) { player.CloseMainWindow(); if(!player.WaitForExit(5000)) player.Kill(); }
+        }
+    }
+}

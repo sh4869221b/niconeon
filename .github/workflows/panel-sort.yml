@@ -1,0 +1,31 @@
+name: "Panel sort | public Windows ZIP and restart"
+on:
+  push:
+    branches: ['verify/84-panel-sort-windows']
+    paths: ['.github/workflows/panel-sort.yml', 'tools/panel-sort/**']
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: [two, middle]
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify and run the published ZIP in isolated NTFS profiles
+        env:
+          PANEL_CASE: ${{ matrix.folder }}
+        run: ./tools/panel-sort/release.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: panel-${{ matrix.folder }}
+          path: dist/probe
+          if-no-files-found: warn
+          retention-days: 14
