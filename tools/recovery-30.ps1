@@ -102,15 +102,13 @@ function Test-AV([string]$Stage,[double]$Rate) {
     $script:lastClipTime = $last
 }
 
-# Negative control only. Reproduce the omitted warning on the original CI archive.
-if ($expected -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Baseline ZIP required' }
 function Test-Notice([bool]$Corrupt) {
     Assert-Visible $network
     if (Find-NamedElement $window $saved) { throw 'Invalid fallback' }
     $hint = [bool](Find-NamedElement $window $cacheError)
     Write-Host "Corrupt file=$Corrupt, separate unusable cache message=$hint"
-    if ($hint) { throw 'Baseline unexpectedly has a distinct cache warning' }
-    if ($Corrupt) { Write-Host 'ISSUE 30 REPRODUCED: no separate cache warning on the original ZIP' }
+    if ($Corrupt -ne $hint) { throw 'Wrong damaged cache warning' }
+    if ($Corrupt) { Assert-Visible $cacheError }
 }
 
 $lock = $null
@@ -180,7 +178,7 @@ try {
         }
         Use-CommentWindow {
             Assert-Visible $network
-            if (Find-NamedElement $window $cacheError) { throw 'Baseline list warning changed' }
+            Assert-Visible $cacheError
             if ($Mode -eq 'denied') { Save-Player 'comment-list' }
         }
         if ((Get-FileHash -LiteralPath $settings).Hash -ne $original) { throw 'Original settings altered' }
