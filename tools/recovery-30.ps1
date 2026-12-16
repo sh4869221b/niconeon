@@ -1,0 +1,163 @@
+param([ValidateSet('absent','denied','recover','rebuild','restart')][string]$Mode)
+. "$PSScriptRoot/smoke.ps1" -PrepareOnly
+if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
+    !$env:SSL_CERT_FILE -or $env:NO_PROXY -or $env:APPDATA -ne $env:LOCALAPPDATA -or
+    !([IO.Path]::GetFullPath($env:APPDATA).StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP) + '\',[StringComparison]::OrdinalIgnoreCase))) {
+    throw 'Missing loopback fixture or disposable profile'
+}
+Add-Type -Path "$PSScriptRoot/player-meter.cs"
+$evidence = New-Item -Force -ItemType Directory -Path dist/recovery-30
+$sample = Join-Path $folder '障害復旧 [sm9].mp4'
+Copy-Item -LiteralPath $avReplacement -Destination $sample
+$settings = Join-Path $env:APPDATA 'NiconeonMyGo/settings.json'
+$cache = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo/comments/sm9.json'
+$network = 'ニコニコと通信できませんでした'
+$writeError = '設定を保存できませんでした。元の設定は変更していません。'
+$cacheError = '保存分を使えません'
+$badSave = 'コメント 2 件（コメントを保存できませんでした）'
+$goodSave = 'コメント 2 件'
+$saved = '保存済みコメント 2 件'
+
+function Assert-Visible([string]$Text) {
+    $box = Wait-ForControl { Find-NamedElement $window $Text } $Text 5
+    if ($box.Current.IsOffscreen -or $box.Current.BoundingRectangle.IsEmpty) { throw "Not visible: $Text" }
+    Write-Host "Visible: $Text"
+}
+
+function Save-Player([string]$Stage) {
+    if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle -or $window.Current.ProcessId -ne $app.Id) {
+        throw 'Cannot capture outside the active test player'
+    }
+    $r = $window.Current.BoundingRectangle
+    $pad = 14
+    $img = [Drawing.Bitmap]::new([int]($r.Width - 2*$pad),[int]($r.Height - 2*$pad))
+    $g = [Drawing.Graphics]::FromImage($img)
+    try {
+        $g.CopyFromScreen([int]($r.Left+$pad),[int]($r.Top+$pad),0,0,$img.Size)
+        $img.Save((Join-Path $evidence.FullName "$Mode-$Stage.png"),[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $g.Dispose(); $img.Dispose() }
+    $labels = $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+        ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '保存|通信|コメント|設定|オフライン|取得' }
+    Write-Host "$Stage status: $($labels -join ' / ')"
+}
+
+function Test-AV([string]$Stage,[double]$Rate) {
+    $position = Get-PlayerRange '再生位置'
+    $speed = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    if ($speed.Current.Value -ne ("$Rate" + '×') -or (Get-PlayerRange '音量').Current.Value -ne 37 -or
+        !(Find-NamedElement $window '消音') -or !$app.MainWindowTitle.Contains('再生中')) { throw "Wrong media controls in $Stage" }
+    $first = Get-PictureSamples
+    $before = $position.Current.Value
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $peak = [PlayerMeter]::Measure($app.Id,1450)
+    $after = $position.Current.Value
+    $actual = ($after-$before)/$timer.Elapsed.TotalSeconds
+    $last = Get-PictureSamples
+    Write-Host ("PID {0} {1}: media {2:F3} -> {3:F3}s, {4:F2}x, white samples {5} -> {6}, audio session peak {7:F6} at 37%" -f
+        $app.Id,$Stage,$before,$after,$actual,$first.White,$last.White,$peak)
+    if ($first.White -lt 30 -or $last.White -lt 30 -or [Math]::Abs($actual-$Rate) -gt 0.25 -or $peak -le 0.0001) {
+        throw "No confirmed video and audio in $Stage"
+    }
+}
+
+function Test-Notice([bool]$Corrupt) {
+    Assert-Visible $network
+    if (Find-NamedElement $window $saved) { throw 'Invalid fallback' }
+    $hint = [bool](Find-NamedElement $window $cacheError)
+    Write-Host "Corrupt file=$Corrupt, separate unusable cache message=$hint"
+    if (!$Corrupt -and $hint) { throw 'False positive cache warning' }
+}
+
+$lock = $null
+$start = @{FilePath=$exe;WorkingDirectory=$folder;PassThru=$true}
+if ($Mode -ne 'absent') { $start.ArgumentList = '"{0}"' -f $sample }
+$app = Start-Process @start
+$watch = [TrialPicker]::Watch($app)
+try {
+    $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
+    $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+    if ($Mode -eq 'absent') { Select-LocalSample '動画を開く' $sample }
+    Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中') -and $app.MainWindowTitle.Contains('障害復旧 [sm9].mp4')) { $true } } 'playing the AV fixture' | Out-Null
+    $initial = if ($Mode -in 'rebuild','restart') { 1.25 } else { 1.0 }
+    $expectedExit = 0
+    Assert-Visible $network
+    if (Find-NamedElement $window $writeError) { throw 'Stale save error on startup' }
+    Test-PlayerMenuItem '文字サイズ 31'
+    Test-DanmakuState 'On'
+    if ($Mode -ne 'restart') { Test-Notice ($Mode -in 'denied','recover') }
+    Save-Player 'initial'
+    Test-AV 'initial' $initial
+
+    if ($Mode -in 'denied','recover') {
+        $original = (Get-FileHash -LiteralPath $settings).Hash
+        $lock = [IO.File]::Open($settings, 'Open', 'Read', 'Read')
+        Select-Speed '1.5×'
+        Assert-Visible $writeError
+        if ($Mode -eq 'denied') {
+            Invoke-PlayerMenuItem '再取得'
+            $expectedExit = 2
+        }
+        Test-Notice $true
+        Assert-Visible $writeError
+        Save-Player 'combined'
+        Test-AV 'combined' 1.5
+        Invoke-PlayerMenuItem '設定'
+        Use-SettingsWindow { Assert-Visible $writeError }
+        Use-CommentWindow { Assert-Visible $network }
+        if ((Get-FileHash -LiteralPath $settings).Hash -ne $original) { throw 'Original settings altered' }
+        if ($Mode -eq 'denied') {
+            Invoke-PlayerButton '消音'
+            Assert-Visible '消音解除'
+            Start-Sleep -Milliseconds 220
+            $muted = [PlayerMeter]::Measure($app.Id,1100)
+            Write-Host "Muted PID $($app.Id) session peak $muted"
+            if ($muted -gt 0.0001) { throw 'Unexpected sound when muted' }
+            Invoke-PlayerButton '消音解除'
+            Assert-Visible '消音'
+            $position = Pause-AtStart -Exact
+            Test-SeekPicture 0 'hidden'
+            Invoke-PlayerButton '再生'
+            Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
+            Test-AV 'combined after resume and unmute' 1.5
+        } else {
+            $lock.Dispose()
+            $lock = $null
+            Select-Speed '1.25×'
+            Wait-ForControl { if (!(Find-NamedElement $window $writeError) -and ([IO.File]::ReadAllText($settings) | ConvertFrom-Json).playbackRatePercent -eq 125) { $true } } 'save retry' 5 | Out-Null
+            Test-Notice $true
+            Invoke-PlayerMenuItem '再取得'
+            Assert-Visible $badSave
+            Assert-Visible '本文で非表示 1 件'
+            if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $writeError)) { throw 'Stale failure after recovery' }
+            Save-Player 'retried'
+            Test-AV 'retried without overwriting damaged cache' 1.25
+            $position = Pause-AtStart -Exact
+            Test-SeekPicture 0 'yellow'
+        }
+    } elseif ($Mode -in 'rebuild','restart') {
+        if ($Mode -eq 'rebuild') {
+            Invoke-PlayerMenuItem '再取得'
+            Assert-Visible $goodSave
+            Wait-ForControl { if (Test-Path -LiteralPath $cache) { $true } } 'rebuilt cache' 5 | Out-Null
+            if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $badSave)) { throw 'Stale cache failure' }
+        } else { Assert-Visible $saved }
+        Assert-Visible '本文で非表示 1 件'
+        $position = Pause-AtStart -Exact
+        Test-SeekPicture 0 'yellow'
+        Save-Player 'filtered'
+        $position.SetValue(5)
+        Test-SeekPicture 5 'hidden'
+        Invoke-PlayerButton '再生'
+        Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
+        Test-AV 'after seek and retry or restart' 1.25
+    }
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne $expectedExit) {
+        throw "Expected exit $expectedExit, got $($app.ExitCode)"
+    }
+    Write-Host "PID $($app.Id) exit $($app.ExitCode)"
+} finally {
+    $watch.Dispose()
+    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+    $app.Dispose()
+    if ($lock) { $lock.Dispose() }
+}

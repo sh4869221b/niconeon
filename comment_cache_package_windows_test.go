@@ -31,6 +31,7 @@ import (
 // forwarding path. Only the test process tree sees the public certificate,
 // via Go 1.27's SSL_CERT_FILE. Do not change the Windows trust store.
 type guestFixture struct {
+	disconnectFirst       int32
 	hold                  int32
 	beforeThreads         func(string) error
 	connections, requests atomic.Int32
@@ -70,6 +71,13 @@ func (f *guestFixture) start(t *testing.T, store commentCache, configDir, id, th
 			return
 		}
 		defer conn.Close()
+		if n <= f.disconnectFirst {
+			if r.Host != watch+":443" {
+				t.Error("unexpected interrupted host")
+			}
+			return // close the loopback transport without an HTTP response
+		}
+		n -= f.disconnectFirst
 		conn.SetDeadline(time.Now().Add(10 * time.Second))
 		fmt.Fprint(conn, "HTTP/1.1 200 OK\r\n\r\n")
 		socket := tls.Server(conn, config)
