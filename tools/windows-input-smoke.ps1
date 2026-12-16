@@ -1,4 +1,4 @@
-param([switch]$JapaneseIME)
+param([switch]$JapaneseIME, [switch]$EnterControl)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 . "$PSScriptRoot/player-display.ps1"
 
@@ -254,6 +254,27 @@ function Test-ExplorerDrop {
     } finally { $root.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() }
 }
 
+function Test-DeliberateEnter {
+    # Control for the modal test. The same Enter must switch files when
+    # it is expressly directed to the selected row in the file panel.
+    [InputDesktop]::Raise($handle, $app.Id, $true)
+    Start-Sleep -Milliseconds 500
+    $fileLabels = @("ファイル $firstName")
+    $first = Wait-ForControl { Find-NamedElement $window $fileLabels[0] } 'original row after Explorer drop'
+    $rowHeight = $first.Current.BoundingRectangle.Height
+    Click-FileRow 0
+    Wait-FileSelection 0 1
+    $app.Refresh()
+    if (!$app.MainWindowTitle.StartsWith("$secondName  ・  再生中")) { throw 'Selection unexpectedly started playback' }
+    Send-InputKey 13
+    Wait-ForSwitch $video
+    $slider = Get-PlayerRange '再生位置'
+    $started = $slider.Current.Value
+    $advanced = Wait-ForControl { if ($slider.Current.Value -gt $started + 0.35) { $slider.Current.Value } } 'deliberate Enter playback' 5
+    Write-Host "$dpi DPI deliberate Enter on focused list row -> $($app.MainWindowTitle) $started to $advanced seconds"
+    Save-InputView 'deliberate-enter'
+}
+
 Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
 $failures = [Collections.Generic.List[string]]::new()
 Test-DisplayScales {
@@ -339,6 +360,7 @@ Test-DisplayScales {
         }
         Write-Host "Ready for Explorer"
         Test-ExplorerDrop
+        if ($EnterControl) { Test-DeliberateEnter }
         [InputDesktop]::Raise($handle, $app.Id, $false)
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw "Exit code $($app.ExitCode)"

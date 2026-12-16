@@ -1,4 +1,4 @@
-name: Windows 11 input check (issue 28)
+name: Native x64 input control on Server (issue 28)
 on:
   push:
     branches: [codex/verify-28-windows-input]
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [windows-11-arm]
+        image: [windows-2025]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 20
     steps:
@@ -37,21 +37,42 @@ jobs:
           gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
-      - name: Add Japanese input and Japanese fonts to the disposable VM
+      - name: Check Japanese capabilities on the disposable Windows Server VM
         shell: powershell
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Require an isolated hosted desktop' }
           foreach ($feature in 'Language.Basic~~~ja-JP~0.0.1.0','Language.Fonts.Jpan~~~und-JPAN~0.0.1.0') {
             Write-Host $feature
-            Add-WindowsCapability -Online -Name $feature -ErrorAction Stop | Format-List Online, RestartNeeded
+            $candidate = Get-WindowsCapability -Online -Name $feature -ErrorAction Stop
+            if ($candidate.Name -ne $feature) {
+              Write-Host "Windows Server does not advertise $feature. Running the native clipboard and Enter control only."
+              exit 0
+            }
+            $candidate | Format-List Name, State
+            if ($candidate.State -ne 'Installed') {
+              try {
+                $added = Add-WindowsCapability -Online -Name $feature -ErrorAction Stop
+                $added | Format-List Online, RestartNeeded
+              } catch {
+                Write-Host "Optional Japanese support unavailable on Windows Server. Running the native clipboard and Enter control only. $_"
+                exit 0
+              }
+              if ($added.RestartNeeded -or (Get-WindowsCapability -Online -Name $feature).State -ne 'Installed') {
+                Write-Host "No live Japanese capability on Windows Server. Running the native clipboard and Enter control only."
+                exit 0
+              }
+            }
           }
           $lang = New-WinUserLanguageList 'en-US'
           $lang.Add('ja-JP')
           Set-WinUserLanguageList $lang -Force
           Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
+          "JP_READY=yes" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Test input focus, clipboard and an actual Explorer drag at both scales
         working-directory: baseline
-        run: ../tools/windows-input-smoke.ps1 -JapaneseIME
+        run: |
+          Write-Host "Native x64 control. Both Japanese capabilities available: $($env:JP_READY -eq 'yes')"
+          ../tools/windows-input-smoke.ps1 -JapaneseIME:($env:JP_READY -eq 'yes') -EnterControl
 
       - name: Save the synthetic player views
         if: always()
