@@ -39,12 +39,16 @@ function Test-PathLaunch([string]$Kind,[string]$Route,[int]$Pass) {
         if ($Route -eq 'Picker') {
             Wait-ForControl { Find-NamedElement $window '動画を開く' } 'normal startup' 10 | Out-Null
         }
+        # The initial rectangle can still refer to the smaller desktop.
+        # Position the test player completely within the current display.
+        [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
         [InputDesktop]::Raise($handle,$app.Id,$true)
-        Start-Sleep -Milliseconds 300
+        Start-Sleep -Milliseconds 600
         if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
             $bounds = $window.Current.BoundingRectangle
             $x = $bounds.Left + $bounds.Width/2
-            $y = $bounds.Top + 17*$dpi/96
+            $y = $bounds.Top + 54*$dpi/96
+            Write-Host "$tag player $bounds, guarded click at header $x,$y"
             [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
         }
         Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'player in foreground' 4 | Out-Null
