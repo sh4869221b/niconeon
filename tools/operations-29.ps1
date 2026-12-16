@@ -90,6 +90,33 @@ function Get-Picture29([string]$Name) {
         $img.Save("$report/$Name.png",[Drawing.Imaging.ImageFormat]::Png)
     } finally { $g.Dispose(); $img.Dispose() }
 }
+function Confirm-Paused29([int]$Target,[string]$Expected) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $reads = 0
+    do {
+        $app.Refresh()
+        if ($app.HasExited) { throw 'Player exited' }
+        $at = $position.Current.Value
+        $p = Get-PictureSamples
+        $valid = switch ($Expected) {
+            'yellow' { $p.Yellow -ge 5 -and $p.Cyan -eq 0 }
+            'cyan' { $p.Cyan -ge 5 -and $p.Yellow -eq 0 }
+            'hidden' { $p.Cyan -eq 0 -and $p.Yellow -eq 0 }
+        }
+        if ($valid -and $app.MainWindowTitle.Contains('一時停止') -and [Math]::Abs($at-$Target) -le 0.02 -and
+            $p.Counter -eq $Target -and $p.White -ge 30) {
+            Write-Host ("Demo seek ($mode, 一時停止) {0:F3}s {1}: counter={2:D2}, white={3}, yellow={4}, cyan={5}" -f $at,$Expected,$p.Counter,$p.White,$p.Yellow,$p.Cyan)
+            return
+        }
+        $reads++
+        if ($reads -le 2 -or $reads % 10 -eq 0) {
+            $split = Get-PictureSamples -Split
+            Write-Host "Pending $Target $Expected after $($clock.Elapsed.TotalSeconds)s, clock $at, title $($app.MainWindowTitle), normal $p, split $split"
+        }
+        Start-Sleep -Milliseconds 140
+    } while ($clock.Elapsed.TotalSeconds -lt 10)
+    throw "Unconfirmed pause at $Target ($Expected), actual $at, picture $p"
+}
 function Confirm-Playback29([int]$Movie) {
     $name = [IO.Path]::GetFileName($movies[$Movie])
     $notice = if ($Movie -eq 2) { 'ID なし・ローカル再生' } else { '同名ファイル 4 件（動画ID未照合）' }
@@ -164,17 +191,17 @@ foreach ($session in 1,2) {
             $mode = "session $session stage $step movie $n"
             Write-Host ("{0}: {1} -> {2} in {3:F2}s" -f $mode,$previous,$app.MainWindowTitle,$watch.Elapsed.TotalSeconds)
             $position = Pause-AtStart -Exact
-            Test-SeekPicture 0 $colors[$n][0]
+            Confirm-Paused29 0 $colors[$n][0]
             foreach ($target in 5,10,15,10,5,0,5) {
                 $position.SetValue($target)
-                Test-SeekPicture $target $colors[$n][$target/5]
+                Confirm-Paused29 $target $colors[$n][$target/5]
             }
             $frozen = $position.Current.Value
             Start-Sleep -Milliseconds 550
             if ([Math]::Abs($position.Current.Value-$frozen) -gt 0.02) { throw 'Paused clock moved' }
             if ($step -lt 3) {
                 Test-Restore29
-                Test-SeekPicture 5 $colors[$n][1]
+                Confirm-Paused29 5 $colors[$n][1]
                 Get-Picture29 "movie-$n"
             }
             Invoke-PlayerButton '再生'
