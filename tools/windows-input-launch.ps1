@@ -129,7 +129,7 @@ Test-DisplayScales {
     Expand-Archive -LiteralPath $zip -DestinationPath $destination
     $playerPath = Join-Path $destination 'NiconeonMyGo.exe'
     if ((Get-FileHash -LiteralPath $playerPath).Hash -ne $binaryHash) { throw 'Wrong extracted EXE' }
-    if ($MovieKit) {
+    if ($MovieKit -or $InputDPI) {
         $kit = Join-Path $PSScriptRoot '../docs/windows-input/test-movies.zip'
         if ((Get-FileHash -LiteralPath $kit).Hash -ne 'a3c87e7d9f046737c7e9381abe728ec3240a954370ca529c2293e05aa5caaa4d') { throw 'Wrong movie kit' }
         $kitDir = Join-Path $folder "試験用動画 $dpi"
@@ -153,8 +153,7 @@ Test-DisplayScales {
         $videoDir = $movieDir
         $video = $movie
         $firstName = [IO.Path]::GetFileName($video)
-        $secondName = '春の庭 第二話.mp4'
-        Copy-Item -LiteralPath $clip -Destination (Join-Path $videoDir.FullName $secondName)
+        $secondName = [IO.Path]::GetFileName($nextMovie)
         $filters = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo/comment-filters.json'
     }
     $cabinet = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'CabinetWClass')
