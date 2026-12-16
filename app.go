@@ -45,7 +45,7 @@ func newApplication() *application {
 	return &application{
 		settings: appSettings{values: values}, volume: values.volume(),
 		openVideo: video.Open, fetch: commentSource{}.fetch,
-		panel: filePanel{width: 260},
+		panel: filePanel{width: defaultPanelWidth},
 	}
 }
 
@@ -79,6 +79,9 @@ func (a *application) start(args []string) {
 	default:
 		a.openSelection(args)
 	}
+	if a.panel.open {
+		a.showPanelFolder()
+	}
 	a.win.Invalidate()
 }
 
@@ -97,6 +100,7 @@ func (a *application) close() {
 	if a.closed {
 		return
 	}
+	a.finishPanelSave()
 	a.closed = true
 	a.panel.cancel()
 	if b := a.panel.recycle; b != nil && b.cancel != nil {
@@ -353,6 +357,7 @@ func (a *application) draw(c *ui.Context) {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
 		ui.Text(c, a.settings.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.settings.notice == "")
+		ui.Text(c, a.panel.memory.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.panel.memory.notice == "")
 		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "")
 		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
 		if p := a.current; p != nil {
@@ -400,6 +405,7 @@ func (a *application) draw(c *ui.Context) {
 		}
 		a.drawTextFilters(c)
 	})
+	a.trackPanel(c)
 	a.syncSettingsSpeed()
 	if a.panel.recycle != nil {
 		a.drawRecycle(c)

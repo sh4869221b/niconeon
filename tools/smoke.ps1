@@ -225,6 +225,7 @@ public sealed class TrialDrop : IDropSource {
         [FieldOffset(0)] public uint type;
         [FieldOffset(8)] public ushort key;
         [FieldOffset(12)] public uint keyFlags;
+        [FieldOffset(16)] public int mouseData;
         [FieldOffset(20)] public uint flags;
     }
     [DllImport("kernel32.dll")]
@@ -245,6 +246,13 @@ public sealed class TrialDrop : IDropSource {
     static void MouseButton(uint flag) {
         var input = new Input { type = 0, flags = flag };
         if (SendInput(1, new[] { input }, Marshal.SizeOf<Input>()) != 1) throw new InvalidOperationException("Mouse input failed");
+    }
+
+    public static void Wheel(uint appId, IntPtr player, int x, int y, int notches) {
+        Move(appId, x, y);
+        if (GetForegroundWindow() != player || !OverPlayer(appId)) throw new InvalidOperationException("Unexpected wheel target");
+        var input = new Input { flags = 0x0800, mouseData = 120 * notches };
+        if (SendInput(1, new[] { input }, Marshal.SizeOf<Input>()) != 1) throw new InvalidOperationException("Wheel input failed");
     }
 
     // MyGo reads modifiers via GetKeyState. Send the whole chord in one
@@ -848,4 +856,5 @@ if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequest
 . "$PSScriptRoot/file-panel-smoke.ps1"
 . "$PSScriptRoot/folder-smoke.ps1"
 . "$PSScriptRoot/file-playback-smoke.ps1"
+. "$PSScriptRoot/panel-restore-smoke.ps1"
 . "$PSScriptRoot/font-size-smoke.ps1"
