@@ -1,6 +1,27 @@
 $ErrorActionPreference = 'Stop'
 . ./tools/smoke.ps1 -PrepareOnly
 . ./tools/playing-rate-smoke.ps1
+. "$PSScriptRoot/desk-29.ps1"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Coverage29 {
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long point);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+    public static void Hold(bool enable) {
+        if (SetThreadExecutionState(enable ? 0x80000003u : 0x80000000u)==0) throw new InvalidOperationException("Display hold failed");
+    }
+    public static bool Owned(int pid,int x,int y,int w,int h) {
+        foreach(int i in new[]{0,w/2,w-1}) foreach(int j in new[]{0,h/2,h-1}) {
+            uint owner;
+            if (GetWindowThreadProcessId(WindowFromPoint(((long)(y+j)<<32)|(uint)(x+i)),out owner)==0 || owner!=pid)
+                return false;
+        }
+        return true;
+    }
+}
+'@
 $report = (New-Item -ItemType Directory dist/evidence).FullName
 $movie = Join-Path $folder '通常視聴 2h.mp4'
 Copy-Item dist/long.mp4 -Destination $movie
@@ -19,6 +40,12 @@ function Read-ScreenSample {
     $image = [Drawing.Bitmap]::new([int]($right - $open.Left), [int]($bottom - $open.Bottom))
     $graphics = [Drawing.Graphics]::FromImage($image)
     try {
+        if (![Coverage29]::Owned($app.Id,$open.Left,$open.Bottom,$image.Width,$image.Height)) {
+            Write-Host "Player is obscured at $sample"
+            $row = '{0:o},{1:F3},{2:F3},-1,0,0' -f [DateTime]::UtcNow,$timer.Elapsed.TotalSeconds,$position.Current.Value
+            Add-Content "$report/screen.csv" $row
+            return $false
+        }
         $graphics.CopyFromScreen($open.Left, $open.Bottom, 0, 0, $image.Size)
         $marker = -1
         try { $marker = Read-PlayingMarker $image } catch { Write-Host "Unresolved marker $_" }
@@ -31,11 +58,19 @@ function Read-ScreenSample {
     } finally { $graphics.Dispose(); $image.Dispose() }
 }
 
-$app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru -ArgumentList ('--profile-dir "{0}" "{1}"' -f $profile,$movie)
+$app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru -ArgumentList ('--profile-dir "{0}"' -f $profile)
 try {
+    [Coverage29]::Hold($true)
     $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
-    Wait-ForControl { if ($app.MainWindowTitle.Contains('通常視聴 2h.mp4') -and $app.MainWindowTitle.Contains('再生中')) { $true } } 'playing long movie' 35 | Out-Null
+    Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player' | Out-Null
+    [TrialWindow]::Resize($app.Id,$handle,40,40,1060,720)
+    Show-Player29
+    Select-LocalSample '動画を開く' $movie
+    Wait-ForControl {
+        if ($app.MainWindowTitle.Contains('通常視聴 2h.mp4') -and $app.MainWindowTitle.Contains('再生中')) { $true }
+        foreach ($err in $mediaErrors) { if (Find-NamedElement $window $err) { throw $err } }
+    } 'playing long movie' 65 | Out-Null
     Wait-ForControl { Find-NamedElement $window '同名ファイル 5812 件（動画ID未照合）' } 'offline comments' | Out-Null
     $position = Get-PlayerRange '再生位置'
     if ([Math]::Abs($position.Current.Maximum - 7264) -gt 0.1) { throw "Wrong duration $($position.Current.Maximum)" }
@@ -74,6 +109,7 @@ try {
     $sample++
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Player failed to exit normally' }
     Start-Sleep -Seconds 2
+    if ([View29]::IsWindow($handle)) { throw 'Player HWND remains' }
     if (Get-Process -Name 'NiconeonMyGo' -ErrorAction SilentlyContinue) { throw 'A player remained' }
     foreach ($path in $movie,$exe) { [IO.File]::Open($path,'Open','Read','None').Dispose() }
     $end = "PID $($app.Id), elapsed $elapsed s, media advanced $($at-$from) s, picture and overlay $valid/$sample, exit $($app.ExitCode), no remaining player or file locks"
@@ -83,4 +119,6 @@ try {
 } finally {
     if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
     $app.Dispose()
+    [Coverage29]::Hold($false)
+    Reset-Desktop29
 }
