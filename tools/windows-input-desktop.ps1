@@ -12,6 +12,7 @@ public static class InputDesktop {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long point);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -38,6 +39,12 @@ public static class InputDesktop {
     public static uint ForegroundPid() {
         GetWindowThreadProcessId(GetForegroundWindow(), out uint owner);
         return owner;
+    }
+
+    public static void RequestClose(IntPtr hwnd, uint pid) {
+        ThreadOf(hwnd, pid);
+        if (GetForegroundWindow() != hwnd || !PostMessageW(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero))
+            throw new InvalidOperationException("Could not request welcome window closure");
     }
 
     public static void Raise(IntPtr hwnd, uint pid, bool inFront) {

@@ -204,6 +204,18 @@ Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
 $failures = [Collections.Generic.List[string]]::new()
 Test-DisplayScales {
     param($dpi)
+    $foreground = [TrialPlayerWindow]::GetForegroundWindow()
+    $frontProcess = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
+    if ($frontProcess.ProcessName -eq 'WWAHost') {
+        $front = [Windows.Automation.AutomationElement]::FromHandle($foreground)
+        Write-Host "Hosted welcome window $($front.Current.ClassName), $($front.Current.Name), $($front.Current.BoundingRectangle)"
+        if ($front.Current.Name -eq 'Microsoft account' -and $front.Current.ClassName -eq 'Windows.UI.Core.CoreWindow' -and
+            $front.Current.ProcessId -eq $frontProcess.Id) {
+            [InputDesktop]::RequestClose($foreground, $frontProcess.Id)
+            Start-Sleep -Milliseconds 2000
+            Write-Host "Welcome window close requested, changed foreground: $([TrialPlayerWindow]::GetForegroundWindow() -ne $foreground)"
+        }
+    }
     $trial = Join-Path $folder "試用 $dpi"
     $videoDir = New-Item -ItemType Directory -Path (Join-Path $folder "日本語の動画 $dpi")
     $firstName = '夜の街　第一話 ＃１.mp4'
@@ -226,14 +238,6 @@ Test-DisplayScales {
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
         $active = [InputDesktop]::ForegroundPid()
         Write-Host "Foreground PID $active ($((Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName)), player $($app.Id), UIA $($window.Current.ProcessId)"
-        # The fresh hosted image can offer a Microsoft account at first sign-in.
-        # Only request normal closure of that specific optional welcome window.
-        $frontProcess = Get-Process -Id $active -ErrorAction SilentlyContinue
-        if ($frontProcess.ProcessName -eq 'WWAHost' -and $frontProcess.MainWindowTitle -eq 'Microsoft account' -and
-            $frontProcess.MainWindowHandle -eq [TrialPlayerWindow]::GetForegroundWindow()) {
-            Write-Host "Close optional welcome window: $($frontProcess.CloseMainWindow())"
-            Start-Sleep -Milliseconds 1500
-        }
         [InputDesktop]::Raise($handle, $app.Id, $true)
         Start-Sleep -Milliseconds 500
         $label = (Find-NamedElement $window $firstName).Current.BoundingRectangle
@@ -278,6 +282,11 @@ Test-DisplayScales {
             throw "Exit code $($app.ExitCode)"
         }
     } catch {
+        if (!$app.HasExited -and $window) {
+            foreach ($errorText in $mediaErrors) {
+                if (Find-NamedElement $window $errorText) { Write-Host "Media: $errorText" }
+            }
+        }
         Write-Warning "$dpi DPI: $_ $($_.ScriptStackTrace)"
         $failures.Add($_.Exception.Message)
     } finally {
