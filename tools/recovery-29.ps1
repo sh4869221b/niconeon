@@ -49,8 +49,19 @@ function Close-Player29 {
     Write-Host "PID $($app.Id) exit 0; no process, former HWND or exclusive-open conflict"
 }
 function Read-Diagnostic29([int]$Step, [string]$Code) {
+    if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { Show-Player29 }
     Invoke-PlayerMenuItem 'バージョン情報'
-    Use-PlayerWindow 'バージョン情報' {
+    $owner=$handle
+    $original=$window
+    $handle=Wait-ForControl {
+        $info=[TrialPlayerWindow]::Find($app.Id,$owner,'バージョン情報')
+        if ($info -ne [IntPtr]::Zero -and ![TrialPlayerWindow]::IsIconic($info)) { $info }
+    } 'unique owned package window' 8
+    $window=[Windows.Automation.AutomationElement]::FromHandle($handle)
+    try {
+        if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+            Write-Host "Reading the owned package window by UI Automation, foreground=$([TrialPlayerWindow]::GetForegroundWindow()) owned=$handle"
+        }
         Invoke-PlayerButton '診断情報を表示'
         Wait-ForControl { Find-NamedElement $window "エラー分類　$Code" } 'packaged status preview' 6 | Out-Null
         $items=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
@@ -64,6 +75,12 @@ function Read-Diagnostic29([int]$Step, [string]$Code) {
             $match[0]
         }
         Write-Host "DIAGNOSTICS attempt=$Step PID=$($app.Id) $($fields -join ' | ')"
+    } finally {
+        Invoke-PlayerButton '閉じる'
+        $handle=$owner
+        $window=$original
+        Wait-ForControl { if ([TrialPlayerWindow]::Find($app.Id,$owner,'バージョン情報') -eq [IntPtr]::Zero) { $true } } 'diagnostic closed' 8 | Out-Null
+        if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { Show-Player29 }
     }
 }
 Write-Host "Source $(Get-Content "$folder/SOURCE.txt"), EXE $((Get-FileHash $exe).Hash)"
@@ -71,7 +88,7 @@ $mode = 'repeat'
 $startupTimeouts = 0
 $session = 1
 . "$PSScriptRoot/desk-29.ps1"
-'utc,pid,hwnd,step,movie,paused,totalSeconds,timeouts,privateBytes,handles,threads,media' | Set-Content "$report/recovery.csv"
+'utc,pid,hwnd,step,movie,paused,totalSeconds,timeouts,privateBytes,handles,threads,media,route,priorPaused' | Set-Content "$report/recovery.csv"
     $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru -ArgumentList ('--profile-dir "{0}"' -f $profile)
     $handle = [IntPtr]::Zero
     try {
@@ -84,12 +101,19 @@ $session = 1
         $order = @(0) + @(1,2,0,2,1,0)*16
         foreach ($step in 0..($order.Length-1)) {
             $n = $order[$step]
+            # Six distinct directed pairs per block. Alternate playback state
+            # every block and entry route every two blocks. Each of the 24
+            # combinations is exercised four times in the same process.
+            $pauseAfter = (($step+[Math]::Floor($step/6))%2 -eq 0)
+            $picker = ($step -gt 0 -and ($step+[Math]::Floor(($step-1)/12))%2 -eq 0)
+            $route=if ($step -eq 0) { 'first' } elseif ($picker) { 'picker' } else { 'OLE' }
+            if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { Show-Player29 }
             $app.Refresh()
             $previous = $app.MainWindowTitle
             $prior = if ($step -gt 0) { (Get-PlayerRange '再生位置').Current.Value } else { -1 }
             $watch = [Diagnostics.Stopwatch]::StartNew()
             if ($step -eq 0) { Select-LocalSample '動画を開く' $movies[$n] }
-            elseif ($step % 6 -eq 0) { Select-LocalSample '開く' $movies[$n] }
+            elseif ($picker) { Select-LocalSample '開く' $movies[$n] }
             else { Send-LocalDrop $movies[$n] }
             try {
                 Confirm-Playback29 $n
@@ -126,17 +150,16 @@ $session = 1
                 }
                 Confirm-Playback29 $n
                 Write-Host "RETRIED attempt=$step target=$n PID=$($app.Id) HWND=$($app.MainWindowHandle) title=$($app.MainWindowTitle)"
-                Read-Diagnostic29 $step 'なし'
             }
             $mode = "session $session stage $step movie $n"
             Write-Host ("{0}: {1} -> {2} in {3:F2}s" -f $mode,$previous,$app.MainWindowTitle,$watch.Elapsed.TotalSeconds)
-            if ($step % 2 -eq 0) {
+            if ($pauseAfter) {
                 Invoke-PlayerButton '一時停止'
                 Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'controlled pause' | Out-Null
                 Start-Sleep -Milliseconds 280
             }
             $app.Refresh()
-            $row = '{0:o},{1},{2},{3},{4},{5},{6:F3},{7},{8},{9},{10},{11}' -f [DateTime]::UtcNow,$app.Id,$handle,$step,$n,($step%2 -eq 0),$watch.Elapsed.TotalSeconds,$startupTimeouts,$app.PrivateMemorySize64,$app.HandleCount,$app.Threads.Count,(Get-PlayerRange '再生位置').Current.Value
+            $row = '{0:o},{1},{2},{3},{4},{5},{6:F3},{7},{8},{9},{10},{11},{12},{13}' -f [DateTime]::UtcNow,$app.Id,$handle,$step,$n,$pauseAfter,$watch.Elapsed.TotalSeconds,$startupTimeouts,$app.PrivateMemorySize64,$app.HandleCount,$app.Threads.Count,(Get-PlayerRange '再生位置').Current.Value,$route,$previous.Contains('一時停止')
             Add-Content "$report/recovery.csv" $row
         }
         if ($app.MainWindowTitle.Contains('一時停止')) {
