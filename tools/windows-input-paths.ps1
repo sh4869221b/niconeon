@@ -1,3 +1,4 @@
+param([switch]$CheckCtrlO)
 # Probe the one previously observed startup error. Compare the same bytes
 # and the same EXE under Japanese and ASCII paths. In every case use
 # the normal profile code and a new isolated APPDATA for just that player.
@@ -9,6 +10,7 @@
 
 Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
 $failures = [Collections.Generic.List[string]]::new()
+$initialTimeouts = [Collections.Generic.List[string]]::new()
 $hash = (Get-FileHash -LiteralPath $clip).Hash
 Write-Host "Source SHA256 $hash"
 function Test-PathLaunch([string]$Kind,[string]$Route,[int]$Pass) {
@@ -55,10 +57,38 @@ function Test-PathLaunch([string]$Kind,[string]$Route,[int]$Pass) {
         Write-Host "$tag focused player before validation"
         if ($Route -eq 'Picker') { Select-LocalSample '動画を開く' $video }
         $elapsed = [Diagnostics.Stopwatch]::StartNew()
-        Wait-ForControl {
-            if ($app.MainWindowTitle.Contains('再生エラー')) { throw $app.MainWindowTitle }
-            if ($app.MainWindowTitle.StartsWith("$name  ・  再生中")) { $true }
-        } 'playing the named video' 30 | Out-Null # Player timeout is 20 seconds of visible time.
+        $initial = Wait-ForControl {
+            if ($app.MainWindowTitle.Contains('再生エラー')) {
+                if ($CheckCtrlO -and (Find-NamedElement $window '動画の準備がタイムアウトしました。別の動画を開いてください。')) {
+                    return 'timeout'
+                }
+                throw $app.MainWindowTitle
+            }
+            if ($app.MainWindowTitle.StartsWith("$name  ・  再生中")) { 'playing' }
+        } 'playing the named video' 30 # Player timeout is 20 seconds of visible time.
+        if ($CheckCtrlO) {
+            if ($initial -eq 'timeout') {
+                # Keep the initial failure visible, even if the same process can
+                # now reopen exactly the same file via the normal picker.
+                $initialTimeouts.Add($tag)
+                $next = $video
+                Write-Warning "$tag playback preparation timeout, Ctrl+O will reopen the exact same file"
+            } else {
+                $next = Join-Path $box.FullName '続きの動画　第二話.mp4'
+                Copy-Item -LiteralPath $clip -Destination $next
+                Write-Host "$tag initially playing, Ctrl+O to open the Japanese sibling"
+            }
+            if ((Get-FileHash -LiteralPath $next).Hash -ne $hash) { throw 'Changed bytes' }
+            [InputDesktop]::Press($handle, $app.Id, 79, 17)
+            Submit-LocalSample $next
+            $nextName = [IO.Path]::GetFileName($next)
+            Wait-ForControl {
+                if ($app.MainWindowTitle.StartsWith("$nextName  ・  再生中")) { $true }
+            } 'playing after Ctrl+O' 30 | Out-Null
+            Wait-ForSwitch $next
+            $elapsed.Restart()
+            Write-Host "$tag Ctrl+O after $initial, same PID $($app.Id) target $nextName"
+        }
         $position = Get-PlayerRange '再生位置'
         $start = $position.Current.Value
         $at = Wait-ForControl {
@@ -100,12 +130,16 @@ Test-DisplayScales {
             Write-Host "Dismissed optional hosted welcome: $([TrialPlayerWindow]::GetForegroundWindow() -ne $foreground)"
         }
     }
-    foreach ($pass in 1,2) {
-        $order = if ($pass -eq 1) { 'JP','ASCII' } else { 'ASCII','JP' }
-        $routes = if ($pass -eq 1) { 'Picker','Argument' } else { 'Argument','Picker' }
+    $passes = if ($CheckCtrlO) { 1,2,3 } else { 1,2 }
+    foreach ($pass in $passes) {
+        $order = if ($pass -ne 2) { 'JP','ASCII' } else { 'ASCII','JP' }
+        $routes = if ($CheckCtrlO) { 'Argument' } elseif ($pass -eq 1) { 'Picker','Argument' } else { 'Argument','Picker' }
         foreach ($route in $routes) {
             foreach ($kind in $order) { Test-PathLaunch $kind $route $pass }
         }
     }
+}
+if ($CheckCtrlO) {
+    Write-Host "Initial argument timeouts: $($initialTimeouts.Count) [$($initialTimeouts -join ', ')], Ctrl+O/control failures: $($failures.Count)"
 }
 if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
