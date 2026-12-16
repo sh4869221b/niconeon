@@ -8,6 +8,10 @@ permissions:
 jobs:
   lifecycle:
     if: github.repository_id == '1496335049' && !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [clean, recovery]
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -21,4 +25,6 @@ jobs:
             /testdata/silent.mp4
       - name: Run the Scoop lifecycle as one temporary non-admin user
         shell: pwsh
-        run: ./tools/e4/runner.ps1
+        env:
+          E4_CASE: ${{ matrix.case }}
+        run: ./tools/e4/runner.ps1 -Case $env:E4_CASE

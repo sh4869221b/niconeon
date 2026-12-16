@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$ExpectedSid)
+﻿param([Parameter(Mandatory)][string]$ExpectedSid, [ValidateSet('clean','upgrade','recovery')][string]$Case)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 function Report([string]$Message) {
@@ -27,13 +27,23 @@ function Receive-Checked([string]$Url, [string]$Path, [string]$Expected) {
     if ($actual -cne $Expected) { throw "Unexpected SHA256 $actual for $Url" }
     Report "GET $Url SHA256=$actual"
 }
-function Invoke-Package {
+function Invoke-Package([switch]$ExpectHashFailure) {
     Confirm-User
     Report "scoop $args"
+    $ErrorActionPreference = 'Continue'
     $out = & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $scoop @args 2>&1
     $status = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
     $message = ($out -join "`n") -replace '\x1b\[[\d;]*m', ''
     Report "$message`nexit=$status"
+    if ($ExpectHashFailure) {
+        if ($status -eq 0 -or $message -notmatch 'Hash check failed!' -or $message -notmatch "Expected:\s+$invalid" -or
+            $message -notmatch "Actual:\s+$($release['0.1.11'].Zip)" -or $message -match "Uninstalling 'niconeon-mygo'") {
+            throw 'Negative control failed for an unexpected reason'
+        }
+        Report "EXPECTED FAILURE update exit=$status confirmed bad expected and correct downloaded SHA256"
+        return
+    }
     if ($status -ne 0) { throw "scoop $args failed" }
 }
 try {
@@ -90,18 +100,75 @@ try {
     Invoke-Package config last_update ([DateTime]::Now.ToString('o'))
     Invoke-Package config aria2-enabled false
     Invoke-Package --version
-    Copy-Item "$work\old.json" $manifest
-    Invoke-Package install e4/niconeon-mygo
-    if ((Get-Digest "$current\NiconeonMyGo.exe") -ne '4428e708128463258421530c37c00093de0c90a7b244d1597af8d5f7081d86fa') { throw 'Old binary' }
-    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-    $launcher = Start-Process -FilePath $shim -PassThru
-    Start-Sleep -Seconds 4
-    $player = Get-Process -Name NiconeonMyGo
-    $null = $player.SafeHandle
-    $window = [Windows.Automation.AutomationElement]::FromHandle($player.MainWindowHandle)
-    Report "PID $($player.Id) window=$($window.Current.Name) path=$($player.Path)"
-    if (!$player.CloseMainWindow() -or !$player.WaitForExit(10000) -or $player.ExitCode -ne 0) { throw 'Old startup' }
+    . "$PSScriptRoot\packages.ps1"
+    . "$PSScriptRoot\ui.ps1"
+    Confirm-PublicInputs
+    $rule = '^予告[0-9]+$'
+    $media = "$work\合成素材"
+    $movie = "$media\合成 動画.mp4"
+    New-Item -ItemType Directory -Path $media | Out-Null
+    Copy-Item -LiteralPath "$PSScriptRoot\silent.mp4" -Destination $movie
+    if ((Get-Digest $movie) -cne '00ef83586e440c59e7946d94490c2d5b64933dfbe795e82a87a314e24bf57ec1') { throw 'Wrong synthetic MP4' }
+    $comments = @'
+[
+  {"body":"予告31","vposMs":0,"commands":["ue","big","yellow"]},
+  {"body":"VISIBLE","vposMs":5000,"commands":["ue","big","cyan"]},
+  {"body":"NEIGHBOR","vposMs":10000,"commands":["ue","big","yellow"],"userId":"99999999999999999999"}
+]
+'@
+    [IO.File]::WriteAllText("$media\合成 動画.comments.json", $comments)
+    $inputs = (Get-Inventory @($media)) -join "`n"
+    if ($Case -ne 'clean') {
+        $qtKey = 'HKCU:\Software\sh4869221b\Niconeon'
+        $qtData = "$env:APPDATA\sh4869221b\niconeon"
+        $qtCache = "$env:LOCALAPPDATA\sh4869221b\niconeon"
+        $desktopRoot = "$env:APPDATA\NiconicoDesktopMyGo"
+        Install-Neighbors
+        $neighbors = (Get-Neighbors) -join "`n"
+        if (!$neighbors) { throw 'Missing controls' }
+        Confirm-Neighbors 'before MyGo'
+        Copy-Item "$work\old.json" $manifest
+        Invoke-Package install e4/niconeon-mygo
+        Confirm-Install '0.1.10'
+        if ((Test-Path $roaming) -or (Test-Path $local)) { throw 'AppData before launch' }
+        Invoke-Player 'fresh old' '0.1.10' $false -Create
+        Confirm-Profile 'old app wrote settings' $false
+        $initial = (Get-Inventory @($roaming, $local)) -join "`n"
+        Invoke-Player 'old normal restart' '0.1.10' $false
+        Confirm-Profile 'old restart' $false $initial
+        if ($Case -eq 'recovery') { Test-HashFailure }
+        Copy-Item -LiteralPath "$work\new.json" -Destination $manifest -Force
+        Report 'POSITIVE CONTROL: unmodified public manifest in e4'
+        Invoke-Package update niconeon-mygo
+        Confirm-Install '0.1.11'
+        Confirm-Profile 'successful update before first launch' $false $initial
+        Invoke-Player 'upgraded' '0.1.11' $false -SavePanel
+        foreach ($file in ($initial -split "`n")) {
+            if ((Get-Inventory @($file.Split('|')[0])) -cne $file) { throw 'First launch rewrote a 0.1.10 file' }
+        }
+    } else {
+        Copy-Item "$work\new.json" $manifest
+        Invoke-Package install e4/niconeon-mygo
+        Confirm-Install '0.1.11'
+        if ((Test-Path $roaming) -or (Test-Path $local)) { throw 'AppData before launch' }
+        Invoke-Player 'fresh current' '0.1.11' $false -Create -SavePanel
+    }
+    Confirm-Profile 'v0.1.11 wrote panel state' $true
+    $final = (Get-Inventory @($roaming, $local)) -join "`n"
+    Invoke-Player 'before removal' '0.1.11' $true -ShortcutTest
+    Confirm-Profile 'before uninstall' $true $final
     Invoke-Package uninstall niconeon-mygo
+    Confirm-Removed
+    Confirm-Profile 'uninstalled' $true $final
+    Invoke-Package install e4/niconeon-mygo
+    Confirm-Install '0.1.11'
+    Confirm-Profile 'reinstalled before launch' $true $final
+    Invoke-Player 'reinstalled' '0.1.11' $true
+    Invoke-Player 'reinstalled' '0.1.11' $true -ShortcutTest
+    Confirm-Profile 'reinstalled after both launches' $true $final
+    if ((Get-Inventory @($media)) -join "`n" -cne $inputs -or (Get-Digest $manifest) -cne (Get-Digest "$work\new.json")) { throw 'Fixture changed' }
+    Invoke-Package list
+    Report "PASS $Case lifecycle complete"
     Report 'PASS end of standard-user checks'
 } catch {
     Report "FAIL $_ $($_.ScriptStackTrace)"

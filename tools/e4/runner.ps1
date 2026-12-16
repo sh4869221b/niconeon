@@ -1,4 +1,5 @@
 # Only the hosted VM provisions the disposable local account. No product runs here.
+param([Parameter(Mandatory)][ValidateSet('clean','upgrade','recovery')][string]$Case)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:GITHUB_REPOSITORY_ID -ne '1496335049' -or $env:GITHUB_REF -ne 'refs/heads/verify/31-scoop-lifecycle-20261216') {
@@ -13,7 +14,7 @@ try {
     if ($local.SID.Value -in (Get-LocalGroupMember -SID 'S-1-5-32-544').SID.Value) { throw 'Admin membership' }
     $stage = Join-Path $env:ProgramData $account
     New-Item -ItemType Directory -Path $stage, "$stage\result" | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot\check.ps1", "$PSScriptRoot\..\..\testdata\silent.mp4" -Destination $stage
+    Copy-Item -LiteralPath "$PSScriptRoot\check.ps1", "$PSScriptRoot\packages.ps1", "$PSScriptRoot\ui.ps1", "$PSScriptRoot\..\..\testdata\silent.mp4" -Destination $stage
     & icacls.exe $stage /grant ("*{0}:(OI)(CI)RX" -f $local.SID.Value) | Out-Null
     if ($LASTEXITCODE) { throw 'Staging inputs failed' }
     & icacls.exe "$stage\result" /grant ("*{0}:(OI)(CI)M" -f $local.SID.Value) | Out-Null
@@ -30,7 +31,7 @@ try {
     $params.UseShellExecute = $false
     $params.RedirectStandardOutput = $true
     $params.RedirectStandardError = $true
-    $params.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$stage\check.ps1`" $($local.SID.Value)"
+    $params.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$stage\check.ps1`" $($local.SID.Value) $Case"
     Write-Host "Hosted runner $env:ImageOS $env:ImageVersion, $env:RUNNER_ARCH. Launching $account in a new profile."
     $worker = [Diagnostics.Process]::Start($params)
     $stdout = $worker.StandardOutput.ReadToEndAsync()
