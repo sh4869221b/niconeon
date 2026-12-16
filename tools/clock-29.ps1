@@ -1,0 +1,83 @@
+# Paired control on the same hosted desktop. Keep the package and media
+# clock untouched. Compare relative 5 s steps with a real Home key.
+$ErrorActionPreference = 'Stop'
+. ./tools/smoke.ps1 -PrepareOnly
+. "$PSScriptRoot/desk-29.ps1"
+$report = (New-Item -ItemType Directory dist/evidence).FullName
+$profile = Join-Path $folder 'clock29'
+$store = (New-Item -ItemType Directory -Path "$profile/NiconeonMyGo" -Force).FullName
+[IO.File]::WriteAllText("$store/settings.json",'{"version":1,"offline":true,"playbackRatePercent":100}')
+$copy = Join-Path $folder 'no-reorder.mp4'
+Copy-Item "$PSScriptRoot/../testdata/29/no-reorder.mp4" $copy
+foreach ($movie in $clip,$copy) {
+    $cues=@(
+        @{body='ONE MS'; vposMs=1; commands=@('ue','big','cyan')},
+        @{body='FIVE'; vposMs=5000; commands=@('ue','big','yellow')},
+        @{body='FIVE PLUS 1'; vposMs=5001; commands=@('ue','big','cyan')}
+    )
+    [IO.File]::WriteAllText([IO.Path]::ChangeExtension($movie,'comments.json'), (ConvertTo-Json -InputObject $cues -Depth 4 -Compress))
+    Write-Host "Movie $([IO.Path]::GetFileName($movie)) SHA256 $((Get-FileHash $movie).Hash)"
+}
+Add-Type -AssemblyName System.Windows.Forms
+function Read-Point29([string]$op) {
+    $initial = $p.Current.Value
+    Start-Sleep -Milliseconds 925
+    $app.Refresh()
+    if ($app.HasExited -or !$app.MainWindowTitle.Contains('一時停止') -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { throw 'Expected focused paused player' }
+    $before = $p.Current.Value
+    $screen=Get-PictureSamples
+    $after=$p.Current.Value
+    $focus=(Find-NamedElement $window '再生位置').Current.HasKeyboardFocus
+    if ($before -ne $after -or $screen.White -lt 30) { throw "Clock changed or counter missing $before -> $after" }
+    $msg = "$kind,$run,$op,$initial,$after,$($screen.Counter),$($screen.Yellow),$($screen.Cyan),$focus"
+    Write-Host $msg
+    Add-Content -Path "$report/marker.csv" -Value $msg
+    if ($op -eq 'home' -and ($after -ne 0 -or $screen.Counter -ne 0 -or $screen.Cyan -gt 0)) { $issues.Add($msg) }
+}
+Set-Content -Path "$report/marker.csv" -Value 'clip,run,event,initial,steady,counter,yellow,cyan,sliderFocus'
+$issues=[Collections.Generic.List[string]]::new()
+$app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru -ArgumentList ('--profile-dir "{0}"' -f $profile)
+try {
+    $handle=Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
+    $window=[Windows.Automation.AutomationElement]::FromHandle($handle)
+    Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player' | Out-Null
+    [TrialWindow]::Resize($app.Id,$handle,40,40,1060,720)
+    Show-Player29
+    $first=$true
+    foreach ($movie in $clip,$copy) {
+        $kind=if ($movie -eq $clip) {'original'}else{'no-reorder'}
+        $name=[IO.Path]::GetFileName($movie)
+        if ($first) { $first=$false; Select-LocalSample '動画を開く' $movie }
+        else { Send-LocalDrop $movie }
+        Wait-ForControl { if ($app.MainWindowTitle.StartsWith("$name  ・  再生中") -and (Find-NamedElement $window '同名ファイル 3 件（動画ID未照合）')) { $true } } 'playing' 50 | Out-Null
+        $p=Pause-AtStart -Exact
+        $run=0
+        Read-Point29 'rewind'
+        foreach ($run in 1..3) {
+            $p.SetValue(5)
+            Read-Point29 'right'
+            $p.SetValue(0)
+            Read-Point29 'left'
+            # Click the center of the slider to give it keyboard focus.
+            $bounds=(Find-NamedElement $window '再生位置').Current.BoundingRectangle
+            $x=$bounds.Left+$bounds.Width*0.5
+            $y=$bounds.Top+$bounds.Height*0.5
+            [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+            Read-Point29 'center'
+            if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle -or !(Find-NamedElement $window '再生位置').Current.HasKeyboardFocus) { throw 'Seek bar lacks focus' }
+            [Windows.Forms.SendKeys]::SendWait('{HOME}')
+            Read-Point29 'home'
+        }
+        Invoke-PlayerButton '再生'
+        Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中') -and $p.Current.Value -gt 0.5) { $true } } 'resume' | Out-Null
+        Test-PlaybackSpeed 'After Home' 1
+    }
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Exit failed' }
+    if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Player remains' }
+    Write-Host "Exit 0, Home misses $($issues.Count)"
+    if ($issues.Count) { throw ($issues -join '; ') }
+} finally {
+    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+    $app.Dispose()
+    Reset-Desktop29
+}

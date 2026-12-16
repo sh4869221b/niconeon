@@ -1,0 +1,47 @@
+name: Windows ZIP relative seeks and exact return to zero (issue 29)
+on:
+  push:
+    branches: [codex/verify-29-windows-duration]
+    paths: [.github/workflows/verify-29-clock.yml, tools/clock-29.ps1]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  operate:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-11-arm,windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e514aef215dde64bc23bef10ff5678ecd03f2049
+          path: baseline
+          persist-credentials: false
+      - name: Verify the exact portable x64 package built on main
+        working-directory: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
+          Get-Content dist/SHA256SUMS.txt
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
+          powercfg.exe /a
+      - name: Compare paused media clocks, marker visibility, and Home
+        working-directory: baseline
+        run: ../tools/clock-29.ps1
+      - name: Save synthetic playback measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Clock-29-${{ matrix.image }}
+          path: baseline/dist/evidence/
+          if-no-files-found: warn
+          retention-days: 14
