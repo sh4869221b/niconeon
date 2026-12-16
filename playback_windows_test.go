@@ -390,24 +390,8 @@ func TestWindowsPlayback(t *testing.T) {
 			measure("same file before live 2x to 1.5x change", 2)
 			// Compare the longer uninterrupted 2x run in the EXE.
 			poll("live change at six seconds", func() bool { return at >= 6*time.Second })
-			begin := time.Now()
-			mark := func() {
-				t.Helper()
-				pic := readPicture()
-				clock, ok := sampleClock(time.Now, s.ConfirmedPosition)
-				if !ok {
-					t.Fatal("no clock during transition")
-				}
-				t.Logf("rate transition %v: clock=%v picture=%v delta=%v", clock.wall.Sub(begin), clock.media, pic.media, clock.media-pic.media)
-			}
-			mark()
 			p.setRate(1.5)
 			measure("same file after live 2x to 1.5x change", 1.5)
-			mark()
-			for _, offset := range []time.Duration{1400, 1800, 2200, 2600, 3000} {
-				poll("live rate readback", func() bool { return time.Since(begin) >= offset*time.Millisecond })
-				mark()
-			}
 		})
 	}
 }

@@ -167,9 +167,4 @@ function Test-PackagedListPlayback {
     }
 }
 
-try {
-    Test-PackagedListPlayback
-} finally {
-    Write-Host 'Start additional frame transfer comparison'
-    . "$PSScriptRoot/frame-probe.ps1"
-}
+Test-PackagedListPlayback

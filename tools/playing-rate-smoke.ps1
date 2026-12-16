@@ -54,27 +54,49 @@ function Get-PlayingSample {
     }
     Write-Host ('clock={0:F3}s at {1:F3}s, marker={2:F3}s at {3:F3}s, read spans={4:F1}/{5:F1} ms' -f
         $media, (($before+$middle)/2), $marker, (($middle+$after)/2), (1000*($middle-$before)), (1000*($after-$middle)))
-    # Control observation in the same screen grab: the end of the filled
-    # slider track is independent of the decoded texture and UIA.
-    $x0 = [int]($seek.Left - $open.Left)
-    $y0 = [int]($seek.Top - $open.Bottom)
-    $high = -1
-    foreach ($y in ($y0+2)..($y0+$seek.Height-2)) {
-        $p = $image.GetPixel($x0+4, $y)
-        if ($p.B - $p.R -gt $high) {
-            $high = $p.B - $p.R
-            $row = $y
-        }
-    }
-    $x = 4
-    while ($x -lt $seek.Width) {
-        $p = $image.GetPixel($x0+$x, $row)
-        if ($p.B - $p.R -lt $high/2) { break }
-        $x++
-    }
-    Write-Host ('visible slider={0:F3}s, fill={1}px, row={2}, contrast={3}, thumb={4}' -f
-        ($x*16/($seek.Width-$thumb)), $x, ($row-$y0), $high, $thumb)
     return @{Media=$media; ClockTime=($before+$middle)/2; Marker=$marker; PictureTime=($middle+$after)/2}
+}
+
+# Media Foundation may hold a picture across several clock updates.
+# A snapshot in the middle of that hold cannot date the picture. Take
+# the first change we see, never selecting by clock, speed or closeness
+# to the requested value. Log even the repeated pictures and bound the wait.
+function Get-AdvancingFrame {
+    $first = Get-PlayingSample
+    do {
+        Start-Sleep -Milliseconds 20
+        $next = Get-PlayingSample
+        if ($next.Marker -lt $first.Marker -or $next.Media -lt $first.Media) {
+            throw 'Media clock or frame went backwards'
+        }
+        $wait = $next.PictureTime - $first.PictureTime
+        if ($wait -gt 1) { throw "No new picture within a second, held $($first.Marker) s for $wait s" }
+    } while ($next.Marker -eq $first.Marker)
+    Write-Host ('New picture at {0:F3}s after {1:F0} ms, clock {2:F3}s at {3:F3}s, marker {4:F3}s' -f
+        $next.PictureTime, ($wait*1000), $next.Media, $next.ClockTime, $next.Marker)
+    return $next
+}
+
+function Measure-RunningFile($Previous) {
+    $start = Get-AdvancingFrame
+    if ($Previous -and ($start.Media -le $Previous.Media -or $start.Marker -le $Previous.Marker)) {
+        throw 'Media clock or picture stopped or restarted on the live rate change'
+    }
+    $end = $start
+    foreach ($interval in 1,2) {
+        $delay = $start.ClockTime + 1.2*$interval - $timer.Elapsed.TotalSeconds
+        if ($delay -gt 0) { Start-Sleep -Milliseconds (1000*$delay) }
+        $sample = Get-AdvancingFrame
+        if ($sample.Media -le $end.Media -or $sample.Marker -le $end.Marker) {
+            throw 'Media clock or picture did not advance'
+        }
+        $end = $sample
+    }
+    return @{
+        End = $end
+        ClockRate = ($end.Media - $start.Media) / ($end.ClockTime - $start.ClockTime)
+        PictureRate = ($end.Marker - $start.Marker) / ($end.PictureTime - $start.PictureTime)
+    }
 }
 
 function Test-PlayingRateChange {
@@ -85,59 +107,32 @@ function Test-PlayingRateChange {
     $selector = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
     $right = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle.Right
-    $seek = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
-    $thumb = (Find-NamedElement $window '音量').Current.BoundingRectangle.Height
-    $image = [Drawing.Bitmap]::new([int]($right - $open.Left), [int]($seek.Bottom - $open.Bottom))
+    $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
+    $image = [Drawing.Bitmap]::new([int]($right - $open.Left), [int]($bottom - $open.Bottom))
     $graphics = [Drawing.Graphics]::FromImage($image)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     try {
         Write-Output "Live rate change on one playing file, HWND $handle, $title"
         $previous = $null
-        $problem = @()
         foreach ($rate in 2, 1.5) {
             $label = $rate.ToString([CultureInfo]::InvariantCulture) + '×'
-            if ($rate -eq 1.5) {
-                Write-Host "Applying $label at $($timer.Elapsed.TotalSeconds) s"
-                Select-Speed $label
-                Write-Host "Selected $label at $($timer.Elapsed.TotalSeconds) s"
-                Get-PlayingSample | Out-Null
-            }
+            if ($rate -eq 1.5) { Select-Speed $label }
             $initial = $position.Current.Value
             Wait-ForControl {
                 if ($app.MainWindowTitle -ceq $title -and $title.Contains('再生中') -and
                     $selector.Current.Value -ceq $label -and $position.Current.Value -gt $initial + 0.2) { $true }
             } "advancing at selected $label" 3 | Out-Null
-            $base = $timer.Elapsed.TotalSeconds
-            foreach ($i in 0..8) {
-                $millis = ($base + 0.3*$i - $timer.Elapsed.TotalSeconds)*1000
-                if ($millis -gt 0) { Start-Sleep -Milliseconds $millis }
-                $end = Get-PlayingSample
-                if ($i -eq 0) { $start = $end }
-                # Retain the original 1.2 s checks. Extra reads between
-                # them record timing even if one capture repeats a frame.
-                if ($i % 4 -eq 0) {
-                    if ($previous -and ($end.Media -le $previous.Media -or $end.Marker -le $previous.Marker)) {
-                        $problem += "Clock or picture did not advance at $label reading $i"
-                    }
-                    $previous = $end
-                }
-            }
-            $clockRate = ($end.Media - $start.Media) / ($end.ClockTime - $start.ClockTime)
-            $pictureRate = ($end.Marker - $start.Marker) / ($end.PictureTime - $start.PictureTime)
+            $measurement = Measure-RunningFile $previous
+            $previous = $measurement.End
+            $clockRate = $measurement.ClockRate
+            $pictureRate = $measurement.PictureRate
             Write-Output ('Same playing file, selected {0}, measured {1:F3}×, rendered {2:F3}×' -f $label, $clockRate, $pictureRate)
-            if ($rate -eq 1.5) {
-                foreach ($i in 1..6) {
-                    Start-Sleep -Milliseconds 250
-                    Get-PlayingSample | Out-Null
-                }
-            }
             $app.Refresh()
             if ($app.MainWindowTitle -cne $title -or $selector.Current.Value -cne $label -or
                 [Math]::Abs($clockRate - $rate) -gt 0.2 -or [Math]::Abs($pictureRate - $rate) -gt 0.2) {
-                $problem += "Wrong media or picture speed on the same playing file at $label"
+                throw "Wrong media or picture speed on the same playing file at $label"
             }
         }
-        if ($problem) { throw ($problem -join ', ') }
     } finally {
         $graphics.Dispose()
         $image.Dispose()
