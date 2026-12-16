@@ -266,7 +266,31 @@ function Test-DeliberateEnter {
     Wait-FileSelection 0 1
     $app.Refresh()
     if (!$app.MainWindowTitle.StartsWith("$secondName  ・  再生中")) { throw 'Selection unexpectedly started playback' }
+    # Snapshot the actual foreground and selected row on either side
+    # of one key press. Do not steal focus back or retry Enter here.
+    $row = Find-NamedElement $window $fileLabels[0]
+    Write-Host "$dpi DPI before list Enter, foreground=$([InputDesktop]::ForegroundPid()), player=$($app.Id), selected=$($row.Current.Name), focus=$($row.Current.HasKeyboardFocus)"
+    if (!$row.Current.HasKeyboardFocus) { throw 'The selected row lost focus before Enter' }
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
     Send-InputKey 13
+    Write-Host "$dpi DPI just sent list Enter, foreground=$([InputDesktop]::ForegroundPid())"
+    $history = [Collections.Generic.List[string]]::new()
+    Wait-ForControl {
+        $focusId = [InputDesktop]::ForegroundPid()
+        $inPlayer = [TrialPlayerWindow]::GetForegroundWindow() -eq $handle
+        $requested = [bool](Find-NamedElement $window '次の動画を準備中…')
+        $row = Find-NamedElement $window $fileLabels[0]
+        $observed = "foreground=$focusId, player active=$inPlayer, focused row=$($row.Current.HasKeyboardFocus), pending=$requested, title=$($app.MainWindowTitle)"
+        if ($history.Count -eq 0 -or $observed -cne $history[$history.Count-1]) {
+            $history.Add($observed)
+            $owner = Get-Process -Id $focusId -ErrorAction SilentlyContinue
+            Write-Host "$dpi DPI list Enter +$($elapsed.ElapsedMilliseconds)ms ($($owner.ProcessName)) $observed"
+        }
+        if ($app.MainWindowTitle.StartsWith("$firstName  ・  再生中")) { return $true }
+        foreach ($reason in $mediaErrors) {
+            if (Find-NamedElement $window $reason) { throw "Media error after list Enter: $reason" }
+        }
+    } 'first movie after pressing list Enter once' 33 | Out-Null
     Wait-ForSwitch $video
     $slider = Get-PlayerRange '再生位置'
     $started = $slider.Current.Value
@@ -311,7 +335,10 @@ function Test-InputSequence([switch]$JapaneseIME,[switch]$EnterControl) {
     }
     Write-Host "Ready for Explorer"
     Test-ExplorerDrop
-    if ($EnterControl) { Test-DeliberateEnter }
+    if ($EnterControl) {
+        if ($pickerWatch) { [void]$pickerWatch.Change(60000, -1) }
+        Test-DeliberateEnter
+    }
     [InputDesktop]::Raise($handle, $app.Id, $false)
 }
 
