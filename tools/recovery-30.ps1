@@ -145,6 +145,23 @@ function Test-Notice([bool]$Corrupt) {
     if ($Corrupt) { Assert-Visible $cacheError }
 }
 
+function Test-RecoveryRoute([string]$Route) {
+    # Read only the in-app preview. No clipboard request or copy operation.
+    $version = (Get-Content -Raw -LiteralPath 'VERSION').Trim()
+    $revision = (Get-Content -Raw -LiteralPath "$folder/SOURCE.txt").Trim()
+    Invoke-PlayerMenuItem 'バージョン情報'
+    Use-PlayerWindow 'バージョン情報' {
+        Invoke-PlayerButton '診断情報を表示'
+        Assert-Visible "Niconeon MyGo v$version"
+        Assert-Visible "コミット　$revision"
+        Assert-Visible '再生方式　Windows Media Foundation / Direct3D 11'
+        Assert-Visible "再生経路　$Route"
+        Assert-Visible '段階　再生中'
+        Assert-Visible 'エラー分類　なし'
+        Save-Player 'route'
+    }
+}
+
 $lock = $null
 $denied = $false
 $settingsDir = Split-Path -Parent $settings
@@ -210,6 +227,10 @@ try {
     if ($Mode -ne 'restart') { Test-Notice ($Mode -in 'denied','recover') }
     Save-Player 'initial'
     Test-AV 'initial' $initial
+    if ($Mode -eq 'absent') {
+        Test-RecoveryRoute 'ファイル選択'
+        Test-Notice $false
+    }
 
     if ($Mode -in 'denied','recover') {
         if ($Mode -eq 'denied') {
@@ -268,6 +289,9 @@ try {
             Save-Player 'offline'
             Test-AV 'offline reload with damaged cache' 1.5
         } else {
+            Test-RecoveryRoute '起動時に指定'
+            Test-Notice $true
+            Assert-Visible $writeError
             icacls.exe $settingsDir /remove:d '*S-1-1-0' | Out-Null
             if ($LASTEXITCODE) { throw 'Failed to restore temporary settings permissions' }
             $denied = $false
@@ -302,6 +326,11 @@ try {
         Invoke-PlayerButton '再生'
         Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
         Test-AV 'after seek and retry or restart' 1.25
+        if ($Mode -eq 'restart') {
+            Test-RecoveryRoute '起動時に指定'
+            Assert-Visible $saved
+            Assert-Visible $network
+        }
     }
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne $expectedExit) {
         throw "Expected exit $expectedExit, got $($app.ExitCode)"

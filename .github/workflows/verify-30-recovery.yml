@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e9151c60c384544b4162b6e5452f5a6e3dee1d9e
+          ref: a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01
           path: target
           persist-credentials: false
       - name: Provision a temporary signed audio endpoint on the disposable VM
@@ -61,11 +61,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ((git rev-parse HEAD) -ne 'e9151c60c384544b4162b6e5452f5a6e3dee1d9e') { throw 'Wrong main revision' }
-          gh run download 49757089916 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
+          if ((git rev-parse HEAD) -ne 'a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01') { throw 'Wrong main revision' }
+          gh run download 49761604291 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $hash = (Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash
-          if ($hash -ne '84d9831eac8c0601cae698ae4849d7041f7c2334b2854d62ddd65a6f36e04efd') { throw 'Unexpected CI ZIP checksum' }
+          if ($hash -ne '09c839734a6ad1ad456e59cba367b666994ec268232e56c16efd787370f44fc1') { throw 'Unexpected CI ZIP checksum' }
           Write-Output "Verified SHA256 $hash, expected source $(git rev-parse HEAD)"
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
       - name: Run isolated loopback, playback and persistence tests
