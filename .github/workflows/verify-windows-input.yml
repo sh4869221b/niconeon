@@ -1,4 +1,4 @@
-name: Windows 11 Ctrl+O after startup or timeout (issue 28)
+name: Server x64 Ctrl+O after startup or timeout (issue 28)
 on:
   push:
     branches: [codex/verify-28-windows-input]
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [windows-11-arm]
+        image: [windows-2025]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 15
     steps:
