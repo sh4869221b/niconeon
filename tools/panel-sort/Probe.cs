@@ -1,4 +1,4 @@
-// Read-only observer for the verified release on GitHub-hosted Windows.
+// Verify the extracted EXE on GitHub-hosted Windows with a new scroll and click.
 // Never touch the user's desktop or files. Only capture this process's visible list.
 using System;
 using System.Collections.Generic;
@@ -95,7 +95,8 @@ class Probe {
         selection = small ? null : (descending ? "080.mp4" : "047.mp4");
         var initial = new Panel { version=1, folder=dir, visible=true, column=0, descending=descending, width=260, top=files[target], selected=small ? null : files[selection] };
         var seed=json.Deserialize<Dictionary<string,object>>(json.Serialize(initial));
-        if (small) seed.Remove("selected");
+        seed.Remove("selected");
+        if (!small) seed.Remove("top");
         if(!chain || !File.Exists(path)) File.WriteAllText(path, json.Serialize(seed));
         File.Copy(path, Path.Combine(output, prefix + "-seed.json"));
     }
@@ -123,7 +124,7 @@ class Probe {
         throw new Exception("timeout: " + why);
     }
     static string Dir(bool down) { return down ? "降順" : "昇順"; }
-    static View Open(bool descending) {
+    static View Open(bool descending, bool initial=false) {
         string args="--profile-dir \"" + profile + "\"";
         if(chain) args+=" --demo \"" + Path.Combine(dir,"合成 動画.mp4") + "\"";
         player = Process.Start(new ProcessStartInfo(exe, args) {
@@ -143,7 +144,7 @@ class Probe {
         clip=box;
         area=new Rectangle((int)Math.Ceiling(box.Left)+1,(int)Math.Ceiling(box.Top)+1,(int)box.Width-25,(int)box.Height-3);
         var first=ReadRows();
-        Wait(delegate { return Find(Dir(descending)) != null && Find("現在のフォルダー " + dir) != null && Find(count+" 件") != null && Find(small ? "選択 0 件" : "選択 1 件") != null; }, "UI settings and count");
+        Wait(delegate { return Find(Dir(descending)) != null && Find("現在のフォルダー " + dir) != null && Find(count+" 件") != null && Find(small || initial ? "選択 0 件" : "選択 1 件") != null; }, "UI settings and count");
         Wait(delegate { return Foreground(); }, "foreground");
         if(chain) {
             AE pause=null;
@@ -272,19 +273,58 @@ class Probe {
         Require(end.selected.id==expected.selected.id,"wheel altered selection");
         return choice;
     }
+    static void OwnPoint(int x, int y) {
+        Require(Foreground() && SetCursorPos(x,y),"mouse position");
+        Thread.Sleep(40);
+        long p; uint owner;
+        Require(Foreground() && GetCursorPos(out p) && GetWindowThreadProcessId(WindowFromPoint(p),out owner)!=0 && owner==player.Id,"unexpected mouse target");
+    }
+    static void FreshChoice(bool down, View first) {
+        Require(first.top==(down ? "127.mp4" : "000.mp4") && first.selected==null, "not a fresh list");
+        int x=area.Left+35, y=area.Top+120;
+        OwnPoint(x,y);
+        var wheel=new Input {mouseData=-15*120, flags=0x0800};
+        Require(SendInput(1,new [] {wheel},Marshal.SizeOf(typeof(Input)))==1,"wheel failed");
+        Wait(delegate { return Hit(3)!=null && Hit(3)!=first.top; }, "wheel movement");
+        Thread.Sleep(300);
+        var moved=ReadRows();
+        // Keep the probe point strictly inside a partially visible first row.
+        if (moved.firstHeight<=5) {
+            wheel.mouseData=120;
+            Require(Foreground() && SendInput(1,new [] {wheel},Marshal.SizeOf(typeof(Input)))==1,"fine wheel failed");
+            Thread.Sleep(300);
+            moved=ReadRows();
+        }
+        int index=int.Parse(Path.GetFileNameWithoutExtension(moved.top));
+        Require(index>=18 && index<=109 && moved.selected==null && Hit(3)==moved.top, "not in the middle " + moved);
+        target=moved.top;
+        selection=(index+(down ? -4 : 4)).ToString("D3")+".mp4";
+        var choice=Find("ファイル "+selection);
+        Require(choice!=null && !choice.Current.IsOffscreen,"file to select not visible");
+        var box=choice.Current.BoundingRectangle;
+        Require(box.Height>=30 && clip.Contains(box.Left+35, box.Top+box.Height/2), "choice out of bounds");
+        int cy=(int)(box.Top+box.Height/2);
+        OwnPoint(x,cy);
+        Require(Hit(cy-area.Top)==selection,"incorrect click target");
+        var clicks=new [] {new Input {flags=2},new Input {flags=4}};
+        Require(SendInput(2,clicks,Marshal.SizeOf(typeof(Input)))==2,"click failed");
+        Wait(delegate { return Find("選択 1 件")!=null && FastView().selected==selection; }, "one selection");
+        Log("wheel and single click from " + first + " to " + ReadRows());
+    }
     static void Run(string mode, int index, bool descending) {
         chain=mode=="chain";
         prefix=String.Format("{0:D2}-{1}-{2}",index,mode,descending ? "down" : "up");
         Setup(descending);
         time=Stopwatch.StartNew();
-        View first=Open(descending);
+        View first=Open(descending,true);
+        if (!small) FreshChoice(descending,first);
         Log("initial " + first);
         Thread.Sleep(150);
         var before=ReadRows();
         before.pixel=WritePicture(Picture(),"before");
         Log("before " + before);
         CheckRows(before,descending);
-        Require(first.top==target && before.top==target && before.selected==selection, "fixture didn't start at distinct anchors");
+        Require((!small || first.top==target) && before.top==target && before.selected==selection, "fixture didn't start at distinct anchors");
         bool sort=mode!="control";
         bool finalDown=sort ? !descending : descending;
         var button=(InvokePattern)Find(Dir(descending)).GetCurrentPattern(InvokePattern.Pattern);
@@ -292,6 +332,10 @@ class Probe {
             Wait(delegate { var sanity=FastView(); return sanity.top==before.top && sanity.selected==before.selected; },"point check");
         }
         View early=null, last=null;
+        string rawPrior=File.ReadAllText(path);
+        Panel prior=json.Deserialize<Panel>(rawPrior);
+        File.WriteAllText(Path.Combine(output,prefix+"-prior.json"),rawPrior);
+        Log("before sort on disk top=" + prior.top + " selected=" + prior.selected);
         time.Restart();
         long directionAt=-1;
         if (sort) {
@@ -336,13 +380,16 @@ class Probe {
         CheckRows(stable,finalDown);
         View reveal=null;
         if(!small && stable.selectedHeight==0) reveal=Reveal(finalDown,next);
-        var record=new { prefix, directionAt, sampleAt, closeAt, first, before, early, last, atClose, pixel, saved, restart, stable, next, reveal };
+        var record=new { prefix, prior, directionAt, sampleAt, closeAt, first, before, early, last, atClose, pixel, saved, restart, stable, next, reveal };
         File.AppendAllText(Path.Combine(output,"results.ndjson"),json.Serialize(record)+"\n");
         Log(String.Format("RESULT pre={0} early={1} lastUIA={2} pixels={3} save={4} firstRestart={5} settled={6} reSave={7} selected={8}/{9}/{10}/{11}",
           before.top,early==null?"-":early.top,last==null?"-":last.top,pixel=="-"?"-":pixel==before.pixel?"old":"changed",saved.top,restart.top,stable.top,next.top,before.selected,saved.selected,restart.selected,next.selected));
         Require(restart.top==stable.top && stable.top==next.top.name, "first view did not persist");
         if (small) Require(stable.top==(sort?other:target) && stable.visibleRows==2, "two-row layout");
-        else Require(stable.top==saved.top.name, "unexpected middle restore");
+        else {
+            Require(stable.top==saved.top.name, "unexpected middle restore");
+            Require(next.selected.id==saved.selected.id,"changed choice on restart");
+        }
         if (mode=="settled" || mode=="drawn" || mode=="control") Require(saved.top.name==last.top,"stable view did not save");
     }
     [MTAThread] static int Main(string[] args) {

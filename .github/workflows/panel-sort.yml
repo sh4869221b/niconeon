@@ -1,7 +1,7 @@
-name: "Panel sort | public Windows ZIP and restart"
+name: "Panel sort | fresh wheel and selection in the public ZIP"
 on:
   push:
-    branches: ['verify/84-panel-sort-windows']
+    branches: ['verify/84-panel-sort-live']
     paths: ['.github/workflows/panel-sort.yml', 'tools/panel-sort/**']
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        folder: [two, middle]
+        folder: [middle]
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -25,28 +25,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: panel-${{ matrix.folder }}
+          name: fresh-release-${{ matrix.folder }}
           path: dist/probe
           if-no-files-found: warn
           retention-days: 14
-  boundary:
-    if: github.repository_id == '1496335049' && !github.event.deleted
-    runs-on: windows-2025
-    timeout-minutes: 12
-    env:
-      CGO_ENABLED: "0"
-      GOARCH: amd64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-      - name: Deliver or hold the real sort callback before the next Windows test frame
-        run: |
-          git diff --exit-code a77ef5454b817385d71323b1987f60d13b1d27b7 HEAD -- '*.go' go.mod go.sum ':!tools/panel-sort'
-          if ($LASTEXITCODE) { throw 'Product sources changed' }
-          Copy-Item tools/panel-sort/stages_test.go panel_sort_boundary_windows_test.go
-          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector' -count=1 -v -run '^TestPanelSortBoundary$' .
