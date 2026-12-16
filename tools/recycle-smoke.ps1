@@ -120,13 +120,14 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
     $fileLabels = $names | ForEach-Object { if ($_ -ceq $names[0]) { "フォルダー項目 $_" } else { "ファイル $_" } }
     $details = $names | ForEach-Object { if ($_ -ceq $names[0]) { "フォルダー　$_" } else { "ファイル　$_" } }
     $child = Join-Path $paths[0] $nested
-    New-Item -ItemType Directory -Path $root,$env:APPDATA,$paths[0] | Out-Null
-    if ($Mode -eq 'unrelated') { Start-Sleep -Milliseconds 20 }
-    New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($child)) | Out-Null
-    foreach ($f in @($child) + $paths[1..4]) { [IO.File]::Copy($clip,$f) }
-    if ($Mode -eq 'unrelated') {
-        Write-Host "Created fixture directory enumeration $([IO.DirectoryInfo]::new($root).GetDirectories()[0].LastWriteTimeUtc.ToFileTimeUtc())"
-    }
+    # Publish the completed tree in one rename. Adding Child after the
+    # parent appears can leave the NTFS listing with an older write time
+    # than the directory handle, even before the app opens the panel.
+    $stage = Join-Path $folder "Stage-$seed"
+    $payload = Join-Path $stage $nested
+    New-Item -ItemType Directory -Path $root,$env:APPDATA,$stage,([IO.Path]::GetDirectoryName($payload)) | Out-Null
+    foreach ($f in @($payload) + $paths[1..4]) { [IO.File]::Copy($clip,$f) }
+    [IO.Directory]::Move($stage,$paths[0])
     $isParent = $Mode.StartsWith('parent')
     $unrelated = $Mode -in 'unrelated','replaced','denied','junction'
     $playing = if ($isParent) { $child } else { $paths[1] }
@@ -157,9 +158,6 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
         if ($rowHeight -lt 24) { throw 'Missing or clipped fixture row' }
         Write-Host "$Mode folder height $($first.Current.BoundingRectangle.Height), file height $($file.Current.BoundingRectangle.Height)"
         if ($Mode -eq 'unrelated') { $firstPicture = Read-RecyclePicture }
-        if ($Mode -eq 'unrelated') {
-            Write-Host "Listed fixture directory enumeration $([IO.DirectoryInfo]::new($root).GetDirectories()[0].LastWriteTimeUtc.ToFileTimeUtc())"
-        }
         $from = (Get-PlayerRange '再生位置').Current.Value
         $clock = [Diagnostics.Stopwatch]::StartNew()
         if ($Mode -eq 'unrelated') {
@@ -260,11 +258,6 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
         if (!$app.HasExited -and $window) {
             $nodes = $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
             Write-Host "Case $Mode, visible controls" (($nodes | ForEach-Object { $_.Current.Name }) -join ' / ')
-            if ($Mode -eq 'unrelated' -and (Test-Path -LiteralPath $paths[0])) {
-                Write-Host "Rejected fixture directory enumeration $([IO.DirectoryInfo]::new($root).GetDirectories()[0].LastWriteTimeUtc.ToFileTimeUtc())"
-                $env:NICONEON_RECYCLE_FIXTURE = $root
-                go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_fixture_probe' -count=1 -v -run '^TestRecycleFixtureSnapshot$' .
-            }
         }
         throw
     } finally {

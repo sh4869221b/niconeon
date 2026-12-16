@@ -36,15 +36,6 @@ jobs:
         run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
       - name: Build portable ZIP and SHA-256
         run: ./tools/package.ps1
-      - name: Compare synthetic directory snapshots
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_fixture_probe' -count=1 -v -run '^TestRecycleFixtureSnapshot$' . | Tee-Object -FilePath dist/snapshots.txt
-      - name: Save snapshot comparison
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Snapshot-comparison
-          path: dist/snapshots.txt
-          if-no-files-found: error
-          retention-days: 1
       - name: Test Recycle Bin and restore with the extracted EXE
         run: ./tools/recycle-smoke.ps1
       - name: Test playback rate across extracted EXE restarts
