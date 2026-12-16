@@ -1,4 +1,4 @@
-param([ValidateSet(0,96,144)][int]$InputDPI = 0,[switch]$DropOnExe,[switch]$MovieKit)
+param([ValidateSet(0,96,144)][int]$InputDPI = 0,[switch]$DropOnExe,[switch]$MovieKit,[switch]$LiveScale)
 # Test Explorer's default Open action on the actual extracted executable,
 # in a Japanese directory. Only the temporary GitHub runner's profile is used.
 . "$PSScriptRoot/windows-input-smoke.ps1" -DefinitionsOnly
@@ -102,6 +102,62 @@ function Confirm-PlayerFile([string]$Path,[switch]$Cancel) {
             [InputDesktop]::Press($dialogHandle,$app.Id,13,0)
         }
     } finally { Set-Clipboard -Value '' }
+}
+
+function Test-LiveScale {
+    if ([PlayerDisplay]::GetDpiForWindow($handle) -ne 96 -or [PlayerDisplay]::Scale() -ne 0) { throw 'Need 100% initial scale' }
+    Wait-ForControl { if ($position.Current.Value -gt 3.3) { $true } } 'advance before pause' 6 | Out-Null
+    Invoke-PlayerButton '一時停止'
+    $title = Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $app.MainWindowTitle } } 'initial pause' 5
+    Start-Sleep -Milliseconds 350
+    $anchor = (Get-PlayerRange '再生位置').Current.Value
+    Invoke-PlayerMenuItem '本文フィルター'
+    Wait-InputText ''
+    $draft = '表示倍率　日本語・🌸'
+    Set-Clipboard -Value $draft
+    $original = [PlayerDisplay]::Scale()
+    try {
+        Send-InputKey 86 17
+        Wait-InputText $draft
+        foreach ($name in 'initial','larger','restored') {
+            $target = if ($name -eq 'larger') { 144 } else { 96 }
+            if ($name -ne 'initial') {
+                [PlayerDisplay]::SetScale($original+($target-96)/24)
+            }
+            Wait-ForControl { if ([PlayerDisplay]::GetDpiForWindow($handle) -eq $target) { $true } } "live $target DPI" 7 | Out-Null
+            Start-Sleep -Milliseconds 1000
+            Write-Host "$name $target DPI $(Get-InputState)"
+            Wait-InputText $draft
+            $editor = Find-NamedElement $window '正規表現'
+            $fieldBox = $editor.Current.BoundingRectangle
+            $buttonBox = (Find-NamedElement $window '追加').Current.BoundingRectangle
+            $box = $window.Current.BoundingRectangle
+            if ($fieldBox.Width -le 0 -or $fieldBox.Height -le 0 -or
+                $fieldBox.Right -gt $buttonBox.Left -or $fieldBox.Left -lt $box.Left -or
+                $buttonBox.Right -gt $box.Right -or $fieldBox.Top -lt $box.Top -or $fieldBox.Bottom -gt $box.Bottom) {
+                throw 'Bad field or button placement'
+            }
+            $app.Refresh()
+            if ($app.MainWindowTitle -cne $title -or (Test-Path -LiteralPath $filters) -or
+                !(Find-NamedElement $window '0 / 32 件')) { throw 'Unexpected submission or playback change' }
+            Write-Host "$name $target DPI player $box, field $fieldBox, add $buttonBox, exact pending clipboard text, no refocus"
+            Save-InputView "live-$name"
+            Send-InputKey 9
+            Wait-PresetFocus '追加'
+            Send-InputKey 9 16
+            Wait-InputText $draft
+            Write-Host "$name $target DPI Tab and Shift+Tab round trip"
+        }
+        Send-InputKey 27
+        Wait-PresetFocus 'メニュー'
+        $app.Refresh()
+        if ((Get-PlayerRange '再生位置').Current.Value -ne $anchor -or $app.MainWindowTitle -cne $title -or
+            (Test-Path -LiteralPath $filters)) { throw 'Changed playback or filter after the live scale test' }
+        Write-Host "Live 96 -> 144 -> 96 DPI on player $($app.Id) retained the Unicode draft, Tab, Shift+Tab and Esc, no file, same paused position $anchor"
+    } finally {
+        Set-Clipboard -Value ''
+        [PlayerDisplay]::SetScale($original)
+    }
 }
 
 if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Unexpected pre-existing player' }
@@ -332,7 +388,8 @@ Test-DisplayScales {
                 }
             }
             $position = $slider
-            Test-InputSequence -JapaneseIME -EnterControl
+            if ($LiveScale) { Test-LiveScale }
+            else { Test-InputSequence -JapaneseIME -EnterControl }
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Player did not close normally' }
         $code = [uint32]0
