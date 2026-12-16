@@ -1,0 +1,226 @@
+# Run only on the isolated runner with the source-verified, extracted ZIP.
+param([switch]$CompareRelease)
+. "$PSScriptRoot/smoke.ps1" -PrepareOnly
+. "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
+. "$PSScriptRoot/player-display.ps1"
+
+$captures = New-Item -ItemType Directory -Path 'dist/player-controls' -Force
+if ($CompareRelease) {
+    $old = Join-Path $folder 'baseline'
+    $url = 'https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.11/NiconeonMyGo-0.1.11-win-x64.zip'
+    Invoke-WebRequest -Uri $url -OutFile "$old.zip"
+    if ((Get-FileHash "$old.zip").Hash -ne '1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39') {
+        throw 'Unexpected v0.1.11 package'
+    }
+    Expand-Archive -LiteralPath "$old.zip" -DestinationPath $old
+}
+
+function Get-PlayerControl([string]$Name) {
+    Wait-ForControl { Find-NamedElement $window $Name } $Name 5
+}
+
+function Click-PlayerControl([string]$Name, [double]$At = 0.5) {
+    $r = (Get-PlayerControl $Name).Current.BoundingRectangle
+    $x = $r.X + $r.Width*$At
+    $y = $r.Y + $r.Height/2
+    [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+}
+
+function Save-PlayerView([string]$Layout) {
+    if ($window.Current.ProcessId -ne $app.Id -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+        throw 'Expected active demo window'
+    }
+    $r = [PlayerDisplay]::Client($handle, $app.Id)
+    $image = [Drawing.Bitmap]::new($r.Width, $r.Height)
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {
+        $graphics.CopyFromScreen($r.X, $r.Y, 0, 0, $image.Size)
+        $image.Save((Join-Path $captures.FullName "$mode-$dpi-$Layout.png"), [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $graphics.Dispose()
+        $image.Dispose()
+    }
+}
+
+function Resize-PlayerView([int]$Width, [int]$Height) {
+    [TrialWindow]::Resize($app.Id, $handle, 24, 24, $Width*$scale, $Height*$scale)
+    Wait-ForControl {
+        $bounds = $window.Current.BoundingRectangle
+        $menu = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle
+        if ($bounds.Width -eq $Width*$scale -and $menu -and $bounds.Contains($menu) -and
+            $bounds.Right - $menu.Right -lt 32*$scale) { $true }
+    } "resized $Width x $Height" 5 | Out-Null
+}
+
+function Test-PlayerView([string]$Layout, [switch]$Split, [switch]$Full) {
+    $fullAction = if ($Full) { '全画面を終了' } else { '全画面にする' }
+    Get-PlayerControl '再生' | Out-Null
+    Wait-PresetValue '再生速度' '2×' | Out-Null
+    Get-PlayerControl '0:00 / 0:16' | Out-Null
+    $bounds = $window.Current.BoundingRectangle
+    $panel = Find-NamedElement $window 'ファイル一覧'
+    if ([bool]$panel -ne [bool]$Split -or [TrialWindow]::CoversScreen($bounds.Width, $bounds.Height) -ne [bool]$Full) {
+        throw "Wrong window or file panel in $Layout"
+    }
+    $left = if ($Split) { $panel.Current.BoundingRectangle.Right } else { $bounds.Left }
+    $names = '開く','弾幕','メニュー','再生','再生位置','0:00 / 0:16','再生速度','消音','音量'
+    if (!$Baseline) { $names += $fullAction }
+    $rects = @{}
+    foreach ($name in $names) {
+        $item = (Get-PlayerControl $name).Current
+        $r = $item.BoundingRectangle
+        if (!$bounds.Contains($r) -or $r.Left -lt $left -or $r.Width -lt 30*$scale -or $r.Height -lt 12*$scale -or
+            $item.IsOffscreen -or !$item.IsEnabled) { throw "Clipped $name at $r" }
+        if (!$Baseline -and $name -ne '0:00 / 0:16') {
+            if (!$item.IsKeyboardFocusable -or ($name -ne '再生位置' -and !$item.HelpText.Contains($name))) {
+                throw "Missing focus or help for $name ($($item.HelpText))"
+            }
+        }
+        foreach ($other in $rects.Keys) {
+            if ($r.IntersectsWith($rects[$other])) { throw "$name overlaps $other" }
+        }
+        $rects[$name] = $r
+    }
+    foreach ($other in 'コメント一覧・NGユーザー','設定') {
+        if (Find-NamedElement $window $other) { throw "$other permanently visible" }
+    }
+    $seek = $rects['再生位置']
+    $width = $rects['再生'].Width + $rects['消音'].Width
+    if (!$Baseline) { $width += $rects[$fullAction].Width }
+    if (!$Baseline -and ($width -gt 120*$scale -or $seek.Width -lt 90*$scale)) { throw 'Buttons or seek width' }
+    if ((Get-PlayerRange '再生位置').Current.Value -ne 0 -or (Get-PlayerRange '音量').Current.Value -ne 50) {
+        throw 'Expected paused demo at 0s and 50% volume'
+    }
+    [TrialDrop]::Move($app.Id, ($left+$bounds.Right)/2, $bounds.Y+$bounds.Height/2)
+    Start-Sleep -Milliseconds 250
+    Write-Host "$mode $dpi DPI $Layout $bounds, buttons $width px, seek $seek, clock $($rects['0:00 / 0:16']), 2x"
+    Save-PlayerView $Layout
+}
+
+function Test-IconInput([string]$Layout) {
+    Click-PlayerControl '再生'
+    Wait-ForControl {
+        if ((Find-NamedElement $window '一時停止').Current.HelpText -eq '一時停止（Space）' -and
+            (Get-PlayerRange '再生位置').Current.Value -gt 0) { $true }
+    } 'playing with pause action' 4 | Out-Null
+    Click-PlayerControl '一時停止'
+    Wait-PresetFocus '再生'
+    Click-PlayerControl '消音'
+    Wait-PresetFocus '消音解除'
+    if ((Get-PlayerControl '消音解除').Current.HelpText -ne '消音解除（M）') { throw 'Stale mute help' }
+    Click-PlayerControl '消音解除'
+    Click-PlayerControl '音量' 0.3
+    $volume = Get-PlayerRange '音量'
+    if ($volume.Current.Value -ge 40 -or $volume.Current.Value -le 0) { throw 'Volume click missed' }
+    Click-PlayerControl '音量'
+    Wait-ForControl {
+        if ($volume.Current.Value -eq 50) { return $true }
+        $volume.SetValue(50)
+    } 'volume back to 50%' 5 | Out-Null
+    Click-PlayerControl '弾幕'
+    Test-DanmakuState 'Off'
+    if ((Get-PlayerControl '弾幕').Current.HelpText -ne '弾幕を表示する') { throw 'Stale danmaku help' }
+    Send-PresetKey Space
+    Wait-ForControl { if ((Get-DanmakuToggle).Current.ToggleState -eq 'On') { $true } } 'comments on' 5 | Out-Null
+    Click-PlayerControl '再生位置'
+    Wait-PresetFocus '再生位置'
+    $position = Get-PlayerRange '再生位置'
+    Wait-ForControl { if ([Math]::Abs($position.Current.Value - 8) -lt 0.2) { $true } } 'seek midpoint' 5 | Out-Null
+    Send-PresetKey Home
+    Wait-ForControl { if ($position.Current.Value -eq 0) { $true } } 'Home' 5 | Out-Null
+    foreach ($name in '再生速度','消音','音量') {
+        Send-PresetKey Tab
+        Wait-PresetFocus $name
+        if ($name -eq '消音') {
+            Send-PresetKey Space
+            Wait-PresetFocus '消音解除'
+            Send-PresetKey Enter
+            Wait-PresetFocus '消音'
+        }
+    }
+    Send-PresetKey M
+    Get-PlayerControl '消音解除' | Out-Null
+    Send-PresetKey M
+    Get-PlayerControl '消音' | Out-Null
+    if ($position.Current.Value -ne 0 -or !$app.MainWindowTitle.Contains('一時停止')) { throw 'Key leaked to player' }
+    Send-PresetKey Tab
+    $action = if ($Layout -eq 'full') { '全画面を終了' } else { '全画面にする' }
+    Wait-PresetFocus $action
+    Write-Host "$Layout mouse, Space, Enter, M, Home and Tab to $action passed"
+}
+
+function Test-PlayerWindows {
+    foreach ($name in '設定','コメント一覧') {
+        $bounds = $window.Current.BoundingRectangle
+        [TrialDrop]::RightClick($app.Id, $bounds.X+$bounds.Width*0.65, $bounds.Y+$bounds.Height/2)
+        $command = if ($name -eq '設定') { $name } else { 'コメント一覧・NGユーザー' }
+        Click-PlayerControl $command
+        Wait-PlayerMenuClosed
+        $child = Wait-PlayerWindow $name
+        Write-Host "Right-click $name in separate window $child, owner $handle"
+        [PresetKeys]::Press($app.Id, $child, 'Escape')
+        Wait-PlayerWindowClosed $name
+    }
+}
+
+function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
+    $env:APPDATA = $env:LOCALAPPDATA = Join-Path $folder "$mode-$dpi"
+    New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
+    $app = Start-Process -FilePath $Path -WorkingDirectory $folder -ArgumentList ('--demo "{0}"' -f $clip) -PassThru
+    $watch = [TrialPicker]::Watch($app)
+    try {
+        $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'demo player'
+        $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+        $actual = [PlayerDisplay]::GetDpiForWindow($handle)
+        if ($actual -ne $dpi) { throw "Expected $dpi DPI, window got $actual" }
+        Pause-AtStart -Exact | Out-Null
+        Resize-PlayerView 940 560
+        Select-Speed '2×'
+        Test-PlayerView 'normal'
+        if (!$Baseline) {
+            Test-IconInput 'normal'
+            Start-Sleep -Milliseconds 600
+            Save-PlayerView 'focus'
+            Test-PlayerWindows
+        }
+        Resize-PlayerView 640 400
+        Test-PlayerView 'narrow'
+        if (!$Baseline) { Test-IconInput 'narrow' }
+        Invoke-PlayerMenuItem 'ファイルパネル'
+        Get-PlayerControl 'ファイル一覧' | Out-Null
+        Test-PlayerView 'split' -Split
+        if (!$Baseline) {
+            Test-IconInput 'split'
+            Click-PlayerControl '全画面にする'
+            Get-PlayerControl '全画面を終了' | Out-Null
+        } else { Send-PresetKey F11 }
+        Wait-ForControl {
+            $r = $window.Current.BoundingRectangle
+            if ([TrialWindow]::CoversScreen($r.Width, $r.Height) -and !(Find-NamedElement $window 'ファイル一覧')) { $true }
+        } 'full screen without panel' 5 | Out-Null
+        Test-PlayerView 'full' -Full
+        if (!$Baseline) {
+            Test-IconInput 'full'
+            Send-PresetKey Enter
+            Get-PlayerControl '全画面にする' | Out-Null
+            Get-PlayerControl 'ファイル一覧' | Out-Null
+            Send-PresetKey F11
+            Get-PlayerControl '全画面を終了' | Out-Null
+            Click-PlayerControl '全画面を終了'
+            Get-PlayerControl 'ファイル一覧' | Out-Null
+            Test-PlayerView 'restored' -Split
+        }
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw "Bad exit for $Mode" }
+    } finally {
+        $watch.Dispose()
+        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+        $app.Dispose()
+    }
+}
+
+Test-DisplayScales {
+    param($dpi)
+    $scale = $dpi/96.0
+    if ($CompareRelease) { Test-PlayerPackage "$old/NiconeonMyGo.exe" 'v0.1.11' -Baseline }
+    Test-PlayerPackage $exe 'icons'
+}

@@ -361,10 +361,10 @@ func (a *application) draw(c *ui.Context) {
 		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "")
 		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
 		if p := a.current; p != nil {
-			ui.Row(c).FillWidth().Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
-					a.choose()
-				}
+			ui.Row(c).FillWidth().Padding(3, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+				// Let the NG drop target expand into the filename without
+				// covering the danmaku toggle or moving it during a drag.
+				a.drawHeaderButtons(c, p)
 				// Keep a rejected switch within the header so the active
 				// picture and its comments retain their size and position.
 				ui.Column(c).Grow(1).MinWidth(0).Height(38).Justify(ui.Center).Children(func() {
@@ -377,10 +377,6 @@ func (a *application) draw(c *ui.Context) {
 						ui.Text(c, status).FillWidth().SingleLine().FontSize(12).Role(ui.RoleStatus).Tooltip(status)
 					}
 				})
-				visible := p.visible
-				if ui.Checkbox(c, &visible, "弾幕").Changed() {
-					a.setDanmakuVisible(visible)
-				}
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
 			a.drawPlayer(c, p, menuOpen, showPanel)
@@ -490,12 +486,8 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		a.setTitle("一時停止")
 	}
 	duration := s.Duration()
-	ui.Row(c).FillWidth().Padding(8, 12).Gap(9).Wrap().AlignItems(ui.Center).Children(func() {
-		play := "再生"
-		if s.Playing() {
-			play = "一時停止"
-		}
-		if playerToggleButton(c, ui.Button(c, play).Width(90).Tooltip("Space")) {
+	ui.Row(c).FillWidth().Padding(5, 12, 3, 12).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+		if playerToggleButton(c, playButton(c, s.Playing())) {
 			p.toggle()
 			c.Invalidate()
 		}
@@ -518,28 +510,19 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		ui.Text(c, formatPlaybackTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
 		drawRateAndAudio := func() {
 			a.drawRate(c, "再生速度")
-			label := "消音"
-			if a.muted {
-				label = "消音解除"
-			}
-			if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
+			if playerToggleButton(c, a.muteButton(c)) {
 				a.toggleMute(s)
 				c.Invalidate()
 			}
 			volume := a.volume * 100
-			if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
+			if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip("音量 " + strconv.Itoa(int(volume+0.5)) + "%").Changed() {
 				a.volume = volume / 100
 				a.applyAudio(s)
 			}
+			a.drawFullScreenButton(c)
 		}
-		// Keep speed, mute and volume together when the panel leaves too
-		// little room for a single line. Preserve the original wrapping
-		// and seek range for long videos with the panel hidden.
-		if showPanel {
-			ui.Row(c).Gap(9).AlignItems(ui.Center).Children(drawRateAndAudio)
-		} else {
-			drawRateAndAudio()
-		}
+		// Wrap the whole group below the seek bar and clock in a narrow pane.
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawRateAndAudio)
 	})
 	if p.rateNotice != "" {
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()
