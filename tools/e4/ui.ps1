@@ -374,7 +374,7 @@ function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$
                     Wait-ForControl {
                         if (![IO.File]::Exists("$local\file-panel.json")) { return }
                         $panelState = Read-Json "$local\file-panel.json"
-                        if ($panelState.visible -and $panelState.descending -and $panelState.top.name -and $panelState.folder -eq $media) { $true }
+                        if ($panelState.visible -and $panelState.descending -and $panelState.top.name -ceq [IO.Path]::GetFileName($movie) -and $panelState.folder -eq $media) { $true }
                     } 'sorted panel committed by the application' 10 | Out-Null
                 }
             }

@@ -3,8 +3,7 @@ on:
   push:
     branches: ['verify/31-scoop-lifecycle-20261216']
     paths: ['.github/workflows/e4-scoop.yml', 'tools/e4/**']
-permissions:
-  contents: read
+permissions: {}
 jobs:
   lifecycle:
     if: github.repository_id == '1496335049' && !github.event.deleted
@@ -15,16 +14,31 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - name: Stage only test scripts and the synthetic movie
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /tools/e4/
-            /testdata/silent.mp4
+      - name: Stage only test scripts and the synthetic movie without Git or a source checkout
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $base = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA"
+          $files = @{
+            'tools/e4/check.ps1' = 'b5047c5ce0964dc7150da3f8360f997ec8c9dd7cb5699d4e2618c850b5be60c6'
+            'tools/e4/packages.ps1' = 'e4f1254f1e70133c38911ecd2dc6171656ce740a9a01c9745c1afe1d03b3838e'
+            'tools/e4/runner.ps1' = '980701d3a8771f880f3944b28e2592985ed35499a1e11c52f7dde9e263cbc898'
+            'tools/e4/scoop-command.ps1' = '3712fa9e8d6418e0f8b244ef4a8f219c10006ddc96137fbe69eef78f510bac8e'
+            'tools/e4/ui.ps1' = 'eefffd17b8cde827bd2e542178dbf58568ab81b7f592ff2434e2e97184366409'
+            'testdata/silent.mp4' = '00ef83586e440c59e7946d94490c2d5b64933dfbe795e82a87a314e24bf57ec1'
+          }
+          New-Item -ItemType Directory -Path 'tools/e4','testdata' | Out-Null
+          foreach ($path in $files.Keys) {
+              Invoke-WebRequest -UseBasicParsing -Uri "$base/$path" -OutFile $path -TimeoutSec 60
+              $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+              if ($actual -cne $files[$path]) { throw "Unexpected input digest for $path" }
+              Write-Host "$path SHA256=$actual"
+          }
+          if (Test-Path '.git') { throw 'Unexpected repository checkout' }
+          Write-Host "Staged only five scripts and one synthetic movie, using Windows PowerShell $($PSVersionTable.PSVersion)"
       - name: Run the Scoop lifecycle as one temporary non-admin user
-        shell: pwsh
+        shell: powershell
         env:
           E4_CASE: ${{ matrix.case }}
         run: ./tools/e4/runner.ps1 -Case $env:E4_CASE
