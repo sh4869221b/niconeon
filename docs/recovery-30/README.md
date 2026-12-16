@@ -2,6 +2,29 @@
 
 [課題 #30](https://github.com/sh4869221b/niconeon-mygo/issues/30) の検証記録です。2026 年 12 月 16 日の [修正 #82](https://github.com/sh4869221b/niconeon-mygo/pull/82) を含む main で、通信、保存済みコメント、設定保存の失敗を同時に識別できました。映像が進み、デジタル音声も出力され、元の設定を失わずに保存を再開できました。
 
+## パッケージ情報追加後の main でも再確認
+
+[#83](https://github.com/sh4869221b/niconeon-mygo/pull/83) を取り込んだ [main a7aaf4e](https://github.com/sh4869221b/niconeon-mygo/commit/a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01) の [Windows CI](https://github.com/sh4869221b/niconeon-mygo/actions/runs/49761604291/job/153299986009) の再実行で作成した ZIP を [新しい Windows ランナー](https://github.com/sh4869221b/niconeon-mygo/actions/runs/49765259075/job/153309964588) で開きました。アプリ内のバージョンは v0.1.12 です。障害・復旧試験で 5 回、正常時との比較試験で 4 回起動しました。
+
+- [ファイル選択](picker-route.png)、[起動時のパス指定](startup-route.png)、[プロファイルを指定した再起動](profile-route.png) の各画面で、コミットが ZIP の `SOURCE.txt` と一致しました。診断画面は「Windows Media Foundation / Direct3D 11」「再生中」「エラー分類　なし」を示し、[コメントと設定の警告](package-combined.png) はプレーヤー上で区別できました。
+- 応答待ちの映像は 1.50 倍、切断と設定ファイルのロックが重なったときは 1.53 倍、起動前からファイルの作成を拒否したときは 1.55 倍でした。音声ピークは再生・消音・解除の順に 1657 → 1 → 1661 でした。
+- [再起動後の保存分](package-restart.png) は 3 件でした。本文と NG で各 1 件を除外し、1.25 倍速を保持しました。5 秒へのシーク後も映像が 5.033 秒から 7.000 秒へ進み、音声出力がありました。
+- 比較試験での映像の倍率は正常時 1.52 / 1.49、障害時 1.49 / 1.51 でした。
+- この比較で同じ映像マーカーを連続で読み取った最長時間は、正常時 0.562 秒、障害時 0.584 秒でした。どちらもその後映像が進み、障害に固有の再生停止は確認されませんでした。短時間の停滞の原因は未特定です。
+
+標準の [Windows CI の初回実行](https://github.com/sh4869221b/niconeon-mygo/actions/runs/49761604291/job/153297625173) は、1.5 倍速への切り替え後に映像の測定値が 1.73 倍となって失敗しました。再実行では 25 ステップが成功しています。
+
+| 対象 | SHA-256 |
+| --- | --- |
+| `NiconeonMyGo-win-x64.zip` | `09c839734a6ad1ad456e59cba367b666994ec268232e56c16efd787370f44fc1` |
+| `NiconeonMyGo.exe` | `6f42b1076c9f8b49fb0203bc6eaa3b9d3ad3b95769081ce1fb3537d086543487` |
+
+[検証手順](https://github.com/sh4869221b/niconeon-mygo/blob/d23cbf0c1c0da94e51cb07c5a187668ddfbc0283/.github/workflows/verify-30-recovery.yml) ・ [起動と測定のスクリプト](https://github.com/sh4869221b/niconeon-mygo/blob/d23cbf0c1c0da94e51cb07c5a187668ddfbc0283/tools/recovery-30.ps1)
+
+[最新 ZIP の時刻測定 515 件](frame-samples-a7aaf4e.csv) は、各起動を `launch`、各計測区間を `stage` で識別できます。
+
+以下は #82 をマージした直後の `e9151c6` を対象にした記録です。
+
 ## 画面と保存結果
 
 | 場面 | 観察結果 |
