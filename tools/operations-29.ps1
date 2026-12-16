@@ -24,6 +24,14 @@ public static class View29 {
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr z, int x, int y, int w, int t, uint flags);
+    public static void Raise(IntPtr h, int process) {
+        uint pid;
+        if (GetWindowThreadProcessId(h, out pid)==0 || process != pid || !SetWindowPos(h, new IntPtr(-1),0,0,0,0,3))
+            throw new InvalidOperationException("Cannot raise player window");
+        SetForegroundWindow(h);
+    }
     public static void SetState(IntPtr h, int process, int cmd) {
         uint pid;
         if (GetWindowThreadProcessId(h, out pid)==0 || process != pid || !ShowWindowAsync(h, cmd))
@@ -31,6 +39,19 @@ public static class View29 {
     }
 }
 '@
+function Show-Player29 {
+    # The hosted ARM shell can cover the initial player. Only touch our own
+    # window, before the file dialog, and re-check the focus before sampling.
+    [View29]::Raise($handle,$app.Id)
+    Start-Sleep -Milliseconds 550
+    if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+        $b = $window.Current.BoundingRectangle
+        $x = $b.Left + $b.Width/2
+        $y = $b.Top + 54
+        [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+    }
+    Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 6 | Out-Null
+}
 function Test-Restore29 {
     $before = $position.Current.Value
     [View29]::SetState($handle,$app.Id,6)
@@ -65,6 +86,7 @@ function Confirm-Playback29([int]$Movie) {
     } "playing $name" 35 | Out-Null
     if ($app.MainWindowHandle -ne $handle) { throw 'Changed HWND' }
     if ($Movie -eq 2 -and (Find-NamedElement $window '同名ファイル 4 件（動画ID未照合）')) { throw 'Stale comment source' }
+    if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { Show-Player29 }
     Test-SeekPicture 0 $colors[$Movie][0] -Playing
 }
 function Close-Player29 {
@@ -83,7 +105,8 @@ foreach ($session in 1,2) {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player' | Out-Null
-        Write-Host "Session $session, PID $($app.Id), HWND $handle"
+        Write-Host "Session $session, PID $($app.Id), HWND $handle, foreground $([TrialPlayerWindow]::GetForegroundWindow())"
+        Show-Player29
         if ($session -eq 2) {
             Select-LocalSample '動画を開く' $movies[2]
             Confirm-Playback29 2
