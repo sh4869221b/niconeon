@@ -64,11 +64,24 @@ function Test-JapaneseInput {
     Send-InputKey 0x16 # IME On
     Start-Sleep -Milliseconds 700
     Wait-InputText ''
-    foreach ($letter in 'NIHONGO'.ToCharArray()) {
-        Send-InputKey ([int]$letter)
-        Start-Sleep -Milliseconds 150
+    foreach ($attempt in 1,2) {
+        foreach ($letter in 'NIHONGO'.ToCharArray()) {
+            Send-InputKey ([int]$letter)
+            Start-Sleep -Milliseconds 150
+        }
+        Start-Sleep -Milliseconds 700
+        $field = Find-NamedElement $window '正規表現'
+        $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        Write-Host "NIHONGO attempt $attempt language $([InputDesktop]::Language($handle, $app.Id)), UIA [$value]"
+        if ($value -cne 'nihongo' -or $attempt -eq 2) { break }
+        # A 101-key keyboard can start in alphanumeric mode. Remove only
+        # the observed ASCII test text, then use the US IME toggle.
+        Send-InputKey 65 17
+        Send-InputKey 8
+        Wait-InputText ''
+        Send-InputKey 192 18 # Alt + backtick
+        Start-Sleep -Milliseconds 700
     }
-    Start-Sleep -Milliseconds 700
     Save-InputView '1-preedit'
     Wait-InputText '' # MyGo exposes only committed text through UIA Value.
     Send-InputKey 32 # conversion
