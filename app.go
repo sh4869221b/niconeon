@@ -99,6 +99,9 @@ func (a *application) close() {
 	}
 	a.closed = true
 	a.panel.cancel()
+	if b := a.panel.recycle; b != nil && b.cancel != nil {
+		b.cancel()
+	}
 	a.preferences, a.comments = nil, nil
 	if a.cache.queue != nil {
 		close(a.cache.queue)
@@ -129,7 +132,7 @@ func (a *application) pickFile(title string, filter mygo.FileFilter, selected fu
 }
 
 func (a *application) pick(opts mygo.OpenDialogOptions, selected func([]string, error)) {
-	if a.picking || a.closed || a.win == nil {
+	if a.picking || a.closed || a.win == nil || a.panel.recycle != nil {
 		return
 	}
 	a.picking = true
@@ -147,6 +150,9 @@ func (a *application) pick(opts mygo.OpenDialogOptions, selected func([]string, 
 }
 
 func (a *application) openSelection(paths []string) {
+	if a.panel.recycle != nil {
+		return
+	}
 	switch len(paths) {
 	case 0: // Picker cancelled.
 	case 1:
@@ -158,7 +164,7 @@ func (a *application) openSelection(paths []string) {
 }
 
 func (a *application) open(path string, demo bool) {
-	if a.closed {
+	if a.closed || a.panel.recycle != nil {
 		return
 	}
 	// Even a rejected selection supersedes an earlier, still loading file.
@@ -168,15 +174,22 @@ func (a *application) open(path string, demo bool) {
 		a.message = err.Error()
 		return
 	}
+	var source *os.File
+	if a.panel.trackVideo != nil {
+		source = a.panel.trackVideo(abs)
+	}
 	stream, err := a.openVideo(abs)
 	if err != nil {
+		if source != nil {
+			source.Close()
+		}
 		a.message = "Windows の動画再生機能で開けませんでした"
 		return
 	}
-	a.replace(stream, abs, demo)
+	a.replace(stream, abs, demo).source = source
 }
 
-func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) {
+func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) *playback {
 	p := &playback{file: filepath.Base(path), stream: stream, demo: demo}
 	if filepath.IsAbs(path) {
 		p.folder = filepath.Dir(path)
@@ -207,9 +220,10 @@ func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) {
 		stream.Pause()
 		stream.SetMuted(true)
 		a.candidate, a.message = p, ""
-		return
+		return p
 	}
 	a.activate(p)
+	return p
 }
 
 func (a *application) discardCandidate() {
@@ -393,6 +407,10 @@ func (a *application) draw(c *ui.Context) {
 		a.drawTextFilters(c)
 	})
 	a.syncSettingsSpeed()
+	if a.panel.recycle != nil {
+		a.drawRecycle(c)
+		return
+	}
 	if menuOpen {
 		return
 	}
@@ -427,8 +445,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		p.failure = p.startFailure(c)
 		if p.failure != "" {
 			p.cancel()
-			s.Close()
-			p.stream = nil
+			p.closeStream()
 			p.cues, p.allCues, p.danmaku = nil, nil, danmakuOverlay{}
 			a.invalidateCommentWindow()
 		}
@@ -528,7 +545,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()
 	}
 	a.drawComments(c, p)
-	if !menuOpen && !c.FocusTakesText() && !a.panel.region.FocusWithin(c) {
+	if !menuOpen && a.panel.recycle == nil && !c.FocusTakesText() && !a.panel.region.FocusWithin(c) {
 		if playerToggleShortcut(c, ui.KeySpace) {
 			p.toggle()
 			c.Invalidate()

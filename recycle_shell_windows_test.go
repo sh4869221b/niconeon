@@ -37,10 +37,8 @@ func TestWindowsRecycleRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dst, err := recycleShell(src, func() bool {
-				now, err := profileIdentity(src)
-				return err == nil && os.SameFile(now, id)
-			})
+			row := listedFixture(t, src)
+			dst, err := recycleOne(t.Context(), row, nil)
 			_, originalErr := os.Lstat(src)
 			if err != nil {
 				t.Fatalf("%v (original present=%t)", err, originalErr == nil)
@@ -67,4 +65,19 @@ func TestWindowsRecycleRoundTrip(t *testing.T) {
 			t.Log("restored with the same file ID and payload")
 		})
 	}
+}
+
+func listedFixture(t *testing.T, path string) folderEntry {
+	t.Helper()
+	rows, err := readFolder(t.Context(), filepath.Dir(path), openLocalFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.path == path {
+			return row
+		}
+	}
+	t.Fatal("missing fixture")
+	return folderEntry{}
 }

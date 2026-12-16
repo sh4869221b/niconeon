@@ -1,0 +1,286 @@
+//go:build windows && amd64
+
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+	"unsafe"
+)
+
+var (
+	kernel32             = syscall.NewLazyDLL("kernel32.dll")
+	getDriveType         = kernel32.NewProc("GetDriveTypeW")
+	getVolumeInformation = kernel32.NewProc("GetVolumeInformationW")
+	getFinalPath         = kernel32.NewProc("GetFinalPathNameByHandleW")
+	queryRecycleBin      = shell32.NewProc("SHQueryRecycleBinW")
+
+	errBinPath        = errors.New("パスやリンクを安全に確認できません")
+	errBinDrive       = errors.New("固定のローカル NTFS ドライブだけが対象です")
+	errBinUnavailable = errors.New("このドライブのごみ箱は使用できません")
+	errBinChanged     = errors.New("一覧の表示後に対象が変わりました")
+	errBinUnknown     = errors.New("再生中の動画を特定できません")
+	errBinRelease     = errors.New("動画を停止しましたがファイルの解放を確認できません。使用中のアプリを閉じてください")
+	errBinVerify      = errors.New("移動を確認できません。ごみ箱と元の場所を確認してください")
+)
+
+func validBinPath(path string) bool {
+	if !validProfilePath(path) || filepath.Clean(path) != path ||
+		strings.IndexFunc(path, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }) >= 0 {
+		return false
+	}
+	wide, err := syscall.UTF16FromString(path)
+	if err != nil || len(wide) > syscall.MAX_PATH {
+		return false
+	}
+	for part := range strings.SplitSeq(path[3:], `\`) {
+		if strings.EqualFold(part, "$Recycle.Bin") || strings.EqualFold(part, "RECYCLER") ||
+			strings.Contains(part, ".{") || strings.TrimSpace(part) != part {
+			return false
+		}
+	}
+	return true
+}
+
+func checkBinDrive(root string) error {
+	p, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return errBinPath
+	}
+	drive, _, _ := getDriveType.Call(uintptr(unsafe.Pointer(p)))
+	if drive != 3 {
+		return errBinDrive
+	} // DRIVE_FIXED only
+	var fs [32]uint16
+	var flags uint32
+	ok, _, _ := getVolumeInformation.Call(uintptr(unsafe.Pointer(p)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&flags)),
+		uintptr(unsafe.Pointer(&fs[0])), uintptr(len(fs)))
+	// Readdir must capture file IDs during enumeration, not open the
+	// path lazily at the time of the first SameFile comparison.
+	const required = 0x10000 | 0x1000000 // FILE_SUPPORTS_OBJECT_IDS | FILE_SUPPORTS_OPEN_BY_FILE_ID
+	if ok == 0 || syscall.UTF16ToString(fs[:]) != "NTFS" || flags&required != required {
+		return errBinDrive
+	}
+	var info struct {
+		size         uint32
+		bytes, items int64
+	}
+	info.size = uint32(unsafe.Sizeof(info))
+	hr, _, _ := queryRecycleBin.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&info)))
+	if uint32(hr) != 0 {
+		return errBinUnavailable
+	}
+	return nil
+}
+
+func finalName(f *os.File) string {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return ""
+	}
+	var buf [syscall.MAX_PATH + 4]uint16
+	var n uintptr
+	if raw.Control(func(fd uintptr) {
+		n, _, _ = getFinalPath.Call(fd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
+	}) != nil || n == 0 || n >= uintptr(len(buf)) {
+		return ""
+	}
+	return strings.TrimPrefix(syscall.UTF16ToString(buf[:n]), `\\?\`)
+}
+
+// Never open a link's target. Each parent is held without delete sharing
+// until the operation returns, so a rename cannot redirect a later lookup.
+func openBinPath(path string, access, share uint32) (*os.File, error) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, errBinPath
+	}
+	h, err := syscall.CreateFile(p, access, share, nil, syscall.OPEN_EXISTING,
+		syscall.FILE_FLAG_BACKUP_SEMANTICS|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	var data syscall.ByHandleFileInformation
+	if syscall.GetFileInformationByHandle(h, &data) != nil || data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		data.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY == 0 && data.NumberOfLinks != 1 {
+		syscall.CloseHandle(h)
+		return nil, errBinPath
+	}
+	f := os.NewFile(uintptr(h), path)
+	if finalName(f) != path {
+		f.Close()
+		return nil, errBinPath
+	}
+	return f, nil
+}
+
+func matchesEntry(f *os.File, e folderEntry) bool {
+	info, err := f.Stat()
+	return err == nil && os.SameFile(info, e.info) && info.IsDir() == e.dir && info.ModTime().Equal(e.modified) &&
+		(e.dir || info.Mode().IsRegular() && info.Size() == e.size)
+}
+
+const shareRW = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE
+
+// Only touch the active decoder if the item is the same file or a real
+// ancestor. An alias or stale path must never select a different video.
+func releaseForRecycle(ctx context.Context, e folderEntry, player *recyclePlayer) error {
+	if player == nil {
+		return nil
+	}
+	if player.source == nil {
+		return errBinUnknown
+	}
+	playing, err := player.source.Stat()
+	if err != nil {
+		return errBinUnknown
+	}
+	if !e.dir && !os.SameFile(playing, e.info) {
+		return nil
+	}
+	path := finalName(player.source)
+	if !validBinPath(path) {
+		return errBinUnknown
+	}
+	if e.dir {
+		rel, err := filepath.Rel(e.path, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil
+		}
+		if !strings.HasPrefix(path, e.path+`\`) {
+			return errBinUnknown
+		}
+	} else if path != e.path {
+		return errBinUnknown
+	}
+	if !player.stop() {
+		return errBinUnknown
+	}
+	// Close may return before Media Foundation has released its last
+	// reader. Require a successful exclusive open of the same video.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		f, err := openBinPath(path, syscall.GENERIC_READ, 0)
+		if err == nil {
+			info, statErr := f.Stat()
+			if f.Close() != nil || statErr != nil || !os.SameFile(info, playing) {
+				return errBinRelease
+			}
+			return nil
+		}
+		if err != syscall.Errno(32) || time.Now().After(deadline) {
+			return errBinRelease
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func recycleFailure(err error) recycleResult {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return recycleResult{cancelled: true}
+	case errors.Is(err, os.ErrPermission):
+		return recycleResult{reason: "アクセスが拒否されました"}
+	case errors.Is(err, os.ErrNotExist):
+		return recycleResult{reason: errBinChanged.Error()}
+	case errors.Is(err, syscall.Errno(32)):
+		return recycleResult{reason: "他のアプリが使用中です"}
+	}
+	switch err {
+	case errBinDrive, errBinPath, errBinUnavailable, errBinChanged, errBinUnknown, errBinRelease, errBinVerify:
+		return recycleResult{reason: err.Error()}
+	}
+	return recycleResult{reason: errBinUnavailable.Error()}
+}
+
+func moveToRecycleBin(ctx context.Context, e folderEntry, player *recyclePlayer) recycleResult {
+	if _, err := recycleOne(ctx, e, player); err != nil {
+		return recycleFailure(err)
+	}
+	return recycleResult{moved: true}
+}
+
+func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (string, error) {
+	if !validBinPath(e.path) || e.name != filepath.Base(e.path) || e.info == nil || e.parent == nil {
+		return "", errBinPath
+	}
+	if err := checkBinDrive(e.path[:3]); err != nil {
+		return "", err
+	}
+	// Pin each component from the root down. A reparse point at any
+	// level, including a mount point, must fail before Shell parsing.
+	parent := filepath.Dir(e.path)
+	path := e.path[:3]
+	for {
+		f, err := openBinPath(path, syscall.FILE_LIST_DIRECTORY, shareRW)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.IsDir() {
+			return "", errBinPath
+		}
+		if path == parent {
+			if !os.SameFile(info, e.parent) {
+				return "", errBinChanged
+			}
+			break
+		}
+		part, _, _ := strings.Cut(strings.TrimPrefix(parent[len(path):], `\`), `\`)
+		path = filepath.Join(path, part)
+	}
+	const attributes = 0x80 // FILE_READ_ATTRIBUTES
+	target, err := openBinPath(e.path, attributes, shareRW|syscall.FILE_SHARE_DELETE)
+	if err != nil {
+		return "", err
+	}
+	defer target.Close()
+	if !matchesEntry(target, e) {
+		return "", errBinChanged
+	}
+	dst, err := recycleShell(e.path, func() error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if finalName(target) != e.path || !matchesEntry(target, e) {
+			return errBinChanged
+		}
+		if err := releaseForRecycle(ctx, e, player); err != nil {
+			return err
+		}
+		// Recheck after decoder shutdown, immediately before RecycleItem.
+		const deleteAccess = 0x10000 // DELETE permission, no disposition change
+		check, err := openBinPath(e.path, attributes|deleteAccess, shareRW)
+		if err != nil {
+			return err
+		}
+		same := matchesEntry(check, e)
+		if check.Close() != nil || !same {
+			return errBinChanged
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(strings.ToUpper(dst), strings.ToUpper(e.path[:3])+`$RECYCLE.BIN\`) {
+		return "", errBinVerify
+	}
+	now, err := profileIdentity(dst)
+	_, originalErr := os.Lstat(e.path)
+	if err != nil || !os.SameFile(now, e.info) || !os.IsNotExist(originalErr) {
+		return "", errBinVerify
+	}
+	return dst, nil
+}

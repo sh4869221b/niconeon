@@ -46,7 +46,7 @@ func fileMenu(t *testing.T, v *ui.Tester, label string, enabled bool) {
 	if err := v.RightClick(label); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(v.Menu(), []string{"再生"}) {
+	if !slices.Equal(v.Menu(), []string{"再生", "ごみ箱に移す"}) {
 		t.Fatalf("unexpected menu on %s: %v", label, v.Menu())
 	}
 	if item, ok := v.AccessByRole(ui.RoleMenuItem, "再生"); !ok || item.Disabled == enabled {
