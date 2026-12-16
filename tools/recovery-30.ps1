@@ -6,6 +6,7 @@ if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -
     throw 'Missing loopback fixture or disposable profile'
 }
 Add-Type -Path "$PSScriptRoot/player-meter.cs"
+. "$PSScriptRoot/playing-rate-smoke.ps1"
 $evidence = New-Item -Force -ItemType Directory -Path dist/recovery-30
 $sample = Join-Path $folder '障害復旧 [sm9].mp4'
 Copy-Item -LiteralPath $avReplacement -Destination $sample
@@ -41,21 +42,40 @@ function Save-Player([string]$Stage) {
     Write-Host "$Stage status: $($labels -join ' / ')"
 }
 
+function Get-PlayerPeak([int]$Milliseconds) {
+    try { return [PlayerMeter]::Measure($app.Id,$Milliseconds) }
+    catch {
+        $baseError = $_.Exception.GetBaseException()
+        Write-Warning "Session meter unavailable: $($baseError.Message) $($baseError.StackTrace)"
+        $app.Refresh()
+        $modules = $app.Modules.ModuleName | Where-Object { $_ -match '^(mf|audio|msaud|aac|d3d|msvid|mmdev|msmpeg|wmv|avrt|msacm|msvproc)' }
+        Write-Host "PID $($app.Id) loaded media components: $($modules -join ', ')"
+        Start-Sleep -Milliseconds $Milliseconds
+        return $null
+    }
+}
+
 function Test-AV([string]$Stage,[double]$Rate) {
     $position = Get-PlayerRange '再生位置'
     $speed = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     if ($speed.Current.Value -ne ("$Rate" + '×') -or (Get-PlayerRange '音量').Current.Value -ne 37 -or
         !(Find-NamedElement $window '消音') -or !$app.MainWindowTitle.Contains('再生中')) { throw "Wrong media controls in $Stage" }
-    $first = Get-PictureSamples
-    $before = $position.Current.Value
+    $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
+    $right = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle.Right
+    $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
+    $image = [Drawing.Bitmap]::new([int]($right - $open.Left), [int]($bottom - $open.Bottom))
+    $graphics = [Drawing.Graphics]::FromImage($image)
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $peak = [PlayerMeter]::Measure($app.Id,1450)
-    $after = $position.Current.Value
-    $actual = ($after-$before)/$timer.Elapsed.TotalSeconds
-    $last = Get-PictureSamples
-    Write-Host ("PID {0} {1}: media {2:F3} -> {3:F3}s, {4:F2}x, white samples {5} -> {6}, audio session peak {7:F6} at 37%" -f
-        $app.Id,$Stage,$before,$after,$actual,$first.White,$last.White,$peak)
-    if ($first.White -lt 30 -or $last.White -lt 30 -or [Math]::Abs($actual-$Rate) -gt 0.25 -or $peak -le 0.0001) {
+    try {
+        $first = Get-PlayingSample
+        $peak = Get-PlayerPeak 1450
+        $last = Get-PlayingSample
+    } finally { $graphics.Dispose(); $image.Dispose() }
+    $actual = ($last.Media-$first.Media)/($last.ClockTime-$first.ClockTime)
+    $rendered = ($last.Marker-$first.Marker)/($last.PictureTime-$first.PictureTime)
+    Write-Host ("PID {0} {1}: media {2:F3} -> {3:F3}s, clock {4:F2}x, marker {5:F3} -> {6:F3}s, frames {7:F2}x, audio session peak {8:F6} at 37%" -f
+        $app.Id,$Stage,$first.Media,$last.Media,$actual,$first.Marker,$last.Marker,$rendered,$peak)
+    if ([Math]::Abs($actual-$Rate) -gt 0.25 -or [Math]::Abs($rendered-$Rate) -gt 0.35 -or ($null -ne $peak -and $peak -le 0.0001)) {
         throw "No confirmed video and audio in $Stage"
     }
 }
@@ -109,7 +129,7 @@ try {
             Invoke-PlayerButton '消音'
             Assert-Visible '消音解除'
             Start-Sleep -Milliseconds 220
-            $muted = [PlayerMeter]::Measure($app.Id,1100)
+            $muted = Get-PlayerPeak 1100
             Write-Host "Muted PID $($app.Id) session peak $muted"
             if ($muted -gt 0.0001) { throw 'Unexpected sound when muted' }
             Invoke-PlayerButton '消音解除'

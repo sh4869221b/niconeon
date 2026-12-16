@@ -32,6 +32,12 @@ jobs:
           if ($hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong target ZIP' }
           Write-Output "Verified SHA256 $hash, expected source $(git rev-parse HEAD)"
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
+      - name: Identify Windows audio output and available Media Foundation diagnostics
+        run: |
+          Get-Service AudioSrv,AudioEndpointBuilder | Format-Table Name,Status,StartType
+          Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'AudioEndpoint','Media' } | Format-Table Class,FriendlyName,Status
+          logman query providers | Select-String 'Audio|MediaFoundation|MediaEngine|AAC|Media-Foundation|MFAudio|MFPlat'
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\mftrace.exe' | Select-Object FullName
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: target/go.mod
