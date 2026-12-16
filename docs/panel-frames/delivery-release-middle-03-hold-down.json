@@ -1,0 +1,285 @@
+{
+  "run": "delivery-release-middle",
+  "trial": "03-hold-down",
+  "clock": {
+    "frequency": 10000000,
+    "started": 1718736644,
+    "hitStart": 1720429450,
+    "hitEnd": 1720458923,
+    "requestBegin": 1720458940,
+    "requestEnd": 1720459078,
+    "firstTick": 1711665970,
+    "first": "127.mp4",
+    "lastTick": 1718989072,
+    "last": "095.mp4",
+    "lastNext": "094.mp4",
+    "lastSelected": "091.mp4",
+    "phase": "pending",
+    "atClose": "095.mp4",
+    "closeTick": 1720459271,
+    "closedTick": 1720560062,
+    "closedPlace": "095.mp4",
+    "finalOK": true,
+    "frameCount": 10
+  },
+  "before": {
+    "top": "095.mp4",
+    "next": "094.mp4",
+    "selected": "091.mp4",
+    "pixel": "65CC2E35991D7495",
+    "visibleRows": 13,
+    "firstHeight": 8,
+    "selectedHeight": 45
+  },
+  "finalExternalRead": {
+    "top": "095.mp4",
+    "next": null,
+    "selected": "091.mp4",
+    "pixel": null,
+    "visibleRows": 0,
+    "firstHeight": 0,
+    "selectedHeight": 0
+  },
+  "events": [
+    {
+      "Tick": 1710712035,
+      "Kind": "frame",
+      "Top": "",
+      "Next": "",
+      "Selected": "",
+      "Place": "",
+      "Descending": true,
+      "Pending": true,
+      "Closed": false,
+      "Detail": "mygo: frame 1 took 41.7 ms: build 0.3, layout 3.9, paint 2.1, present 35.4 (drawn on the GPU: 168 instances in 4 batches (0 opaque; by class general 2, plain 2, fill 0, shadow 0, glyph 0, subpixel 0, image 0), 1 ops culled, 0 opaque cores), other 0.0; meanwhile the process made about 1762 allocations, 818.8 KB, 26 text layouts; no GC"
+    },
+    {
+      "Tick": 1711665970,
+      "Kind": "frame",
+      "Top": "127.mp4",
+      "Next": "126.mp4",
+      "Selected": "",
+      "Place": "127.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 2 took 42.5 ms: build 30.7, layout 2.1, paint 0.5, present 8.6 (drawn on the GPU: redrew 248×667 at 6,6, 443 instances in 7 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.5; meanwhile the process made about 5921 allocations, 2106.5 KB, 75 text layouts; GC: 1 cycles ended, 0.6 ms of assists"
+    },
+    {
+      "Tick": 1711788654,
+      "Kind": "frame",
+      "Top": "127.mp4",
+      "Next": "126.mp4",
+      "Selected": "",
+      "Place": "127.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 3 took 3.5 ms: build 0.0, layout 0.6, paint 0.0, present 0.4 (drawn on the GPU: redrew 3 rectangles of 35689 pixels in 89×466 at 10,144, 465 instances in 7 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 2.5; meanwhile the process made about 1 allocations, 40.0 KB, 1 text layouts; no GC"
+    },
+    {
+      "Tick": 1712240556,
+      "Kind": "frame",
+      "Top": "127.mp4",
+      "Next": "126.mp4",
+      "Selected": "",
+      "Place": "127.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 4 took 1.9 ms: build 0.0, layout 0.0, paint 0.8, present 0.6 (drawn on the GPU: redrew 248×95 at 6,205, 465 instances in 7 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.6; meanwhile the process made about 0 allocations, 0.0 KB, 0 text layouts; no GC"
+    },
+    {
+      "Tick": 1712594125,
+      "Kind": "frame",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "",
+      "Place": "127.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 5 took 4.0 ms: build 0.5, layout 1.1, paint 0.0, present 0.5 (drawn on the GPU: redrew 248×514 at 6,115, 441 instances in 7 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 1.9; meanwhile the process made about 216 allocations, 372.2 KB, 52 text layouts; no GC"
+    },
+    {
+      "Tick": 1712604792,
+      "Kind": "frame",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "",
+      "Place": "095.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 6 took 1.1 ms: build 0.5, layout 0.0, paint 0.0, present 0.6 (drawn on the GPU: redrew 4 rectangles of 36134 pixels in 89×503 at 10,115, 465 instances in 7 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.0; meanwhile the process made about 102 allocations, 3.2 KB, 1 text layouts; no GC"
+    },
+    {
+      "Tick": 1715997077,
+      "Kind": "frame",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "",
+      "Place": "095.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 7 took 1.1 ms: build 0.0, layout 0.5, paint 0.0, present 0.6 (drawn on the GPU: redrew 248×94 at 6,214, 465 instances in 7 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.0; meanwhile the process made about 992 allocations, 46.1 KB, 0 text layouts; no GC"
+    },
+    {
+      "Tick": 1716496454,
+      "Kind": "frame",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 8 took 2.2 ms: build 0.4 (2 passes), layout 0.8, paint 0.0, present 0.6 (drawn on the GPU: redrew 6 rectangles of 86400 pixels in 248×426 at 6,247, 466 instances in 6 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 0, image 0), 1 ops culled, 0 opaque cores), other 0.6; meanwhile the process made about 748 allocations, 269.9 KB, 28 text layouts; no GC"
+    },
+    {
+      "Tick": 1718856228,
+      "Kind": "frame",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 9 took 10.2 ms: build 0.5, layout 0.4, paint 3.4, present 0.5 (drawn on the GPU: 475 instances in 8 batches (0 opaque; by class general 5, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 5.4; meanwhile the process made about 802 allocations, 111.9 KB, 2 text layouts; no GC"
+    },
+    {
+      "Tick": 1718958487,
+      "Kind": "frame",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": false,
+      "Pending": true,
+      "Closed": false,
+      "Detail": "mygo: frame 10 took 9.7 ms: build 0.6 (2 passes), layout 1.1, paint 6.6, present 0.5 (drawn on the GPU: redrew 3 rectangles of 15580 pixels in 289×632 at 6,25, 477 instances in 8 batches (0 opaque; by class general 5, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.9; meanwhile the process made about 788 allocations, 39.9 KB, 5 text layouts; no GC"
+    },
+    {
+      "Tick": 1718960390,
+      "Kind": "withheld",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": false,
+      "Pending": true,
+      "Closed": false,
+      "Detail": ""
+    },
+    {
+      "Tick": 1718989072,
+      "Kind": "frame",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": false,
+      "Pending": true,
+      "Closed": false,
+      "Detail": "mygo: frame 11 took 1.0 ms: build 0.5, layout 0.0, paint 0.0, present 0.0 (drawn on the GPU: unchanged), other 0.5; meanwhile the process made about 0 allocations, 0.0 KB, 0 text layouts; no GC"
+    },
+    {
+      "Tick": 1720459271,
+      "Kind": "close",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": false,
+      "Pending": true,
+      "Closed": false,
+      "Detail": ""
+    },
+    {
+      "Tick": 1720560062,
+      "Kind": "closed",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": false,
+      "Pending": false,
+      "Closed": true,
+      "Detail": ""
+    },
+    {
+      "Tick": 1720560092,
+      "Kind": "late",
+      "Top": "095.mp4",
+      "Next": "094.mp4",
+      "Selected": "091.mp4",
+      "Place": "095.mp4",
+      "Descending": false,
+      "Pending": false,
+      "Closed": true,
+      "Detail": ""
+    }
+  ],
+  "settingsAfterClose": {
+    "version": 1,
+    "visible": true,
+    "width": 260,
+    "column": 0,
+    "descending": false,
+    "top": {
+      "name": "095.mp4",
+      "id": "a010597c00010000000003bb01dd8d437bda06b6"
+    },
+    "selected": {
+      "name": "091.mp4",
+      "id": "a010597c00010000000003b701dd8d437bda06b6"
+    }
+  },
+  "restartClock": {
+    "frequency": 10000000,
+    "started": 0,
+    "hitStart": 0,
+    "hitEnd": 0,
+    "requestBegin": 1725752317,
+    "requestEnd": 1725752595,
+    "firstTick": 1722659548,
+    "first": "095.mp4",
+    "lastTick": 1722933661,
+    "last": "095.mp4",
+    "lastNext": "096.mp4",
+    "lastSelected": "091.mp4",
+    "phase": "laid-out",
+    "atClose": "095.mp4",
+    "closeTick": 1725754132,
+    "closedTick": 1725838063,
+    "closedPlace": "095.mp4",
+    "finalOK": true,
+    "frameCount": 2
+  },
+  "firstExternalReadOnRestart": {
+    "top": "095.mp4",
+    "next": "096.mp4",
+    "selected": null,
+    "pixel": null,
+    "visibleRows": 12,
+    "firstHeight": 45,
+    "selectedHeight": 0
+  },
+  "settingsAfterRestart": {
+    "version": 1,
+    "visible": true,
+    "width": 260,
+    "column": 0,
+    "descending": false,
+    "top": {
+      "name": "095.mp4",
+      "id": "a010597c00010000000003bb01dd8d437bda06b6"
+    },
+    "selected": {
+      "name": "091.mp4",
+      "id": "a010597c00010000000003b701dd8d437bda06b6"
+    }
+  }
+}

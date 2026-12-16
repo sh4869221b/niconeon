@@ -1,0 +1,193 @@
+{
+  "run": "trace-release-two",
+  "trial": "41-gap-down",
+  "clock": {
+    "frequency": 10000000,
+    "started": 4028289529,
+    "hitStart": 4028373182,
+    "hitEnd": 4028398946,
+    "requestBegin": 4028502939,
+    "requestEnd": 4028503043,
+    "firstTick": 4026032591,
+    "first": "合成 動画.mp4",
+    "lastTick": 4028532429,
+    "last": "合成 動画.comments.json",
+    "lastNext": "合成 動画.mp4",
+    "lastSelected": "",
+    "phase": "laid-out",
+    "atClose": "合成 動画.comments.json",
+    "closeTick": 4028532784,
+    "closedTick": 4028758893,
+    "closedPlace": "合成 動画.comments.json",
+    "finalOK": true,
+    "frameCount": 5
+  },
+  "before": {
+    "top": "合成 動画.mp4",
+    "next": "合成 動画.comments.json",
+    "selected": null,
+    "pixel": "6C704D41C0EEEAE3",
+    "visibleRows": 2,
+    "firstHeight": 45,
+    "selectedHeight": 0
+  },
+  "finalExternalRead": {
+    "top": "合成 動画.mp4",
+    "next": null,
+    "selected": null,
+    "pixel": null,
+    "visibleRows": 0,
+    "firstHeight": 0,
+    "selectedHeight": 0
+  },
+  "events": [
+    {
+      "Tick": 4025081586,
+      "Kind": "frame",
+      "Top": "",
+      "Next": "",
+      "Selected": "",
+      "Place": "合成 動画.mp4",
+      "Descending": true,
+      "Pending": true,
+      "Closed": false,
+      "Detail": "mygo: frame 1 took 38.6 ms: build 0.6, layout 4.1, paint 1.8, present 32.2 (drawn on the GPU: 168 instances in 4 batches (0 opaque; by class general 2, plain 2, fill 0, shadow 0, glyph 0, subpixel 0, image 0), 1 ops culled, 0 opaque cores), other 0.0; meanwhile the process made about 1413 allocations, 788.3 KB, 26 text layouts; no GC"
+    },
+    {
+      "Tick": 4026032591,
+      "Kind": "frame",
+      "Top": "合成 動画.mp4",
+      "Next": "合成 動画.comments.json",
+      "Selected": "",
+      "Place": "合成 動画.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 2 took 43.6 ms: build 34.6, layout 0.7, paint 0.6, present 4.4 (drawn on the GPU: redrew 248×667 at 6,6, 228 instances in 6 batches (0 opaque; by class general 3, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 3.4; meanwhile the process made about 2464 allocations, 149.7 KB, 10 text layouts; no GC"
+    },
+    {
+      "Tick": 4026173139,
+      "Kind": "frame",
+      "Top": "合成 動画.mp4",
+      "Next": "合成 動画.comments.json",
+      "Selected": "",
+      "Place": "合成 動画.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 3 took 1.1 ms: build 0.0, layout 0.6, paint 0.0, present 0.6 (drawn on the GPU: redrew 2 rectangles of 2314 pixels in 89×59 at 10,144, 232 instances in 6 batches (0 opaque; by class general 3, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.0; meanwhile the process made about 0 allocations, 0.0 KB, 2 text layouts; no GC"
+    },
+    {
+      "Tick": 4028310099,
+      "Kind": "frame",
+      "Top": "合成 動画.mp4",
+      "Next": "合成 動画.comments.json",
+      "Selected": "",
+      "Place": "合成 動画.mp4",
+      "Descending": true,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 4 took 1.9 ms: build 0.0, layout 0.8, paint 0.0, present 0.5 (drawn on the GPU: 242 instances in 7 batches (0 opaque; by class general 4, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.6; meanwhile the process made about 3 allocations, 72.9 KB, 2 text layouts; no GC"
+    },
+    {
+      "Tick": 4028350466,
+      "Kind": "frame",
+      "Top": "合成 動画.mp4",
+      "Next": "合成 動画.comments.json",
+      "Selected": "",
+      "Place": "合成 動画.mp4",
+      "Descending": false,
+      "Pending": true,
+      "Closed": false,
+      "Detail": "mygo: frame 5 took 3.5 ms: build 0.0 (2 passes), layout 0.6, paint 0.0, present 2.5 (drawn on the GPU: 237 instances in 6 batches (0 opaque; by class general 3, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.4; meanwhile the process made about 322 allocations, 31.5 KB, 3 text layouts; no GC"
+    },
+    {
+      "Tick": 4028532429,
+      "Kind": "frame",
+      "Top": "合成 動画.comments.json",
+      "Next": "合成 動画.mp4",
+      "Selected": "",
+      "Place": "合成 動画.mp4",
+      "Descending": false,
+      "Pending": false,
+      "Closed": false,
+      "Detail": "mygo: frame 6 took 3.9 ms: build 0.0, layout 0.0, paint 3.3, present 0.0 (drawn on the GPU: redrew 5 rectangles of 13020 pixels in 238×534 at 6,123, 233 instances in 6 batches (0 opaque; by class general 3, plain 2, fill 0, shadow 0, glyph 0, subpixel 1, image 0), 1 ops culled, 0 opaque cores), other 0.5; meanwhile the process made about 0 allocations, 0.0 KB, 0 text layouts; no GC"
+    },
+    {
+      "Tick": 4028532784,
+      "Kind": "close",
+      "Top": "合成 動画.comments.json",
+      "Next": "合成 動画.mp4",
+      "Selected": "",
+      "Place": "合成 動画.mp4",
+      "Descending": false,
+      "Pending": false,
+      "Closed": false,
+      "Detail": ""
+    },
+    {
+      "Tick": 4028758893,
+      "Kind": "closed",
+      "Top": "合成 動画.comments.json",
+      "Next": "合成 動画.mp4",
+      "Selected": "",
+      "Place": "合成 動画.comments.json",
+      "Descending": false,
+      "Pending": false,
+      "Closed": true,
+      "Detail": ""
+    }
+  ],
+  "settingsAfterClose": {
+    "version": 1,
+    "visible": true,
+    "width": 260,
+    "column": 0,
+    "descending": false,
+    "top": {
+      "name": "合成 動画.comments.json",
+      "id": "f2d4e2dc0001000000008b4201dd8d42b2e0ebf4"
+    }
+  },
+  "restartClock": {
+    "frequency": 10000000,
+    "started": 0,
+    "hitStart": 0,
+    "hitEnd": 0,
+    "requestBegin": 4033390755,
+    "requestEnd": 4033391018,
+    "firstTick": 4030651342,
+    "first": "合成 動画.comments.json",
+    "lastTick": 4030846313,
+    "last": "合成 動画.comments.json",
+    "lastNext": "合成 動画.mp4",
+    "lastSelected": "",
+    "phase": "laid-out",
+    "atClose": "合成 動画.comments.json",
+    "closeTick": 4033392338,
+    "closedTick": 4033495156,
+    "closedPlace": "合成 動画.comments.json",
+    "finalOK": true,
+    "frameCount": 2
+  },
+  "firstExternalReadOnRestart": {
+    "top": "合成 動画.comments.json",
+    "next": "合成 動画.mp4",
+    "selected": null,
+    "pixel": null,
+    "visibleRows": 2,
+    "firstHeight": 45,
+    "selectedHeight": 0
+  },
+  "settingsAfterRestart": {
+    "version": 1,
+    "visible": true,
+    "width": 260,
+    "column": 0,
+    "descending": false,
+    "top": {
+      "name": "合成 動画.comments.json",
+      "id": "f2d4e2dc0001000000008b4201dd8d42b2e0ebf4"
+    }
+  }
+}
