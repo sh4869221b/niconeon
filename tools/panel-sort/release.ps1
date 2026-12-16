@@ -25,7 +25,7 @@ if ($source -cne 'a77ef5454b817385d71323b1987f60d13b1d27b7' -or
     $binary -cne '316ddba2e8f0c0cf9e79109092bc47c64e0bac4581b257f69516cf4096cba71a') { throw 'Wrong source or EXE' }
 Write-Host "v0.1.11 ZIP=$hash SOURCE=$source EXE=$binary"
 $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-& "$fx\csc.exe" /nologo /platform:x64 /codepage:65001 "/out:$root/probe.exe" "/lib:$fx\WPF" /r:WindowsBase.dll /r:UIAutomationTypes.dll /r:UIAutomationClient.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "$PSScriptRoot/Probe.cs"
+& "$fx\csc.exe" /nologo /platform:x64 /codepage:65001 "/out:$root/probe.exe" "/lib:$fx\WPF" /r:WindowsBase.dll /r:UIAutomationTypes.dll /r:UIAutomationClient.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll (Join-Path $PSScriptRoot 'Probe.cs')
 if ($LASTEXITCODE) { throw 'Observer compilation failed' }
 & "$root/probe.exe" $exe $root $env:PANEL_CASE (Resolve-Path dist/probe).Path
 if ($LASTEXITCODE) { throw "Observer exited with $LASTEXITCODE" }
