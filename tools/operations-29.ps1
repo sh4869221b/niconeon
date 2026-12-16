@@ -32,6 +32,14 @@ public static class View29 {
             throw new InvalidOperationException("Cannot raise player window");
         SetForegroundWindow(h);
     }
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    public static void DismissWelcome(IntPtr h, int process) {
+        uint pid;
+        if (GetWindowThreadProcessId(h, out pid)==0 || process != pid || GetForegroundWindow()!=h ||
+            !PostMessageW(h,0x10,IntPtr.Zero,IntPtr.Zero))
+            throw new InvalidOperationException("Cannot dismiss hosted welcome window");
+    }
     public static void SetState(IntPtr h, int process, int cmd) {
         uint pid;
         if (GetWindowThreadProcessId(h, out pid)==0 || process != pid || !ShowWindowAsync(h, cmd))
@@ -46,9 +54,13 @@ function Show-Player29 {
     Start-Sleep -Milliseconds 550
     if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
         $b = $window.Current.BoundingRectangle
-        $x = $b.Left + $b.Width/2
         $y = $b.Top + 54
-        [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+        foreach ($fraction in 0.5,0.25,0.74) {
+            $x = $b.Left + $b.Width*$fraction
+            try { [TrialDrop]::Move($app.Id,$x,$y) } catch { continue }
+            [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+            break
+        }
     }
     Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 6 | Out-Null
 }
@@ -98,6 +110,19 @@ function Close-Player29 {
 }
 Write-Host "Source $(Get-Content "$folder/SOURCE.txt"), EXE $((Get-FileHash $exe).Hash)"
 $mode = 'repeat'
+$front = [TrialPlayerWindow]::GetForegroundWindow()
+if ($front -ne [IntPtr]::Zero) {
+    $element = [Windows.Automation.AutomationElement]::FromHandle($front)
+    $hosting = Get-Process -Id $element.Current.ProcessId -ErrorAction SilentlyContinue
+    Write-Host "Initial foreground process $($hosting.ProcessName), type $($element.Current.ClassName)"
+    # Only the blank first-run overlay on a fresh hosted runner, no sign-in.
+    if ($hosting.ProcessName -eq 'WWAHost' -and $element.Current.ClassName -eq 'Windows.UI.Core.CoreWindow' -and
+        $element.Current.Name -eq 'Microsoft account') {
+        [View29]::DismissWelcome($front,$hosting.Id)
+        Start-Sleep -Milliseconds 2000
+        Write-Host "Dismissed hosted welcome window, changed foreground=$([TrialPlayerWindow]::GetForegroundWindow() -ne $front)"
+    }
+}
 foreach ($session in 1,2) {
     $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru -ArgumentList ('--profile-dir "{0}"' -f $profile)
     $handle = [IntPtr]::Zero
