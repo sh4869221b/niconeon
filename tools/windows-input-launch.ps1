@@ -151,7 +151,9 @@ Test-DisplayScales {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         if ([PlayerDisplay]::GetDpiForWindow($handle) -ne $dpi) { throw 'Unexpected window DPI' }
-        Wait-ForControl { Find-NamedElement $window '動画を開く' } 'normal startup' 10 | Out-Null
+        if (!$DropOnExe) {
+            Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player startup' 10 | Out-Null
+        }
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
         [InputDesktop]::Raise($handle,$app.Id,$true)
         Start-Sleep -Milliseconds 600
