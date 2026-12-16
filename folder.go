@@ -15,9 +15,12 @@ import (
 
 type folderEntry struct {
 	path, name, folded string
-	dir                bool
-	modified           time.Time
-	size               int64
+	// Readdir on NTFS includes the volume and file ID. Retain that
+	// snapshot so a later operation can reject a same-name replacement.
+	info, parent os.FileInfo
+	dir          bool
+	modified     time.Time
+	size         int64
 }
 
 type folderOrder struct {
@@ -111,6 +114,7 @@ func readFolder(ctx context.Context, path string, open func(string) (*os.File, e
 			name := item.Name()
 			row := folderEntry{
 				path: filepath.Join(path, name), name: name, folded: strings.ToLower(name),
+				info: item, parent: info,
 				dir: item.IsDir(), modified: item.ModTime(),
 			}
 			if !row.dir {

@@ -11,7 +11,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       CGO_ENABLED: "0"
       GOARCH: amd64
@@ -36,6 +36,8 @@ jobs:
         run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
       - name: Build portable ZIP and SHA-256
         run: ./tools/package.ps1
+      - name: Test Recycle Bin and restore with the extracted EXE
+        run: ./tools/recycle-smoke.ps1
       - name: Test playback rate across extracted EXE restarts
         run: ./tools/rate-smoke.ps1
       - name: Test the extracted EXE

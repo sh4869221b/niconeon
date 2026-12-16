@@ -27,6 +27,7 @@ type playback struct {
 	pendingRate                   float64
 	failure                       string
 	stream                        *ui.VideoPlayer
+	source                        *os.File
 	scrub                         ui.SliderScrub
 	density                       commentDensity
 	viewport                      ui.Rect
@@ -71,10 +72,19 @@ func (p *playback) cancelLookup() {
 
 func (p *playback) close() {
 	p.cancel()
+	p.closeStream()
+	*p = playback{}
+}
+
+func (p *playback) closeStream() {
 	if p.stream != nil {
 		p.stream.Close()
+		p.stream = nil
 	}
-	*p = playback{}
+	if p.source != nil {
+		p.source.Close()
+		p.source = nil
+	}
 }
 
 const nativeStartTimeout = 20 * time.Second

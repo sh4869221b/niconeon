@@ -13,6 +13,7 @@ func main() {
 	mygo.App.SetName(appName)
 	a := newApplication()
 	a.panel.openDir = openLocalFolder
+	a.panel.moveToBin = moveToRecycleBin
 	var profileErr error
 	mygo.App.WhenReady(func() {
 		args, err := a.configureProfile(os.Args[1:])

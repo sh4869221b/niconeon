@@ -17,13 +17,15 @@ type filePanel struct {
 	region   ui.Handle
 	menuOpen bool
 
-	openDir func(string) (*os.File, error)
-	dir     string
-	order   folderOrder
-	rows    []folderEntry
-	list    *folderList
-	message string
-	pending *folderJob
+	openDir   func(string) (*os.File, error)
+	dir       string
+	order     folderOrder
+	rows      []folderEntry
+	list      *folderList
+	message   string
+	pending   *folderJob
+	recycle   *recycleBatch
+	moveToBin recycleOperation
 }
 
 // One visit owns the selection. A new visit, even a refresh of the
@@ -285,9 +287,9 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 		}
 		s.Selected, s.Selection = &l.cursor, &l.selected
 	}
-	// A right-click can choose its target, but must never reduce a
-	// multiple selection to one playable row, even outside that selection.
-	s.MenuKeepsSelection = l.selected.Len() > 1
+	// Opening or dismissing a menu must not change even a single
+	// selection. The menu knows the precise row under the pointer.
+	s.MenuKeepsSelection = true
 	list := ui.List(c.Key(l), s, len(rows)).FillWidth().Grow(1).MinHeight(0).Label("フォルダーの内容")
 	// List.Submitted also includes double-clicks. Take just Enter before
 	// Rows consumes it, leaving a focused folder button's own Enter alone.
@@ -312,10 +314,15 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 				a.panel.menuOpen = true
 				dismissMenuOnPress(c)
 			}
-			enabled := !a.picking && l.selected.Len() == 1 && l.selected.Has(entry.path) && entry.video()
+			enabled := !a.picking && l.selected.Len() <= 1 && entry.video()
 			if m.Item("再生").Shortcut(0, ui.KeyEnter).Disabled(!enabled).Chosen() {
+				l.selected.Clear()
+				l.selected.Add(entry.path)
+				l.cursor = r.Index
+				l.restoreFocus = true
 				a.playListed(entry.path)
 			}
+			a.recycleMenu(c, m, r.Index)
 		}, ui.PopoverMenuOptions{Panel: func(panel ui.Element) { panel.Label("ファイルメニュー") }})
 		if open {
 			// The folder button will disappear. Keep its focus in the
