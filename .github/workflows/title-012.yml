@@ -1,0 +1,98 @@
+name: Check launch by filename with no automation before the first playback state
+on:
+  push:
+    branches: [verify/windows11-niconeon-mygo-0.1.12-49768956872]
+    paths: ['.github/workflows/title-012.yml','tools/title-012.ps1']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: windows-11-arm, batch: 1}
+          - {image: windows-11-arm, batch: 2}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 15098cc080cc8f14cc5535e2b747158a0a475fa0
+          path: exact
+          persist-credentials: false
+      - name: Verify the two original ZIPs, checksums, commits, EXEs, and sample
+        working-directory: exact
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib, io, json, os, pathlib, subprocess, urllib.request, zipfile
+          assert __debug__ and os.environ['RUNNER_OS']=='Windows' and os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+          def digest(blob):
+              return hashlib.sha256(blob).hexdigest()
+          def api(path):
+              return subprocess.check_output(['gh','api','repos/sh4869221b/niconeon-mygo/actions/'+path],stderr=subprocess.PIPE)
+          def verify(z, sha, exe):
+              files={'NiconeonMyGo.exe','SOURCE.txt','sync.mp4','README.md','NOTICES.md'}
+              files.update(path.as_posix() for path in pathlib.Path('third_party').iterdir())
+              assert len(files)==len(z.namelist())==18 and set(z.namelist())==files
+              assert z.testzip() is None and z.read('SOURCE.txt')==(sha+'\r\n').encode()
+              assert digest(z.read('NiconeonMyGo.exe'))==exe
+              assert z.read('sync.mp4')==pathlib.Path('testdata/sync.mp4').read_bytes()
+              for f in pathlib.Path('third_party').iterdir():
+                  assert z.read(f.as_posix())==f.read_bytes()
+              print('Verified 18 entries, SOURCE.txt',sha,'unsigned-EXE reference SHA-256',exe)
+          source='15098cc080cc8f14cc5535e2b747158a0a475fa0'
+          run=json.loads(api('runs/49768956872'))
+          assert run['head_branch']=='main' and run['head_sha']==source and run['conclusion']=='success' and run['run_attempt']==1
+          assert run['event']=='push' and run['head_repository']['id']==run['repository']['id']==1496335049
+          art=json.loads(api('artifacts/16984518514'))
+          assert not art['expired'] and art['workflow_run']['id']==run['id'] and art['name']=='NiconeonMyGo-win-x64'
+          assert art['id']==16984518514 and art['workflow_run']['head_sha']==source
+          assert art['workflow_run']['repository_id']==art['workflow_run']['head_repository_id']==1496335049
+          assert art['workflow_run']['head_branch']=='main'
+          job=json.loads(api('jobs/153322498729'))
+          assert job['run_id']==run['id'] and job['head_sha']==source and job['run_attempt']==1
+          assert job['conclusion']=='success' and len(job['steps'])==25 and all(step['conclusion']=='success' for step in job['steps'])
+          assert digest(pathlib.Path('testdata','silent.mp4').read_bytes())=='00ef83586e440c59e7946d94490c2d5b64933dfbe795e82a87a314e24bf57ec1'
+          blob=api('artifacts/16984518514/zip')
+          assert art['digest']=='sha256:'+digest(blob)=='sha256:8ec44e370684a126376fa37906927c2b766a6e2d76ca7e360efbd39392618464'
+          name='NiconeonMyGo-win-x64.zip'
+          with zipfile.ZipFile(io.BytesIO(blob)) as outer:
+              assert sorted(outer.namelist())==[name,'SHA256SUMS.txt']
+              inner=outer.read(name)
+              assert digest(inner)=='b251e085043c181025390efbd18b2dbd6f92875d65bbf09b03e7434ad63bb8e2'
+              assert outer.read('SHA256SUMS.txt')==(digest(inner)+'  '+name+'\r\n').encode()
+              with zipfile.ZipFile(io.BytesIO(inner)) as z:
+                  verify(z,source,'6d467b65c2943c40d483ff1025acfc00463bc030bfc7c6db60cd977c2b73b87d')
+              outer.extractall('dist')
+              print('main ZIP',digest(inner))
+          base='https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.11/'
+          name='NiconeonMyGo-0.1.11-win-x64.zip'
+          old=urllib.request.urlopen(base+name,timeout=45).read()
+          assert digest(old)=='1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39'
+          assert urllib.request.urlopen(base+'SHA256SUMS.txt',timeout=30).read().strip()==(digest(old)+'  '+name).encode()
+          with zipfile.ZipFile(io.BytesIO(old)) as z:
+              verify(z,'a77ef5454b817385d71323b1987f60d13b1d27b7','316ddba2e8f0c0cf9e79109092bc47c64e0bac4581b257f69516cf4096cba71a')
+              z.extractall(pathlib.Path(os.environ['RUNNER_TEMP'],'released011'))
+              print('v0.1.11 ZIP',digest(old))
+      - name: Observe first outcome by title before connecting UI Automation, then test recovery
+        shell: pwsh
+        working-directory: exact
+        env:
+          TRIAL_BATCH: ${{ matrix.batch }}
+        run: ../tools/title-012.ps1
+      - name: Keep only per-launch counts, timing, and synthetic sample observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: title-${{ matrix.image }}-${{ matrix.batch }}
+          path: exact/dist/observations.jsonl
+          if-no-files-found: warn
+          retention-days: 14
