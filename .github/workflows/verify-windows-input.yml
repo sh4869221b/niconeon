@@ -1,4 +1,4 @@
-name: Windows 11 Explorer launch through IME and deliberate Enter (issue 28)
+name: Japanese sample archive, native file dialog Enter and Esc (issue 28)
 on:
   push:
     branches: [codex/verify-28-windows-input]
@@ -12,9 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dpi: [96, 144]
-    runs-on: windows-11-arm
-    timeout-minutes: 20
+        image: [windows-11-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,27 +37,6 @@ jobs:
           gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
-      - name: Add Japanese input and Japanese fonts to the disposable VM
-        shell: powershell
-        run: |
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Require an isolated hosted desktop' }
-          foreach ($feature in 'Language.Basic~~~ja-JP~0.0.1.0','Language.Fonts.Jpan~~~und-JPAN~0.0.1.0') {
-            Write-Host $feature
-            Add-WindowsCapability -Online -Name $feature -ErrorAction Stop | Format-List Online, RestartNeeded
-          }
-          $lang = New-WinUserLanguageList 'en-US'
-          $lang.Add('ja-JP')
-          Set-WinUserLanguageList $lang -Force
-          Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
-      - name: Run the whole input and Explorer sequence in one freshly launched player
+      - name: Open the sample kit, cancel the next movie, then confirm the same choice
         working-directory: baseline
-        run: ../tools/windows-input-launch.ps1 -InputDPI ${{ matrix.dpi }}
-
-      - name: Save the synthetic player views
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Windows-input-Explorer-${{ matrix.dpi }}
-          path: baseline/dist/windows-input/*.png
-          if-no-files-found: warn
-          retention-days: 14
+        run: ../tools/windows-input-launch.ps1 -MovieKit

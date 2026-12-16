@@ -114,6 +114,9 @@ Write-Host "Extracted x64 EXE SHA256 $binaryHash"
 Test-DisplayScales {
     param($dpi)
     if ($InputDPI -and $dpi -ne $InputDPI) { return }
+    # Only the 150% Esc control remains. Run it before the first
+    # player launch on a fresh machine, with no earlier 100% profile.
+    if ($MovieKit -and $dpi -ne 144) { return }
     $foreground = [TrialPlayerWindow]::GetForegroundWindow()
     $frontProcess = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
     if ($frontProcess.ProcessName -eq 'WWAHost') {
@@ -259,6 +262,7 @@ Test-DisplayScales {
             [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
         }
         if (!$DropOnExe) {
+            Write-Host "Before Ctrl+O: $(Get-InputState)"
             [InputDesktop]::Press($handle, $app.Id, 79, 17)
             if ($InputDPI -or $MovieKit) { Confirm-PlayerFile $movie }
             else { Submit-LocalSample $movie }
@@ -279,6 +283,10 @@ Test-DisplayScales {
         Write-Host "$dpi DPI $method from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
         if ($MovieKit) {
             Write-Host "After the first keyboard picker: $(Get-InputState)"
+            $active = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
+            if ($active) {
+                Write-Host "Foreground $($active.ProcessName) started $(($active.StartTime-$app.StartTime).TotalSeconds) seconds relative to the player"
+            }
             Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground after opening' 5 | Out-Null
             Invoke-PlayerButton '一時停止'
             $title = Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $app.MainWindowTitle } } 'initial pause' 5
