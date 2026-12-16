@@ -1,0 +1,84 @@
+name: Windows playback comparison before and after issue 32
+
+on:
+  push:
+    branches: [codex/verify-32-playback-rate]
+
+permissions:
+  contents: read
+
+jobs:
+  playback:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: before
+          ref: e9151c60c384544b4162b6e5452f5a6e3dee1d9e
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: after
+          ref: a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: after/go.mod
+          cache: false
+      - name: Verify the unchanged test, fixtures, modules, and exact revisions
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C before rev-parse HEAD) -cne 'e9151c60c384544b4162b6e5452f5a6e3dee1d9e') { throw 'Wrong baseline' }
+          if ((git -C after rev-parse HEAD) -cne 'a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01') { throw 'Wrong merged commit' }
+          foreach ($file in 'playback_windows_test.go','playback_clock_test.go','testdata/silent.mp4','testdata/sync.mp4','go.mod','go.sum') {
+            $hash = (Get-FileHash "before/$file" -Algorithm SHA256).Hash
+            if ($hash -cne (Get-FileHash "after/$file" -Algorithm SHA256).Hash) { throw "Input changed $file" }
+            Write-Output "$file $hash"
+          }
+          foreach ($dir in 'before','after') {
+            Push-Location $dir
+            go mod download
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            go mod verify
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if (git status --porcelain) { throw 'Expected an unmodified checkout' }
+            Pop-Location
+          }
+      - name: Alternate the unmodified offscreen Media Foundation and Direct3D tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $failures = 0
+          '| Pair | Revision | Silent clock | Silent picture | AV clock | AV picture | Test exit |' >> $env:GITHUB_STEP_SUMMARY
+          '|---|---|---:|---:|---:|---:|---:|' >> $env:GITHUB_STEP_SUMMARY
+          foreach ($pair in 1..6) {
+            $order = if ($pair % 2) { 'before','after' } else { 'after','before' }
+            foreach ($dir in $order) {
+              Push-Location $dir
+              $sha = git rev-parse --short=7 HEAD
+              Write-Host "::group::Pair $pair $dir $sha"
+              $lines = @(go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -timeout 180s -v -run '^TestWindowsPlayback$' . 2>&1 | ForEach-Object { "$_" })
+              $code = $LASTEXITCODE
+              $lines | Write-Output
+              Write-Host '::endgroup::'
+              $samples = @($lines | Where-Object { $_ -match 'same file after live 2x to 1\.5x change: selected' })
+              $values = @()
+              foreach ($line in $samples) {
+                if ($line -match 'measured ([0-9.]+)× .*rendered ([0-9.]+)×') {
+                  $values += $Matches[1],$Matches[2]
+                }
+              }
+              if ($code -ne 0 -or $values.Count -ne 4 -or ($lines -match '^\s*--- SKIP:')) { $failures++ }
+              $row = "| $pair | $dir $sha | $($values[0]) | $($values[1]) | $($values[2]) | $($values[3]) | $code |"
+              Write-Output "Comparison $row"
+              $row >> $env:GITHUB_STEP_SUMMARY
+              if (git status --porcelain) { throw 'Test modified its checkout' }
+              Pop-Location
+            }
+          }
+          if ($failures) { throw "$failures playback runs failed or lacked both measurements" }
