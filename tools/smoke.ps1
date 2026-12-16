@@ -847,4 +847,5 @@ if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequest
 . "$PSScriptRoot/menu-smoke.ps1"
 . "$PSScriptRoot/file-panel-smoke.ps1"
 . "$PSScriptRoot/folder-smoke.ps1"
+. "$PSScriptRoot/file-playback-smoke.ps1"
 . "$PSScriptRoot/font-size-smoke.ps1"

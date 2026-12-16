@@ -382,6 +382,16 @@ func TestWindowsPlayback(t *testing.T) {
 				land(16 * time.Millisecond)
 				checkMarker(16*time.Millisecond, 0)
 			}
+
+			// Run separately after the seek cases. Don't pause, reopen or
+			// seek between the two clock and D3D11 marker measurements.
+			p.setRate(2)
+			p.toggle()
+			measure("same file before live 2x to 1.5x change", 2)
+			// Compare the longer uninterrupted 2x run in the EXE.
+			poll("live change at six seconds", func() bool { return at >= 6*time.Second })
+			p.setRate(1.5)
+			measure("same file after live 2x to 1.5x change", 1.5)
 		})
 	}
 }

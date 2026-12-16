@@ -96,6 +96,7 @@ function Test-PackagedSelection {
     Wait-FileSelection 4 5
     [TrialDrop]::Chord($app.Id, $handle, $true, [PresetKey]::A)
     Wait-FileSelection 4 2048
+    Send-PresetKey Enter
     Write-Output "Maximized $bounds, row height $rowHeight, Ctrl+click +/-, Shift+click, Shift+Up/Down and Ctrl+A: $($fileLabels[0]) / $($fileLabels[2])"
     Send-PresetKey Home
     Wait-FileSelection 0 1
@@ -103,7 +104,6 @@ function Test-PackagedSelection {
     Send-PresetKey PageUp
     Send-PresetKey Space
     Send-PresetKey M
-    Send-PresetKey Enter
     Send-PresetKey Right
     # A check for the same selection can see the previous frame. Require
     # a round trip through the next row before starting the page moves.

@@ -49,11 +49,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		}
 		if !shown {
 			shown = true
-			// A press outside dismisses the menu. Don't also send it to a
-			// video, a slider or an identifiable comment underneath.
-			ui.Overlay(c, func() {
-				ui.Box(c.Key("dismiss-player-menu")).Absolute().Fill().KeepFocus().AccessHidden(true).Clicked()
-			})
+			dismissMenuOnPress(c)
 		}
 		a.playerMenu(c, m)
 	}
@@ -64,7 +60,15 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		root.PopoverMenu(build, ui.PopoverMenuOptions{Panel: panel})
 	}
 	button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Panel: panel})
-	return shown
+	return shown || a.panel.menuOpen
+}
+
+// A press outside either menu must not also reach the picture, a slider,
+// a comment or a different file row.
+func dismissMenuOnPress(c *ui.Context) {
+	ui.Overlay(c, func() {
+		ui.Box(c.Key("dismiss-player-menu")).Absolute().Fill().KeepFocus().AccessHidden(true).Clicked()
+	})
 }
 
 func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {

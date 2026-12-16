@@ -12,9 +12,10 @@ import (
 )
 
 type filePanel struct {
-	open   bool
-	width  float32
-	region ui.Handle
+	open     bool
+	width    float32
+	region   ui.Handle
+	menuOpen bool
 
 	openDir func(string) (*os.File, error)
 	dir     string
@@ -158,11 +159,9 @@ func (b *filePanel) publishRows(rows []folderEntry) {
 }
 
 func (a *application) drawPanes(c *ui.Context, showPanel bool, player func(ui.Element)) {
-	// F11 only hides the list. Remember who held focus before the
-	// full-screen root takes the keys.
-	if l := a.panel.list; !showPanel && l != nil && l.state.Handle.FocusWithin(c) {
-		l.restoreFocus = true
-	}
+	a.panel.menuOpen = false
+	l := a.panel.list
+	listFocused := l != nil && l.state.Handle.FocusWithin(c)
 	// A new movie or a change of layout replaces the focused controls.
 	// Keep Shift+F10 and the Menu key available before any click or Tab.
 	layout := struct {
@@ -170,6 +169,11 @@ func (a *application) drawPanes(c *ui.Context, showPanel bool, player func(ui.El
 		panel bool
 	}{a.current, showPanel}
 	root := ui.Column(c.Key(layout)).Fill().Background(c.Theme().Background).TabStop(false).FocusRing(false).AutoFocus()
+	// A new movie replaces the root just as F11 does. Keep the list
+	// focused only if the viewer was still there when the movie changed.
+	if listFocused && (!showPanel || root.Focused()) {
+		l.restoreFocus = true
+	}
 	if !layout.panel {
 		root.Children(func() { player(root) })
 		return
@@ -280,12 +284,40 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 			return "ファイル " + rows[i].name
 		}
 		s.Selected, s.Selection = &l.cursor, &l.selected
-		s.MenuKeepsSelection = true
 	}
+	// A right-click can choose its target, but must never reduce a
+	// multiple selection to one playable row, even outside that selection.
+	s.MenuKeepsSelection = l.selected.Len() > 1
 	list := ui.List(c.Key(l), s, len(rows)).FillWidth().Grow(1).MinHeight(0).Label("フォルダーの内容")
+	// List.Submitted also includes double-clicks. Take just Enter before
+	// Rows consumes it, leaving a focused folder button's own Enter alone.
+	if list.Focused() && list.Shortcut(0, ui.KeyEnter) && !c.ShortcutRepeated() && !a.picking && l.selected.Len() == 1 {
+		// Ctrl can move the cursor off the sole selected file.
+		i := l.cursor
+		if i < 0 || !l.selected.Has(rows[i].path) {
+			i = slices.IndexFunc(rows, func(e folderEntry) bool { return l.selected.Has(e.path) })
+		}
+		if i >= 0 && rows[i].video() {
+			a.playListed(rows[i].path)
+		}
+	}
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
-		if drawFolderEntry(r, entry, r.Index == l.cursor) {
+		row, open := drawFolderEntry(r, entry, r.Index == l.cursor)
+		row.PopoverMenu(func(m *ui.Menu) {
+			if !c.WindowActive() || a.panel.list != l {
+				return
+			}
+			if !a.panel.menuOpen {
+				a.panel.menuOpen = true
+				dismissMenuOnPress(c)
+			}
+			enabled := !a.picking && l.selected.Len() == 1 && l.selected.Has(entry.path) && entry.video()
+			if m.Item("再生").Shortcut(0, ui.KeyEnter).Disabled(!enabled).Chosen() {
+				a.playListed(entry.path)
+			}
+		}, ui.PopoverMenuOptions{Panel: func(panel ui.Element) { panel.Label("ファイルメニュー") }})
+		if open {
 			// The folder button will disappear. Keep its focus in the
 			// panel while reading, including an empty or failed visit.
 			a.panel.region.Focus(c)
@@ -320,7 +352,17 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	}
 }
 
-func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) bool {
+func (e *folderEntry) video() bool {
+	return !e.dir && videoExtension(e.name)
+}
+
+func (a *application) playListed(path string) {
+	// Capture the full path at activation. Finish the list/menu frame
+	// before opening or closing any native decoder, just like a drop.
+	a.post(func() { a.openSelection([]string{path}) })
+}
+
+func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) (ui.Element, bool) {
 	c := r.Context
 	t := c.Theme()
 	detail := t.TextMuted
@@ -365,7 +407,7 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) bool {
 		}
 	})
 	showFullName(c, row, entry.name)
-	return open
+	return row, open
 }
 
 func showFullName(c *ui.Context, anchor ui.Element, name string) {
