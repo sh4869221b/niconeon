@@ -14,6 +14,9 @@ public static class ExplorerPlayerStatus {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    static extern IntPtr SendMessageTimeoutW(IntPtr edit, uint message, IntPtr capacity,
+        [Out] System.Text.StringBuilder value, uint flags, uint timeout, out IntPtr result);
     [StructLayout(LayoutKind.Sequential)]
     struct GuiThread {
         public int size,flags;
@@ -25,6 +28,16 @@ public static class ExplorerPlayerStatus {
         if (tid == 0 || owner != pid || !IsChild(dialog,edit)) return false;
         var info = new GuiThread { size=Marshal.SizeOf<GuiThread>() };
         return GetGUIThreadInfo(tid,ref info) && info.active == dialog && info.focus == edit;
+    }
+    // Windows 11's native filename Edit can have focus but not expose
+    // UIA ValuePattern. Compare only that child of our own picker.
+    public static bool ExactFileName(IntPtr dialog,IntPtr edit,uint pid,string expected) {
+        if (!FocusedEdit(dialog,edit,pid)) return false;
+        var text = new System.Text.StringBuilder(expected.Length+2);
+        const uint WM_GETTEXT = 13, SMTO_ABORTIFHUNG = 2;
+        return SendMessageTimeoutW(edit,WM_GETTEXT,new IntPtr(text.Capacity),text,SMTO_ABORTIFHUNG,
+            1000,out var length) != IntPtr.Zero && length.ToInt64() == expected.Length &&
+            string.Equals(expected,text.ToString(),StringComparison.Ordinal);
     }
 }
 '@
@@ -79,8 +92,7 @@ function Confirm-PlayerFile([string]$Path,[switch]$Cancel) {
         [InputDesktop]::Press($dialogHandle,$app.Id,65,17)
         [InputDesktop]::Press($dialogHandle,$app.Id,86,17)
         Wait-ForControl {
-            $value = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-            if ([ExplorerPlayerStatus]::FocusedEdit($dialogHandle,$editHandle,$app.Id) -and [string]::Equals($Path,$value,[StringComparison]::Ordinal)) { $true }
+            if ([ExplorerPlayerStatus]::ExactFileName($dialogHandle,$editHandle,$app.Id,$Path)) { $true }
         } 'exact pasted Unicode movie path' 5 | Out-Null
         if ($Cancel) {
             Write-Host "$dpi DPI Ctrl+O, Ctrl+A, Ctrl+V matched exact alternative path, canceling via Esc"
