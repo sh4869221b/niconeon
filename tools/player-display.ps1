@@ -111,8 +111,9 @@ public static class PlayerDisplay {
 '@
 
 function Test-DisplayScales([scriptblock]$Test) {
+    if ([PlayerDisplay]::GetSystemMetrics(80) -ne 1) { throw 'Need one display' }
     $previous = [PlayerDisplay]::SetThreadDpiAwarenessContext([IntPtr](-4))
-    if (!$previous -or [PlayerDisplay]::GetSystemMetrics(80) -ne 1) { throw 'Need one DPI-aware desktop' }
+    if ($previous -eq [IntPtr]::Zero) { throw 'Need a DPI-aware desktop' }
     try {
         $mode = [PlayerDisplay]::Current()
         Write-Host "Original display $mode"

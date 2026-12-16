@@ -30,7 +30,9 @@ function Get-CaptionBounds {
     $b = $window.Current.BoundingRectangle
     $play = (Find-NamedElement $window '再生').Current.BoundingRectangle
     $top = (Find-NamedElement $window '開く').Current.BoundingRectangle.Bottom
-    $bottom = [int]($play.Top - $play.Width * 10/90)
+    # The 34 DIP icon is below 5 DIP of top padding. Keep the same
+    # two-pixel inset into the picture at 100%, independent of button width.
+    $bottom = [int]($play.Top - $play.Height * 7/34)
     $w = [int]($b.Width * 0.9)
     $h = [int](($bottom - $top)/4)
     $image = [Drawing.Bitmap]::new($w, $h)

@@ -4,6 +4,12 @@ param([switch]$CompareRelease)
 . "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
 . "$PSScriptRoot/player-display.ps1"
 
+# Only synthetic files should appear in either version's panel.
+$demoDir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP '合成映像')
+foreach ($movie in '動作確認 01.mp4','動作確認 02.mp4','動作確認 03.mp4') {
+    Copy-Item -LiteralPath $clip -Destination (Join-Path $demoDir.FullName $movie)
+}
+$demo = Join-Path $demoDir.FullName '動作確認 01.mp4'
 $captures = New-Item -ItemType Directory -Path 'dist/player-controls' -Force
 if ($CompareRelease) {
     $old = Join-Path $folder 'baseline'
@@ -65,6 +71,7 @@ function Test-PlayerView([string]$Layout, [switch]$Split, [switch]$Full) {
     $left = if ($Split) { $panel.Current.BoundingRectangle.Right } else { $bounds.Left }
     $names = '開く','弾幕','メニュー','再生','再生位置','0:00 / 0:16','再生速度','消音','音量'
     if (!$Baseline) { $names += $fullAction }
+    $keys = @{ '開く'='Ctrl+O'; 'メニュー'='Shift+F10'; '再生'='Space'; '消音'='M'; $fullAction='F11' }
     $rects = @{}
     foreach ($name in $names) {
         $item = (Get-PlayerControl $name).Current
@@ -74,6 +81,9 @@ function Test-PlayerView([string]$Layout, [switch]$Split, [switch]$Full) {
         if (!$Baseline -and $name -ne '0:00 / 0:16') {
             if (!$item.IsKeyboardFocusable -or ($name -ne '再生位置' -and !$item.HelpText.Contains($name))) {
                 throw "Missing focus or help for $name ($($item.HelpText))"
+            }
+            if ($keys[$name] -and $item.AcceleratorKey -ne $keys[$name]) {
+                throw "Wrong shortcut for $name ($($item.AcceleratorKey))"
             }
         }
         foreach ($other in $rects.Keys) {
@@ -92,22 +102,35 @@ function Test-PlayerView([string]$Layout, [switch]$Split, [switch]$Full) {
         throw 'Expected paused demo at 0s and 50% volume'
     }
     [TrialDrop]::Move($app.Id, ($left+$bounds.Right)/2, $bounds.Y+$bounds.Height/2)
+    (Get-PlayerControl '再生速度').SetFocus()
+    Wait-PresetFocus '再生速度'
     Start-Sleep -Milliseconds 250
     Write-Host "$mode $dpi DPI $Layout $bounds, buttons $width px, seek $seek, clock $($rects['0:00 / 0:16']), 2x"
     Save-PlayerView $Layout
 }
 
 function Test-IconInput([string]$Layout) {
+    Click-PlayerControl 'メニュー'
+    Get-PlayerControl 'プレーヤーメニュー' | Out-Null
+    Send-PresetKey Escape
+    Wait-PlayerMenuClosed
+    Wait-PresetFocus 'メニュー'
     Click-PlayerControl '再生'
     Wait-ForControl {
         if ((Find-NamedElement $window '一時停止').Current.HelpText -eq '一時停止（Space）' -and
             (Get-PlayerRange '再生位置').Current.Value -gt 0) { $true }
     } 'playing with pause action' 4 | Out-Null
-    Click-PlayerControl '一時停止'
-    Wait-PresetFocus '再生'
     Click-PlayerControl '消音'
     Wait-PresetFocus '消音解除'
     if ((Get-PlayerControl '消音解除').Current.HelpText -ne '消音解除（M）') { throw 'Stale mute help' }
+    Click-PlayerControl '弾幕'
+    Wait-ForControl { if ((Get-DanmakuToggle).Current.ToggleState -eq 'Off') { $true } } 'comments off' 5 | Out-Null
+    if ((Get-PlayerControl '弾幕').Current.HelpText -ne '弾幕を表示する') { throw 'Stale danmaku help' }
+    if ($Layout -eq 'normal') { Save-PlayerView 'playing-muted' }
+    Send-PresetKey Space
+    Wait-ForControl { if ((Get-DanmakuToggle).Current.ToggleState -eq 'On') { $true } } 'comments on' 5 | Out-Null
+    Click-PlayerControl '一時停止'
+    Wait-PresetFocus '再生'
     Click-PlayerControl '消音解除'
     Click-PlayerControl '音量' 0.3
     $volume = Get-PlayerRange '音量'
@@ -117,11 +140,6 @@ function Test-IconInput([string]$Layout) {
         if ($volume.Current.Value -eq 50) { return $true }
         $volume.SetValue(50)
     } 'volume back to 50%' 5 | Out-Null
-    Click-PlayerControl '弾幕'
-    Test-DanmakuState 'Off'
-    if ((Get-PlayerControl '弾幕').Current.HelpText -ne '弾幕を表示する') { throw 'Stale danmaku help' }
-    Send-PresetKey Space
-    Wait-ForControl { if ((Get-DanmakuToggle).Current.ToggleState -eq 'On') { $true } } 'comments on' 5 | Out-Null
     Click-PlayerControl '再生位置'
     Wait-PresetFocus '再生位置'
     $position = Get-PlayerRange '再生位置'
@@ -166,7 +184,7 @@ function Test-PlayerWindows {
 function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
     $env:APPDATA = $env:LOCALAPPDATA = Join-Path $folder "$mode-$dpi"
     New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
-    $app = Start-Process -FilePath $Path -WorkingDirectory $folder -ArgumentList ('--demo "{0}"' -f $clip) -PassThru
+    $app = Start-Process -FilePath $Path -WorkingDirectory $folder -ArgumentList ('--demo "{0}"' -f $demo) -PassThru
     $watch = [TrialPicker]::Watch($app)
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'demo player'
@@ -179,7 +197,9 @@ function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
         Test-PlayerView 'normal'
         if (!$Baseline) {
             Test-IconInput 'normal'
-            Start-Sleep -Milliseconds 600
+            $tip = Get-PlayerControl '全画面にする（F11）'
+            if ($tip.Current.ControlType -ne [Windows.Automation.ControlType]::ToolTip -or
+                !$window.Current.BoundingRectangle.Contains($tip.Current.BoundingRectangle)) { throw 'Clipped focus tooltip' }
             Save-PlayerView 'focus'
             Test-PlayerWindows
         }
@@ -187,12 +207,12 @@ function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
         Test-PlayerView 'narrow'
         if (!$Baseline) { Test-IconInput 'narrow' }
         Invoke-PlayerMenuItem 'ファイルパネル'
-        Get-PlayerControl 'ファイル一覧' | Out-Null
+        Get-PlayerControl 'ファイル 動作確認 02.mp4' | Out-Null
         Test-PlayerView 'split' -Split
         if (!$Baseline) {
             Test-IconInput 'split'
             Click-PlayerControl '全画面にする'
-            Get-PlayerControl '全画面を終了' | Out-Null
+            Wait-PresetFocus '全画面を終了'
         } else { Send-PresetKey F11 }
         Wait-ForControl {
             $r = $window.Current.BoundingRectangle
@@ -202,13 +222,23 @@ function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
         if (!$Baseline) {
             Test-IconInput 'full'
             Send-PresetKey Enter
-            Get-PlayerControl '全画面にする' | Out-Null
+            Wait-PresetFocus '全画面にする'
             Get-PlayerControl 'ファイル一覧' | Out-Null
+            Send-PresetKey Space
+            Wait-PresetFocus '全画面を終了'
             Send-PresetKey F11
-            Get-PlayerControl '全画面を終了' | Out-Null
+            Wait-PresetFocus '全画面にする'
+            Send-PresetKey F11
+            Wait-PresetFocus '全画面を終了'
             Click-PlayerControl '全画面を終了'
             Get-PlayerControl 'ファイル一覧' | Out-Null
             Test-PlayerView 'restored' -Split
+            $next = Join-Path $demoDir.FullName '動作確認 02.mp4'
+            Click-PlayerControl '開く'
+            Submit-LocalSample $next
+            Wait-ForSwitch $next
+            Wait-PresetValue '再生速度' '2×' | Out-Null
+            Write-Host "$dpi DPI focus across fullscreen and file selection through the folder icon passed"
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw "Bad exit for $Mode" }
     } finally {

@@ -31,6 +31,7 @@ type application struct {
 	comments           *commentWindow
 	panel              filePanel
 	menuButton         ui.Handle
+	fullScreenButton   ui.Handle
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -353,6 +354,7 @@ func (a *application) draw(c *ui.Context) {
 	// Full screen temporarily hides the split. Keep the user's choice and
 	// preferred width even when the window was maximized or width-limited.
 	showPanel := a.panel.open && !a.fullScreen()
+	fullScreenFocused := a.fullScreenButton.Focused(c)
 	a.drawPanes(c, showPanel, func(root ui.Element) {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
@@ -380,6 +382,13 @@ func (a *application) draw(c *ui.Context) {
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
 			a.drawPlayer(c, p, menuOpen, showPanel)
+			// Hiding or restoring the split replaces the button. Keep it
+			// focused unless the file list already took focus back.
+			if fullScreenFocused && root.Focused() {
+				if button := c.Resolve(a.fullScreenButton); button.Valid() {
+					button.Focus()
+				}
+			}
 		} else {
 			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
 			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {

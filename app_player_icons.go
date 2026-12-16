@@ -87,7 +87,7 @@ func (a *application) drawFullScreenButton(c *ui.Context) {
 	if full {
 		icon, name = restoreSymbol, "全画面を終了"
 	}
-	button := ui.ButtonBase(c).KeyShortcuts(0, ui.KeyF11)
+	button := ui.ButtonBase(c).KeyShortcuts(0, ui.KeyF11).Bind(&a.fullScreenButton)
 	if playerToggleButton(c, playerIcon(c, button, icon, name, name+"（F11）")) {
 		a.setFullScreen(!full)
 	}
