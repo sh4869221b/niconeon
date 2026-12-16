@@ -1,0 +1,24 @@
+name: 'E4 | Public Scoop ZIPs under a standard Windows account'
+on:
+  push:
+    branches: ['verify/31-scoop-lifecycle-20261216']
+    paths: ['.github/workflows/e4-scoop.yml', 'tools/e4/**']
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Stage only test scripts and the synthetic movie
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/e4/
+            /testdata/silent.mp4
+      - name: Run the Scoop lifecycle as one temporary non-admin user
+        shell: pwsh
+        run: ./tools/e4/runner.ps1
