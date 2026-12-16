@@ -19,22 +19,39 @@ foreach ($movie in $clip,$copy) {
     Write-Host "Movie $([IO.Path]::GetFileName($movie)) SHA256 $((Get-FileHash $movie).Hash)"
 }
 Add-Type -AssemblyName System.Windows.Forms
+. ./tools/playing-rate-smoke.ps1
 function Read-Point29([string]$op) {
-    $initial = $p.Current.Value
-    Start-Sleep -Milliseconds 925
-    $app.Refresh()
-    if ($app.HasExited -or !$app.MainWindowTitle.Contains('一時停止') -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { throw 'Expected focused paused player' }
-    $before = $p.Current.Value
-    $screen=Get-PictureSamples
-    $after=$p.Current.Value
-    $focus=(Find-NamedElement $window '再生位置').Current.HasKeyboardFocus
-    if ($before -ne $after -or $screen.White -lt 30) { throw "Clock changed or counter missing $before -> $after" }
-    $msg = "$kind,$run,$op,$initial,$after,$($screen.Counter),$($screen.Yellow),$($screen.Cyan),$focus"
-    Write-Host $msg
-    Add-Content -Path "$report/marker.csv" -Value $msg
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $initial=$p.Current.Value
+    $observations = if ($op -eq 'center') { @(925,2025) } else { @(925,1275,1900,3250,6250) }
+    foreach ($due in $observations) {
+        $remaining=$due-$timer.ElapsedMilliseconds
+        if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
+        $app.Refresh()
+        if ($app.HasExited -or !$app.MainWindowTitle.Contains('一時停止') -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { throw 'Expected focused paused player' }
+        $before = $p.Current.Value
+        $screen=Get-PictureSamples
+        $after=$p.Current.Value
+        $focus=(Find-NamedElement $window '再生位置').Current.HasKeyboardFocus
+        $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
+        $edge = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle.Right
+        $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
+        $img = [Drawing.Bitmap]::new([int]($edge-$open.Left),[int]($bottom-$open.Bottom))
+        $g = [Drawing.Graphics]::FromImage($img)
+        try {
+            $g.CopyFromScreen($open.Left,$open.Bottom,0,0,$img.Size)
+            try { $marker = Read-PlayingMarker $img } catch { $marker=-1; Write-Host $_ }
+            if ($run -eq 1 -and ($due -eq 925 -or $due -eq 6250)) {
+                $img.Save("$report/$kind-$op-$due.png",[Drawing.Imaging.ImageFormat]::Png)
+            }
+        } finally { $g.Dispose(); $img.Dispose() }
+        $msg = "$kind,$run,$op,$due,$($timer.ElapsedMilliseconds),$initial,$before,$after,$($screen.Counter),$($screen.Yellow),$($screen.Cyan),$focus,$marker"
+        Write-Host $msg
+        Add-Content -Path "$report/marker.csv" -Value $msg
+    }
     if ($op -eq 'home' -and ($after -ne 0 -or $screen.Counter -ne 0 -or $screen.Cyan -gt 0)) { $issues.Add($msg) }
 }
-Set-Content -Path "$report/marker.csv" -Value 'clip,run,event,initial,steady,counter,yellow,cyan,sliderFocus'
+Set-Content -Path "$report/marker.csv" -Value 'clip,run,event,due,time,initial,before,steady,counter,yellow,cyan,sliderFocus,pictureTime'
 $issues=[Collections.Generic.List[string]]::new()
 $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru -ArgumentList ('--profile-dir "{0}"' -f $profile)
 try {
@@ -53,7 +70,7 @@ try {
         $p=Pause-AtStart -Exact
         $run=0
         Read-Point29 'rewind'
-        foreach ($run in 1..3) {
+        foreach ($run in 1..2) {
             $p.SetValue(5)
             Read-Point29 'right'
             $p.SetValue(0)
