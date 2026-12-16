@@ -24,6 +24,40 @@ function Wait-ExplorerAction([scriptblock]$Read,[string]$Description) {
     throw "Could not find $Description"
 }
 
+function Confirm-PlayerFile([string]$Path) {
+    # Use the ordinary keyboard path while the native file dialog is
+    # visible and foreground. Clipboard transfer here is for the filename
+    # only. The later IME test still types individual virtual keys.
+    $processCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+    $pickerClass = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
+    $match = [Windows.Automation.AndCondition]::new($processCondition, $pickerClass)
+    $dialog = Wait-ForControl {
+        $candidate = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+        if (!$candidate) {
+            $candidate = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $match)
+        }
+        if ($candidate -and $candidate.Current.NativeWindowHandle -eq [TrialPlayerWindow]::GetForegroundWindow().ToInt64()) {
+            return $candidate
+        }
+    } 'foreground native file picker' 10
+    $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
+    $edit = Wait-ForControl { Find-PickerControl $dialog '1148' 'Edit' } 'file name edit'
+    if ($edit.Current.ProcessId -ne $app.Id -or $edit.Current.IsOffscreen) { throw 'Not the live filename field' }
+    $edit.SetFocus()
+    Wait-ForControl { if ($edit.Current.HasKeyboardFocus) { $true } } 'focused filename field' 5 | Out-Null
+    Set-Clipboard -Value $Path
+    try {
+        [InputDesktop]::Press($dialogHandle,$app.Id,65,17)
+        [InputDesktop]::Press($dialogHandle,$app.Id,86,17)
+        Wait-ForControl {
+            $value = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($edit.Current.HasKeyboardFocus -and [string]::Equals($Path,$value,[StringComparison]::Ordinal)) { $true }
+        } 'exact pasted Unicode movie path' 5 | Out-Null
+        Write-Host "$dpi DPI Ctrl+O, Ctrl+A, Ctrl+V matched exact Japanese path in focused filename field, confirming via Enter"
+        [InputDesktop]::Press($dialogHandle,$app.Id,13,0)
+    } finally { Set-Clipboard -Value '' }
+}
+
 if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Unexpected pre-existing player' }
 if ((Test-Path "$env:APPDATA/NiconeonMyGo") -or (Test-Path "$env:LOCALAPPDATA/NiconeonMyGo")) {
     throw 'Need a clean disposable VM profile'
@@ -134,6 +168,7 @@ Test-DisplayScales {
         } 'player from the selected package'
         $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)"
         if ($info.ExecutablePath -ne $playerPath) { throw 'Different executable path' }
+        if ($info.ParentProcessId -ne $sourcePid) { throw 'Player parent was not the selected Explorer process' }
         if ($DropOnExe) {
             if ($info.CommandLine.Trim() -ne ('"{0}" "{1}"' -f $playerPath,$movie)) {
                 throw 'Command line did not match the exact EXE and single movie'
@@ -165,7 +200,8 @@ Test-DisplayScales {
         }
         if (!$DropOnExe) {
             [InputDesktop]::Press($handle, $app.Id, 79, 17)
-            Submit-LocalSample $movie
+            if ($InputDPI) { Confirm-PlayerFile $movie }
+            else { Submit-LocalSample $movie }
         } else {
             Wait-ForControl {
                 if ($app.MainWindowTitle.Contains('再生エラー')) { throw 'Argument playback failure' }
@@ -182,6 +218,28 @@ Test-DisplayScales {
         $method = if ($DropOnExe) { 'Dropped on EXE' } else { 'Ctrl+O' }
         Write-Host "$dpi DPI $method from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
         if ($InputDPI) {
+            # The original watchdog covers one picker. Start a fresh
+            # bounded interval for the separate IME and drag checks.
+            $pickerWatch.Dispose()
+            $pickerWatch = [TrialPicker]::Watch($app)
+            Write-Host "After the file picker: $(Get-InputState)"
+            if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+                Start-Sleep -Milliseconds 1800
+                Write-Host "After waiting for the file picker: $(Get-InputState)"
+                if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+                    # Record any focus loss independently, then continue
+                    # the separate IME test only on the actual player.
+                    Write-Warning "Activating the player before playback controls, prior to text input"
+                    [InputDesktop]::Raise($handle,$app.Id,$true)
+                    Start-Sleep -Milliseconds 300
+                    if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+                        $bounds = $window.Current.BoundingRectangle
+                        $x = $bounds.Left + $bounds.Width/2
+                        $y = $bounds.Top + 54*$dpi/96
+                        [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+                    }
+                }
+            }
             $position = $slider
             Test-InputSequence -JapaneseIME -EnterControl
         }
@@ -191,6 +249,9 @@ Test-DisplayScales {
         Write-Host "$dpi DPI Explorer-launched player exit code $code"
         if ($code -ne 0) { throw "Unexpected exit code $code" }
     } catch {
+        $activePid = [InputDesktop]::ForegroundPid()
+        $activeName = (Get-Process -Id $activePid -ErrorAction SilentlyContinue).ProcessName
+        Write-Host "Failure foreground $activeName ($activePid)"
         Write-Warning "$dpi DPI: $_ $($_.ScriptStackTrace)"
         $failures.Add($_.Exception.Message)
     } finally {
