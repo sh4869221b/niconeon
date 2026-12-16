@@ -124,7 +124,11 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
             }
         }
         $first = Wait-ForControl { Find-NamedElement $window $fileLabels[0] } 'synthetic folder' 5
-        $rowHeight = $first.Current.BoundingRectangle.Height
+        # The folder has a separate arrow button and can be taller than a file.
+        $file = Wait-ForControl { Find-NamedElement $window $fileLabels[1] } 'first movie' 5
+        $rowHeight = [Math]::Min($first.Current.BoundingRectangle.Height,$file.Current.BoundingRectangle.Height)
+        if ($rowHeight -lt 24) { throw 'Missing or clipped fixture row' }
+        Write-Host "$Mode folder height $($first.Current.BoundingRectangle.Height), file height $($file.Current.BoundingRectangle.Height)"
         $from = (Get-PlayerRange '再生位置').Current.Value
         $clock = [Diagnostics.Stopwatch]::StartNew()
         if ($Mode -eq 'unrelated') {
