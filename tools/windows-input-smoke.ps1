@@ -158,6 +158,7 @@ function Test-ExplorerDrop {
             throw 'Expected the Windows File Explorer window'
         }
         [TrialWindow]::Resize($ownerId, $source, 10, 55, 805, 820)
+        [InputDesktop]::Raise($source, $ownerId, $true)
         Start-Sleep -Milliseconds 600
         $row = Wait-ForControl {
             foreach ($label in $secondName, [IO.Path]::GetFileNameWithoutExtension($secondName)) {
@@ -209,7 +210,15 @@ Test-DisplayScales {
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
         $active = [InputDesktop]::ForegroundPid()
         Write-Host "Foreground PID $active ($((Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName)), player $($app.Id), UIA $($window.Current.ProcessId)"
-        [InputDesktop]::Raise($handle, $app.Id)
+        if ((Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName -eq 'WWAHost') {
+            $front = [Windows.Automation.AutomationElement]::FromHandle([TrialPlayerWindow]::GetForegroundWindow())
+            $buttons = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [Windows.Automation.ControlType]::Button)
+            Write-Host "Hosted Windows shell window $($front.Current.ClassName), $($front.Current.Name)"
+            $names = $front.FindAll([Windows.Automation.TreeScope]::Descendants, $buttons) | ForEach-Object { $_.Current.Name }
+            Write-Host "Windows shell buttons: $($names -join ', ')"
+        }
+        [InputDesktop]::Raise($handle, $app.Id, $true)
         Start-Sleep -Milliseconds 500
         $label = (Find-NamedElement $window $firstName).Current.BoundingRectangle
         $x = $label.X + $label.Width/2
@@ -248,6 +257,7 @@ Test-DisplayScales {
         }
         Write-Host "Ready for Explorer"
         Test-ExplorerDrop
+        [InputDesktop]::Raise($handle, $app.Id, $false)
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw "Exit code $($app.ExitCode)"
         }

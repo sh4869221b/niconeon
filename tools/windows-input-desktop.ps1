@@ -40,9 +40,9 @@ public static class InputDesktop {
         return owner;
     }
 
-    public static void Raise(IntPtr hwnd, uint pid) {
+    public static void Raise(IntPtr hwnd, uint pid, bool inFront) {
         ThreadOf(hwnd, pid);
-        if (!SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 3))
+        if (!SetWindowPos(hwnd, new IntPtr(inFront ? -1 : -2), 0, 0, 0, 0, 3))
             throw new InvalidOperationException("Could not raise test window");
         SetForegroundWindow(hwnd);
     }
