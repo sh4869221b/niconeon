@@ -119,7 +119,7 @@ try {
         $state.stage=$i
         $before=$state.count
         $previous=$state.last
-        Send-LocalDrop "$folder/$to.mp4"
+        Send-LocalDrop (Join-Path $folder "$to.mp4")
         Wait-ForControl {
             if ($state.fault) { throw $state.fault }
             if ($app.MainWindowTitle.StartsWith("$to.mp4  ・  再生中") -and $state.last -eq $expected) { $true }
