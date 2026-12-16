@@ -68,7 +68,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	p.cues = seekCues(5000)
 	view := ui.NewTester(a.draw, 1060, 720)
 	for _, name := range []string{"動画ID", "コメント取得", "コメントを開く", "コメント一覧・NGユーザー",
-		"設定", "オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集"} {
+		"バージョン情報", "設定", "オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集"} {
 		if _, ok := view.Access(name); ok {
 			t.Fatalf("secondary control on the main screen: %s", name)
 		}
@@ -76,7 +76,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	view.Key(ui.Shift, ui.KeyF10) // no prior click or Tab
 	items := view.Menu()
 	for _, name := range []string{"動画を開く", "コメントを開く", "動画IDを指定", "コメント一覧・NGユーザー",
-		"設定", "オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集", "全画面"} {
+		"バージョン情報", "設定", "オフラインモード", "本文フィルター", "文字サイズ 26", "速度を編集", "全画面"} {
 		if !slices.Contains(items, name) {
 			t.Fatalf("missing %q in %q", name, items)
 		}

@@ -12,6 +12,7 @@ import (
 func main() {
 	mygo.App.SetName(appName)
 	a := newApplication()
+	a.systemInfo = windowsDiagnosticSystem
 	a.panel.openDir = openLocalFolder
 	a.panel.moveToBin = moveToRecycleBin
 	var profileErr error

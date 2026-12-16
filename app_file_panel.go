@@ -403,7 +403,7 @@ func (e *folderEntry) video() bool {
 func (a *application) playListed(path string) {
 	// Capture the full path at activation. Finish the list/menu frame
 	// before opening or closing any native decoder, just like a drop.
-	a.post(func() { a.openSelection([]string{path}) })
+	a.post(func() { a.open(path, routePanel) })
 }
 
 func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) (ui.Element, bool) {
