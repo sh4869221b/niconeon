@@ -40,7 +40,7 @@ function Read-PlayingMarker($Image) {
     throw "No frame marker at seconds=$seconds in $($Image.Size), block=($left,$y), scale=$scale"
 }
 
-function Get-PlayingSample {
+function Get-PlayingSample($Previous) {
     # Timestamp each observation in its own interval. In particular, the
     # time taken by a UIA read must not be charged to just the movie.
     $before = $timer.Elapsed.TotalSeconds
@@ -54,6 +54,9 @@ function Get-PlayingSample {
     }
     Write-Host ('clock={0:F3}s at {1:F3}s, marker={2:F3}s at {3:F3}s, read spans={4:F1}/{5:F1} ms' -f
         $media, (($before+$middle)/2), $marker, (($middle+$after)/2), (1000*($middle-$before)), (1000*($after-$middle)))
+    if ($Previous -and ($media -le $Previous.Media -or $marker -le $Previous.Marker)) {
+        throw 'Media clock or picture stopped or restarted during the live rate test'
+    }
     return @{Media=$media; ClockTime=($before+$middle)/2; Marker=$marker; PictureTime=($middle+$after)/2}
 }
 
@@ -80,12 +83,14 @@ function Test-PlayingRateChange {
                 if ($app.MainWindowTitle -ceq $title -and $title.Contains('再生中') -and
                     $selector.Current.Value -ceq $label -and $position.Current.Value -gt $initial + 0.2) { $true }
             } "advancing at selected $label" 3 | Out-Null
-            $start = Get-PlayingSample
-            if ($previous -and ($start.Media -le $previous.Media -or $start.Marker -le $previous.Marker)) {
-                throw 'Media clock or picture restarted on the live rate change'
-            }
+            # A picture can briefly trail the clock as the selector closes.
+            # Measure across two intervals and check both advance at each read,
+            # including the first frame observed after the rate change.
+            $start = Get-PlayingSample $previous
             Start-Sleep -Milliseconds 1200
-            $end = Get-PlayingSample
+            $midpoint = Get-PlayingSample $start
+            Start-Sleep -Milliseconds 1200
+            $end = Get-PlayingSample $midpoint
             $previous = $end
             $clockRate = ($end.Media - $start.Media) / ($end.ClockTime - $start.ClockTime)
             $pictureRate = ($end.Marker - $start.Marker) / ($end.PictureTime - $start.PictureTime)
