@@ -1,0 +1,181 @@
+name: Verify Niconeon MyGo v0.1.12 from Scoop PR 73 on Windows
+on:
+  push:
+    branches: ['verify/scoop-niconeon-mygo-0.1.12-pr-73']
+permissions: {}
+jobs:
+  windows:
+    name: Scoop ${{ matrix.mode }} and playback on Windows x64
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/verify/scoop-niconeon-mygo-0.1.12-pr-73' && github.event.deleted == false && github.event.created == false && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [upgrade, clean]
+    steps:
+      - name: Load offline fixtures and UI tests at the exact release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 15098cc080cc8f14cc5535e2b747158a0a475fa0
+          fetch-depth: 6
+          path: player-source
+          persist-credentials: false
+      - name: Get the same Scoop Core as the bucket tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ScoopInstaller/Scoop
+          ref: e6aa3b366bdee8ed138c1e0f7b85192ebdd35d0f
+          path: scoop-root/apps/scoop/current
+          persist-credentials: false
+      - name: Install from the pinned manifest-only bucket PR, verify files and play through niconeon-mygo
+        shell: pwsh
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Requires GitHub-hosted Windows x64' }
+          $env:SCOOP = Join-Path $env:GITHUB_WORKSPACE 'scoop-root'
+          $env:SCOOP_GLOBAL = Join-Path $env:RUNNER_TEMP 'global'
+          $env:SCOOP_CACHE = Join-Path $env:RUNNER_TEMP 'cache-mygo'
+          $env:XDG_CONFIG_HOME = Join-Path $env:RUNNER_TEMP 'config-mygo'
+          New-Item -ItemType Directory -Path "$env:SCOOP\buckets" -Force | Out-Null
+          New-Item -ItemType Directory -Path "$env:SCOOP\shims" -Force | Out-Null
+          $env:PATH = "$env:SCOOP\shims;$env:PATH"
+          $core = Join-Path $env:SCOOP 'apps\scoop\current'
+          $scoop = Join-Path $core 'bin\scoop.ps1'
+          $bucket = Join-Path $env:SCOOP 'buckets\sh4869221b'
+          $pkg = Join-Path $env:SCOOP 'apps\niconeon-mygo'
+          $current = Join-Path $pkg 'current'
+          $shim = Join-Path $env:SCOOP 'shims\niconeon-mygo.exe'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\Scoop Apps\Niconeon MyGo.lnk'
+          if (Test-Path $pkg) { throw 'Unexpected package in clean root' }
+          if (Test-Path $shortcut) { throw 'Unexpected existing shortcut' }
+          if ((git -C $core rev-parse HEAD) -ne 'e6aa3b366bdee8ed138c1e0f7b85192ebdd35d0f') { throw 'Unexpected Scoop core' }
+          $before = 'f1fc55cc67f19bbda3d83d4372fdc484f8144106'
+          $after = '14624d2c4f1c33429240f84b5c56a3149dbeeea0'
+          $oldBlob = 'f952c5ea9620105e4b7bdcc54db4470151c1de7d'
+          $newBlob = '8e32ea45e08b1da3f2e941ec250d8c68e85bfb3d'
+          $oldHash = '1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39'
+          $newHash = 'b251e085043c181025390efbd18b2dbd6f92875d65bbf09b03e7434ad63bb8e2'
+          $exeHash = '6d467b65c2943c40d483ff1025acfc00463bc030bfc7c6db60cd977c2b73b87d'
+          $demoHash = 'dc59e4145d7a69f5a7137904264b3e83e3eb6ab266948c7cb090b6ed7ae65d21'
+          $tags = @(git -C player-source ls-remote --tags origin refs/tags/v0.1.11 refs/tags/v0.1.12)
+          if ($LASTEXITCODE -or $tags.Count -ne 2 -or $tags -cnotcontains "a77ef5454b817385d71323b1987f60d13b1d27b7`trefs/tags/v0.1.11" -or $tags -cnotcontains "15098cc080cc8f14cc5535e2b747158a0a475fa0`trefs/tags/v0.1.12") { throw 'Wrong public release tags' }
+          function Invoke-ScoopCommand {
+              Write-Host "scoop $args"
+              & pwsh -NoProfile -NonInteractive -File $scoop @args
+              if ($LASTEXITCODE -ne 0) { throw "Scoop command failed with $LASTEXITCODE" }
+          }
+          function Confirm-Manifest([string]$Blob) {
+              $path = 'bucket/niconeon-mygo.json'
+              $actual = git -C $bucket rev-parse "HEAD:$path"
+              if ($LASTEXITCODE -or $actual -ne $Blob) { throw "Unexpected manifest $actual" }
+              git -C $bucket diff --exit-code HEAD -- $path
+              if ($LASTEXITCODE) { throw 'Unexpected worktree change' }
+              Write-Host "Bucket $(git -C $bucket rev-parse HEAD), manifest $actual"
+          }
+          function Confirm-Install([string]$Ver,[string]$Hash,[string]$Source) {
+              $m = Get-Content -Raw -LiteralPath "$current\scoop-manifest.json" | ConvertFrom-Json
+              $install = Get-Content -Raw -LiteralPath "$current\scoop-install.json" | ConvertFrom-Json
+              if ($m.version -ne $Ver -or $m.architecture.'64bit'.hash -ne $Hash -or $install.bucket -ne 'sh4869221b' -or $install.architecture -ne '64bit') { throw 'Invalid Scoop installation metadata' }
+              $url = "https://github.com/sh4869221b/niconeon-mygo/releases/download/v$Ver/NiconeonMyGo-$Ver-win-x64.zip"
+              if ($m.architecture.'64bit'.url -cne $url) { throw 'Unexpected release URL' }
+              if ((Get-Content -Raw "$current\SOURCE.txt").Trim() -cne $Source) { throw 'Unexpected SOURCE.txt' }
+              $entry = (Get-Command niconeon-mygo -CommandType Application -ErrorAction Stop).Source
+              if ($entry -ine $shim) { throw "Unexpected shim $entry" }
+              $shimText = (Get-Content -Raw "$env:SCOOP\shims\niconeon-mygo.shim").Trim()
+              $expected = Join-Path $current 'NiconeonMyGo.exe'
+              if ($shimText -ine ('path = "' + $expected + '"')) { throw "Unexpected shim target $shimText" }
+              if (!(Test-Path -LiteralPath $shortcut)) { throw 'Missing start menu shortcut' }
+              $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+              if ($link.TargetPath -ine $expected) { throw "Shortcut points to $($link.TargetPath)" }
+              $archive = @(Get-ChildItem -Path $env:SCOOP_CACHE -File | Where-Object { $_.Name -like ('niconeon-mygo#' + $Ver + '#*.zip') })
+              if ($archive.Count -ne 1 -or (Get-FileHash $archive[0].FullName).Hash -ne $Hash) { throw 'Scoop cache checksum mismatch' }
+              Write-Host "Verified version $Ver, source $Source, archive $Hash, executable shim, Start menu shortcut and 64-bit metadata"
+              if ($Ver -eq '0.1.11' -and (Get-FileHash $expected).Hash -ne '316ddba2e8f0c0cf9e79109092bc47c64e0bac4581b257f69516cf4096cba71a') { throw 'Unexpected old binary' }
+              if ($Ver -eq '0.1.12') {
+                  if ((Get-FileHash $expected).Hash -ne $exeHash -or (Get-FileHash "$current\sync.mp4").Hash -ne $demoHash) { throw 'Unexpected executable or demo' }
+                  if (!(Test-Path "$current\NOTICES.md") -or @(Get-ChildItem -File "$current\third_party").Count -ne 13) { throw 'Missing credits' }
+              }
+          }
+          Invoke-ScoopCommand --version
+          Invoke-ScoopCommand config last_update ([DateTime]::Now.ToString('o'))
+          Invoke-ScoopCommand config aria2-enabled false
+          Invoke-ScoopCommand bucket add sh4869221b https://github.com/sh4869221b/scoop-bucket
+          $prRef = 'refs/heads/update/niconeon-mygo-0.1.12'
+          if ((git -C $bucket rev-parse origin/master) -cne $before) { throw 'Unexpected bucket base' }
+          git -C $bucket fetch --no-tags origin $prRef
+          if ($LASTEXITCODE -or (git -C $bucket rev-parse FETCH_HEAD) -cne $after) { throw 'Unexpected PR revision' }
+          if ((git -C $bucket rev-parse "$after^") -cne $before) { throw 'Unexpected PR parent' }
+          $prHead = @(git -C $bucket ls-remote origin refs/pull/73/head)
+          if ($LASTEXITCODE -or $prHead.Count -ne 1 -or $prHead[0] -cne "$after`trefs/pull/73/head") { throw 'PR head changed' }
+          git -C $bucket merge-base --is-ancestor $before $after
+          if ($LASTEXITCODE -or (git -C $bucket rev-list --parents -1 $after) -cne "$after $before") { throw 'PR must be a direct single-parent child of the bucket base' }
+          git -C $bucket switch --detach $after
+          if ($LASTEXITCODE -or (git -C $bucket rev-parse HEAD) -cne $after) { throw 'Cannot select the requested PR revision' }
+          Write-Host "Testing PR $prRef at $after against its parent $before"
+          $changed = @(git -C $bucket diff --name-only $before $after)
+          if ($LASTEXITCODE -or $changed.Count -ne 1 -or $changed[0] -cne 'bucket/niconeon-mygo.json') { throw 'Unexpected bucket delta' }
+          Confirm-Manifest $newBlob
+          $prior = git -C $bucket show "${before}:bucket/niconeon-mygo.json" | Out-String
+          $expectedManifest = $prior.Replace('0.1.11','0.1.12').Replace($oldHash,$newHash)
+          $manifestNow = git -C $bucket show "${after}:bucket/niconeon-mygo.json" | Out-String
+          if ($manifestNow -cne $expectedManifest) { throw 'Manifest change exceeds version, URL and hash' }
+          Write-Host 'PASS only the requested version, URL and SHA-256 changed.'
+          $asset = 'NiconeonMyGo-0.1.12-win-x64.zip'
+          $release = 'https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.12'
+          $sum = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          Invoke-WebRequest -Uri "$release/SHA256SUMS.txt" -OutFile $sum
+          if ((Get-FileHash -LiteralPath $sum).Hash -ine '1d44fbc4c8feab8b2f2f3f99a53ddbe9eafa5f8c44c374760178d768fd980e47') { throw 'Unexpected public SHA256SUMS' }
+          $manifest = $manifestNow | ConvertFrom-Json
+          $rule = $manifest.autoupdate.hash.regex.Replace('$sha256','([A-Fa-f0-9]{64})').Replace('$basename',[regex]::Escape($asset))
+          $match = [regex]::Matches((Get-Content -Raw -LiteralPath $sum),$rule)
+          if ($match.Count -ne 1 -or $match[0].Groups[1].Value -cne $newHash) { throw 'Scoop checksum rule mismatch' }
+
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'nico-profile'
+          $env:LOCALAPPDATA = Join-Path $env:APPDATA 'Local'
+          $state = Join-Path $env:APPDATA 'NiconeonMyGo\settings.json'
+          if (Test-Path $state) { throw 'Unexpected non-disposable settings' }
+          $seedHash = $null
+          if ($env:MODE -eq 'upgrade') {
+              git -C $bucket switch --detach $before
+              if ($LASTEXITCODE) { throw 'Cannot check out old bucket' }
+              Confirm-Manifest $oldBlob
+              Invoke-ScoopCommand install sh4869221b/niconeon-mygo
+              Confirm-Install '0.1.11' $oldHash 'a77ef5454b817385d71323b1987f60d13b1d27b7'
+              New-Item -ItemType Directory -Path (Split-Path $state) -Force | Out-Null
+              [IO.File]::WriteAllText($state, '{"version":1,"playbackRatePercent":125,"volumePercent":37,"offline":true}')
+              $seedHash = (Get-FileHash -LiteralPath $state).Hash
+              git -C $bucket switch --detach $after
+              if ($LASTEXITCODE) { throw 'Cannot check out new bucket' }
+              Confirm-Manifest $newBlob
+              Invoke-ScoopCommand update niconeon-mygo
+          } elseif ($env:MODE -eq 'clean') {
+              Invoke-ScoopCommand install sh4869221b/niconeon-mygo
+          } else { throw 'Unexpected test mode' }
+          Confirm-Install '0.1.12' $newHash '15098cc080cc8f14cc5535e2b747158a0a475fa0'
+          if ($seedHash -and (Get-FileHash -LiteralPath $state).Hash -ne $seedHash) { throw 'Scoop changed prior settings' }
+          if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Unexpected existing player process' }
+
+          $fixture = Join-Path $current 'sync.mp4'
+          $launch = Start-Process -FilePath $shim -ArgumentList ('--demo "{0}"' -f $fixture) -PassThru
+          $player = $null
+          try {
+              $until = [DateTime]::UtcNow.AddSeconds(25)
+              do {
+                  $player = Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pkg\*" } | Select-Object -First 1
+                  if ($player -and $player.MainWindowTitle -like '*再生中*') { break }
+                  if ($player) { $player.Dispose(); $player = $null }
+                  Start-Sleep -Milliseconds 200
+              } while ([DateTime]::UtcNow -lt $until)
+              if (!$player -or (Get-FileHash -LiteralPath $player.Path).Hash -ine $exeHash) { throw 'Installed shim did not start the exact release in playback state' }
+              if (!$player.CloseMainWindow() -or !$player.WaitForExit(10000) -or $player.ExitCode -ne 0) { throw 'Installed player did not close normally' }
+              if ($seedHash -and (Get-FileHash -LiteralPath $state).Hash -ne $seedHash) { throw 'First playback changed prior settings' }
+              Write-Host "PASS Scoop $env:MODE: public archive hash, expected installed source and EXE, shim playback state, settings and normal exit."
+          } finally {
+              if ($player) { if (!$player.HasExited) { $player.Kill(); $player.WaitForExit(10000) | Out-Null }; $player.Dispose() }
+              $launch.Dispose()
+          }
