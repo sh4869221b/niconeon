@@ -15,7 +15,7 @@ function Confirm-User {
         $env:LOCALAPPDATA -ine "$env:USERPROFILE\AppData\Local" -or $env:APPDATA -ine [Environment]::GetFolderPath('ApplicationData') -or
         $env:LOCALAPPDATA -ine [Environment]::GetFolderPath('LocalApplicationData')) { throw 'Wrong known folders' }
     foreach ($cmd in 'go','git','gcc','cl','clang','msbuild','devenv','dotnet','node','npm','python','py','qmake','cmake','ffmpeg','7z','aria2c') {
-        if (Get-Command $cmd -CommandType Application -ErrorAction SilentlyContinue) { throw "Unexpected tool: $cmd" }
+        if (Get-Command $cmd -CommandType Application -ErrorAction SilentlyContinue) { throw "Unexpected tool $cmd ($((Get-Command $cmd -CommandType Application).Source))" }
     }
 }
 function Get-Digest([string]$Path) {
@@ -37,8 +37,7 @@ function Invoke-Package {
     if ($status -ne 0) { throw "scoop $args failed" }
 }
 try {
-    # Start-Process -Credential may carry the orchestrator's environment. Bind
-    # this process to its own real, loaded local profile before doing any I/O.
+    # Require the actual, loaded user profile before staging Scoop or test files.
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     $account = $id.Name.Split('\')[-1]
     if ($id.User.Value -ne $ExpectedSid -or $account -notmatch '^E4[a-f0-9]{10}$' -or $id.Groups.Value -contains 'S-1-5-32-544') {
@@ -47,14 +46,8 @@ try {
     $userDir = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$ExpectedSid").ProfileImagePath
     if ($userDir -ine "$env:SystemDrive\Users\$account" -or !(Test-Path "Registry::HKEY_USERS\$ExpectedSid")) { throw 'User hive not loaded' }
     Report "ProfileList for worker SID: $userDir. Initial USERPROFILE matched: $($userDir -ieq $env:USERPROFILE)"
-    $env:USERNAME = $account
-    $env:USERPROFILE = $userDir
-    $env:HOMEDRIVE = $userDir.Substring(0, 2)
-    $env:HOMEPATH = $userDir.Substring(2)
-    $env:APPDATA = "$userDir\AppData\Roaming"
-    $env:LOCALAPPDATA = "$userDir\AppData\Local"
-    $env:TMP = $env:TEMP = "$env:LOCALAPPDATA\Temp"
-    [IO.Directory]::CreateDirectory($env:TEMP) | Out-Null
+    if ($userDir -ine $env:USERPROFILE -or $env:USERNAME -ine $account -or
+        $env:TEMP -notlike "$userDir\*" -or $env:TMP -notlike "$userDir\*") { throw 'Wrong logon environment' }
     foreach ($known in 'ApplicationData', 'LocalApplicationData', 'StartMenu') {
         Report "$known created: $([Environment]::GetFolderPath($known, 'Create'))"
     }
@@ -63,7 +56,7 @@ try {
     $env:SCOOP_CACHE = "$env:SCOOP\cache"
     $env:SCOOP_GLOBAL = "$env:USERPROFILE\empty-global"
     $env:XDG_CONFIG_HOME = "$env:USERPROFILE\.config"
-    $env:PATH = "$env:SCOOP\shims;$env:SystemRoot\System32;$env:SystemRoot;$PSHOME;$env:SystemRoot\System32\Wbem"
+    $env:PATH = "$env:SCOOP\shims;$env:SystemRoot\System32;$PSHOME;$env:SystemRoot\System32\Wbem"
     $env:PSModulePath = "$PSHOME\Modules"
     Confirm-User
     Report "SID=$ExpectedSid standard user, no administrator group, Windows $([Environment]::OSVersion.Version), PS=$($PSVersionTable.PSVersion)"
