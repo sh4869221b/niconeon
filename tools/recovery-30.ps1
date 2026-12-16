@@ -64,9 +64,42 @@ function Save-Player([string]$Stage) {
     Write-Host "$Stage status: $($labels -join ' / ')"
 }
 
-function Get-PlayerPeak([int]$Milliseconds) {
-    $out = & "$PSScriptRoot/loopback-meter.exe" $app.Id $Milliseconds $exe
-    if ($LASTEXITCODE) { throw "No process loopback data (exit $LASTEXITCODE)" }
+function Get-PlayerPeak([int]$Milliseconds, $FirstFrame = $null) {
+    $info = [Diagnostics.ProcessStartInfo]::new("$PSScriptRoot/loopback-meter.exe")
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    foreach ($v in $app.Id,$Milliseconds,$exe) { $info.ArgumentList.Add([string]$v) }
+    $meter = [Diagnostics.Process]::Start($info)
+    try {
+        if ($FirstFrame) {
+            $previous = $FirstFrame
+            $recentChange = $FirstFrame.PictureTime
+            $observed = $changes = 0
+            $longest = 0.0
+            while (!$meter.WaitForExit(75)) {
+                $sample = Get-PlayingSample
+                $observed++
+                $gap = $sample.PictureTime - $recentChange
+                $longest = [Math]::Max($longest,$gap)
+                if ($gap -gt 1 -or $sample.Marker -lt $previous.Marker -or $sample.Media -lt $previous.Media) {
+                    throw "No monotonic frame progress in $Stage"
+                }
+                if ($sample.Marker -gt $previous.Marker) {
+                    $recentChange = $sample.PictureTime
+                    $changes++
+                }
+                $previous = $sample
+            }
+            Write-Host ("Frame checks during {0}: {1}/{2} advanced, longest observed interval {3:F3}s" -f $Stage,$changes,$observed,$longest)
+            if ($changes -lt 4) { throw "Insufficient moving frames during $Stage" }
+        } elseif (!$meter.WaitForExit(7000)) { throw 'Timed out waiting for mute measurement' }
+        if ($meter.ExitCode) { throw "No process loopback data (exit $($meter.ExitCode))" }
+        $out = $meter.StandardOutput.ReadToEnd().Trim()
+    } finally {
+        if (!$meter.HasExited) { $meter.Kill(); $meter.WaitForExit(3000) | Out-Null }
+        $meter.Dispose()
+    }
     $data = $out | ConvertFrom-Json
     Write-Host "PID $($app.Id) process-only output $out"
     if ($data.frames -lt 12000 -or $data.packets -lt 10 -or ($data.peak -gt 8 -and $data.nonzero -lt 100)) { throw 'Insufficient audio samples' }
@@ -85,15 +118,16 @@ function Test-AV([string]$Stage,[double]$Rate) {
     $graphics = [Drawing.Graphics]::FromImage($image)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     try {
-        $first = Get-PlayingSample
-        $peak = Get-PlayerPeak 1450
-        $last = Get-PlayingSample
+        # Use the same first-changing-frame rule as the standard playing rate tests.
+        $first = Get-AdvancingFrame
+        $peak = Get-PlayerPeak 1450 $first
+        $last = Get-AdvancingFrame
     } finally { $graphics.Dispose(); $image.Dispose() }
     $actual = ($last.Media-$first.Media)/($last.ClockTime-$first.ClockTime)
     $rendered = ($last.Marker-$first.Marker)/($last.PictureTime-$first.PictureTime)
     Write-Host ("PID {0} {1}: media {2:F3} -> {3:F3}s, clock {4:F2}x, marker {5:F3} -> {6:F3}s, frames {7:F2}x, audio session peak {8:F6} at 37%" -f
         $app.Id,$Stage,$first.Media,$last.Media,$actual,$first.Marker,$last.Marker,$rendered,$peak)
-    if ([Math]::Abs($actual-$Rate) -gt 0.25 -or [Math]::Abs($rendered-$Rate) -gt 0.35 -or ($null -eq $peak -or $peak -le 0.002)) {
+    if ([Math]::Abs($actual-$Rate) -gt 0.2 -or [Math]::Abs($rendered-$Rate) -gt 0.2 -or ($null -eq $peak -or $peak -le 0.002)) {
         throw "No confirmed video and audio in $Stage"
     }
     if ($script:lastClipTime -and ($first.Media -lt $script:lastClipTime.Media -or $first.Marker -lt $script:lastClipTime.Marker)) {
