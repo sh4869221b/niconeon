@@ -147,6 +147,64 @@ func TestRecycleCancelSkipsRemainingItems(t *testing.T) {
 	}
 }
 
+func TestRecycleLastRow(t *testing.T) {
+	a, v, updates := listedPlayer(t, "A.mp4")
+	p := a.current
+	dst := filepath.Join(t.TempDir(), "moved")
+	a.panel.moveToBin = func(ctx context.Context, row folderEntry, player *recyclePlayer) recycleResult {
+		if err := os.Rename(row.path, dst); err != nil {
+			t.Error(err)
+		}
+		return recycleResult{moved: true}
+	}
+	openRecycleConfirmation(t, v, "ファイル A.mp4", 1)
+	click(t, v, "1 件をごみ箱に移す")
+	waitFor(t, updates)()
+	v.Frame()
+	click(t, v, "閉じる")
+	v.Frame()
+	if !v.HasText("このフォルダーは空です") || a.panel.list != nil || a.current != p || !p.stream.Playing() {
+		t.Fatal("last item left a stale list or disturbed unrelated playback")
+	}
+}
+
+func TestRecycleScrollableConfirmation(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	b := &a.panel
+	b.open = true
+	b.dir = "録画"
+	b.moveToBin = func(context.Context, folderEntry, *recyclePlayer) recycleResult {
+		t.Error("preview started work")
+		return recycleResult{}
+	}
+	for i := range 1000 {
+		name := fmt.Sprintf("%04d %s.mp4", i, strings.Repeat("映像", 48))
+		b.rows = append(b.rows, folderEntry{name: name, path: filepath.Join(b.dir, name)})
+	}
+	v := ui.NewTester(a.draw, 620, 360)
+	row := "ファイル " + b.rows[0].name
+	click(t, v, row)
+	v.Key(ui.Ctrl, ui.KeyA)
+	openRecycleConfirmation(t, v, row, len(b.rows))
+	list, ok := v.Access("移動する項目")
+	first := "ファイル　" + b.rows[0].name
+	if !ok || list.Offscreen || !v.HasText(first) || len(v.AccessAll()) > 200 {
+		t.Fatalf("missing or unbounded preview (%d nodes)", len(v.AccessAll()))
+	}
+	r := list.Bounds
+	v.Scroll(r.X+10, r.Y+10, 0, 1200)
+	v.Frame()
+	confirm, ok := v.Access("1000 件をごみ箱に移す")
+	if !ok || confirm.Offscreen || v.HasText(first) || !v.HasText("ファイル　") || len(v.AccessAll()) > 200 {
+		t.Fatal("could not scroll through the targets in a small window")
+	}
+	click(t, v, "キャンセル")
+	if b.recycle != nil || b.list.selected.Len() != 1000 {
+		t.Fatal("cancellation lost the selection")
+	}
+}
+
 func TestRecycleStopAndRefresh(t *testing.T) {
 	a, v, updates := listedPlayer(t, "A.mp4", "B.mp4", "C.mp4")
 	p := a.current

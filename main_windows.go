@@ -14,13 +14,6 @@ func main() {
 	a := newApplication()
 	a.panel.openDir = openLocalFolder
 	a.panel.moveToBin = moveToRecycleBin
-	a.panel.trackVideo = func(path string) *os.File {
-		// Pin the exact file for the lifetime of this decoder, including
-		// while it is preparing or paused. Playback still works if the
-		// identity cannot be recorded, but recycling is then unavailable.
-		f, _ := os.Open(path)
-		return f
-	}
 	var profileErr error
 	mygo.App.WhenReady(func() {
 		args, err := a.configureProfile(os.Args[1:])

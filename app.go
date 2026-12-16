@@ -169,24 +169,18 @@ func (a *application) open(path string, demo bool) {
 	}
 	// Even a rejected selection supersedes an earlier, still loading file.
 	a.discardCandidate()
-	abs, err := localVideo(path)
+	source, err := openLocalVideo(path)
 	if err != nil {
 		a.message = err.Error()
 		return
 	}
-	var source *os.File
-	if a.panel.trackVideo != nil {
-		source = a.panel.trackVideo(abs)
-	}
-	stream, err := a.openVideo(abs)
+	stream, err := a.openVideo(source.Name())
 	if err != nil {
-		if source != nil {
-			source.Close()
-		}
+		source.Close()
 		a.message = "Windows の動画再生機能で開けませんでした"
 		return
 	}
-	a.replace(stream, abs, demo).source = source
+	a.replace(stream, source.Name(), demo).source = source
 }
 
 func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) *playback {

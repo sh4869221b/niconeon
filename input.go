@@ -58,26 +58,28 @@ func videoExtension(path string) bool {
 	return false
 }
 
-func localVideo(path string) (string, error) {
+// Keep the validated file open for the decoder's lifetime. Its handle
+// identifies the playing file even if another path refers to it.
+func openLocalVideo(path string) (*os.File, error) {
 	// Never interpret a drop or command-line value as a network URL,
 	// device, UNC share, playlist or alternate data stream.
 	if path == "" || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") ||
 		strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
-		return "", errInvalidFile
+		return nil, errInvalidFile
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil || strings.HasPrefix(filepath.ToSlash(abs), "//") || !videoExtension(abs) {
-		return "", errInvalidFile
-	}
-	info, err := os.Stat(abs)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		return "", errUnreadable
+		return nil, errInvalidFile
 	}
 	// Stat can succeed even when a writer denies read sharing.
 	f, err := os.Open(abs)
 	if err != nil {
-		return "", errUnreadable
+		return nil, errUnreadable
 	}
-	f.Close()
-	return abs, nil
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		f.Close()
+		return nil, errUnreadable
+	}
+	return f, nil
 }

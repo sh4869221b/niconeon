@@ -27,14 +27,19 @@ func TestLocalVideo(t *testing.T) {
 		if err := os.WriteFile(path, []byte{1}, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := localVideo(path); err != nil || got != path {
-			t.Fatalf("open %q: %q %v", path, got, err)
+		f, err := openLocalVideo(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil || f.Name() != path {
+			t.Fatalf("open %q: %q %v", path, f.Name(), err)
 		}
 	}
 	for _, path := range []string{"", dir, "https://example.invalid/video.mp4", "file://test.mp4", "//example.invalid/video.mp4",
 		`\\server\share\a.mp4`, `\\?\C:\a.mp4`, `C:\file:other.mp4`, "test.m3u8", "missing.mp4"} {
-		if got, err := localVideo(path); err == nil {
-			t.Errorf("accepted %q as %q", path, got)
+		if got, err := openLocalVideo(path); err == nil {
+			got.Close()
+			t.Errorf("accepted %q as %q", path, got.Name())
 		}
 	}
 }

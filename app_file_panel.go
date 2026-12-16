@@ -17,16 +17,15 @@ type filePanel struct {
 	region   ui.Handle
 	menuOpen bool
 
-	openDir    func(string) (*os.File, error)
-	dir        string
-	order      folderOrder
-	rows       []folderEntry
-	list       *folderList
-	message    string
-	pending    *folderJob
-	recycle    *recycleBatch
-	moveToBin  recycleOperation
-	trackVideo func(string) *os.File
+	openDir   func(string) (*os.File, error)
+	dir       string
+	order     folderOrder
+	rows      []folderEntry
+	list      *folderList
+	message   string
+	pending   *folderJob
+	recycle   *recycleBatch
+	moveToBin recycleOperation
 }
 
 // One visit owns the selection. A new visit, even a refresh of the

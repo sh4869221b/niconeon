@@ -165,7 +165,7 @@ func checkRecycleFolder(ctx context.Context, path string, expected os.FileInfo) 
 				return errBinPath
 			}
 			child := filepath.Join(path, entry.Name())
-			if !validBinPath(child) {
+			if !validBinPath(child) || filepath.Base(child) != entry.Name() {
 				return errBinPath
 			}
 			if entry.IsDir() {
@@ -268,6 +268,9 @@ func moveToRecycleBin(ctx context.Context, e folderEntry, player *recyclePlayer)
 const fileReadAttributes = 0x80
 
 func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if !validBinPath(e.path) || e.name != filepath.Base(e.path) || e.info == nil || e.parent == nil ||
 		e.info.Name() != e.name || !e.parent.IsDir() {
 		return "", errBinPath
@@ -280,6 +283,9 @@ func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (stri
 	parent := filepath.Dir(e.path)
 	path := e.path[:3]
 	for {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		f, err := openBinPath(path, syscall.FILE_LIST_DIRECTORY|fileReadAttributes, shareRW)
 		if err != nil {
 			return "", err

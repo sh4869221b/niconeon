@@ -172,6 +172,11 @@ func (a *application) runRecycle(batch *recycleBatch) {
 	ctx, cancel := context.WithCancel(context.Background())
 	batch.cancel = cancel
 	post, move, dir, open, order := a.post, b.moveToBin, b.dir, b.openDir, b.order
+	old := b.rows
+	selected := make(map[string]bool, b.list.selected.Len())
+	for path := range b.list.selected.All() {
+		selected[path] = true
+	}
 	var player *recyclePlayer
 	if p := a.current; p != nil && p.stream != nil {
 		player = &recyclePlayer{source: p.source, stop: func() bool {
@@ -228,6 +233,7 @@ func (a *application) runRecycle(batch *recycleBatch) {
 			return
 		}
 		order.sort(rows)
+		list := selectionAfterRecycle(old, rows, selected, batch.anchor)
 		post(func() {
 			if a.closed || b.recycle != batch {
 				return
@@ -238,16 +244,14 @@ func (a *application) runRecycle(batch *recycleBatch) {
 			if err != nil {
 				b.message = folderError(err)
 			}
-			b.afterRecycle(rows, batch.anchor)
+			b.rows, b.list = rows, list
 		})
 	}()
 }
 
-func (b *filePanel) afterRecycle(rows []folderEntry, anchor int) {
-	old, selected := b.rows, &b.list.selected
-	b.rows, b.list = rows, nil
+func selectionAfterRecycle(old, rows []folderEntry, selected map[string]bool, anchor int) *folderList {
 	if len(rows) == 0 {
-		return
+		return nil
 	}
 	indices := make(map[string]int, len(rows))
 	for i, row := range rows {
@@ -263,7 +267,7 @@ func (b *filePanel) afterRecycle(rows []folderEntry, anchor int) {
 		d := max(i-anchor, anchor-i)
 		// Prefer a surviving selection, then the nearest original row
 		// (the next row on ties). Never select a same-name replacement.
-		if selected.Has(row.path) {
+		if selected[row.path] {
 			l.selected.Add(row.path)
 			if l.cursor < 0 || d <= distance {
 				l.cursor, distance = j, d
@@ -276,5 +280,5 @@ func (b *filePanel) afterRecycle(rows []folderEntry, anchor int) {
 		l.cursor = nearest
 		l.selected.Add(rows[nearest].path)
 	}
-	b.list = l
+	return l
 }
