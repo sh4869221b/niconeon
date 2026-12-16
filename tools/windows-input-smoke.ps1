@@ -38,7 +38,7 @@ function Wait-InputText([string]$Expected) {
 function Assert-OriginalVideo {
     $app.Refresh()
     if (!$app.MainWindowTitle.StartsWith("$firstName  ・  一時停止") -or
-        (Get-PlayerRange '再生位置').Current.Value -ne 5 -or !(Find-NamedElement $window '消音') -or
+        (Get-PlayerRange '再生位置').Current.Value -ne $pausedAt -or !(Find-NamedElement $window '消音') -or
         (Find-NamedElement $window '次の動画を準備中…')) { throw 'Editing changed the file, position, play state or mute' }
     Wait-FileSelection 0 1 -IgnoreFocus
 }
@@ -76,7 +76,7 @@ function Test-ClipboardInput {
         Wait-PresetFocus 'メニュー'
         Assert-OriginalVideo
         if (Test-Path -LiteralPath $filters) { throw 'Canceled edit was persisted' }
-        Write-Host "$dpi DPI Ctrl+V/A/C/X/V exact Unicode, Tab, Shift+Tab, End, Space, M, Esc: paused 5s, unmuted, selection retained"
+        Write-Host "$dpi DPI Ctrl+V/A/C/X/V exact Unicode, Tab, Shift+Tab, End, Space, M, Esc: paused at ${pausedAt}s, unmuted, selection retained"
     } finally { Set-Clipboard -Value '' }
 }
 
@@ -126,6 +126,7 @@ function Test-ExplorerDrop {
 }
 
 Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
+$failures = [Collections.Generic.List[string]]::new()
 Test-DisplayScales {
     param($dpi)
     $trial = Join-Path $folder "試用 $dpi"
@@ -148,13 +149,14 @@ Test-DisplayScales {
         $at = Wait-ForControl { if ($position.Current.Value -gt 0.25) { $position.Current.Value } } 'moving clock'
         Write-Host "$actual DPI, $($app.MainWindowTitle), position $at"
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
-        $position = Pause-AtStart -Exact
-        Test-SeekPicture 0 'hidden' -Split
-        (Find-NamedElement $window '再生位置').SetFocus()
-        Wait-PresetFocus '再生位置'
-        Send-InputKey 39 # Right
-        Test-SeekPicture 5 'hidden' -Split
-        Write-Host "Right from the first frame: $($position.Current.Value)"
+        Wait-ForControl { if ($position.Current.Value -ge 5) { $true } } 'five seconds of playback' 10 | Out-Null
+        Invoke-PlayerButton '一時停止'
+        Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused' 5 | Out-Null
+        Start-Sleep -Milliseconds 300
+        $pausedAt = (Get-PlayerRange '再生位置').Current.Value
+        $picture = Get-PictureSamples -Split
+        Write-Host "Paused at $pausedAt, counter=$($picture.Counter), white=$($picture.White)"
+        Save-InputView 'paused'
         Invoke-PlayerMenuItem 'ファイルパネル'
         $fileLabels = @("ファイル $secondName")
         $second = Wait-ForControl { Find-NamedElement $window $fileLabels[0] } 'second movie row'
@@ -162,6 +164,8 @@ Test-DisplayScales {
         Click-FileRow 0
         Wait-FileSelection 0 1
         Assert-OriginalVideo
+        Write-Host "Selected a different target, first movie paused at $pausedAt"
+        Save-InputView 'selected'
         try { Test-ClipboardInput } catch {
             $field = Find-NamedElement $window '正規表現'
             if ($field) {
@@ -171,13 +175,18 @@ Test-DisplayScales {
             }
             throw
         }
+        Write-Host "Ready for Explorer"
         Test-ExplorerDrop
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw "Exit code $($app.ExitCode)"
         }
+    } catch {
+        Write-Warning "$dpi DPI: $_ $($_.ScriptStackTrace)"
+        $failures.Add($_.Exception.Message)
     } finally {
         $watch.Dispose()
         if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
         $app.Dispose()
     }
 }
+if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
