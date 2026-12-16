@@ -77,7 +77,12 @@ function Test-PlayingRateChange {
         $previous = $null
         foreach ($rate in 2, 1.5) {
             $label = $rate.ToString([CultureInfo]::InvariantCulture) + '×'
-            if ($rate -eq 1.5) { Select-Speed $label }
+            if ($rate -eq 1.5) {
+                Write-Host "Applying $label at $($timer.Elapsed.TotalSeconds) s"
+                Select-Speed $label
+                Write-Host "Selected $label at $($timer.Elapsed.TotalSeconds) s"
+                Get-PlayingSample $null | Out-Null
+            }
             $initial = $position.Current.Value
             Wait-ForControl {
                 if ($app.MainWindowTitle -ceq $title -and $title.Contains('再生中') -and
@@ -87,14 +92,22 @@ function Test-PlayingRateChange {
             # Measure across two intervals and check both advance at each read,
             # including the first frame observed after the rate change.
             $start = Get-PlayingSample $previous
-            Start-Sleep -Milliseconds 1200
-            $midpoint = Get-PlayingSample $start
-            Start-Sleep -Milliseconds 1200
-            $end = Get-PlayingSample $midpoint
+            $end = $start
+            foreach ($i in 1..8) {
+                $millis = ($start.ClockTime + 0.3*$i - $timer.Elapsed.TotalSeconds)*1000
+                if ($millis -gt 0) { Start-Sleep -Milliseconds $millis }
+                $end = Get-PlayingSample $end
+            }
             $previous = $end
             $clockRate = ($end.Media - $start.Media) / ($end.ClockTime - $start.ClockTime)
             $pictureRate = ($end.Marker - $start.Marker) / ($end.PictureTime - $start.PictureTime)
             Write-Output ('Same playing file, selected {0}, measured {1:F3}×, rendered {2:F3}×' -f $label, $clockRate, $pictureRate)
+            if ($rate -eq 1.5) {
+                foreach ($i in 1..6) {
+                    Start-Sleep -Milliseconds 250
+                    $end = Get-PlayingSample $end
+                }
+            }
             $app.Refresh()
             if ($app.MainWindowTitle -cne $title -or $selector.Current.Value -cne $label -or
                 [Math]::Abs($clockRate - $rate) -gt 0.2 -or [Math]::Abs($pictureRate - $rate) -gt 0.2) {
