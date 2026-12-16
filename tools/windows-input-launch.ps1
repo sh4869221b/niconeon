@@ -11,6 +11,21 @@ using System.Runtime.InteropServices;
 public static class ExplorerPlayerStatus {
     [DllImport("kernel32.dll", SetLastError=true)]
     public static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiThread {
+        public int size,flags;
+        public IntPtr active,focus,capture,menu,move,caret;
+        public int left,top,right,bottom;
+    }
+    public static bool FocusedEdit(IntPtr dialog, IntPtr edit, uint pid) {
+        var tid = GetWindowThreadProcessId(dialog, out var owner);
+        if (tid == 0 || owner != pid || !IsChild(dialog,edit)) return false;
+        var info = new GuiThread { size=Marshal.SizeOf<GuiThread>() };
+        return GetGUIThreadInfo(tid,ref info) && info.active == dialog && info.focus == edit;
+    }
 }
 '@
 
@@ -41,17 +56,31 @@ function Confirm-PlayerFile([string]$Path,[switch]$Cancel) {
         }
     } 'foreground native file picker' 10
     $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
-    $edit = Wait-ForControl { Find-PickerControl $dialog '1148' 'Edit' } 'file name edit'
-    if ($edit.Current.ProcessId -ne $app.Id -or $edit.Current.IsOffscreen) { throw 'Not the live filename field' }
-    $edit.SetFocus()
-    Wait-ForControl { if ($edit.Current.HasKeyboardFocus) { $true } } 'focused filename field' 5 | Out-Null
+    $edit = Wait-ForControl {
+        $entry = Find-PickerControl $dialog '1148' 'Edit'
+        if ($entry -and $entry.Current.ProcessId -eq $app.Id -and !$entry.Current.IsOffscreen -and
+            $entry.Current.IsEnabled -and $entry.Current.NativeWindowHandle -ne 0) { $entry }
+    } 'visible filename edit'
+    $editHandle = [IntPtr]$edit.Current.NativeWindowHandle
+    Start-Sleep -Milliseconds 550
+    $focused = [ExplorerPlayerStatus]::FocusedEdit($dialogHandle,$editHandle,$app.Id)
+    Write-Host "$dpi DPI Native filename focus=$focused, UIA focus=$($edit.Current.HasKeyboardFocus)"
+    if (!$focused) {
+        if ([TrialPlayerWindow]::GetForegroundWindow() -ne $dialogHandle) { throw 'Picker is no longer active' }
+        $bounds = $edit.Current.BoundingRectangle
+        $x = $bounds.Left + $bounds.Width/2
+        $y = $bounds.Top + $bounds.Height/2
+        Write-Host "$dpi DPI Clicking the visible file name box"
+        [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+    }
+    Wait-ForControl { if ([ExplorerPlayerStatus]::FocusedEdit($dialogHandle,$editHandle,$app.Id)) { $true } } 'focused native filename field' 5 | Out-Null
     Set-Clipboard -Value $Path
     try {
         [InputDesktop]::Press($dialogHandle,$app.Id,65,17)
         [InputDesktop]::Press($dialogHandle,$app.Id,86,17)
         Wait-ForControl {
             $value = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-            if ($edit.Current.HasKeyboardFocus -and [string]::Equals($Path,$value,[StringComparison]::Ordinal)) { $true }
+            if ([ExplorerPlayerStatus]::FocusedEdit($dialogHandle,$editHandle,$app.Id) -and [string]::Equals($Path,$value,[StringComparison]::Ordinal)) { $true }
         } 'exact pasted Unicode movie path' 5 | Out-Null
         if ($Cancel) {
             Write-Host "$dpi DPI Ctrl+O, Ctrl+A, Ctrl+V matched exact alternative path, canceling via Esc"
