@@ -130,6 +130,9 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	if m.Item("ファイルパネル").ID("file-panel").Disabled(fullScreen).Checked(a.panel.open && !fullScreen).Chosen() {
 		a.toggleFilePanel(c)
 	}
+	if m.Item(aboutTitle).ID("about").Tooltip("出典・依存ライセンス・診断情報を確認").Chosen() {
+		a.openAboutWindow()
+	}
 	if m.Item("設定").ID("settings").Tooltip("設定を別のウィンドウで開く").Chosen() {
 		a.openSettingsWindow(settingsHome)
 	}

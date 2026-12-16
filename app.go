@@ -29,6 +29,9 @@ type application struct {
 	filters            appTextFilters
 	preferences        *settingsWindow
 	comments           *commentWindow
+	about              *aboutWindow
+	lastFailure        playbackSample
+	systemInfo         func() diagnosticSystem
 	panel              filePanel
 	menuButton         ui.Handle
 	fullScreenButton   ui.Handle
@@ -107,7 +110,7 @@ func (a *application) close() {
 	if b := a.panel.recycle; b != nil && b.cancel != nil {
 		b.cancel()
 	}
-	a.preferences, a.comments = nil, nil
+	a.preferences, a.comments, a.about = nil, nil, nil
 	if a.cache.queue != nil {
 		close(a.cache.queue)
 	}
@@ -125,6 +128,7 @@ func (a *application) choose() {
 	a.pickFile("動画を開く", mygo.FileFilter{Name: "動画ファイル", Extensions: videoExtensions}, func(paths []string, err error) {
 		if err != nil {
 			a.discardCandidate()
+			a.failedOpen(false, time.Now(), issuePicker)
 			a.message = "ファイル選択画面を開けませんでした"
 		} else {
 			a.openSelection(paths)
@@ -164,6 +168,7 @@ func (a *application) openSelection(paths []string) {
 		a.open(paths[0], false)
 	default:
 		a.discardCandidate()
+		a.failedOpen(false, time.Now(), issueInput)
 		a.message = "動画を 1 本だけ選んでください"
 	}
 }
@@ -174,22 +179,31 @@ func (a *application) open(path string, demo bool) {
 	}
 	// Even a rejected selection supersedes an earlier, still loading file.
 	a.discardCandidate()
+	start := time.Now()
 	source, err := openLocalVideo(path)
 	if err != nil {
+		code := issueInput
+		if errors.Is(err, errUnreadable) {
+			code = issueRead
+		}
+		a.failedOpen(demo, start, code)
 		a.message = err.Error()
 		return
 	}
 	stream, err := a.openVideo(source.Name())
 	if err != nil {
 		source.Close()
+		a.failedOpen(demo, start, mediaIssue(err))
 		a.message = "Windows の動画再生機能で開けませんでした"
 		return
 	}
-	a.replace(stream, source.Name(), demo).source = source
+	p := a.replace(stream, source.Name(), demo)
+	p.source, p.opened = source, start
 }
 
 func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) *playback {
-	p := &playback{file: filepath.Base(path), stream: stream, demo: demo}
+	a.lastFailure = playbackSample{}
+	p := &playback{file: filepath.Base(path), stream: stream, demo: demo, opened: time.Now()}
 	if filepath.IsAbs(path) {
 		p.folder = filepath.Dir(path)
 	}
@@ -240,6 +254,7 @@ func (a *application) activate(p *playback) {
 	// preference here, including any toggle made while it was loading.
 	p.visible = !a.settings.values.DanmakuHidden
 	a.current, a.message, a.title = p, "", ""
+	a.lastFailure = playbackSample{}
 	if w := a.comments; w != nil {
 		w.registered = false
 		a.posters.message = ""
@@ -292,7 +307,7 @@ func (a *application) setOffline(offline bool) {
 func (a *application) prepareSwitch(c *ui.Context, p *playback) {
 	s := p.stream
 	ui.Video(c, s).Hidden(true)
-	if failure := p.startFailure(c); failure != "" {
+	if failure := a.startFailure(c, p); failure != "" {
 		a.discardCandidate()
 		a.message = failure
 		return
@@ -313,26 +328,22 @@ func (a *application) setTitle(state string) {
 	}
 }
 
-func playbackFailure(err error) string {
-	var failure interface{ MediaFoundationCodes() (uint32, uint32) }
-	if errors.As(err, &failure) {
-		_, code := failure.MediaFoundationCodes()
-		if code == 0xc00d36fa {
+func (a *application) startFailure(c *ui.Context, p *playback) string {
+	if err := p.stream.Err(); err != nil {
+		code := mediaIssue(err)
+		a.lastFailure = p.sample(a.candidate == p, code)
+		if code == issueAudio {
 			return "音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）"
 		}
-	}
-	return "動画を再生できません。ファイルの破損や対応形式を確認してください。"
-}
-
-func (p *playback) startFailure(c *ui.Context) string {
-	if err := p.stream.Err(); err != nil {
-		return playbackFailure(err)
+		return "動画を再生できません。ファイルの破損や対応形式を確認してください。"
 	}
 	if !p.stream.Ready() || p.stream.Preparing() {
 		if p.stream.Ended() {
+			a.lastFailure = p.sample(a.candidate == p, issueNoFrame)
 			return "動画の最初のフレームを読み取れません"
 		}
 		if p.startExpired(c) {
+			a.lastFailure = p.sample(a.candidate == p, issueTimeout)
 			return "動画の準備がタイムアウトしました。別の動画を開いてください。"
 		}
 	}
@@ -447,7 +458,7 @@ func (a *application) setFullScreen(on bool) {
 func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel bool) {
 	s := p.stream
 	if p.failure == "" {
-		p.failure = p.startFailure(c)
+		p.failure = a.startFailure(c, p)
 		if p.failure != "" {
 			p.cancel()
 			p.closeStream()

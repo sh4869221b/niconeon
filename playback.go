@@ -23,6 +23,7 @@ type commentJob struct {
 // publishes a complete immutable cue slice through Window.Update.
 type playback struct {
 	file, folder, sidecar         string
+	opened                        time.Time
 	startDeadline                 time.Duration
 	pendingRate                   float64
 	failure                       string
