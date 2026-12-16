@@ -61,7 +61,14 @@ jobs:
         run: |
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
           if ((git rev-parse HEAD) -ne '90df41f1cef97062d4833c8e5479c3be28a7b6fc') { throw 'Wrong PR revision' }
-          if (gofmt -l app_comment_cache.go app_comment_fallback_test.go playback.go) { throw 'gofmt changes needed' }
+          $check = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'source-lf')
+          foreach ($name in 'app_comment_cache.go','app_comment_fallback_test.go','playback.go') {
+            $source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $name)).Replace("`r`n","`n")
+            [IO.File]::WriteAllText((Join-Path $check $name), $source)
+          }
+          $changes = gofmt -d $check
+          if ($LASTEXITCODE -or $changes) { $changes; throw 'gofmt changes needed' }
+          Write-Host 'gofmt -d clean on LF sources'
           go mod download
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go mod verify

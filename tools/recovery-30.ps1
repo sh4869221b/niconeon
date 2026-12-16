@@ -21,6 +21,22 @@ $cacheError = '保存分を使えません'
 $badSave = 'コメント 3 件（コメントを保存できませんでした）'
 $goodSave = 'コメント 3 件'
 $saved = '保存済みコメント 3 件'
+Add-Type -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+public static class PlayerArea {
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Rectangle box);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Point origin);
+    public static Rectangle Client(IntPtr window) {
+        var origin = Point.Empty;
+        if (!GetClientRect(window, out var rect) || !ClientToScreen(window, ref origin) ||
+            rect.Left != 0 || rect.Top != 0 || rect.Width < 320 || rect.Height < 200)
+            throw new InvalidOperationException("Missing player area");
+        return new Rectangle(origin, rect.Size);
+    }
+}
+'@ -ReferencedAssemblies System.Drawing.Primitives
 
 function Assert-Visible([string]$Text) {
     $box = Wait-ForControl { Find-NamedElement $window $Text } $Text 5
@@ -32,12 +48,14 @@ function Save-Player([string]$Stage) {
     if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle -or $window.Current.ProcessId -ne $app.Id) {
         throw 'Cannot capture outside the active test player'
     }
-    $r = $window.Current.BoundingRectangle
-    $pad = 14
-    $img = [Drawing.Bitmap]::new([int]($r.Width - 2*$pad),[int]($r.Height - 2*$pad))
+    $r = [PlayerArea]::Client($handle)
+    [TrialDrop]::Move($app.Id,$r.Left+55,$r.Top+[int]($r.Height/2))
+    Start-Sleep -Milliseconds 150
+    if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { throw 'Player lost focus' }
+    $img = [Drawing.Bitmap]::new($r.Width,$r.Height)
     $g = [Drawing.Graphics]::FromImage($img)
     try {
-        $g.CopyFromScreen([int]($r.Left+$pad),[int]($r.Top+$pad),0,0,$img.Size)
+        $g.CopyFromScreen($r.Left,$r.Top,0,0,$img.Size)
         $img.Save((Join-Path $evidence.FullName "$Mode-$Stage.png"),[Drawing.Imaging.ImageFormat]::Png)
     } finally { $g.Dispose(); $img.Dispose() }
     $labels = $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
