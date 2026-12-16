@@ -1,0 +1,54 @@
+name: Rebuild both 0.1.12 identities from the post-85 Windows source
+on:
+  push:
+    branches: [verify/windows11-niconeon-mygo-0.1.12-49768956872]
+    paths: ['.github/workflows/verify-012-rebuild.yml']
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env:
+      GOOS: windows
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 15098cc080cc8f14cc5535e2b747158a0a475fa0
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Confirm only a Windows test changed and compare against the prior EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = '15098cc080cc8f14cc5535e2b747158a0a475fa0'
+          $prior = 'a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01'
+          if ((git rev-parse HEAD) -cne $source -or (git rev-parse HEAD~1) -cne $prior) { throw 'Wrong source revision' }
+          $changed = @(git diff --name-only HEAD~1 HEAD)
+          if ($changed.Count -ne 1 -or $changed[0] -cne 'panel_state_windows_test.go') { throw 'Unexpected product change' }
+          if ((go env GOVERSION) -cne 'go1.27.5' -or (Get-Content VERSION -Raw).Trim() -cne '0.1.12') { throw 'Wrong version' }
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (git status --porcelain --untracked-files=normal) { throw 'Modified checkout' }
+          foreach ($id in $prior,$source) {
+            $exe = Join-Path $env:RUNNER_TEMP "check-$id.exe"
+            $flags = "-s -w -H windowsgui -X github.com/egoist/mygo.production=1 -X main.packageVersion=0.1.12 -X main.packageCommit=$id"
+            go build -mod=readonly -trimpath -buildvcs=false -tags 'mygo_nowebview,mygo_noinspector' -ldflags $flags -o $exe .
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ((Get-AuthenticodeSignature $exe).Status -ne 'NotSigned') { throw 'Signature mismatch' }
+            $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "REBUILD source=$source identity=$id sha256=$digest bytes=$((Get-Item $exe).Length)"
+            if ($id -eq $prior -and $digest -cne '6f42b1076c9f8b49fb0203bc6eaa3b9d3ad3b95769081ce1fb3537d086543487') { throw 'Prior EXE was not reproduced' }
+          }
+          if (git status --porcelain --untracked-files=normal) { throw 'Source changed during build' }
+          Write-Host 'The post-85 source at the earlier identity exactly reproduced the original candidate. No binaries uploaded.'
