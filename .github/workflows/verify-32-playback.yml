@@ -75,7 +75,7 @@ jobs:
             if ((Get-AuthenticodeSignature -LiteralPath $player).Status -ne 'NotSigned') { throw 'Unexpected Authenticode state' }
           }
 
-          function Compare-PlayerPackage([string]$Version, [int]$Volume, [int]$SaveVolume) {
+          function Compare-PlayerPackage([string]$Version, [string]$InitialRate) {
             $player = $players[$Version]
             $initialHash = (Get-FileHash -LiteralPath $settings).Hash
             $initialTime = [IO.File]::GetLastWriteTimeUtc($settings)
@@ -104,20 +104,25 @@ jobs:
               Wait-ForSwitch $clip
               $selector = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
               $level = Get-PlayerRange '音量'
-              if ($selector.Current.Value -ne '1.5×' -or $level.Current.Value -ne $Volume) { throw 'Unexpected starting settings' }
-              $level.SetValue($SaveVolume)
-              Wait-ForControl { if ($level.Current.Value -eq $SaveVolume) { $true } } 'test volume' 4 | Out-Null
+              Write-Output "INITIAL $round $mediaKind $Version speed=$($selector.Current.Value) volume=$($level.Current.Value)"
+              if ($selector.Current.Value -ne $InitialRate -or $level.Current.Value -ne 37) { throw 'Unexpected starting settings' }
+              # As in tools/rate-smoke.ps1 the in-session level must never replace the stored one.
+              Wait-ForControl {
+                if ($level.Current.Value -eq 36) { return $true }
+                $level.SetValue(36)
+              } 'session volume 36%' 5 | Out-Null
               Select-Speed '2×'
               $movie = if ($mediaKind -eq 'silent') { $third } else { $avReplacement }
               Send-LocalDrop $movie
               Wait-ForSwitch $movie
               [TrialDrop]::Move($app.Id, 18, 30)
               if ($window.Current.ProcessId -ne $app.Id -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { throw 'Expected an active player window' }
-              Write-Output "PLAY $round $mediaKind $Version volume=$Volume saved=$SaveVolume"
+              if ((Get-PlayerRange '音量').Current.Value -ne 36) { throw 'Session level changed on switch' }
+              Write-Output "PLAY $round $mediaKind $Version volume=37 session=36"
               Test-PlayingRateChange
               if ($app.MainWindowHandle -ne $handle -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Unexpected exit' }
               $saved = [IO.File]::ReadAllText($settings) | ConvertFrom-Json
-              if ($saved.version -ne 1 -or !$saved.offline -or $saved.volumePercent -ne $SaveVolume -or $saved.playbackRatePercent -ne 150) { throw 'Settings did not persist' }
+              if ($saved.version -ne 1 -or !$saved.offline -or $saved.volumePercent -ne 37 -or $saved.playbackRatePercent -ne 150) { throw 'Settings did not persist' }
               Write-Output "PASS $round $mediaKind $Version"
             } finally {
               $watch.Dispose()
@@ -132,10 +137,10 @@ jobs:
               $trial = Join-Path $env:RUNNER_TEMP "試用 $round $mediaKind"
               $settings = Join-Path $trial 'NiconeonMyGo/settings.json'
               New-Item -ItemType Directory -Path (Split-Path $settings) -Force | Out-Null
-              [IO.File]::WriteAllText($settings, '{"version":1,"volumePercent":37,"offline":true,"playbackRatePercent":150}')
+              [IO.File]::WriteAllText($settings, '{"version":1,"volumePercent":37,"offline":true,"playbackRatePercent":125}')
               try {
-                Compare-PlayerPackage $order[0] 37 41
-                Compare-PlayerPackage $order[1] 41 43
+                Compare-PlayerPackage $order[0] '1.25×'
+                Compare-PlayerPackage $order[1] '1.5×'
                 Write-Output "PAIR $round $mediaKind $($order[0]) to $($order[1])"
               } catch {
                 $failed++
