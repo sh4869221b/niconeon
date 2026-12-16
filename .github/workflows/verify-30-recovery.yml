@@ -6,20 +6,6 @@ permissions:
   actions: read
   contents: read
 jobs:
-  endpoints:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 4
-    steps:
-      - name: Check whether alternate hosted images have a Windows render endpoint
-        run: |
-          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
-          Get-Service AudioSrv,AudioEndpointBuilder | Format-Table Name,Status,StartType
-          Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'AudioEndpoint','Media' } | Format-Table Class,FriendlyName,Status
-          Get-CimInstance Win32_SoundDevice | Select-Object Name,Status
   recovery:
     runs-on: windows-2025
     timeout-minutes: 14
@@ -27,56 +13,18 @@ jobs:
       CGO_ENABLED: '0'
       GOARCH: amd64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: e514aef215dde64bc23bef10ff5678ecd03f2049
-          path: target
-          persist-credentials: false
-      - name: Verify original ZIP from main
-        working-directory: target
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $hash = (Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash
-          if ($hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong target ZIP' }
-          Write-Output "Verified SHA256 $hash, expected source $(git rev-parse HEAD)"
-          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
-      - name: Identify Windows audio output and available Media Foundation diagnostics
-        run: |
-          Get-Service AudioSrv,AudioEndpointBuilder | Format-Table Name,Status,StartType
-          Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'AudioEndpoint','Media' } | Format-Table Class,FriendlyName,Status
-          logman query providers | Select-String 'Audio|MediaFoundation|MediaEngine|AAC|Media-Foundation|MFAudio|MFPlat'
-          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\mftrace.exe' | Select-Object FullName
-      - name: Build PID-specific render meter with the installed Windows SDK
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw 'Missing hosted Windows C++ SDK' }
-          $setup = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-          cmd.exe /d /c "call `"$setup`" && cl.exe /W4 /EHsc /std:c++17 /O2 /Fe:target/tools/loopback-meter.exe tools/loopback-meter.cpp ole32.lib mmdevapi.lib"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: target/go.mod
-          cache-dependency-path: target/go.sum
-      - name: Run isolated loopback, playback and persistence tests
-        working-directory: target
+      - name: Verify the publisher and Microsoft catalog for a temporary audio endpoint (no installation)
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Requires GitHub Windows VM' }
-          $env:TEMP = $env:TMP = $env:RUNNER_TEMP
-          Copy-Item ../tools/recovery-30.ps1,../tools/player-meter.cs tools/
-          Copy-Item ../comment_cache_package_windows_test.go,../recovery_package_windows_test.go .
-          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -timeout 7m -count=1 -v -run '^TestWindowsPackagedRecovery$' .
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Upload cropped synthetic player evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Recovery-30
-          path: target/dist/recovery-30/*.png
-          retention-days: 14
-          if-no-files-found: warn
+          $archive = Join-Path $env:RUNNER_TEMP 'VBCABLE_Driver_Pack46.zip'
+          $files = Join-Path $env:RUNNER_TEMP 'audio-test'
+          Invoke-WebRequest -Uri 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip' -OutFile $archive -MaximumRedirection 0 -TimeoutSec 40
+          Write-Host "Vendor archive SHA-256 $((Get-FileHash $archive).Hash)"
+          Expand-Archive -LiteralPath $archive -DestinationPath $files
+          foreach ($f in Get-ChildItem -Path $files -Recurse -File) {
+            if ($f.Extension -eq '.inf') { Get-Content $f.FullName | Select-String -Pattern 'CatalogFile|Provider |DriverVer' }
+            if ($f.Extension -in '.cat','.sys','.exe') {
+              $sign = Get-AuthenticodeSignature -FilePath $f.FullName
+              Write-Host "$($f.Name) status=$($sign.Status) publisher=$($sign.SignerCertificate.Subject) SHA-256=$((Get-FileHash $f.FullName).Hash)"
+            }
+          }
