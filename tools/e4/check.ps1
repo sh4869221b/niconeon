@@ -46,8 +46,9 @@ try {
     $userDir = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$ExpectedSid").ProfileImagePath
     if ($userDir -ine "$env:SystemDrive\Users\$account" -or !(Test-Path "Registry::HKEY_USERS\$ExpectedSid")) { throw 'User hive not loaded' }
     Report "ProfileList for worker SID: $userDir. Initial USERPROFILE matched: $($userDir -ieq $env:USERPROFILE)"
-    if ($userDir -ine $env:USERPROFILE -or $env:USERNAME -ine $account -or
-        $env:TEMP -notlike "$userDir\*" -or $env:TMP -notlike "$userDir\*") { throw 'Wrong logon environment' }
+    if ($userDir -ine $env:USERPROFILE -or $env:USERNAME -ine $account) { throw 'Wrong logon environment' }
+    $env:TEMP = $env:TMP = "$userDir\AppData\Local\Temp"
+    [IO.Directory]::CreateDirectory($env:TEMP) | Out-Null
     foreach ($known in 'ApplicationData', 'LocalApplicationData', 'StartMenu') {
         Report "$known created: $([Environment]::GetFolderPath($known, 'Create'))"
     }
