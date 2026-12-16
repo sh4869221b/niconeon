@@ -1,9 +1,7 @@
+param([ValidateSet(0,96,144)][int]$InputDPI = 0)
 # Test Explorer's default Open action on the actual extracted executable,
 # in a Japanese directory. Only the temporary GitHub runner's profile is used.
-. "$PSScriptRoot/smoke.ps1" -PrepareOnly
-. "$PSScriptRoot/player-display.ps1"
-. "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
-. "$PSScriptRoot/windows-input-desktop.ps1"
+. "$PSScriptRoot/windows-input-smoke.ps1" -DefinitionsOnly
 
 # Explorer is the parent, so a late Get-Process lookup cannot obtain
 # an exit code. Keep this verified player process handle until it exits.
@@ -35,6 +33,7 @@ $binaryHash = (Get-FileHash -LiteralPath $exe).Hash
 Write-Host "Extracted x64 EXE SHA256 $binaryHash"
 Test-DisplayScales {
     param($dpi)
+    if ($InputDPI -and $dpi -ne $InputDPI) { return }
     $foreground = [TrialPlayerWindow]::GetForegroundWindow()
     $frontProcess = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
     if ($frontProcess.ProcessName -eq 'WWAHost') {
@@ -53,6 +52,14 @@ Test-DisplayScales {
     $movieDir = New-Item -ItemType Directory -Path (Join-Path $destination '自分の動画　その１')
     $movie = Join-Path $movieDir.FullName '夜の街　第一話 ＃１.mp4'
     Copy-Item -LiteralPath $clip -Destination $movie
+    if ($InputDPI) {
+        $videoDir = $movieDir
+        $video = $movie
+        $firstName = [IO.Path]::GetFileName($video)
+        $secondName = '春の庭 第二話.mp4'
+        Copy-Item -LiteralPath $clip -Destination (Join-Path $videoDir.FullName $secondName)
+        $filters = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo/comment-filters.json'
+    }
     $cabinet = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'CabinetWClass')
     $itemType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
         [Windows.Automation.ControlType]::ListItem)
@@ -129,6 +136,10 @@ Test-DisplayScales {
         $first = $slider.Current.Value
         $last = Wait-ForControl { if ($slider.Current.Value -gt $first+0.5) { $slider.Current.Value } } 'moving clock' 6
         Write-Host "$dpi DPI Ctrl+O from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
+        if ($InputDPI) {
+            $position = $slider
+            Test-InputSequence -JapaneseIME -EnterControl
+        }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Player did not close normally' }
         $code = [uint32]0
         if (![ExplorerPlayerStatus]::GetExitCodeProcess($processHandle,[ref]$code)) { throw 'Exit status not available' }

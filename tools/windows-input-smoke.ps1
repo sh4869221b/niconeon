@@ -1,4 +1,4 @@
-param([switch]$JapaneseIME, [switch]$EnterControl)
+param([switch]$JapaneseIME, [switch]$EnterControl, [switch]$DefinitionsOnly)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 . "$PSScriptRoot/player-display.ps1"
 
@@ -275,6 +275,48 @@ function Test-DeliberateEnter {
     Save-InputView 'deliberate-enter'
 }
 
+function Test-InputSequence([switch]$JapaneseIME,[switch]$EnterControl) {
+    Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 5 | Out-Null
+    Wait-ForControl { if ($position.Current.Value -ge 5.35) { $true } } 'five seconds of playback' 10 | Out-Null
+    Invoke-PlayerButton '一時停止'
+    Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused' 5 | Out-Null
+    Start-Sleep -Milliseconds 300
+    $pausedAt = (Get-PlayerRange '再生位置').Current.Value
+    $picture = Get-PictureSamples -Split
+    Write-Host "Paused at $pausedAt, counter=$($picture.Counter), white=$($picture.White)"
+    Save-InputView 'paused'
+    Invoke-PlayerMenuItem 'ファイルパネル'
+    $fileLabels = @("ファイル $secondName")
+    $second = Wait-ForControl { Find-NamedElement $window $fileLabels[0] } 'second movie row'
+    $rowHeight = $second.Current.BoundingRectangle.Height
+    Click-FileRow 0
+    Wait-FileSelection 0 1
+    Assert-OriginalVideo
+    Write-Host "Selected a different target, first movie paused at $pausedAt"
+    Save-InputView 'selected'
+    try {
+        if ($JapaneseIME) { Test-JapaneseInput }
+        Test-ClipboardInput
+    } catch {
+        Write-Warning "Input stopped: $_ $($_.ScriptStackTrace), $(Get-InputState)"
+        $field = Find-NamedElement $window '正規表現'
+        if ($field) {
+            $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+            Write-Host "Field value [$value], focus=$($field.Current.HasKeyboardFocus)"
+            if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) {
+                try { Save-InputView 'input-failure' } catch { Write-Warning "No failure view: $_" }
+            }
+        }
+        throw
+    }
+    Write-Host "Ready for Explorer"
+    Test-ExplorerDrop
+    if ($EnterControl) { Test-DeliberateEnter }
+    [InputDesktop]::Raise($handle, $app.Id, $false)
+}
+
+if ($DefinitionsOnly) { return }
+
 Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
 $failures = [Collections.Generic.List[string]]::new()
 Test-DisplayScales {
@@ -344,43 +386,7 @@ Test-DisplayScales {
         $position = Get-PlayerRange '再生位置'
         $at = Wait-ForControl { if ($position.Current.Value -gt 0.25) { $position.Current.Value } } 'moving clock'
         Write-Host "$actual DPI, $($app.MainWindowTitle), position $at, first open $outcome"
-        Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 5 | Out-Null
-        Wait-ForControl { if ($position.Current.Value -ge 5.35) { $true } } 'five seconds of playback' 10 | Out-Null
-        Invoke-PlayerButton '一時停止'
-        Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused' 5 | Out-Null
-        Start-Sleep -Milliseconds 300
-        $pausedAt = (Get-PlayerRange '再生位置').Current.Value
-        $picture = Get-PictureSamples -Split
-        Write-Host "Paused at $pausedAt, counter=$($picture.Counter), white=$($picture.White)"
-        Save-InputView 'paused'
-        Invoke-PlayerMenuItem 'ファイルパネル'
-        $fileLabels = @("ファイル $secondName")
-        $second = Wait-ForControl { Find-NamedElement $window $fileLabels[0] } 'second movie row'
-        $rowHeight = $second.Current.BoundingRectangle.Height
-        Click-FileRow 0
-        Wait-FileSelection 0 1
-        Assert-OriginalVideo
-        Write-Host "Selected a different target, first movie paused at $pausedAt"
-        Save-InputView 'selected'
-        try {
-            if ($JapaneseIME) { Test-JapaneseInput }
-            Test-ClipboardInput
-        } catch {
-            Write-Warning "Input stopped: $_ $($_.ScriptStackTrace), $(Get-InputState)"
-            $field = Find-NamedElement $window '正規表現'
-            if ($field) {
-                $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-                Write-Host "Field value [$value], focus=$($field.Current.HasKeyboardFocus)"
-                if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) {
-                    try { Save-InputView 'input-failure' } catch { Write-Warning "No failure view: $_" }
-                }
-            }
-            throw
-        }
-        Write-Host "Ready for Explorer"
-        Test-ExplorerDrop
-        if ($EnterControl) { Test-DeliberateEnter }
-        [InputDesktop]::Raise($handle, $app.Id, $false)
+        Test-InputSequence -JapaneseIME:$JapaneseIME -EnterControl:$EnterControl
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw "Exit code $($app.ExitCode)"
         }
