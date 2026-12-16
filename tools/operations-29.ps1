@@ -1,0 +1,149 @@
+$ErrorActionPreference = 'Stop'
+. ./tools/smoke.ps1 -PrepareOnly
+$report = (New-Item -ItemType Directory dist/evidence).FullName
+Start-Transcript -Path "$report/operations.txt"
+$profile = Join-Path $folder '隔離した操作試験 29'
+$store = (New-Item -ItemType Directory -Path "$profile/NiconeonMyGo" -Force).FullName
+[IO.File]::WriteAllText("$store/settings.json",'{"version":1,"offline":true,"playbackRatePercent":100}')
+$movies = '甲 A.mp4','乙 B.mp4','丙 C.mp4' | ForEach-Object { Join-Path $folder $_ }
+$colors = @(@('yellow','cyan','yellow','cyan'),@('cyan','yellow','cyan','yellow'),@('hidden','hidden','hidden','hidden'))
+foreach ($n in 0,1,2) {
+    Copy-Item -LiteralPath $clip -Destination $movies[$n]
+    if ($n -eq 2) { continue }
+    $comments = foreach ($i in 0,1,2,3) {
+        @{body="FILE $n at $($i*5)"; vposMs=$i*5000; commands=@('ue','big',$colors[$n][$i])}
+    }
+    [IO.File]::WriteAllText([IO.Path]::ChangeExtension($movies[$n], 'comments.json'),
+        (ConvertTo-Json -InputObject $comments -Depth 4 -Compress))
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class View29 {
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    public static void SetState(IntPtr h, int process, int cmd) {
+        uint pid;
+        if (GetWindowThreadProcessId(h, out pid)==0 || process != pid || !ShowWindowAsync(h, cmd))
+            throw new InvalidOperationException("Cannot change player window state");
+    }
+}
+'@
+function Test-Restore29 {
+    $before = $position.Current.Value
+    [View29]::SetState($handle,$app.Id,6)
+    Wait-ForControl { if ([View29]::IsIconic($handle)) { $true } } 'minimized' 5 | Out-Null
+    Start-Sleep -Milliseconds 1600
+    [View29]::SetState($handle,$app.Id,9)
+    Wait-ForControl { if (![View29]::IsIconic($handle)) { $true } } 'restored' 5 | Out-Null
+    Start-Sleep -Milliseconds 350
+    $after = $position.Current.Value
+    Write-Host "Minimize/restore (not sleep): media $before -> $after, $($app.MainWindowTitle)"
+    if ([Math]::Abs($after-$before) -gt 0.02 -or !$app.MainWindowTitle.Contains('一時停止')) { throw 'Paused position changed' }
+}
+function Get-Picture29([string]$Name) {
+    if (![View29]::IsWindow($handle) -or $app.HasExited -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { return }
+    $b = $window.Current.BoundingRectangle
+    if ($b.Width -lt 100 -or $b.Height -lt 100) { return }
+    $img = [Drawing.Bitmap]::new([int]$b.Width,[int]$b.Height)
+    $g = [Drawing.Graphics]::FromImage($img)
+    try {
+        $g.CopyFromScreen([int]$b.X,[int]$b.Y,0,0,$img.Size)
+        $img.Save("$report/$Name.png",[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $g.Dispose(); $img.Dispose() }
+}
+function Confirm-Playback29([int]$Movie) {
+    $name = [IO.Path]::GetFileName($movies[$Movie])
+    $notice = if ($Movie -eq 2) { 'ID なし・ローカル再生' } else { '同名ファイル 4 件（動画ID未照合）' }
+    Wait-ForControl {
+        if ($app.MainWindowTitle.StartsWith("$name  ・  再生中") -and (Find-NamedElement $window $notice)) { $true }
+        foreach ($message in $mediaErrors) {
+            if (Find-NamedElement $window $message) { throw "Player reported $message while opening $name" }
+        }
+    } "playing $name" 35 | Out-Null
+    if ($app.MainWindowHandle -ne $handle) { throw 'Changed HWND' }
+    if ($Movie -eq 2 -and (Find-NamedElement $window '同名ファイル 4 件（動画ID未照合）')) { throw 'Stale comment source' }
+    Test-SeekPicture 0 $colors[$Movie][0] -Playing
+}
+function Close-Player29 {
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Normal exit failed' }
+    Start-Sleep -Milliseconds 1500
+    if ([View29]::IsWindow($handle) -or (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue)) { throw 'Player remains' }
+    foreach ($path in $movies+@($exe)) { [IO.File]::Open($path,'Open','Read','None').Dispose() }
+    Write-Host "PID $($app.Id) exit 0; no process, former HWND or exclusive-open conflict"
+}
+Write-Host "Source $(Get-Content "$folder/SOURCE.txt"), EXE $((Get-FileHash $exe).Hash)"
+$mode = 'repeat'
+foreach ($session in 1,2) {
+    $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru -ArgumentList ('--profile-dir "{0}"' -f $profile)
+    $handle = [IntPtr]::Zero
+    try {
+        $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
+        $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+        Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player' | Out-Null
+        Write-Host "Session $session, PID $($app.Id), HWND $handle"
+        if ($session -eq 2) {
+            Select-LocalSample '動画を開く' $movies[2]
+            Confirm-Playback29 2
+            Test-PlaybackSpeed 'No comments after clean relaunch' 1
+            Close-Player29
+            continue
+        }
+        $order = @(0,1,2,0,2,1,0,1,2,1,0,2,0)
+        foreach ($step in 0..($order.Length-1)) {
+            $n = $order[$step]
+            $previous = $app.MainWindowTitle
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            if ($step -eq 0) { Select-LocalSample '動画を開く' $movies[$n] }
+            elseif ($step % 3 -eq 0) { Select-LocalSample '開く' $movies[$n] }
+            else { Send-LocalDrop $movies[$n] }
+            Confirm-Playback29 $n
+            $mode = "session $session stage $step movie $n"
+            Write-Host ("{0}: {1} -> {2} in {3:F2}s" -f $mode,$previous,$app.MainWindowTitle,$watch.Elapsed.TotalSeconds)
+            $position = Pause-AtStart -Exact
+            Test-SeekPicture 0 $colors[$n][0]
+            foreach ($target in 5,10,15,10,5,0,5) {
+                $position.SetValue($target)
+                Test-SeekPicture $target $colors[$n][$target/5]
+            }
+            $frozen = $position.Current.Value
+            Start-Sleep -Milliseconds 550
+            if ([Math]::Abs($position.Current.Value-$frozen) -gt 0.02) { throw 'Paused clock moved' }
+            if ($step -lt 3) {
+                Test-Restore29
+                Test-SeekPicture 5 $colors[$n][1]
+                Get-Picture29 "movie-$n"
+            }
+            Invoke-PlayerButton '再生'
+            Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中') -and $position.Current.Value -gt 5.25) { $true } } 'continued progress after pause' 8 | Out-Null
+            $pre = $position.Current.Value
+            $position.SetValue($pre+5)
+            Wait-ForControl { if ($position.Current.Value -ge $pre+4.8) { $true } } 'live forward seek' 4 | Out-Null
+            $post = $position.Current.Value
+            $position.SetValue($post-5)
+            Wait-ForControl { if ($position.Current.Value -le $post-4.1) { $true } } 'live backward seek' 4 | Out-Null
+            Write-Host ("Live seek {0:F3} -> {1:F3} -> {2:F3}" -f $pre,$post,$position.Current.Value)
+            Test-PlaybackSpeed 'After two live seeks' 1
+            if ($step % 2 -eq 0) {
+                Invoke-PlayerButton '一時停止'
+                Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause before switch' | Out-Null
+            }
+        }
+        Close-Player29
+    } catch {
+        $app.Refresh()
+        Write-Host "Failure at $mode, title $($app.MainWindowTitle), PID $($app.Id), foreground $([TrialPlayerWindow]::GetForegroundWindow()), HWND $handle, exited $($app.HasExited)"
+        if (!$app.HasExited -and $handle -ne [IntPtr]::Zero) {
+            Get-Picture29 'review'
+            foreach ($msg in $mediaErrors) { if (Find-NamedElement $window $msg) { Write-Host "Player status $msg" } }
+        }
+        throw
+    } finally {
+        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+        $app.Dispose()
+    }
+}
+Write-Host 'All rounds completed; minimize/restore only. See powercfg /a for sleep capability.'
+Stop-Transcript
