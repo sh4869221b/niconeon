@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 90df41f1cef97062d4833c8e5479c3be28a7b6fc
+          ref: e514aef215dde64bc23bef10ff5678ecd03f2049
           path: target
           persist-credentials: false
       - name: Provision a temporary signed audio endpoint on the disposable VM
@@ -56,24 +56,18 @@ jobs:
         with:
           go-version-file: target/go.mod
           cache-dependency-path: target/go.sum
-      - name: Package the exact PR revision with the regular Windows script
+      - name: Verify the original main Windows CI ZIP before running the tests
         working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          if ((git rev-parse HEAD) -ne 'e514aef215dde64bc23bef10ff5678ecd03f2049') { throw 'Wrong main revision' }
+          gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash
+          if ($hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Unexpected CI ZIP checksum' }
+          Write-Output "Verified SHA256 $hash, expected source $(git rev-parse HEAD)"
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
-          if ((git rev-parse HEAD) -ne '90df41f1cef97062d4833c8e5479c3be28a7b6fc') { throw 'Wrong PR revision' }
-          $check = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'source-lf')
-          foreach ($name in 'app_comment_cache.go','app_comment_fallback_test.go','playback.go') {
-            $source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $name)).Replace("`r`n","`n")
-            [IO.File]::WriteAllText((Join-Path $check $name), $source)
-          }
-          $changes = gofmt -d $check
-          if ($LASTEXITCODE -or $changes) { $changes; throw 'gofmt changes needed' }
-          Write-Host 'gofmt -d clean on LF sources'
-          go mod download
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          go mod verify
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./tools/package.ps1
       - name: Run isolated loopback, playback and persistence tests
         working-directory: target
         run: |
