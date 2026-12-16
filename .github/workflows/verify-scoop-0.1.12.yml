@@ -172,7 +172,13 @@ jobs:
                   Start-Sleep -Milliseconds 200
               } while ([DateTime]::UtcNow -lt $until)
               if (!$player -or (Get-FileHash -LiteralPath $player.Path).Hash -ine $exeHash) { throw 'Installed shim did not start the exact release in playback state' }
-              if (!$player.CloseMainWindow() -or !$player.WaitForExit(10000) -or $player.ExitCode -ne 0) { throw 'Installed player did not close normally' }
+              $keptHandle = $player.SafeHandle
+              if ($keptHandle.IsInvalid -or $player.HasExited) { throw 'Invalid player handle before normal close' }
+              $sentClose = $player.CloseMainWindow()
+              $didExit = $player.WaitForExit(10000)
+              $rc = if ($didExit) { $player.ExitCode } else { $null }
+              Write-Host "Close posted=$sentClose, exited=$didExit, exit_code=[$rc]"
+              if (!$sentClose -or !$didExit -or $null -eq $rc -or $rc -ne 0) { throw 'Installed player did not close normally' }
               if ($seedHash -and (Get-FileHash -LiteralPath $state).Hash -ne $seedHash) { throw 'First playback changed prior settings' }
               Write-Host "PASS Scoop $env:MODE: public archive hash, expected installed source and EXE, shim playback state, settings and normal exit."
           } finally {
