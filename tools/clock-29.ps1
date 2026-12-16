@@ -28,6 +28,10 @@ function Read-Point29([string]$op) {
         $remaining=$due-$timer.ElapsedMilliseconds
         if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
         $app.Refresh()
+        if (!$app.HasExited -and [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+            Write-Host "Reacquiring player after the hosted desktop took focus at $kind $run $op $due"
+            Show-Player29
+        }
         if ($app.HasExited -or !$app.MainWindowTitle.Contains('一時停止') -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { throw 'Expected focused paused player' }
         $before = $p.Current.Value
         $screen=Get-PictureSamples
