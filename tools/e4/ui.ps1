@@ -257,7 +257,7 @@ function Confirm-Comments([switch]$Register) {
     Wait-Text 'NG非表示 1 件'
     Report 'PASS 3 sidecar rows: Japanese regex hides one, NG hides another, VISIBLE remains in the real comments window'
 }
-function Confirm-Panel([bool]$Visible) {
+function Confirm-Panel([bool]$Visible, [bool]$Descending = $true) {
     if (!$Visible) {
         if (Find-NamedElement $window 'ファイル一覧') { throw 'Panel unexpectedly visible' }
         return
@@ -265,10 +265,11 @@ function Confirm-Panel([bool]$Visible) {
     Wait-Text 'ファイル一覧'
     Wait-Text "現在のフォルダー $media"
     Wait-Text 'ファイル 合成 動画.mp4'
-    Wait-Text '降順'
+    $direction = if ($Descending) { '降順' } else { '昇順' }
+    Wait-Text $direction
     $panel = Find-NamedElement $window 'ファイル一覧'
     if ($panel.Current.IsOffscreen -or $panel.Current.BoundingRectangle.Width -lt 100) { throw 'Panel offscreen' }
-    Report "PASS panel visible, saved folder $media, descending, movie row present"
+    Report "PASS panel visible, saved folder $media, descending=$Descending, movie row present"
 }
 function Confirm-Filter([switch]$Create) {
     Invoke-PlayerMenuItem '本文フィルター'
@@ -301,7 +302,8 @@ function Confirm-PlayerModules {
     }
     Report "PASS $($modules.Count) modules at playback: only the installed EXE and Windows, including d3d11 and mfplat"
 }
-function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$Create, [switch]$SavePanel, [switch]$ShortcutTest, [switch]$HidePanel, [switch]$ReopenPanel) {
+function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$Create, [switch]$SavePanel, [switch]$ShortcutTest, [switch]$HidePanel, [switch]$ReopenPanel,
+    [bool]$Descending = $true, [switch]$InvertSort) {
     Confirm-User
     if (Get-Process -Name NiconeonMyGo -ErrorAction Ignore) { throw 'Unexpected running player' }
     $mode = "v$Version $Phase"
@@ -332,13 +334,13 @@ function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$
         Report "PID=$($app.Id) SID=$ExpectedSid installed EXE=$($spec.Binary) path=$($app.Path)"
         if ($ShortcutTest) {
             Wait-Text '動画を開く'
-            Confirm-Panel $Panel
+            Confirm-Panel $Panel $Descending
             if ((Get-OfflineState) -ne 'On') { throw 'Shortcut lost offline mode' }
             Invoke-PlayerMenuItem '同期デモ'
             Wait-Text '同期デモ（合成コメント・通信なし）'
         } else {
             Wait-Text '同名ファイル 3 件（動画ID未照合）'
-            Confirm-Panel $Panel
+            Confirm-Panel $Panel $Descending
         }
         Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'playback' | Out-Null
         if ($Create) {
@@ -384,6 +386,10 @@ function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$
         if ($ReopenPanel) {
             Invoke-PlayerMenuItem 'ファイルパネル'
             Confirm-Panel $true
+        }
+        if ($InvertSort) {
+            if ($Descending) { Invoke-PlayerButton '降順'; Wait-Text '昇順' }
+            else { Invoke-PlayerButton '昇順'; Wait-Text '降順' }
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $null -eq $app.ExitCode -or $app.ExitCode -ne 0) {
             throw "Player did not close normally ($($app.ExitCode))"

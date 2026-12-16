@@ -230,6 +230,34 @@ try {
         Invoke-Player 'reopen after reinstall' '0.1.11' $false -ReopenPanel
         Confirm-Profile 'visible again with previous folder and sort' $true
     }
+    if ($Case -eq 'timing') {
+        # Recheck the early-close observation separately from package operations.
+        # Alternate the actual sort direction, close once the button changes,
+        # and give the restored list a complete playback interval on restart.
+        $descending = $true
+        $changes = 0
+        $persistent = @("$roaming\settings.json", "$local\comment-filters.json", "$local\ng-users.json")
+        $untouched = (Get-Inventory $persistent) -join "`n"
+        foreach ($step in 1..8) {
+            Invoke-Player "sort and close $step" '0.1.11' $true -ShortcutTest -Descending $descending -InvertSort
+            $descending = !$descending
+            $path = "$local\file-panel.json"
+            $first = Read-Json $path
+            $hash = Get-Digest $path
+            $stamp = [IO.File]::GetLastWriteTimeUtc($path)
+            if ($first.descending -ne $descending -or !$first.visible -or $first.folder -ine $media) { throw 'Saved order, visibility or folder lost' }
+            Invoke-Player "restart after sort $step" '0.1.11' $true -ShortcutTest -Descending $descending
+            $next = Read-Json $path
+            if ($next.descending -ne $descending -or !$next.visible -or $next.folder -ine $media -or
+                $first.column -ne $next.column -or $first.width -ne $next.width -or $first.selected -or $next.selected -or
+                ((Get-Inventory $persistent) -join "`n") -cne $untouched) { throw 'Unexpected player or panel changes on restart' }
+            $changed = $hash -cne (Get-Digest $path) -or $stamp -ne [IO.File]::GetLastWriteTimeUtc($path)
+            if ($changed) { $changes++ }
+            Report "OBSERVE cycle=$step visible=True descending=$descending top=[$($first.top.name)] -> [$($next.top.name)] panel file changed=$changed"
+        }
+        Confirm-Profile 'after 8 rapid sort and restart cycles' $true
+        Report "PASS 8 rapid close cycles retained folder, visibility, width and sort. Panel file changed on $changes of 8 restarts"
+    }
     Invoke-Package list
     Report "PASS $Case lifecycle complete"
     Report 'PASS end of standard-user checks'
