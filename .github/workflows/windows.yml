@@ -38,6 +38,8 @@ jobs:
         run: ./tools/package.ps1
       - name: Test Recycle Bin and restore with the extracted EXE
         run: ./tools/recycle-smoke.ps1
+      - name: Compare synthetic directory snapshots
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_fixture_probe' -count=1 -v -run '^TestRecycleFixtureSnapshot$' .
       - name: Test playback rate across extracted EXE restarts
         run: ./tools/rate-smoke.ps1
       - name: Test the extracted EXE
