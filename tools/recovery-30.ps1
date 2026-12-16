@@ -43,16 +43,12 @@ function Save-Player([string]$Stage) {
 }
 
 function Get-PlayerPeak([int]$Milliseconds) {
-    try { return [PlayerMeter]::Measure($app.Id,$Milliseconds) }
-    catch {
-        $baseError = $_.Exception.GetBaseException()
-        Write-Warning "Session meter unavailable: $($baseError.Message) $($baseError.StackTrace)"
-        $app.Refresh()
-        $modules = $app.Modules.ModuleName | Where-Object { $_ -match '^(mf|audio|msaud|aac|d3d|msvid|mmdev|msmpeg|wmv|avrt|msacm|msvproc)' }
-        Write-Host "PID $($app.Id) loaded media components: $($modules -join ', ')"
-        Start-Sleep -Milliseconds $Milliseconds
-        return $null
-    }
+    $out = & "$PSScriptRoot/loopback-meter.exe" $app.Id $Milliseconds $exe
+    if ($LASTEXITCODE) { throw "No process loopback data (exit $LASTEXITCODE)" }
+    $data = $out | ConvertFrom-Json
+    Write-Host "PID $($app.Id) process-only output $out"
+    if ($data.frames -lt 12000 -or $data.packets -lt 10) { throw 'Insufficient audio samples' }
+    return $data.peak / 32768.0
 }
 
 function Test-AV([string]$Stage,[double]$Rate) {
