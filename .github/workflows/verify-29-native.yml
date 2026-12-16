@@ -1,0 +1,43 @@
+name: Windows native clock origin alongside issue 29 ZIP checks
+on:
+  push:
+    branches: [codex/verify-29-windows-duration]
+    paths: [.github/workflows/verify-29-native.yml, tools/media-origin-29.go.txt]
+permissions:
+  contents: read
+jobs:
+  observe:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2025,windows-11-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e9151c60c384544b4162b6e5452f5a6e3dee1d9e
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: baseline/go.mod
+          cache: false
+      - name: Compare the drawn and confirmed positions with and without the player rewind logic
+        working-directory: baseline
+        run: |
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code -- go.mod go.sum
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item ../tools/media-origin-29.go.txt duration_29_windows_test.go
+          Copy-Item ../testdata/29/no-reorder.mp4 testdata/
+          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render,issue29' -run '^TestIssue29NativeOrigin$' -count=1 -v .

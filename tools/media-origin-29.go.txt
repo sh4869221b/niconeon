@@ -1,0 +1,104 @@
+//go:build windows && amd64 && mygo_danmaku_render && issue29
+
+package main
+
+import (
+    "path/filepath"
+    "runtime"
+    "testing"
+    "time"
+
+    "github.com/egoist/mygo/ui"
+    "github.com/egoist/mygo/ui/video"
+)
+
+// A separate diagnostic for a discrepancy seen on a real packaged player.
+// It never substitutes for the checks made against the unmodified ZIP.
+func TestIssue29NativeOrigin(t *testing.T) {
+    for _, file:=range []string{"silent.mp4","no-reorder.mp4"} {
+        t.Run(file,func(t *testing.T){
+            runtime.LockOSThread()
+            defer runtime.UnlockOSThread()
+            s,err:=video.Open(filepath.Join("testdata",file))
+            if err!=nil {t.Fatal(err)}
+            defer s.Close()
+            renderer,err:=ui.NewTestFrames(480,270)
+            if err!=nil {t.Fatal(err)}
+            defer renderer.Release()
+            p:=&playback{stream:s, visible:true, cues:makeDanmakuCues([]timedComment{{Body:"MARK",VposMs:1,Commands:[]string{"ue","cyan"}}})}
+            var at time.Duration
+            rec:=ui.NewRecorder(func(c *ui.Context){
+                ui.Column(c).Fill().Children(func(){ at=p.drawVideo(c) })
+            }, ui.RecorderOptions{Width:480,Height:270})
+            defer rec.Close()
+            start:=time.Now()
+            pixels:=make([]byte,4*480*270)
+            draw:=func(){
+                f:=rec.Frame(time.Since(start))
+                if err:=s.Err();err!=nil {t.Fatal(err)}
+                if err:=renderer.Draw(f);err!=nil {t.Fatal(err)}
+                if err:=renderer.Read(pixels,480,270);err!=nil {t.Fatal(err)}
+            }
+            until:=time.Now().Add(60*time.Second)
+            for time.Now().Before(until) {
+                draw()
+                if s.Ready()&&p.danmaku.width>0&&at>300*time.Millisecond {break}
+                time.Sleep(20*time.Millisecond)
+            }
+            if !s.Ready() || at<=0 {t.Fatalf("not ready at %v",at)}
+            p.toggle()
+            if !s.Paused(){t.Fatal("pause unavailable")}
+            t.Logf("mode software=%t adapter=%q duration=%s",renderer.Software(),renderer.Name(),s.Duration())
+            record:=func(op string,ms int){
+                target:=time.Duration(ms)*time.Millisecond
+                before:=s.Position()
+                switch op {
+                case "normal":
+                    p.seek(target)
+                case "direct":
+                    s.Seek(target)
+                case "step":
+                    s.Seek(s.Position()+17*time.Millisecond)
+                    s.Seek(target)
+                }
+                requested:=s.Position()
+                deadline:=time.Now().Add(12*time.Second)
+                var stable time.Time
+                var count int
+                var earliest,latest time.Duration
+                for time.Now().Before(deadline) {
+                    draw()
+                    v,ok:=s.ConfirmedPosition()
+                    if ok {
+                        if count==0 {earliest=v}
+                        if count==0 || latest!=v {stable=time.Now()}
+                        count++
+                        latest=v
+                        if time.Since(stable)>500*time.Millisecond && count>=4 {break}
+                    } else {
+                        stable=time.Now()
+                    }
+                    time.Sleep(30*time.Millisecond)
+                }
+                if count<4 || !s.Paused() {t.Fatalf("no stable pause after %s %v",op,target)}
+                cyan:=0
+                for i:=0;i<4*480*120;i+=4 {
+                    if pixels[i]>190 && pixels[i+1]>190 && pixels[i+2]<65 {cyan++}
+                }
+                t.Logf("clock %s op=%s before=%s target=%s requested=%s first=%s confirmed=%s drawn=%s cyan=%d",file,op,before,target,requested,earliest,latest,at,cyan)
+            }
+            record("normal",5000)
+            record("normal",0)
+            record("normal",0)
+            record("step",0)
+            record("direct",5000)
+            record("direct",0)
+            for _,ms:=range []int{1,5,16,17,33,34,50,100,200,500,1000} {
+                record("direct",ms)
+                record("direct",0)
+            }
+            record("normal",5000)
+            record("normal",0)
+        })
+    }
+}
