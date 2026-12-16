@@ -171,6 +171,18 @@ func TestFilePanelNarrowWindow(t *testing.T) {
 		}
 	}
 	v.SetSize(620, 360)
+	play, _ := v.Access("再生")
+	for _, name := range []string{"再生速度", "消音", "音量", "全画面にする"} {
+		control, _ := v.Access(name)
+		r := control.Bounds
+		v.Move(r.X+r.W/2, r.Y+r.H/2)
+		v.Advance(time.Second)
+		v.Frame()
+		tip, ok := v.AccessByRole(ui.RoleTooltip, control.Description)
+		if !ok || r.Y < play.Bounds.Y+play.Bounds.H || tip.Bounds.Y+tip.Bounds.H > play.Bounds.Y {
+			t.Fatalf("wrapped %s tooltip %+v, first row %+v", name, tip, play.Bounds)
+		}
+	}
 	r := checkDensityHint(t, v, "0:00～")
 	v.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	v.Key(0, ui.KeyRight)

@@ -496,7 +496,8 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 	}
 	duration := s.Duration()
 	ui.Row(c).FillWidth().Padding(5, 12, 3, 12).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-		if playerToggleButton(c, playButton(c, s.Playing())) {
+		play := playButton(c, s.Playing())
+		if playerToggleButton(c, play) {
 			p.toggle()
 			c.Invalidate()
 		}
@@ -518,17 +519,18 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
 		ui.Text(c, formatPlaybackTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
 		drawRateAndAudio := func() {
-			a.drawRate(c, "再生速度")
-			if playerToggleButton(c, a.muteButton(c)) {
+			playerHint(c, play, a.drawRate(c, "再生速度"), "再生速度")
+			if playerToggleButton(c, a.muteButton(c, play)) {
 				a.toggleMute(s)
 				c.Invalidate()
 			}
 			volume := a.volume * 100
-			if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip("音量 " + strconv.Itoa(int(volume+0.5)) + "%").Changed() {
+			slider := ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量")
+			if playerHint(c, play, slider, "音量 "+strconv.Itoa(int(volume+0.5))+"%").Changed() {
 				a.volume = volume / 100
 				a.applyAudio(s)
 			}
-			a.drawFullScreenButton(c)
+			a.drawFullScreenButton(c, play)
 		}
 		// Wrap the whole group below the seek bar and clock in a narrow pane.
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawRateAndAudio)

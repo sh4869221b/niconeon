@@ -25,7 +25,7 @@ func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
 		}
 		button = ui.Button(c, label).Width(122).Label("メニュー").Tooltip(hint)
 	} else {
-		button = playerIcon(c, ui.ButtonBase(c), menuSymbol, "メニュー", hint)
+		button = playerIcon(c, ui.ButtonBase(c), menuSymbol, "メニュー").Tooltip(hint)
 	}
 	button.KeyShortcuts(ui.Shift, ui.KeyF10).Bind(&a.menuButton)
 	if canDrop {

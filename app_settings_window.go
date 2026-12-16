@@ -110,7 +110,7 @@ func (a *application) drawSettingsWindow(c *ui.Context) {
 			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "再生速度").Bold().FontSize(18).AccessHidden(true)
 				if ready {
-					a.drawRate(c, "設定の再生速度")
+					a.drawRate(c, "設定の再生速度").Tooltip("再生速度")
 				}
 			})
 			if ready {

@@ -56,7 +56,7 @@ func (values playerSettings) rateLabels() []string {
 	return labels
 }
 
-func (a *application) drawRate(c *ui.Context, name string) {
+func (a *application) drawRate(c *ui.Context, name string) ui.Element {
 	p, values := a.current, a.settings.values
 	labels := values.rateLabels()
 	// The source may have refused the preference. Show its actual rate
@@ -64,12 +64,14 @@ func (a *application) drawRate(c *ui.Context, name string) {
 	label := rateLabel(p.stream.Rate())
 	// Override the select's default minimum as well as its preferred
 	// width, leaving room for the full clock and seek range in narrow windows.
-	if ui.Select(c, &label, labels).Width(88).MinWidth(88).Label(name).Tooltip("再生速度").Changed() {
+	selector := ui.Select(c, &label, labels).Width(88).MinWidth(88).Label(name)
+	if selector.Changed() {
 		if i := slices.Index(labels, label); i >= 0 {
 			a.selectRate(float64(values.RatePresets[i]) / 100)
 			c.Invalidate()
 		}
 	}
+	return selector
 }
 
 func (a *application) drawRateEditor(c *ui.Context, e *rateEditor) {

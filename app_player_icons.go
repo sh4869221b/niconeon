@@ -27,9 +27,9 @@ var (
 
 // Keep the button or checkbox as the single named, focusable input
 // target. The icon is decoration and never changes the hit area.
-func playerIcon(c *ui.Context, button ui.Element, icon *ui.SVG, name, hint string) ui.Element {
+func playerIcon(c *ui.Context, button ui.Element, icon *ui.SVG, name string) ui.Element {
 	t := c.Theme()
-	button.Size(38, 34).Center().Radius(t.Radius).Label(name).Tooltip(hint)
+	button.Size(38, 34).Center().Radius(t.Radius).Label(name)
 	if button.Pressed() {
 		button.Background(t.SurfacePressed)
 	} else if button.Hovered() {
@@ -41,9 +41,27 @@ func playerIcon(c *ui.Context, button ui.Element, icon *ui.SVG, name, hint strin
 	return button
 }
 
+// When the second row wraps, a tooltip directly above its control would
+// cover play or the seek bar. Keep the hint above the first row instead.
+func playerHint(c *ui.Context, play, control ui.Element, hint string) ui.Element {
+	first := play.Bounds()
+	offset := control.Bounds().Y - first.Y
+	if first.H == 0 || offset < first.H {
+		return control.Tooltip(hint)
+	}
+	control.Description(hint)
+	ui.TooltipBase(c, control, func(tip ui.Element) {
+		t := c.Theme()
+		tip.AttachTo(control, ui.AnchorTop, ui.AnchorBottom).MarginBottom(offset+6).
+			Background(t.Text).TextColor(t.Background).FontSize(t.FontSize-1).Padding(5, 8).Radius(t.Radius).
+			Children(func() { ui.Text(c, hint) })
+	})
+	return control
+}
+
 func (a *application) drawHeaderButtons(c *ui.Context, p *playback) {
 	open := ui.ButtonBase(c).Disabled(a.picking).KeyShortcuts(ui.Ctrl, ui.KeyO)
-	if playerIcon(c, open, openSymbol, "開く", "動画を開く（Ctrl+O）").Clicked() {
+	if playerIcon(c, open, openSymbol, "開く").Tooltip("動画を開く（Ctrl+O）").Clicked() {
 		a.choose()
 	}
 
@@ -53,7 +71,7 @@ func (a *application) drawHeaderButtons(c *ui.Context, p *playback) {
 	if !visible {
 		icon, hint = hiddenCommentsSymbol, "弾幕を表示する"
 	}
-	if playerIcon(c, box, icon, "弾幕", hint).Changed() {
+	if playerIcon(c, box, icon, "弾幕").Tooltip(hint).Changed() {
 		a.setDanmakuVisible(visible)
 	}
 }
@@ -64,10 +82,10 @@ func playButton(c *ui.Context, playing bool) ui.Element {
 		icon, name = pauseSymbol, "一時停止"
 	}
 	button := ui.ButtonBase(c).KeyShortcuts(0, ui.KeySpace)
-	return playerIcon(c, button, icon, name, name+"（Space）")
+	return playerIcon(c, button, icon, name).Tooltip(name + "（Space）")
 }
 
-func (a *application) muteButton(c *ui.Context) ui.Element {
+func (a *application) muteButton(c *ui.Context, play ui.Element) ui.Element {
 	icon, name := volumeSymbol, "消音"
 	switch {
 	case a.muted:
@@ -78,17 +96,17 @@ func (a *application) muteButton(c *ui.Context) ui.Element {
 		icon = volumeLowSymbol
 	}
 	button := ui.ButtonBase(c).KeyShortcuts(0, ui.KeyM)
-	return playerIcon(c, button, icon, name, name+"（M）")
+	return playerHint(c, play, playerIcon(c, button, icon, name), name+"（M）")
 }
 
-func (a *application) drawFullScreenButton(c *ui.Context) {
+func (a *application) drawFullScreenButton(c *ui.Context, play ui.Element) {
 	full := a.fullScreen()
 	icon, name := fullScreenSymbol, "全画面にする"
 	if full {
 		icon, name = restoreSymbol, "全画面を終了"
 	}
 	button := ui.ButtonBase(c).KeyShortcuts(0, ui.KeyF11).Bind(&a.fullScreenButton)
-	if playerToggleButton(c, playerIcon(c, button, icon, name, name+"（F11）")) {
+	if playerToggleButton(c, playerHint(c, play, playerIcon(c, button, icon, name), name+"（F11）")) {
 		a.setFullScreen(!full)
 	}
 }

@@ -10,6 +10,8 @@ foreach ($movie in '動作確認 01.mp4','動作確認 02.mp4','動作確認 03.
     Copy-Item -LiteralPath $clip -Destination (Join-Path $demoDir.FullName $movie)
 }
 $demo = Join-Path $demoDir.FullName '動作確認 01.mp4'
+$tooltip = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [Windows.Automation.ControlType]::ToolTip)
 $captures = New-Item -ItemType Directory -Path 'dist/player-controls' -Force
 if ($CompareRelease) {
     $old = Join-Path $folder 'baseline'
@@ -101,12 +103,27 @@ function Test-PlayerView([string]$Layout, [switch]$Split, [switch]$Full) {
     if ((Get-PlayerRange '再生位置').Current.Value -ne 0 -or (Get-PlayerRange '音量').Current.Value -ne 50) {
         throw 'Expected paused demo at 0s and 50% volume'
     }
-    [TrialDrop]::Move($app.Id, ($left+$bounds.Right)/2, $bounds.Y+$bounds.Height/2)
-    (Get-PlayerControl '再生速度').SetFocus()
-    Wait-PresetFocus '再生速度'
+    # Use the same neutral pointer position in both packages. A keyboard
+    # tooltip over a wrapped row can otherwise cover another button.
+    Click-PlayerControl '同期デモ（合成コメント・通信なし）'
+    Wait-ForControl {
+        if (!$window.FindFirst([Windows.Automation.TreeScope]::Descendants, $tooltip)) { $true }
+    } 'unobstructed player' 5 | Out-Null
     Start-Sleep -Milliseconds 250
     Write-Host "$mode $dpi DPI $Layout $bounds, buttons $width px, seek $seek, clock $($rects['0:00 / 0:16']), 2x"
     Save-PlayerView $Layout
+}
+
+function Test-PlayerHint([string]$Name) {
+    $help = (Get-PlayerControl $Name).Current.HelpText
+    $top = (Get-PlayerControl '再生').Current.BoundingRectangle.Top
+    $rect = Wait-ForControl {
+        $tip = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $tooltip)
+        if ($tip -and $tip.Current.Name -eq $help) { $tip.Current.BoundingRectangle }
+    } "keyboard tooltip $help" 5
+    if (!$window.Current.BoundingRectangle.Contains($rect) -or $rect.Bottom -gt $top) {
+        throw "Tooltip for $Name at $rect clipped or covering playback controls at $top"
+    }
 }
 
 function Test-IconInput([string]$Layout) {
@@ -134,7 +151,16 @@ function Test-IconInput([string]$Layout) {
     Click-PlayerControl '消音解除'
     Click-PlayerControl '音量' 0.3
     $volume = Get-PlayerRange '音量'
-    if ($volume.Current.Value -ge 40 -or $volume.Current.Value -le 0) { throw 'Volume click missed' }
+    Wait-ForControl {
+        if ($volume.Current.Value -lt 40 -and $volume.Current.Value -gt 0) { $true }
+    } 'low volume' 5 | Out-Null
+    if ($Layout -eq 'normal') {
+        Save-PlayerView 'volume-low'
+        Click-PlayerControl '音量' 0.02
+        Wait-ForControl { if ($volume.Current.Value -eq 0) { $true } } 'zero volume' 5 | Out-Null
+        Get-PlayerControl '消音' | Out-Null
+        Save-PlayerView 'volume-zero'
+    }
     Click-PlayerControl '音量'
     Wait-ForControl {
         if ($volume.Current.Value -eq 50) { return $true }
@@ -149,6 +175,10 @@ function Test-IconInput([string]$Layout) {
     foreach ($name in '再生速度','消音','音量') {
         Send-PresetKey Tab
         Wait-PresetFocus $name
+        if ($Layout -eq 'split') {
+            Test-PlayerHint $name
+            if ($name -eq '再生速度') { Save-PlayerView 'split-focus' }
+        }
         if ($name -eq '消音') {
             Send-PresetKey Space
             Wait-PresetFocus '消音解除'
@@ -164,6 +194,7 @@ function Test-IconInput([string]$Layout) {
     Send-PresetKey Tab
     $action = if ($Layout -eq 'full') { '全画面を終了' } else { '全画面にする' }
     Wait-PresetFocus $action
+    Test-PlayerHint $action
     Write-Host "$Layout mouse, Space, Enter, M, Home and Tab to $action passed"
 }
 
@@ -197,9 +228,6 @@ function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
         Test-PlayerView 'normal'
         if (!$Baseline) {
             Test-IconInput 'normal'
-            $tip = Get-PlayerControl '全画面にする（F11）'
-            if ($tip.Current.ControlType -ne [Windows.Automation.ControlType]::ToolTip -or
-                !$window.Current.BoundingRectangle.Contains($tip.Current.BoundingRectangle)) { throw 'Clipped focus tooltip' }
             Save-PlayerView 'focus'
             Test-PlayerWindows
         }
