@@ -37,6 +37,24 @@ function Invoke-Package {
     if ($status -ne 0) { throw "scoop $args failed" }
 }
 try {
+    # Start-Process -Credential may carry the orchestrator's environment. Bind
+    # this process to its own real, loaded local profile before doing any I/O.
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $account = $id.Name.Split('\')[-1]
+    if ($id.User.Value -ne $ExpectedSid -or $account -notmatch '^E4[a-f0-9]{10}$' -or $id.Groups.Value -contains 'S-1-5-32-544') {
+        throw 'Unexpected identity'
+    }
+    $userDir = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$ExpectedSid").ProfileImagePath
+    if ($userDir -ine "$env:SystemDrive\Users\$account" -or !(Test-Path "Registry::HKEY_USERS\$ExpectedSid")) { throw 'User hive not loaded' }
+    Report "ProfileList for worker SID: $userDir. Initial USERPROFILE matched: $($userDir -ieq $env:USERPROFILE)"
+    $env:USERNAME = $account
+    $env:USERPROFILE = $userDir
+    $env:HOMEDRIVE = $userDir.Substring(0, 2)
+    $env:HOMEPATH = $userDir.Substring(2)
+    $env:APPDATA = "$userDir\AppData\Roaming"
+    $env:LOCALAPPDATA = "$userDir\AppData\Local"
+    $env:TMP = $env:TEMP = "$env:LOCALAPPDATA\Temp"
+    Report "Windows known folders: $([Environment]::GetFolderPath('UserProfile')), $([Environment]::GetFolderPath('ApplicationData')), $([Environment]::GetFolderPath('LocalApplicationData'))"
     $env:SCOOP = "$env:USERPROFILE\scoop"
     $env:SCOOP_CACHE = "$env:SCOOP\cache"
     $env:SCOOP_GLOBAL = "$env:USERPROFILE\empty-global"
