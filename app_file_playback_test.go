@@ -155,11 +155,26 @@ func TestListedPlaybackSwitch(t *testing.T) {
 }
 
 func TestListedPlaybackLateComments(t *testing.T) {
+	t.Run("queued reply", func(t *testing.T) { checkListedComments(t, false) })
+	t.Run("fetch still running", func(t *testing.T) { checkListedComments(t, true) })
+}
+
+func checkListedComments(t *testing.T, holdFetch bool) {
 	a, v, updates := listedPlayer(t, "A [sm9].mp4", "B [so12].mp4")
+	started, release := make(chan struct{}), make(chan struct{})
 	a.fetch = func(_ context.Context, id string) (fetchedComments, error) {
+		if holdFetch && id == "sm9" {
+			// Even a source that ignores cancellation must not replace B.
+			close(started)
+			select {
+			case <-release:
+			case <-t.Context().Done():
+				return fetchedComments{}, t.Context().Err()
+			}
+		}
 		return fetchedComments{rows: []timedComment{{Body: id, Commands: []string{"ue"}}}}, nil
 	}
-	play := func(name string) func() {
+	play := func(name string) {
 		t.Helper()
 		click(t, v, "ファイル "+name)
 		v.Key(0, ui.KeyEnter)
@@ -168,21 +183,31 @@ func TestListedPlaybackLateComments(t *testing.T) {
 		if a.current.file != name || a.current.pending == nil {
 			t.Fatalf("missing comment request for %s", name)
 		}
-		return waitFor(t, updates)
 	}
-	late := play("A [sm9].mp4")
+	play("A [sm9].mp4")
 	old := a.current
-	play("B [so12].mp4")()
+	var late func()
+	if holdFetch {
+		waitFor(t, started)
+	} else {
+		late = waitFor(t, updates)
+	}
+	play("B [so12].mp4")
+	waitFor(t, updates)()
 	v.Frame()
-	late() // Publish A's successful result after B's first overlay.
+	if holdFetch {
+		close(release)
+		late = waitFor(t, updates)
+	}
+	late()
 	v.Key(0, ui.KeySpace)
 	v.Key(0, ui.KeyM)
 	v.Advance(500 * time.Millisecond)
 	v.Frame()
 	p := a.current
-	if old.stream != nil || old.pending != nil || len(old.cues) > 0 || p.id != "so12" || p.pending != nil ||
+	if old.stream != nil || old.pending != nil || len(old.cues) > 0 || p.id != "so12" || p.pending != nil || p.notice != "コメント 1 件" ||
 		!slices.Equal(p.bodies, []string{"so12"}) || len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "so12" ||
-		!p.stream.Muted() || !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.last != 1000 {
+		!controlFocused(v, "ファイル B [so12].mp4") || !p.stream.Muted() || !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.last != 1000 {
 		t.Fatalf("out-of-order delivery or focused list affected B: %q, %v, %v", v.Texts(), p.bodies, p.danmaku.active)
 	}
 	t.Log("A → B, delivered B then A: only so12 active at 1000 ms after 500 ms, list focused")

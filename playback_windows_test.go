@@ -217,12 +217,6 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 			}
 			p.toggle()
-			// One already-playing source. Don't pause, reopen or seek between
-			// these two independent clock and D3D11 marker measurements.
-			p.setRate(2)
-			measure("same file before live 2x to 1.5x change", 2)
-			p.setRate(1.5)
-			measure("same file after live 2x to 1.5x change", 1.5)
 			for _, rate := range []float64{2, 1.5, 1} {
 				p.setRate(rate)
 				measure("continuous", rate)
@@ -388,6 +382,14 @@ func TestWindowsPlayback(t *testing.T) {
 				land(16 * time.Millisecond)
 				checkMarker(16*time.Millisecond, 0)
 			}
+
+			// Run separately after the seek cases. Don't pause, reopen or
+			// seek between the two clock and D3D11 marker measurements.
+			p.setRate(2)
+			p.toggle()
+			measure("same file before live 2x to 1.5x change", 2)
+			p.setRate(1.5)
+			measure("same file after live 2x to 1.5x change", 1.5)
 		})
 	}
 }
