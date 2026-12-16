@@ -1,0 +1,130 @@
+# Test Explorer's default Open action on the actual extracted executable,
+# in a Japanese directory. Only the temporary GitHub runner's profile is used.
+. "$PSScriptRoot/smoke.ps1" -PrepareOnly
+. "$PSScriptRoot/player-display.ps1"
+. "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
+. "$PSScriptRoot/windows-input-desktop.ps1"
+
+function Wait-ExplorerAction([scriptblock]$Read,[string]$Description) {
+    $watcher = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $result = & $Read
+        if ($result) { return $result }
+        Start-Sleep -Milliseconds 150
+    } while ($watcher.Elapsed.TotalSeconds -lt 20)
+    throw "Could not find $Description"
+}
+
+if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Unexpected pre-existing player' }
+if ((Test-Path "$env:APPDATA/NiconeonMyGo") -or (Test-Path "$env:LOCALAPPDATA/NiconeonMyGo")) {
+    throw 'Need a clean disposable VM profile'
+}
+$failures = [Collections.Generic.List[string]]::new()
+$binaryHash = (Get-FileHash -LiteralPath $exe).Hash
+Write-Host "Extracted x64 EXE SHA256 $binaryHash"
+Test-DisplayScales {
+    param($dpi)
+    $foreground = [TrialPlayerWindow]::GetForegroundWindow()
+    $frontProcess = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
+    if ($frontProcess.ProcessName -eq 'WWAHost') {
+        $front = [Windows.Automation.AutomationElement]::FromHandle($foreground)
+        if ($front.Current.Name -eq 'Microsoft account' -and $front.Current.ClassName -eq 'Windows.UI.Core.CoreWindow' -and
+            $front.Current.ProcessId -eq $frontProcess.Id) {
+            [InputDesktop]::RequestClose($foreground, $frontProcess.Id)
+            Start-Sleep -Milliseconds 2000
+        }
+    }
+    $directory = "動画プレーヤー 試用 $dpi　＃１"
+    $destination = Join-Path $folder $directory
+    Expand-Archive -LiteralPath $zip -DestinationPath $destination
+    $playerPath = Join-Path $destination 'NiconeonMyGo.exe'
+    if ((Get-FileHash -LiteralPath $playerPath).Hash -ne $binaryHash) { throw 'Wrong extracted EXE' }
+    $movieDir = New-Item -ItemType Directory -Path (Join-Path $destination '自分の動画　その１')
+    $movie = Join-Path $movieDir.FullName '夜の街　第一話 ＃１.mp4'
+    Copy-Item -LiteralPath $clip -Destination $movie
+    $cabinet = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'CabinetWClass')
+    $itemType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [Windows.Automation.ControlType]::ListItem)
+    $root = $null
+    $app = $null
+    $pickerWatch = $null
+    try {
+        Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $playerPath)
+        $root = Wait-ExplorerAction {
+            $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $cabinet)
+            foreach ($candidate in $windows) {
+                if ($candidate.Current.Name.Contains($directory) -and
+                    (Get-Process -Id $candidate.Current.ProcessId).ProcessName -eq 'explorer') { return $candidate }
+            }
+        } 'Japanese folder in Explorer'
+        $source = [IntPtr]$root.Current.NativeWindowHandle
+        $sourcePid = $root.Current.ProcessId
+        [TrialWindow]::Resize($sourcePid,$source,30,40,1300,940)
+        [InputDesktop]::Raise($source,$sourcePid,$true)
+        $row = Wait-ExplorerAction {
+            $items = $root.FindAll([Windows.Automation.TreeScope]::Descendants,$itemType)
+            foreach ($item in $items) {
+                if (!$item.Current.IsOffscreen -and $item.Current.Name -cin @('NiconeonMyGo','NiconeonMyGo.exe') -and
+                    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return $item }
+            }
+        } 'the selected package executable'
+        Write-Host "$dpi DPI explorer.exe $sourcePid $directory, selected $($row.Current.Name)"
+        $invoke = $null
+        if ($row.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
+            Write-Host 'Invoking the selected EXE through Explorer'
+            $invoke.Invoke()
+        } else {
+            $point = $row.Current.BoundingRectangle
+            $x = $point.X + [Math]::Min(42, $point.Width/2)
+            $y = $point.Y + $point.Height/2
+            Write-Host "Double clicking the selected EXE in Explorer at $x,$y"
+            [TrialDrop]::Pointer($sourcePid,$x,$y,$x,$y)
+            [TrialDrop]::Pointer($sourcePid,$x,$y,$x,$y)
+        }
+        $app = Wait-ExplorerAction {
+            foreach ($p in (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue)) {
+                if ($p.Path -eq $playerPath) { return $p }
+            }
+        } 'player from the selected package'
+        $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)"
+        if ($info.ExecutablePath -ne $playerPath -or $info.CommandLine.Trim().Trim('"') -ne $playerPath) {
+            throw 'The command line did not match the package executable without arguments'
+        }
+        Write-Host "$dpi DPI packaged EXE path and zero arguments verified, player PID $($app.Id), parent PID $($info.ParentProcessId)"
+        $root.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+        $root = $null
+        $pickerWatch = [TrialPicker]::Watch($app)
+        $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
+        $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+        if ([PlayerDisplay]::GetDpiForWindow($handle) -ne $dpi) { throw 'Unexpected window DPI' }
+        Wait-ForControl { Find-NamedElement $window '動画を開く' } 'normal startup' 10 | Out-Null
+        [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
+        [InputDesktop]::Raise($handle,$app.Id,$true)
+        Start-Sleep -Milliseconds 600
+        if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+            $bounds = $window.Current.BoundingRectangle
+            $x = $bounds.Left + $bounds.Width/2
+            $y = $bounds.Top + 54*$dpi/96
+            [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+        }
+        [InputDesktop]::Press($handle, $app.Id, 79, 17)
+        Submit-LocalSample $movie
+        Wait-ForSwitch $movie
+        $slider = Get-PlayerRange '再生位置'
+        $first = $slider.Current.Value
+        $last = Wait-ForControl { if ($slider.Current.Value -gt $first+0.5) { $slider.Current.Value } } 'moving clock' 6
+        Write-Host "$dpi DPI Ctrl+O from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw "Exit code $($app.ExitCode)" }
+    } catch {
+        Write-Warning "$dpi DPI: $_ $($_.ScriptStackTrace)"
+        $failures.Add($_.Exception.Message)
+    } finally {
+        if ($pickerWatch) { $pickerWatch.Dispose() }
+        if ($app) {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+            $app.Dispose()
+        }
+        if ($root) { $root.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() }
+    }
+}
+if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
