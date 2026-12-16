@@ -1,0 +1,90 @@
+name: Recovery and fault controls on the final 0.1.12 ZIP
+on:
+  push:
+    branches: [verify/windows11-niconeon-mygo-0.1.12-49768956872]
+    paths: ['.github/workflows/recovery-012.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  recovery:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 14
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d23cbf0c1c0da94e51cb07c5a187668ddfbc0283
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 15098cc080cc8f14cc5535e2b747158a0a475fa0
+          path: target
+          persist-credentials: false
+      - name: Provision a temporary signed audio endpoint on the disposable VM
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Requires isolated GitHub Windows x64 VM' }
+          if (Get-PnpDevice -PresentOnly | Where-Object { $_.Class -eq 'AudioEndpoint' }) { throw 'Unexpected pre-existing audio endpoint' }
+          $archive = Join-Path $env:RUNNER_TEMP 'VBCABLE_Driver_Pack46.zip'
+          $files = Join-Path $env:RUNNER_TEMP 'audio-test'
+          Invoke-WebRequest -Uri 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip' -OutFile $archive -MaximumRedirection 0 -TimeoutSec 40
+          if ((Get-FileHash $archive).Hash -ne 'BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90') { throw 'Unexpected audio device archive' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $files
+          $setup = Join-Path $files 'VBCABLE_Setup_x64.exe'
+          $installerSig = Get-AuthenticodeSignature $setup
+          $catalogSig = Get-AuthenticodeSignature (Join-Path $files 'vbaudio_cable64_win10.cat')
+          if ($installerSig.Status -ne 'Valid' -or !$installerSig.SignerCertificate.Subject.StartsWith('CN=BUREL VINCENT Entrepreneur individuel,') -or
+              $catalogSig.Status -ne 'Valid' -or !$catalogSig.SignerCertificate.Subject.StartsWith('CN=Microsoft Windows Hardware Compatibility Publisher,')) {
+            throw 'Expected verified VB-Audio setup and Microsoft-signed x64 driver catalog'
+          }
+          Write-Host "VB-CABLE 46 installer $($installerSig.Status), Windows hardware catalog $($catalogSig.Status), SHA-256 $((Get-FileHash $archive).Hash)"
+          $process = Start-Process -FilePath $setup -ArgumentList '-i','-h' -WorkingDirectory $files -PassThru
+          if (!$process.WaitForExit(90000) -or $process.ExitCode -ne 0) { throw "No successful audio setup, exit $($process.ExitCode)" }
+          Start-Sleep -Seconds 3
+          $endpoints = Get-PnpDevice -PresentOnly | Where-Object { $_.Class -eq 'AudioEndpoint' -and $_.Status -eq 'OK' }
+          $endpoints | Format-Table Class,FriendlyName,Status
+          if (!($endpoints | Where-Object { $_.FriendlyName -like '*VB-Audio Virtual Cable*' -and $_.InstanceId.StartsWith('SWD\MMDEVAPI\{0.0.0.', [StringComparison]::OrdinalIgnoreCase) })) { throw 'No virtual output for the player' }
+      - name: Build PID-specific render meter with the installed Windows SDK
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing hosted Windows C++ SDK' }
+          $setup = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd.exe /d /c "call `"$setup`" && cl.exe /W4 /EHsc /std:c++17 /O2 /Fe:target/tools/loopback-meter.exe tools/loopback-meter.cpp ole32.lib mmdevapi.lib"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: target/go.mod
+          cache: false
+      - name: Verify the original main Windows CI ZIP before running the tests
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ((git rev-parse HEAD) -ne '15098cc080cc8f14cc5535e2b747158a0a475fa0') { throw 'Wrong main revision' }
+          gh run download 49768956872 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash
+          if ($hash -ne 'b251e085043c181025390efbd18b2dbd6f92875d65bbf09b03e7434ad63bb8e2') { throw 'Unexpected CI ZIP checksum' }
+          if ((Get-Content 'dist/SHA256SUMS.txt' -Raw).Trim() -cne "$($hash.ToLowerInvariant())  NiconeonMyGo-win-x64.zip") { throw 'Unexpected checksum file' }
+          Write-Output "Verified SHA256 $hash, expected source $(git rev-parse HEAD)"
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
+      - name: Run isolated loopback, playback and persistence tests
+        working-directory: target
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Requires GitHub Windows VM' }
+          $env:TEMP = $env:TMP = $env:RUNNER_TEMP
+          Copy-Item ../tools/recovery-30.ps1 tools/
+          Copy-Item ../comment_cache_package_windows_test.go,../recovery_package_windows_test.go .
+          go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -timeout 7m -count=1 -v -run '^TestWindowsPackagedRecovery(FrameControl)?$' .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Upload cropped synthetic player evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Recovery-012
+          path: target/dist/recovery-30/*.png
+          retention-days: 14
+          if-no-files-found: warn
