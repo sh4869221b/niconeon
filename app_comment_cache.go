@@ -41,15 +41,22 @@ func (r commentReader) read(ctx context.Context, id string) ([]timedComment, err
 	return s.rows, nil // A valid saved zero is a non-nil empty slice.
 }
 
+type commentLookup struct {
+	rows        []timedComment
+	snapshot    *commentSnapshot
+	err         error
+	fallbackErr error // A failed cache read must not hide the original network failure.
+}
+
 // Only a complete online result may supply a new snapshot. A network
 // timeout can still use the cache, but cancellation invalidates both paths.
-func (r commentReader) lookup(ctx context.Context, id string, offline bool, fetch fetchComments) ([]timedComment, *commentSnapshot, error) {
+func (r commentReader) lookup(ctx context.Context, id string, offline bool, fetch fetchComments) commentLookup {
 	if offline {
 		rows, err := r.read(ctx, id)
-		return rows, nil, err
+		return commentLookup{rows: rows, err: err}
 	}
 	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+		return commentLookup{err: ctx.Err()}
 	}
 	online, stop := context.WithTimeout(ctx, 25*time.Second)
 	result, err := fetch(online, id)
@@ -60,16 +67,16 @@ func (r commentReader) lookup(ctx context.Context, id string, offline bool, fetc
 	stop()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, errInvalidID) {
-			return nil, nil, err
+			return commentLookup{err: err}
 		}
-		rows, _ := r.read(ctx, id)
-		return rows, nil, err
+		rows, fallbackErr := r.read(ctx, id)
+		return commentLookup{rows: rows, err: err, fallbackErr: fallbackErr}
 	}
 	var snapshot *commentSnapshot
 	if result.cacheable {
 		snapshot = &commentSnapshot{id, fetchedAt, result.rows}
 	}
-	return result.rows, snapshot, nil
+	return commentLookup{rows: result.rows, snapshot: snapshot}
 }
 
 // Accepted saves normally drain even across video changes and shutdown.

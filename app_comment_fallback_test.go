@@ -43,11 +43,13 @@ func TestCommentFallbackByVideoID(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, id string
-		hit      bool
+		name, id, notice, cue string
 	}{
-		{"valid", "sm9", true}, {"same number, other prefix", "nm9", true},
-		{"absent", "so9", false}, {"renamed", "sm10", false}, {"corrupt", "sm11", false},
+		{"valid", "sm9", "保存済みコメント 1 件", "sm9"},
+		{"same number, other prefix", "nm9", "保存済みコメント 1 件", "nm9"},
+		{"absent", "so9", "", ""},
+		{"renamed", "sm10", "保存分を使えません", ""},
+		{"corrupt", "sm11", "保存分を使えません", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, updates := fallbackPlayer(t, store)
@@ -64,14 +66,43 @@ func TestCommentFallbackByVideoID(t *testing.T) {
 				!view.HasText("ニコニコと通信できませんでした") || !hasMenuItem(t, view, "再取得") {
 				t.Fatalf("unexpected playback or save after network failure: %q, %v", view.Texts(), p.stream.Position())
 			}
-			if tc.hit {
-				if !view.HasText("保存済みコメント 1 件") || len(p.danmaku.active) != 1 || p.danmaku.active[0].body != tc.id {
+			if p.savedNotice != tc.notice || tc.notice != "" && !view.HasText(tc.notice) {
+				t.Fatalf("saved comment status: want %q, got %q", tc.notice, view.Texts())
+			}
+			if tc.cue != "" {
+				if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != tc.cue {
 					t.Fatalf("wrong saved source or cue: %q, %+v", view.Texts(), p.danmaku.active)
 				}
-			} else if p.savedNotice != "" || len(p.cues) != 0 || len(p.danmaku.active) != 0 {
+			} else if len(p.cues) != 0 || len(p.danmaku.active) != 0 {
 				t.Fatal("displayed an invalid or unrelated cache")
 			}
 		})
+	}
+}
+
+func TestCommentFallbackNoticesOnRetry(t *testing.T) {
+	store := commentCache(t.TempDir())
+	a, updates := fallbackPlayer(t, store)
+	a.settings.notice = settingsSaveNotice
+	a.fetch = func(context.Context, string) (fetchedComments, error) {
+		return fetchedComments{}, context.DeadlineExceeded
+	}
+	a.cache.load = func(string) (commentSnapshot, error) { return commentSnapshot{}, os.ErrPermission }
+	a.replace(testStream(t), "[sm9].mp4", false)
+	view := ui.NewTester(a.draw, 640, 400)
+	waitFor(t, updates)()
+	view.Frame()
+	const timeout = "コメント取得がタイムアウトしました"
+	if !view.HasText(timeout) || !view.HasText("保存分を使えません") || !view.HasText(settingsSaveNotice) {
+		t.Fatalf("missing failure: %q", view.Texts())
+	}
+	a.fetch = syntheticGuest(testWatch, guestThreads(mainThread))
+	chooseMenu(t, view, "再取得")
+	waitFor(t, updates)()
+	view.Frame()
+	if view.HasText(timeout) || view.HasText("保存分を使えません") || !view.HasText("コメント 1 件") ||
+		!view.HasText(settingsSaveNotice) || !a.current.stream.Playing() {
+		t.Fatalf("retry must clear only comment failures: %q", view.Texts())
 	}
 }
 
