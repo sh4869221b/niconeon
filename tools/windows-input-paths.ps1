@@ -1,6 +1,7 @@
 # Probe the one previously observed startup error. Compare the same bytes
-# and the same EXE under Japanese and ASCII paths. Bring the player to
-# the foreground for the last two pairs, before measuring the clock.
+# and the same EXE under Japanese and ASCII paths. In every case use
+# the normal profile code and a new isolated APPDATA for just that player.
+# Control for launch route and DPI, with reversed order on repeat.
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 . "$PSScriptRoot/player-display.ps1"
 . "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
@@ -10,8 +11,8 @@ Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
 $failures = [Collections.Generic.List[string]]::new()
 $hash = (Get-FileHash -LiteralPath $clip).Hash
 Write-Host "Source SHA256 $hash"
-function Test-PathLaunch([string]$Kind,[string]$Pass) {
-    $tag = "$dpi-$Pass-$Kind"
+function Test-PathLaunch([string]$Kind,[string]$Route,[int]$Pass) {
+    $tag = "$dpi-$Pass-$Route-$Kind"
     $jp = $Kind -eq 'JP'
     $dir = if ($jp) { "日本語の動画 $dpi" } else { "Local folder $dpi" }
     $name = if ($jp) { '夜の街　第一話 ＃１.mp4' } else { 'Episode 01.mp4' }
@@ -23,7 +24,10 @@ function Test-PathLaunch([string]$Kind,[string]$Pass) {
     Copy-Item -LiteralPath $clip -Destination $video
     if ((Get-FileHash -LiteralPath $video).Hash -ne $hash) { throw 'Wrong video bytes' }
     $window = $null
-    $app = Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList ('--profile-dir "{0}" "{1}"' -f $trial,$video) -PassThru
+    New-Item -ItemType Directory -Path $trial | Out-Null
+    $startParams = @{FilePath=$exe; WorkingDirectory=$folder; Environment=@{APPDATA=$trial; LOCALAPPDATA=$trial}; PassThru=$true}
+    if ($Route -eq 'Argument') { $startParams.ArgumentList = ('"{0}"' -f $video) }
+    $app = Start-Process @startParams
     $watch = [TrialPicker]::Watch($app)
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
@@ -32,18 +36,20 @@ function Test-PathLaunch([string]$Kind,[string]$Pass) {
         if ($actual -ne $dpi) { throw "Expected $dpi DPI, window got $actual" }
         $front = (Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue).ProcessName
         Write-Host "$tag foreground=$front, $actual DPI, $dir / $name"
-        if ($Pass -in 'third','fourth') {
-            [InputDesktop]::Raise($handle,$app.Id,$true)
-            Start-Sleep -Milliseconds 300
-            if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
-                $bounds = $window.Current.BoundingRectangle
-                $x = $bounds.Left + $bounds.Width/2
-                $y = $bounds.Top + 17*$dpi/96
-                [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
-            }
-            Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'player in foreground' 4 | Out-Null
-            Write-Host "$tag focused player before validation"
+        if ($Route -eq 'Picker') {
+            Wait-ForControl { Find-NamedElement $window '動画を開く' } 'normal startup' 10 | Out-Null
         }
+        [InputDesktop]::Raise($handle,$app.Id,$true)
+        Start-Sleep -Milliseconds 300
+        if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+            $bounds = $window.Current.BoundingRectangle
+            $x = $bounds.Left + $bounds.Width/2
+            $y = $bounds.Top + 17*$dpi/96
+            [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+        }
+        Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'player in foreground' 4 | Out-Null
+        Write-Host "$tag focused player before validation"
+        if ($Route -eq 'Picker') { Select-LocalSample '動画を開く' $video }
         $elapsed = [Diagnostics.Stopwatch]::StartNew()
         Wait-ForControl {
             if ($app.MainWindowTitle.Contains('再生エラー')) { throw $app.MainWindowTitle }
@@ -79,26 +85,23 @@ function Test-PathLaunch([string]$Kind,[string]$Pass) {
 
 Test-DisplayScales {
     param($dpi)
-    if ($dpi -eq 96) {
-        Test-PathLaunch JP warmup
-        return
-    }
-    foreach ($pass in 'first','second','third','fourth') {
-        if ($pass -eq 'third') {
-            $foreground = [TrialPlayerWindow]::GetForegroundWindow()
-            $frontProcess = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
-            if ($frontProcess.ProcessName -eq 'WWAHost') {
-                $front = [Windows.Automation.AutomationElement]::FromHandle($foreground)
-                if ($front.Current.Name -eq 'Microsoft account' -and $front.Current.ClassName -eq 'Windows.UI.Core.CoreWindow' -and
-                    $front.Current.ProcessId -eq $frontProcess.Id) {
-                    [InputDesktop]::RequestClose($foreground, $frontProcess.Id)
-                    Start-Sleep -Milliseconds 2000
-                    Write-Host "Dismissed optional hosted welcome: $([TrialPlayerWindow]::GetForegroundWindow() -ne $foreground)"
-                }
-            }
+    $foreground = [TrialPlayerWindow]::GetForegroundWindow()
+    $frontProcess = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
+    if ($frontProcess.ProcessName -eq 'WWAHost') {
+        $front = [Windows.Automation.AutomationElement]::FromHandle($foreground)
+        if ($front.Current.Name -eq 'Microsoft account' -and $front.Current.ClassName -eq 'Windows.UI.Core.CoreWindow' -and
+            $front.Current.ProcessId -eq $frontProcess.Id) {
+            [InputDesktop]::RequestClose($foreground, $frontProcess.Id)
+            Start-Sleep -Milliseconds 2000
+            Write-Host "Dismissed optional hosted welcome: $([TrialPlayerWindow]::GetForegroundWindow() -ne $foreground)"
         }
-        $order = if ($pass -in 'first','third') { 'JP','ASCII' } else { 'ASCII','JP' }
-        foreach ($kind in $order) { Test-PathLaunch $kind $pass }
+    }
+    foreach ($pass in 1,2) {
+        $order = if ($pass -eq 1) { 'JP','ASCII' } else { 'ASCII','JP' }
+        $routes = if ($pass -eq 1) { 'Picker','Argument' } else { 'Argument','Picker' }
+        foreach ($route in $routes) {
+            foreach ($kind in $order) { Test-PathLaunch $kind $route $pass }
+        }
     }
 }
 if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }

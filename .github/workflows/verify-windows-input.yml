@@ -1,4 +1,4 @@
-name: Windows 11 startup path comparison (issue 28)
+name: Windows file picker and argument comparison (issue 28)
 on:
   push:
     branches: [codex/verify-28-windows-input]
@@ -12,9 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [windows-11-arm]
+        image: [windows-11-arm, windows-2025]
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,6 +37,6 @@ jobs:
           gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
-      - name: Compare identical startup media in Japanese and ASCII paths after a scale change
+      - name: Open identical media via picker or argument with Japanese or ASCII names
         working-directory: baseline
         run: ../tools/windows-input-paths.ps1
