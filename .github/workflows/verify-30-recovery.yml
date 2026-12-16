@@ -51,9 +51,10 @@ jobs:
           Write-Host "VB-CABLE 46 installer $($installerSig.Status), Windows hardware catalog $($catalogSig.Status), SHA-256 $((Get-FileHash $archive).Hash)"
           $process = Start-Process -FilePath $setup -ArgumentList '-i','-h' -WorkingDirectory $files -PassThru
           if (!$process.WaitForExit(90000) -or $process.ExitCode -ne 0) { throw "No successful audio setup, exit $($process.ExitCode)" }
+          Start-Sleep -Seconds 3
           $endpoints = Get-PnpDevice -PresentOnly | Where-Object { $_.Class -eq 'AudioEndpoint' -and $_.Status -eq 'OK' }
           $endpoints | Format-Table Class,FriendlyName,Status
-          if (!($endpoints | Where-Object { $_.FriendlyName -like '*CABLE*Input*' })) { throw 'No virtual output for the player' }
+          if (!($endpoints | Where-Object { $_.FriendlyName -like '*VB-Audio Virtual Cable*' -and $_.InstanceId.StartsWith('SWD\MMDEVAPI\{0.0.0.', [StringComparison]::OrdinalIgnoreCase) })) { throw 'No virtual output for the player' }
       - name: Build PID-specific render meter with the installed Windows SDK
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

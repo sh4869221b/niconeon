@@ -46,7 +46,7 @@ function Get-PlayerPeak([int]$Milliseconds) {
     if ($LASTEXITCODE) { throw "No process loopback data (exit $LASTEXITCODE)" }
     $data = $out | ConvertFrom-Json
     Write-Host "PID $($app.Id) process-only output $out"
-    if ($data.frames -lt 12000 -or $data.packets -lt 10) { throw 'Insufficient audio samples' }
+    if ($data.frames -lt 12000 -or $data.packets -lt 10 -or ($data.peak -gt 8 -and $data.nonzero -lt 100)) { throw 'Insufficient audio samples' }
     return $data.peak / 32768.0
 }
 
