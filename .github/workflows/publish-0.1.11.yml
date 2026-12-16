@@ -1,0 +1,364 @@
+name: Publish verified Windows x64 build for v0.1.11
+on:
+  push:
+    branches: ['release/verify-0.1.11-49714956217']
+permissions: {}
+jobs:
+  windows:
+    name: Compare original CI ZIP with Windows source and independent EXE rebuild
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/release/verify-0.1.11-49714956217' && github.event.deleted == false && github.event.created && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+      GOOS: windows
+    steps:
+      - name: Check out the exact Windows CI source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a77ef5454b817385d71323b1987f60d13b1d27b7
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Rebuild the EXE only with the exact tools/package.ps1 flags
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne 'a77ef5454b817385d71323b1987f60d13b1d27b7') { throw 'Wrong checkout' }
+          if ((go env GOVERSION) -cne 'go1.27.5') { throw 'Wrong toolchain' }
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly -trimpath -buildvcs=false -tags 'mygo_nowebview,mygo_noinspector' -ldflags '-s -w -H windowsgui -X github.com/egoist/mygo.production=1' -o "$env:RUNNER_TEMP/rebuilt.exe" .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go version -m "$env:RUNNER_TEMP/rebuilt.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify exact CI artifact, compare every original file and extract the unchanged ZIP
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          from pathlib import Path
+          from hashlib import sha256, sha1
+          from zipfile import ZipFile
+          from io import BytesIO
+          import json, struct
+          def digest(data):
+              return sha256(data).hexdigest()
+          def check_zip(data, source, files):
+              with ZipFile(BytesIO(data)) as z:
+                  assert sorted(z.namelist()) == sorted([*files,'SOURCE.txt','NiconeonMyGo.exe']), z.namelist()
+                  assert not any(i.file_size > 25000000 or i.flag_bits & 1 for i in z.infolist())
+                  assert z.testzip() is None
+                  assert z.read('SOURCE.txt') == (source+'\r\n').encode('ascii')
+                  for path,oid in files.items():
+                      body=z.read(path)
+                      if not path.endswith('.mp4'):
+                          body=body.replace(b'\r\n', b'\n')
+                      print('Verified',path,oid,'zip entry SHA256',digest(z.read(path)))
+                      assert sha1(b'blob '+str(len(body)).encode()+b'\x00'+body).hexdigest()==oid,path
+                  exe=z.read('NiconeonMyGo.exe')
+                  off,=struct.unpack_from('<I',exe,60)
+                  assert exe[:2]==b'MZ' and exe[off:off+6]==b'PE\x00\x00\x64\x86'
+                  assert struct.unpack_from('<H',exe,off+24)[0]==0x20b
+                  assert struct.unpack_from('<H',exe,off+24+68)[0]==2
+                  assert struct.unpack_from('<I',exe,off+24+108)[0]>=5
+                  assert struct.unpack_from('<II',exe,off+24+112+4*8)==(0,0)
+                  print(f'ZIP {len(data)} bytes SHA256 {digest(data)}')
+                  print('SOURCE.txt',source,'verified README, NOTICES, 13 third_party credits, sync.mp4, total',len(z.filelist),'files')
+                  print(f'EXE Windows x64 PE32+ GUI, unsigned, {len(exe)} bytes SHA256 {digest(exe)}')
+                  print('sync.mp4 SHA256',digest(z.read('sync.mp4')))
+                  return digest(exe)
+          def check_ci(outer, size, outer_hash, inner_hash, source, files):
+              assert len(outer)==size and digest(outer)==outer_hash
+              trial='NiconeonMyGo-win-x64.zip'
+              checks='SHA256SUMS.txt'
+              with ZipFile(BytesIO(outer)) as z:
+                  assert sorted(z.namelist())==sorted([trial,checks])
+                  assert not any(i.file_size > 25000000 or i.flag_bits & 1 for i in z.infolist())
+                  assert z.testzip() is None
+                  inner=z.read(trial)
+                  assert digest(inner)==inner_hash
+                  assert z.read(checks)==(inner_hash+'  '+trial+'\r\n').encode('ascii')
+              exe=check_zip(inner,source,files)
+              return inner,exe
+          pin={'repo': 'sh4869221b/niconeon-mygo', 'repo_id': 1496335049, 'source': 'a77ef5454b817385d71323b1987f60d13b1d27b7', 'tree': 'cfc12fb3e53cf2bacfd2ff72a28ddca1d6514e03', 'run': 49714956217, 'attempt': 1, 'job': 153144315032, 'steps': ['Set up job', 'Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5', 'Verify dependencies', 'Test player, Media Foundation and Direct3D 11', 'Vet', 'Build portable ZIP and SHA-256', 'Test Recycle Bin and restore with the extracted EXE', 'Test playback rate across extracted EXE restarts', 'Test the extracted EXE', 'Save synthetic file panel restart snapshots', 'Test isolated settings in the extracted EXE', 'Test regex filters, failed writes and cached playback in the extracted EXE', 'Test public comment storage across extracted EXE restarts', 'Test offline playback and guest cancellation in the extracted EXE', 'Test trial profiles and rejected startup paths in the extracted EXE', 'Test local poster blocking, profiles and legacy comments in the extracted EXE', 'Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9', 'Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5', 'Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'Complete job'], 'artifact': 16962712364, 'outer_size': 6105769, 'outer_hash': 'bc0839663c360a509935d0b19e0fce4d9be4aacdd753ece4a02c878cd8855792', 'inner_hash': '1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39', 'inner_size': 6115464, 'exe_hash': '316ddba2e8f0c0cf9e79109092bc47c64e0bac4581b257f69516cf4096cba71a', 'exe_size': 14237696, 'sums_hash': '1792dad3ce566f788bc9aa50b7a8cb60618f6f5f9268c852f61bda50afa006d0'}
+          files={'NOTICES.md': '7bbf99cca57a5e6b9a49b44e6cfd880062dec992', 'README.md': '97424b2f2a9cc130d2bdab3181a9fe4218a4e116', 'sync.mp4': 'c0dda151faf2cd294dc22145c39f37beb24113d8', 'third_party/Unicode-LICENSE': '56da58912807030b451a4700687d5bd02c72d6ed', 'third_party/go-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/go-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/go-text-typesetting-LICENSE': '789e7cdd83c244baefe07380ebf636b0cad5c7a9', 'third_party/golang-x-image-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-image-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/golang-x-net-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-net-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/golang-x-text-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-text-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/mygo-LICENSE': '774ef39b1c4031a3799f5025d95a804683c89c63', 'third_party/public-suffix-list-LICENSE': 'd0a1fa1482eea82e19510e7920cbe3a03e41f691', 'third_party/purego-LICENSE': '8dada3edaf50dbc082c9a125058f25def75e625a'}
+          import os,subprocess
+          assert __debug__ and os.environ['RUNNER_ENVIRONMENT']=='github-hosted' and os.environ['RUNNER_OS']=='Windows' and os.environ['RUNNER_ARCH']=='X64'
+          assert os.environ['GITHUB_REPOSITORY']==pin['repo']
+          assert subprocess.check_output(['git','rev-parse','HEAD']).decode().strip()==pin['source']
+          assert subprocess.check_output(['git','rev-parse','HEAD^{tree}']).decode().strip()==pin['tree']
+          print('Exact checkout',pin['source'],pin['tree'])
+          def get(suffix):
+              return json.loads(subprocess.check_output(['gh','api','repos/'+pin['repo']+'/actions/'+suffix]))
+          run=get('runs/'+str(pin['run']))
+          assert run['event']=='push' and run['head_branch']=='main' and run['status']=='completed' and run['conclusion']=='success' and run['run_attempt']==pin['attempt']
+          assert run['repository']['id']==pin['repo_id'] and run['head_repository']['id']==pin['repo_id'] and run['head_sha']==pin['source']
+          assert run['path']=='.github/workflows/windows.yml'
+          job=get('jobs/'+str(pin['job']))
+          assert job['id']==pin['job'] and job['name']=='windows' and job['run_attempt']==pin['attempt']
+          assert job['run_id']==pin['run'] and job['head_sha']==pin['source'] and job['conclusion']=='success'
+          assert [s['name'] for s in job['steps']]==pin['steps'] and all(s['conclusion']=='success' for s in job['steps'])
+          art=get('artifacts/'+str(pin['artifact']))
+          assert art['workflow_run']['id']==pin['run'] and art['workflow_run']['head_sha']==pin['source']
+          assert art['size_in_bytes']==pin['outer_size'] and art['workflow_run']['head_branch']=='main'
+          assert art['workflow_run']['repository_id']==art['workflow_run']['head_repository_id']==pin['repo_id']
+          assert not art['expired'] and art['name']=='NiconeonMyGo-win-x64' and art['digest']=='sha256:'+pin['outer_hash']
+          print('Verified head, run, job, all steps and original artifact',pin['source'],pin['run'],pin['job'],pin['artifact'])
+          outer=subprocess.check_output(['gh','api','repos/'+pin['repo']+'/actions/artifacts/'+str(pin['artifact'])+'/zip'],stderr=subprocess.PIPE)
+          inner,exe=check_ci(outer,pin['outer_size'],pin['outer_hash'],pin['inner_hash'],pin['source'],files)
+          assert exe==pin['exe_hash'] and len(inner)==pin['inner_size']
+          print('Verified original artifact',pin['artifact'],len(outer),digest(outer))
+          with ZipFile(BytesIO(outer)) as z:
+              z.extractall('dist')
+          with ZipFile(BytesIO(inner)) as z:
+              for entry in files:
+                  path=Path('testdata' if entry=='sync.mp4' else '.')/entry
+                  assert z.read(entry)==path.read_bytes(),entry
+              assert z.read('NiconeonMyGo.exe')==Path(os.environ['RUNNER_TEMP'],'rebuilt.exe').read_bytes()
+              print('Original CI EXE matches independent Go rebuild byte-for-byte',exe)
+              print('All 16 bundled files match the Windows checkout byte-for-byte, including line endings')
+      - name: Confirm absolute paths, checksum, source and signature on the extracted Windows x64 player
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archivePath = (Resolve-Path -LiteralPath 'dist/NiconeonMyGo-win-x64.zip').Path
+          $sumPath = (Resolve-Path -LiteralPath 'dist/SHA256SUMS.txt').Path
+          if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine '1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39') { throw 'Unexpected CI archive' }
+          if ((Get-Content -Raw -LiteralPath $sumPath).Trim() -cne '1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39  NiconeonMyGo-win-x64.zip') { throw 'Unexpected checksum' }
+          . ./tools/smoke.ps1 -PrepareOnly
+          $sourcePath = Join-Path $folder 'SOURCE.txt'
+          foreach ($item in $archivePath, $sumPath, $folder, $exe, $sourcePath, $clip) {
+              if (![IO.Path]::IsPathFullyQualified($item) -or !(Test-Path -LiteralPath $item)) { throw "Missing absolute path $item" }
+              Write-Host "Verified absolute path $item"
+          }
+          if ((Get-Content -Raw -LiteralPath $sourcePath).Trim() -cne 'a77ef5454b817385d71323b1987f60d13b1d27b7') { throw 'Unexpected packaged source' }
+          if ((Get-FileHash -LiteralPath $exe).Hash -cne (Get-FileHash -LiteralPath (Join-Path $env:RUNNER_TEMP 'rebuilt.exe')).Hash) { throw 'Unexpected extracted EXE' }
+          $versionInfo = (Get-Item -LiteralPath $exe).VersionInfo
+          Write-Host "Package version 0.1.11, FileVersion=[$($versionInfo.FileVersion)] ProductVersion=[$($versionInfo.ProductVersion)]"
+          if ($versionInfo.ProductVersion -and $versionInfo.ProductVersion -notin '0.1.11', '0.1.11.0', 'v0.1.11') { throw 'Conflicting version metadata' }
+          $status = (Get-AuthenticodeSignature -LiteralPath $exe).Status
+          if ($status -ne 'NotSigned') { throw "Unexpected Authenticode status $status" }
+          Write-Host "EXE Authenticode $status. Source a77ef5454b817385d71323b1987f60d13b1d27b7. ZIP 1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39."
+  release:
+    needs: windows
+    name: Verify main artifact, upload to a new draft and publish v0.1.11
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/release/verify-0.1.11-49714956217' && github.event.deleted == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check main, both archives, original credits, new tag and draft bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256, sha1
+          from zipfile import ZipFile
+          from io import BytesIO
+          import json, struct
+          def digest(data):
+              return sha256(data).hexdigest()
+          def check_zip(data, source, files):
+              with ZipFile(BytesIO(data)) as z:
+                  assert sorted(z.namelist()) == sorted([*files,'SOURCE.txt','NiconeonMyGo.exe']), z.namelist()
+                  assert not any(i.file_size > 25000000 or i.flag_bits & 1 for i in z.infolist())
+                  assert z.testzip() is None
+                  assert z.read('SOURCE.txt') == (source+'\r\n').encode('ascii')
+                  for path,oid in files.items():
+                      body=z.read(path)
+                      if not path.endswith('.mp4'):
+                          body=body.replace(b'\r\n', b'\n')
+                      print('Verified',path,oid,'zip entry SHA256',digest(z.read(path)))
+                      assert sha1(b'blob '+str(len(body)).encode()+b'\x00'+body).hexdigest()==oid,path
+                  exe=z.read('NiconeonMyGo.exe')
+                  off,=struct.unpack_from('<I',exe,60)
+                  assert exe[:2]==b'MZ' and exe[off:off+6]==b'PE\x00\x00\x64\x86'
+                  assert struct.unpack_from('<H',exe,off+24)[0]==0x20b
+                  assert struct.unpack_from('<H',exe,off+24+68)[0]==2
+                  assert struct.unpack_from('<I',exe,off+24+108)[0]>=5
+                  assert struct.unpack_from('<II',exe,off+24+112+4*8)==(0,0)
+                  print(f'ZIP {len(data)} bytes SHA256 {digest(data)}')
+                  print('SOURCE.txt',source,'verified README, NOTICES, 13 third_party credits, sync.mp4, total',len(z.filelist),'files')
+                  print(f'EXE Windows x64 PE32+ GUI, unsigned, {len(exe)} bytes SHA256 {digest(exe)}')
+                  print('sync.mp4 SHA256',digest(z.read('sync.mp4')))
+                  return digest(exe)
+          def check_ci(outer, size, outer_hash, inner_hash, source, files):
+              assert len(outer)==size and digest(outer)==outer_hash
+              trial='NiconeonMyGo-win-x64.zip'
+              checks='SHA256SUMS.txt'
+              with ZipFile(BytesIO(outer)) as z:
+                  assert sorted(z.namelist())==sorted([trial,checks])
+                  assert not any(i.file_size > 25000000 or i.flag_bits & 1 for i in z.infolist())
+                  assert z.testzip() is None
+                  inner=z.read(trial)
+                  assert digest(inner)==inner_hash
+                  assert z.read(checks)==(inner_hash+'  '+trial+'\r\n').encode('ascii')
+              exe=check_zip(inner,source,files)
+              return inner,exe
+          branch='release/verify-0.1.11-49714956217'
+          notes='**アプリを開き直すと、前回見ていたフォルダーと一覧の位置に戻れます。選択した動画は自動再生しません。** 一覧で選んだファイルやフォルダーを Windows のごみ箱に移すこともできます。\n\n### 前回の一覧から再開する（[#43](https://github.com/sh4869221b/niconeon-mygo/issues/43)）\n\n初期画面や映像を右クリックして **ファイルパネル** を開きます。次回からはパネルの表示・非表示、幅、フォルダー、並べ替えの列と昇順・降順を引き継ぎます。隠して終了した場合は、パネルを開くまでフォルダーを読み込みません。\n\n- 一覧の先頭に見えていた項目と、選択したファイル 1 件を別々に記録します。選択が画面外でも、そこまで勝手にスクロールしません。動画を開くときは **Enter** または **右クリック → 再生** を使います。\n- 複数選択とフォルダーの選択は引き継ぎません。選んだファイルが移動・削除されたり、同名の別ファイルに置き換わったりすると未選択になります。\n- フォルダーのパスや項目名は、この PC の `%LOCALAPPDATA%\\NiconeonMyGo\\file-panel.json` に保存します。\n\n### 選んだ項目をごみ箱に移す（[#42](https://github.com/sh4869221b/niconeon-mygo/issues/42)）\n\n選択中の行を右クリックして **ごみ箱に移す** を選び、場所・名前・件数を確かめてから実行します。**フォルダーは中身ごと移ります。** キャンセルや Esc で戻れます。\n\n- 再生中・一時停止中の動画や、その動画を含むフォルダーを移すときは、再生を止めてファイルの解放を確認します。解放を確認できない項目は残します。対象外の動画は再生を続けます。\n- Windows のごみ箱が使える固定のローカル NTFS ドライブが対象です。ネットワーク、リムーバブルドライブ、リンクや再解析ポイント、長すぎるパスなどは対象外です。**ごみ箱が使えなくても永久削除に切り替えません。**\n- 一括操作の結果と失敗理由は項目ごとに確認できます。移動先を照合できなかった場合は、再操作する前に元の場所とごみ箱の両方を確認してください。\n\n### Windows x64 で使う\n\n[配布 ZIP](https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.11/NiconeonMyGo-0.1.11-win-x64.zip) と [SHA256SUMS.txt](https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.11/SHA256SUMS.txt) を照合し、新しいフォルダーに展開して `NiconeonMyGo.exe` を起動してください。EXE は未署名です。ZIP 内の `SOURCE.txt` に[ビルド元のコミット](https://github.com/sh4869221b/niconeon-mygo/commit/a77ef5454b817385d71323b1987f60d13b1d27b7)を記載しています。\n\nZIP の SHA-256 は `1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39` です。\n\n### 試験範囲と既知の制約\n\n[Windows x64 の試験](https://github.com/sh4869221b/niconeon-mygo/actions/runs/49714956217/job/153144315032)で、一括操作の一部失敗、ごみ箱から戻したファイルの一致、ファイル追加後のスクロール位置と画面外の選択、再起動時に再生が始まらないことを確認しました。[別の Windows ランナーでの再ビルド](https://github.com/sh4869221b/niconeon-mygo/actions/runs/@RUN@)でも EXE はバイト単位で一致しました。配布 ZIP は元の試験を通ったものです。\n\n**映像が一時停止したように見え、その後追いつく現象は未修正です。** [従来の計測](https://github.com/sh4869221b/niconeon-mygo/releases/tag/v0.1.10)では、合成動画で再生時計が進んでも同じ絵が続く区間がありました。一般の動画での再現性、実機での表示やスピーカー出力、ニコニコ本番への接続は今回の試験範囲外です。\n'
+          pin={'repo': 'sh4869221b/niconeon-mygo', 'repo_id': 1496335049, 'source': 'a77ef5454b817385d71323b1987f60d13b1d27b7', 'tree': 'cfc12fb3e53cf2bacfd2ff72a28ddca1d6514e03', 'run': 49714956217, 'attempt': 1, 'job': 153144315032, 'steps': ['Set up job', 'Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5', 'Verify dependencies', 'Test player, Media Foundation and Direct3D 11', 'Vet', 'Build portable ZIP and SHA-256', 'Test Recycle Bin and restore with the extracted EXE', 'Test playback rate across extracted EXE restarts', 'Test the extracted EXE', 'Save synthetic file panel restart snapshots', 'Test isolated settings in the extracted EXE', 'Test regex filters, failed writes and cached playback in the extracted EXE', 'Test public comment storage across extracted EXE restarts', 'Test offline playback and guest cancellation in the extracted EXE', 'Test trial profiles and rejected startup paths in the extracted EXE', 'Test local poster blocking, profiles and legacy comments in the extracted EXE', 'Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9', 'Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5', 'Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'Complete job'], 'artifact': 16962712364, 'outer_size': 6105769, 'outer_hash': 'bc0839663c360a509935d0b19e0fce4d9be4aacdd753ece4a02c878cd8855792', 'inner_hash': '1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39', 'inner_size': 6115464, 'exe_hash': '316ddba2e8f0c0cf9e79109092bc47c64e0bac4581b257f69516cf4096cba71a', 'exe_size': 14237696, 'sums_hash': '1792dad3ce566f788bc9aa50b7a8cb60618f6f5f9268c852f61bda50afa006d0'}
+          files={'NOTICES.md': '7bbf99cca57a5e6b9a49b44e6cfd880062dec992', 'README.md': '97424b2f2a9cc130d2bdab3181a9fe4218a4e116', 'sync.mp4': 'c0dda151faf2cd294dc22145c39f37beb24113d8', 'third_party/Unicode-LICENSE': '56da58912807030b451a4700687d5bd02c72d6ed', 'third_party/go-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/go-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/go-text-typesetting-LICENSE': '789e7cdd83c244baefe07380ebf636b0cad5c7a9', 'third_party/golang-x-image-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-image-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/golang-x-net-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-net-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/golang-x-text-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-text-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/mygo-LICENSE': '774ef39b1c4031a3799f5025d95a804683c89c63', 'third_party/public-suffix-list-LICENSE': 'd0a1fa1482eea82e19510e7920cbe3a03e41f691', 'third_party/purego-LICENSE': '8dada3edaf50dbc082c9a125058f25def75e625a'}
+          previous=[{'id': 484145240, 'tag': 'v0.1.10', 'source': 'e93315c8a823f40333c990f6acb7c2b81ea40f24', 'assets': [{'id': 888144414, 'name': 'NiconeonMyGo-0.1.10-win-x64.zip', 'digest': 'sha256:7844b680d39daf6fdc167ef8d483f67827b726f008dde8d057f3d05bc850aa9e', 'size': 6079140}, {'id': 888144412, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:7262c98f15d5ddc0003a71293f3f66c0c85fca1ab4ca388953bd08f505cce516', 'size': 99}]}, {'id': 483310862, 'tag': 'v0.1.9', 'source': '3b1a2fa1bf89a21ad30920a40d3280b4e98db091', 'assets': [{'id': 885367734, 'name': 'NiconeonMyGo-0.1.9-win-x64.zip', 'digest': 'sha256:55eccd57bb8985b5d542b98566c6d45ad3945a9dec257fb6704264ed1ae618e8', 'size': 6030898}, {'id': 885367741, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:bba3f348d464d9e6378cc0ba10c7f1b2de2c981fc3be96ae3dbae5eccff63789', 'size': 98}]}, {'id': 483159523, 'tag': 'v0.1.8', 'source': '84e5f1cd206a078414043536eccffce93f27c600', 'assets': [{'id': 884919146, 'name': 'NiconeonMyGo-0.1.8-win-x64.zip', 'digest': 'sha256:4b6ac7d9f01ca1168ca9589c14b23d692f4ae1a5761704b17a787ac76fae058d', 'size': 6022994}, {'id': 884919147, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:2d367a689db0a300d35bdb4bc244eddca784945f160fb774291f389d34e762f4', 'size': 98}]}, {'id': 482885776, 'tag': 'v0.1.7', 'source': '22d56e93149f0c468b3cf897ce1d81c122edc6af', 'assets': [{'id': 884102512, 'name': 'NiconeonMyGo-0.1.7-win-x64.zip', 'digest': 'sha256:a028ebd1b104dd3a057b395ca9e35fd86bffb53acf5c5416c4d18f82cc785c3f', 'size': 5953833}, {'id': 884102520, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:61c44b8767fd9e0578d6d1f0812561f18ed4e0c17636436f4231ef62639002c9', 'size': 98}]}, {'id': 482776860, 'tag': 'v0.1.6', 'source': '0b4aeef4d98d98ee4726bee6c46f71285dcdc44f', 'assets': [{'id': 883693730, 'name': 'NiconeonMyGo-0.1.6-win-x64.zip', 'digest': 'sha256:b68c29416c9b088d3498801032ffc31d3b9ea6d0ff317861291d24fe5bd32a8b', 'size': 5936129}, {'id': 883693733, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:65c44aaf31c426a7eb046e0a1122d98b10a3e34c9a9cba1f52a2f1b701a73279', 'size': 98}]}, {'id': 482485332, 'tag': 'v0.1.5', 'source': 'cb347ed7a7ed8ac8a0ed559cf6efe0a3a94b2083', 'assets': [{'id': 882453374, 'name': 'NiconeonMyGo-0.1.5-win-x64.zip', 'digest': 'sha256:c7629d5a7dc5729d055ac3c603637982b1312a1ac5711088b6b45be80d3a4f20', 'size': 5921051}, {'id': 882453375, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:62ab3b8cbcc2cb2760474cb6fe6c9187ace6e6cd8286de56ad8fe5592dcebdfc', 'size': 98}]}, {'id': 482324467, 'tag': 'v0.1.4', 'source': '2ed3698528349f2459a2c3c417fc52a60e5d45a9', 'assets': [{'id': 881838865, 'name': 'NiconeonMyGo-0.1.4-win-x64.zip', 'digest': 'sha256:8cd563758fe6ead836d06d199d987461eb6ee2bfb2f97065ed428d476aa31e65', 'size': 5835023}, {'id': 881838866, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:c38993586914d8003633cad19b1865b162f553a418639bf68e7a37ce6f12e601', 'size': 98}]}, {'id': 482196856, 'tag': 'v0.1.3', 'source': 'b6880957257dce31d823e2812eda971f915ebb4c', 'assets': [{'id': 881407875, 'name': 'NiconeonMyGo-0.1.3-win-x64.zip', 'digest': 'sha256:3f7aed54f9fc79b36db44ef9f217553ab0d9ea110e65f2d513a7c4808b84927a', 'size': 5808872}, {'id': 881407869, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:cb5516ceb6126b505f40b45f6e55a6f84f6e766548bebe488e01c05850cccc1b', 'size': 98}]}, {'id': 482003532, 'tag': 'v0.1.2', 'source': '5096ad3bade24cdcb9738fc0b110e1c7e30384d0', 'assets': [{'id': 880768357, 'name': 'NiconeonMyGo-0.1.2-win-x64.zip', 'digest': 'sha256:8ec346f43e25e3f87fc5ec789aaad1755b0322d276820238225d4afa14ec4bbd', 'size': 5795260}, {'id': 880768354, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:6f6ac2aa1925b1f62d6f716a9bf1ec7ddc381cf5bb42daf8ac7bc52499af7027', 'size': 98}]}, {'id': 481813396, 'tag': 'v0.1.1', 'source': 'd099d1d6b57d91ab6d0d6394736f775fbc02d95b', 'assets': [{'id': 880195513, 'name': 'NiconeonMyGo-0.1.1-win-x64.zip', 'digest': 'sha256:f70a2f0c90d90bdb7d41cdc3374578f64004d9b290db282101da9ce727239658', 'size': 5777076}, {'id': 880195514, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:8cb80f709a48a53d2d117986315876c0eb61ea84f3d64827a57fde6ffc31c025', 'size': 98}]}, {'id': 481714382, 'tag': 'v0.1.0', 'source': '86d6d5022ce6bbfa1b5853edf6e517aa95c2536a', 'assets': [{'id': 879912170, 'name': 'NiconeonMyGo-0.1.0-win-x64.zip', 'digest': 'sha256:d4c2b0731dc13cac57388ec9c59d76cee77abbe9ad47369136ad6e84c963c8b5', 'size': 5776353}, {'id': 879912314, 'name': 'SHA256SUMS.txt', 'digest': 'sha256:da9657b3b93a5c0c8a4e4fa87409c020d00ed6d040f93c8023da30e469f7b2a2', 'size': 97}]}]
+          import os,subprocess
+          assert os.environ['GITHUB_RUN_ID'].isdigit()
+          notes=notes.replace('@RUN@',os.environ['GITHUB_RUN_ID'])
+          repo=pin['repo']
+          source=pin['source']
+          run=pin['run']
+          artifact=pin['artifact']
+          checks='SHA256SUMS.txt'
+          name='NiconeonMyGo-0.1.11-win-x64.zip'
+          tag='v0.1.11'
+          assert tag=='v0.1.11' and name=='NiconeonMyGo-'+tag[1:]+'-win-x64.zip' and tag in notes and name in notes and source in notes and pin['inner_hash'] in notes
+          assert '@RUN@' not in notes and '未修正' in notes
+          assert __debug__ and os.environ['GITHUB_REPOSITORY']==repo and os.environ['GITHUB_REF_NAME']==branch
+          assert os.environ['GITHUB_RUN_ATTEMPT']=='1'
+          def gh(*args):
+              return subprocess.check_output(['gh',*args],stderr=subprocess.PIPE)
+          def get(path):
+              return json.loads(gh('api','repos/'+repo+'/'+path))
+          def binary(path):
+              return gh('api','repos/'+repo+'/'+path,'-H','Accept: application/octet-stream')
+          def write(method,path,data):
+              return json.loads(subprocess.check_output(['gh','api','--method',method,'repos/'+repo+'/'+path,'--input','-'],input=json.dumps(data).encode()))
+          def guard():
+              assert json.loads(gh('api','repos/'+repo))['id']==pin['repo_id']
+              assert get('git/ref/heads/'+branch)['object']['sha']==os.environ['GITHUB_SHA']
+              main=get('git/ref/heads/main')['object']['sha']
+              assert main==source,main
+              commit=get('git/commits/'+os.environ['GITHUB_SHA'])
+              assert [p['sha'] for p in commit['parents']]==[source]
+              assert get('git/commits/'+source)['tree']['sha']==pin['tree']
+              ancestry=get('compare/'+previous[0]['source']+'...'+source)
+              assert ancestry['status']=='ahead' and ancestry['ahead_by']==2 and ancestry['merge_base_commit']['sha']==previous[0]['source']
+              assert [c['sha'] for c in ancestry['commits']]==['95edbae0c5544146089ee75f9d84931d81be34f5', 'a77ef5454b817385d71323b1987f60d13b1d27b7']
+              change=get('commits/'+os.environ['GITHUB_SHA'])
+              assert [(f['filename'],f['status']) for f in change['files']]==[('.github/workflows/publish-0.1.11.yml','added')]
+              for old in previous:
+                  assert get('git/ref/tags/'+old['tag'])['object']['sha']==old['source']
+                  rel=get('releases/tags/'+old['tag'])
+                  assert rel['id']==old['id'] and not rel['draft'] and not rel['prerelease']
+                  assert sorted([{k:x[k] for k in ('id','name','digest','size')} for x in rel['assets']],key=lambda x:x['id'])==sorted(old['assets'],key=lambda x:x['id'])
+          def unused():
+              prior_tags={'refs/tags/'+p['tag']:p['source'] for p in previous}
+              assert {t['ref']:t['object']['sha'] for t in get('git/matching-refs/tags/')}==prior_tags, 'Unexpected tag or moved prior tag'
+              assert {t['ref']:t['object']['sha'] for t in get('git/matching-refs/heads/release/verify-0.1.11-')}=={'refs/heads/'+branch:os.environ['GITHUB_SHA']}, 'Unexpected v0.1.11 publication branch'
+              recent=get('actions/runs?per_page=50')['workflow_runs']
+              publishing=[r for r in recent if r['path'].endswith('/publish-0.1.11.yml') or (r['status']!='completed' and ((r['head_branch'] or '').startswith('release/') or 'publish' in r['path'].lower() or 'release' in r['path'].lower()))]
+              assert len(publishing)==1 and publishing[0]['id']==int(os.environ['GITHUB_RUN_ID']) and publishing[0]['head_sha']==os.environ['GITHUB_SHA'], 'Unexpected release run'
+              assert get('git/ref/heads/main')['object']['sha']==source
+              assert not any(t['ref']=='refs/tags/'+tag for t in get('git/matching-refs/tags/'+tag))
+          def verify_ci():
+              meta=get('actions/runs/'+str(run))
+              assert meta['repository']['id']==pin['repo_id'] and meta['repository']['full_name']==repo
+              assert (meta['event'],meta['head_branch'],meta['head_sha'],meta['path'],meta['status'],meta['conclusion'])==('push','main',source,'.github/workflows/windows.yml','completed','success')
+              runs=get('actions/runs?head_sha='+source+'&event=push&branch=main&per_page=100')
+              assert runs['total_count']==1 and runs['workflow_runs'][0]['id']==run
+              jobs=get('actions/runs/'+str(run)+'/jobs')
+              assert jobs['total_count']==1
+              job=jobs['jobs'][0]
+              assert job['head_sha']==source and job['run_id']==run and job['run_attempt']==pin['attempt']
+              assert job['id']==pin['job'] and job['name']=='windows' and job['conclusion']=='success'
+              assert [s['name'] for s in job['steps']]==pin['steps']
+              assert all(s['conclusion']=='success' for s in job['steps'])
+              a=get('actions/artifacts/'+str(artifact))
+              assert a['workflow_run']['repository_id']==a['workflow_run']['head_repository_id']==pin['repo_id'] and a['workflow_run']['head_branch']=='main'
+              assert meta['run_attempt']==pin['attempt']
+              assert a['workflow_run']['id']==run and a['workflow_run']['head_sha']==source and not a['expired']
+              assert a['digest']=='sha256:'+pin['outer_hash'] and a['size_in_bytes']==pin['outer_size'] and a['name']=='NiconeonMyGo-win-x64'
+              print('Verified main push run',run,'success, all',len(job['steps']),'steps. Artifact',artifact,a['size_in_bytes'],a['digest'])
+          assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+          guard()
+          unused()
+          expected_old={x['id'] for x in previous}
+          assert {r['id'] for r in get('releases?per_page=100')}==expected_old
+          verify_ci()
+          outer=gh('api','repos/'+repo+'/actions/artifacts/'+str(artifact)+'/zip')
+          inner,exe=check_ci(outer,pin['outer_size'],pin['outer_hash'],pin['inner_hash'],source,files)
+          sums=(digest(inner)+'  '+name+'\r\n').encode('ascii')
+          assert digest(sums)=='1792dad3ce566f788bc9aa50b7a8cb60618f6f5f9268c852f61bda50afa006d0' and exe==pin['exe_hash'] and len(inner)==pin['inner_size']
+          Path(name).write_bytes(inner)
+          Path(checks).write_bytes(sums)
+          print('Checked the exact CI ZIP. Creating a new draft at',source)
+          guard()
+          unused()
+          assert {r['id'] for r in get('releases?per_page=100')}==expected_old
+          assert get('releases/latest')['id']==previous[0]['id']
+          draft=write('POST','releases',{'tag_name':tag,'name':'Niconeon MyGo '+tag,'target_commitish':source,'body':notes,'draft':True,'prerelease':False})
+          rid=draft['id']
+          assert rid not in expected_old
+          print('New draft ID',rid)
+          def validate_draft():
+              current=get('releases/'+str(rid))
+              assert current['draft'] and not current['prerelease'] and current['tag_name']==tag and current['target_commitish']==source
+              assert current['body'].replace('\r\n','\n').strip()==notes.strip()
+              return current['assets']
+          assert not validate_draft()
+          unused()
+          assert {r['id'] for r in get('releases?per_page=100')}==expected_old|{rid}
+          assert {r['id'] for r in get('releases?per_page=100') if r['tag_name']==tag}=={rid}
+          print(gh('release','upload',tag,name,checks,'--repo',repo).decode())
+          assets=validate_draft()
+          assert len(assets)==2 and {x['name'] for x in assets}=={name,checks}
+          for item in assets:
+              content=Path(item['name']).read_bytes()
+              assert item['state']=='uploaded' and item['size']==len(content) and item['digest']=='sha256:'+digest(content)
+              assert binary('releases/assets/'+str(item['id']))==content
+              print('Verified draft asset',item['id'],item['name'],item['size'],item['digest'])
+          guard()
+          verify_ci()
+          unused()
+          assert {r['id'] for r in get('releases?per_page=100')}==expected_old|{rid}
+          assert {x['id']:x['digest'] for x in validate_draft()}=={x['id']:x['digest'] for x in assets}
+          assert get('git/ref/heads/main')['object']['sha']==source
+          unused()
+          new=write('POST','git/refs',{'ref':'refs/tags/'+tag,'sha':source})
+          assert new['object']['sha']==source and get('git/ref/tags/'+tag)['object']['sha']==source
+          verify_ci()
+          assert get('git/ref/heads/main')['object']['sha']==source and get('releases/latest')['id']==previous[0]['id']
+          release=write('PATCH','releases/'+str(rid),{'draft':False,'prerelease':False,'make_latest':'true'})
+          assert not release['draft'] and not release['prerelease'] and release['id']==rid and release['tag_name']==tag and release['target_commitish']==source
+          assert get('releases/latest')['id']==rid and get('git/ref/tags/'+tag)['object']['sha']==source
+          public=get('releases/tags/'+tag)
+          assert public['id']==rid and not public['draft'] and not public['prerelease'] and public['body'].replace('\r\n','\n').strip()==notes.strip()
+          assert {x['id']:(x['name'],x['state'],x['size'],x['digest']) for x in public['assets']}=={x['id']:(x['name'],'uploaded',x['size'],x['digest']) for x in assets}
+          for x in public['assets']:
+              assert x['browser_download_url']=='https://github.com/'+repo+'/releases/download/'+tag+'/'+x['name']
+              print('Public download',x['browser_download_url'],x['id'],x['state'],x['size'],x['digest'])
+          print('Published',release['html_url'],'at',release['published_at'],'source',source)
+          guard()
+          PY
+      - name: Compare both downloads without authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${GH_TOKEN:-}"
+          test -z "${GITHUB_TOKEN:-}"
+          mkdir public
+          cd public
+          echo 'No credentials supplied. Checking both public GitHub release URLs.'
+          for file in NiconeonMyGo-0.1.11-win-x64.zip SHA256SUMS.txt; do
+            curl -q --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 40 --proto '=https' -o "$file" "https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.11/$file"
+            cmp "../$file" "$file"
+            wc -c "$file"
+            sha256sum "$file"
+          done
+          sha256sum --check --strict SHA256SUMS.txt
+          echo 'Unauthenticated public ZIP and checksums match the original bytes.'
