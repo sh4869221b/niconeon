@@ -1,4 +1,4 @@
-param([ValidateSet(0,96,144)][int]$InputDPI = 0,[switch]$DropOnExe)
+param([ValidateSet(0,96,144)][int]$InputDPI = 0,[switch]$DropOnExe,[switch]$MovieKit)
 # Test Explorer's default Open action on the actual extracted executable,
 # in a Japanese directory. Only the temporary GitHub runner's profile is used.
 . "$PSScriptRoot/windows-input-smoke.ps1" -DefinitionsOnly
@@ -24,7 +24,7 @@ function Wait-ExplorerAction([scriptblock]$Read,[string]$Description) {
     throw "Could not find $Description"
 }
 
-function Confirm-PlayerFile([string]$Path) {
+function Confirm-PlayerFile([string]$Path,[switch]$Cancel) {
     # Use the ordinary keyboard path while the native file dialog is
     # visible and foreground. Clipboard transfer here is for the filename
     # only. The later IME test still types individual virtual keys.
@@ -53,8 +53,13 @@ function Confirm-PlayerFile([string]$Path) {
             $value = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
             if ($edit.Current.HasKeyboardFocus -and [string]::Equals($Path,$value,[StringComparison]::Ordinal)) { $true }
         } 'exact pasted Unicode movie path' 5 | Out-Null
-        Write-Host "$dpi DPI Ctrl+O, Ctrl+A, Ctrl+V matched exact Japanese path in focused filename field, confirming via Enter"
-        [InputDesktop]::Press($dialogHandle,$app.Id,13,0)
+        if ($Cancel) {
+            Write-Host "$dpi DPI Ctrl+O, Ctrl+A, Ctrl+V matched exact alternative path, canceling via Esc"
+            [InputDesktop]::Press($dialogHandle,$app.Id,27,0)
+        } else {
+            Write-Host "$dpi DPI Ctrl+O, Ctrl+A, Ctrl+V matched exact Japanese path in focused filename field, confirming via Enter"
+            [InputDesktop]::Press($dialogHandle,$app.Id,13,0)
+        }
     } finally { Set-Clipboard -Value '' }
 }
 
@@ -83,11 +88,26 @@ Test-DisplayScales {
     Expand-Archive -LiteralPath $zip -DestinationPath $destination
     $playerPath = Join-Path $destination 'NiconeonMyGo.exe'
     if ((Get-FileHash -LiteralPath $playerPath).Hash -ne $binaryHash) { throw 'Wrong extracted EXE' }
-    $movieDir = if ($DropOnExe) { Get-Item -LiteralPath $destination } else {
-        New-Item -ItemType Directory -Path (Join-Path $destination '自分の動画　その１')
+    if ($MovieKit) {
+        $kit = Join-Path $PSScriptRoot '../docs/windows-input/test-movies.zip'
+        if ((Get-FileHash -LiteralPath $kit).Hash -ne 'a3c87e7d9f046737c7e9381abe728ec3240a954370ca529c2293e05aa5caaa4d') { throw 'Wrong movie kit' }
+        $kitDir = Join-Path $folder "試験用動画 $dpi"
+        Expand-Archive -LiteralPath $kit -DestinationPath $kitDir
+        $movieDir = Get-Item -LiteralPath (Join-Path $kitDir '自分の動画　その１')
+        $movie = Join-Path $movieDir.FullName '夜の街　第一話 ＃１.mp4'
+        $nextMovie = Join-Path $movieDir.FullName '春の庭 第二話.mp4'
+        if (@(Get-ChildItem -LiteralPath $kitDir -Recurse -File).Count -ne 2) { throw 'Not two movies' }
+        foreach ($name in $movie,$nextMovie) {
+            if ((Get-FileHash -LiteralPath $name).Hash -ne (Get-FileHash -LiteralPath $clip).Hash) { throw 'Wrong movie bytes' }
+        }
+        Write-Host "$dpi DPI Movie kit expanded, both Japanese names and SHA256 match the samples"
+    } else {
+        $movieDir = if ($DropOnExe) { Get-Item -LiteralPath $destination } else {
+            New-Item -ItemType Directory -Path (Join-Path $destination '自分の動画　その１')
+        }
+        $movie = Join-Path $movieDir.FullName '夜の街　第一話 ＃１.mp4'
+        Copy-Item -LiteralPath $clip -Destination $movie
     }
-    $movie = Join-Path $movieDir.FullName '夜の街　第一話 ＃１.mp4'
-    Copy-Item -LiteralPath $clip -Destination $movie
     if ($InputDPI) {
         $videoDir = $movieDir
         $video = $movie
@@ -200,7 +220,7 @@ Test-DisplayScales {
         }
         if (!$DropOnExe) {
             [InputDesktop]::Press($handle, $app.Id, 79, 17)
-            if ($InputDPI) { Confirm-PlayerFile $movie }
+            if ($InputDPI -or $MovieKit) { Confirm-PlayerFile $movie }
             else { Submit-LocalSample $movie }
         } else {
             Wait-ForControl {
@@ -217,6 +237,29 @@ Test-DisplayScales {
         $last = Wait-ForControl { if ($slider.Current.Value -gt $first+0.5) { $slider.Current.Value } } 'moving clock' 6
         $method = if ($DropOnExe) { 'Dropped on EXE' } else { 'Ctrl+O' }
         Write-Host "$dpi DPI $method from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
+        if ($MovieKit) {
+            Write-Host "After the first keyboard picker: $(Get-InputState)"
+            Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground after opening' 5 | Out-Null
+            Invoke-PlayerButton '一時停止'
+            $title = Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $app.MainWindowTitle } } 'initial pause' 5
+            Start-Sleep -Milliseconds 450
+            $before = $slider.Current.Value
+            [InputDesktop]::Press($handle,$app.Id,79,17)
+            Confirm-PlayerFile $nextMovie -Cancel
+            Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground after Esc' 5 | Out-Null
+            Start-Sleep -Milliseconds 650
+            $app.Refresh()
+            if ($app.MainWindowTitle -cne $title -or $slider.Current.Value -ne $before) { throw 'Esc changed the paused video' }
+            Write-Host "$dpi DPI Esc returned to the same player, $title at $before seconds, no reactivation"
+            [InputDesktop]::Press($handle,$app.Id,79,17)
+            Confirm-PlayerFile $nextMovie
+            Wait-ForSwitch $nextMovie
+            $slider = Get-PlayerRange '再生位置'
+            $start = $slider.Current.Value
+            $after = Wait-ForControl { if ($slider.Current.Value -gt $start+0.40) { $slider.Current.Value } } 'second movie clock' 6
+            Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground after second movie' 5 | Out-Null
+            Write-Host "$dpi DPI Enter opened the second sample, $($app.MainWindowTitle) $start -> $after seconds, no reactivation"
+        }
         if ($InputDPI) {
             # The original watchdog covers one picker. Start a fresh
             # bounded interval for the separate IME and drag checks.
