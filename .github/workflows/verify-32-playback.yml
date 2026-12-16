@@ -1,84 +1,146 @@
-name: Windows playback comparison before and after issue 32
-
+name: Compare the released Windows ZIP with the merged issue 32 ZIP
 on:
   push:
     branches: [codex/verify-32-playback-rate]
-
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  playback:
+  packages:
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/codex/verify-32-playback-rate' && !github.event.deleted
     runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      GOARCH: amd64
-      CGO_ENABLED: '0'
-      GOWORK: 'off'
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          path: before
-          ref: e9151c60c384544b4162b6e5452f5a6e3dee1d9e
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          path: after
           ref: a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: after/go.mod
-          cache: false
-      - name: Verify the unchanged test, fixtures, modules, and exact revisions
+      - name: Verify the two original ZIPs, checksums, commits, EXEs, and sample
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib, io, json, os, pathlib, subprocess, urllib.request, zipfile
+          assert __debug__ and os.environ['RUNNER_OS']=='Windows' and os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+          def digest(blob):
+              return hashlib.sha256(blob).hexdigest()
+          def api(path):
+              return subprocess.check_output(['gh','api','repos/sh4869221b/niconeon-mygo/actions/'+path],stderr=subprocess.PIPE)
+          def verify(z, sha, exe):
+              files={'NiconeonMyGo.exe','SOURCE.txt','sync.mp4','README.md','NOTICES.md'}
+              files.update(path.as_posix() for path in pathlib.Path('third_party').iterdir())
+              assert len(files)==len(z.namelist())==18 and set(z.namelist())==files
+              assert z.testzip() is None and z.read('SOURCE.txt')==(sha+'\r\n').encode()
+              assert digest(z.read('NiconeonMyGo.exe'))==exe
+              assert z.read('sync.mp4')==pathlib.Path('testdata/sync.mp4').read_bytes()
+              for f in pathlib.Path('third_party').iterdir():
+                  assert z.read(f.as_posix())==f.read_bytes()
+              print('Verified 18 entries, SOURCE.txt',sha,'unsigned-EXE reference SHA-256',exe)
+          source='a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01'
+          run=json.loads(api('runs/49761604291'))
+          assert run['head_branch']=='main' and run['head_sha']==source and run['conclusion']=='success' and run['run_attempt']==2
+          assert run['event']=='push' and run['head_repository']['id']==run['repository']['id']==1496335049
+          art=json.loads(api('artifacts/16982916153'))
+          assert not art['expired'] and art['workflow_run']['id']==run['id'] and art['name']=='NiconeonMyGo-win-x64'
+          blob=api('artifacts/16982916153/zip')
+          assert art['digest']=='sha256:'+digest(blob)=='sha256:262f37189e2ada88add11bcacfa4dcb553e96d54e850cfa48b3e61db9243271b'
+          name='NiconeonMyGo-win-x64.zip'
+          with zipfile.ZipFile(io.BytesIO(blob)) as outer:
+              assert sorted(outer.namelist())==[name,'SHA256SUMS.txt']
+              inner=outer.read(name)
+              assert digest(inner)=='09c839734a6ad1ad456e59cba367b666994ec268232e56c16efd787370f44fc1'
+              assert outer.read('SHA256SUMS.txt')==(digest(inner)+'  '+name+'\r\n').encode()
+              with zipfile.ZipFile(io.BytesIO(inner)) as z:
+                  verify(z,source,'6f42b1076c9f8b49fb0203bc6eaa3b9d3ad3b95769081ce1fb3537d086543487')
+              outer.extractall('dist')
+              print('main ZIP',digest(inner))
+          base='https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.11/'
+          name='NiconeonMyGo-0.1.11-win-x64.zip'
+          old=urllib.request.urlopen(base+name,timeout=45).read()
+          assert digest(old)=='1b569e5cbeb99ce5a71c3a1552a530e6b434c6406f238786d2483c7530fedc39'
+          assert urllib.request.urlopen(base+'SHA256SUMS.txt',timeout=30).read().strip()==(digest(old)+'  '+name).encode()
+          with zipfile.ZipFile(io.BytesIO(old)) as z:
+              verify(z,'a77ef5454b817385d71323b1987f60d13b1d27b7','316ddba2e8f0c0cf9e79109092bc47c64e0bac4581b257f69516cf4096cba71a')
+              z.extractall(pathlib.Path(os.environ['RUNNER_TEMP'],'old32'))
+              print('v0.1.11 ZIP',digest(old))
+      - name: Compare real player windows, 2x to 1.5x playback and settings in both directions
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git -C before rev-parse HEAD) -cne 'e9151c60c384544b4162b6e5452f5a6e3dee1d9e') { throw 'Wrong baseline' }
-          if ((git -C after rev-parse HEAD) -cne 'a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01') { throw 'Wrong merged commit' }
-          foreach ($file in 'playback_windows_test.go','playback_clock_test.go','testdata/silent.mp4','testdata/sync.mp4','go.mod','go.sum') {
-            $hash = (Get-FileHash "before/$file" -Algorithm SHA256).Hash
-            if ($hash -cne (Get-FileHash "after/$file" -Algorithm SHA256).Hash) { throw "Input changed $file" }
-            Write-Output "$file $hash"
+          . ./tools/smoke.ps1 -PrepareOnly
+          . ./tools/playing-rate-smoke.ps1
+          $players = @{main=$exe; release=(Join-Path $env:RUNNER_TEMP 'old32/NiconeonMyGo.exe')}
+          foreach ($player in $players.Values) {
+            if ((Get-AuthenticodeSignature -LiteralPath $player).Status -ne 'NotSigned') { throw 'Unexpected Authenticode state' }
           }
-          foreach ($dir in 'before','after') {
-            Push-Location $dir
-            go mod download
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            go mod verify
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            if (git status --porcelain) { throw 'Expected an unmodified checkout' }
-            Pop-Location
-          }
-      - name: Alternate the unmodified offscreen Media Foundation and Direct3D tests
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          $failures = 0
-          '| Pair | Revision | Silent clock | Silent picture | AV clock | AV picture | Test exit |' >> $env:GITHUB_STEP_SUMMARY
-          '|---|---|---:|---:|---:|---:|---:|' >> $env:GITHUB_STEP_SUMMARY
-          foreach ($pair in 1..6) {
-            $order = if ($pair % 2) { 'before','after' } else { 'after','before' }
-            foreach ($dir in $order) {
-              Push-Location $dir
-              $sha = git rev-parse --short=7 HEAD
-              Write-Host "::group::Pair $pair $dir $sha"
-              $lines = @(go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -timeout 180s -v -run '^TestWindowsPlayback$' . 2>&1 | ForEach-Object { "$_" })
-              $code = $LASTEXITCODE
-              $lines | Write-Output
-              Write-Host '::endgroup::'
-              $samples = @($lines | Where-Object { $_ -match 'same file after live 2x to 1\.5x change: selected' })
-              $values = @()
-              foreach ($line in $samples) {
-                if ($line -match 'measured ([0-9.]+)× .*rendered ([0-9.]+)×') {
-                  $values += $Matches[1],$Matches[2]
+
+          function Compare-PlayerPackage([string]$Version, [int]$Volume, [int]$SaveVolume) {
+            $player = $players[$Version]
+            $initialHash = (Get-FileHash -LiteralPath $settings).Hash
+            $initialTime = [IO.File]::GetLastWriteTimeUtc($settings)
+            $app = Start-Process -FilePath $player -WorkingDirectory (Split-Path $player) -ArgumentList ('--profile-dir "{0}"' -f $trial) -PassThru
+            $watch = [TrialPicker]::Watch($app)
+            try {
+              $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
+              $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+              Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player' | Out-Null
+              [TrialWindow]::Maximize($app.Id, $handle, $true)
+              Wait-ForControl { if ([TrialWindow]::IsZoomed($handle)) { $true } } 'maximized' 6 | Out-Null
+              if ((Get-OfflineState) -ne 'On') { throw 'Offline mode was lost' }
+              Test-PlayerMenuItem 'バージョン情報' ($Version -eq 'main')
+              if ($Version -eq 'main') {
+                Invoke-PlayerMenuItem 'バージョン情報'
+                Use-PlayerWindow 'バージョン情報' {
+                  foreach ($line in 'Niconeon MyGo v0.1.12','コミット　a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01','梱包時の EXE 署名　未署名') {
+                    Wait-ForControl { Find-NamedElement $window $line } 'package identity' 5 | Out-Null
+                  }
                 }
               }
-              if ($code -ne 0 -or $values.Count -ne 4 -or ($lines -match '^\s*--- SKIP:')) { $failures++ }
-              $row = "| $pair | $dir $sha | $($values[0]) | $($values[1]) | $($values[2]) | $($values[3]) | $code |"
-              Write-Output "Comparison $row"
-              $row >> $env:GITHUB_STEP_SUMMARY
-              if (git status --porcelain) { throw 'Test modified its checkout' }
-              Pop-Location
+              if ((Get-FileHash -LiteralPath $settings).Hash -ne $initialHash -or [IO.File]::GetLastWriteTimeUtc($settings) -ne $initialTime) {
+                throw 'Inspecting the idle package changed the profile'
+              }
+              Select-LocalSample '動画を開く' $clip
+              Wait-ForSwitch $clip
+              $selector = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+              $level = Get-PlayerRange '音量'
+              if ($selector.Current.Value -ne '1.5×' -or $level.Current.Value -ne $Volume) { throw 'Unexpected starting settings' }
+              $level.SetValue($SaveVolume)
+              Wait-ForControl { if ($level.Current.Value -eq $SaveVolume) { $true } } 'test volume' 4 | Out-Null
+              Select-Speed '2×'
+              $movie = if ($mediaKind -eq 'silent') { $third } else { $avReplacement }
+              Send-LocalDrop $movie
+              Wait-ForSwitch $movie
+              [TrialDrop]::Move($app.Id, 18, 30)
+              if ($window.Current.ProcessId -ne $app.Id -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) { throw 'Expected an active player window' }
+              Write-Output "PLAY $round $mediaKind $Version volume=$Volume saved=$SaveVolume"
+              Test-PlayingRateChange
+              if ($app.MainWindowHandle -ne $handle -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Unexpected exit' }
+              $saved = [IO.File]::ReadAllText($settings) | ConvertFrom-Json
+              if ($saved.version -ne 1 -or !$saved.offline -or $saved.volumePercent -ne $SaveVolume -or $saved.playbackRatePercent -ne 150) { throw 'Settings did not persist' }
+              Write-Output "PASS $round $mediaKind $Version"
+            } finally {
+              $watch.Dispose()
+              if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+              $app.Dispose()
             }
           }
-          if ($failures) { throw "$failures playback runs failed or lacked both measurements" }
+          $failed = 0
+          foreach ($round in 1..4) {
+            $order = if ($round % 2) { 'release','main' } else { 'main','release' }
+            foreach ($mediaKind in 'silent','audio') {
+              $trial = Join-Path $env:RUNNER_TEMP "試用 $round $mediaKind"
+              $settings = Join-Path $trial 'NiconeonMyGo/settings.json'
+              New-Item -ItemType Directory -Path (Split-Path $settings) -Force | Out-Null
+              [IO.File]::WriteAllText($settings, '{"version":1,"volumePercent":37,"offline":true,"playbackRatePercent":150}')
+              try {
+                Compare-PlayerPackage $order[0] 37 41
+                Compare-PlayerPackage $order[1] 41 43
+                Write-Output "PAIR $round $mediaKind $($order[0]) to $($order[1])"
+              } catch {
+                $failed++
+                Write-Host "FAILED $round $mediaKind $_ $($_.ScriptStackTrace)"
+              }
+            }
+          }
+          if ($failed) { throw "$failed pairs failed" }
