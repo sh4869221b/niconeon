@@ -1,12 +1,140 @@
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 . "$PSScriptRoot/player-display.ps1"
 
+. "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
+. "$PSScriptRoot/file-selection-smoke.ps1"
+. "$PSScriptRoot/windows-input-desktop.ps1"
+
+$captures = New-Item -ItemType Directory -Force -Path 'dist/windows-input'
+function Save-InputView([string]$Name) {
+    if ($window.Current.ProcessId -ne $app.Id -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+        throw 'Expected foreground test window'
+    }
+    $r = [PlayerDisplay]::Client($handle, $app.Id)
+    $bitmap = [Drawing.Bitmap]::new($r.Width, $r.Height)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($r.X, $r.Y, 0, 0, $bitmap.Size)
+        $bitmap.Save((Join-Path $captures.FullName "$dpi-$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
+}
+
+function Send-InputKey([int]$Key, [int]$Modifier = 0) {
+    [InputDesktop]::Press($handle, $app.Id, $Key, $Modifier)
+}
+
+function Wait-InputText([string]$Expected) {
+    Wait-ForControl {
+        $field = Find-NamedElement $window '正規表現'
+        if (!$field -or !$field.Current.HasKeyboardFocus) { return }
+        $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ([string]::Equals($value, $Expected, [StringComparison]::Ordinal)) { $true }
+    } "focused input matching [$Expected]" 5 | Out-Null
+}
+
+function Assert-OriginalVideo {
+    $app.Refresh()
+    if (!$app.MainWindowTitle.StartsWith("$firstName  ・  一時停止") -or
+        (Get-PlayerRange '再生位置').Current.Value -ne 5 -or !(Find-NamedElement $window '消音') -or
+        (Find-NamedElement $window '次の動画を準備中…')) { throw 'Editing changed the file, position, play state or mute' }
+    Wait-FileSelection 0 1 -IgnoreFocus
+}
+
+function Test-ClipboardInput {
+    Invoke-PlayerMenuItem '本文フィルター'
+    Wait-InputText ''
+    $expression = '^予告　春の空・🌸[0-9]+$'
+    Set-Clipboard -Value $expression
+    try {
+        Send-InputKey 86 17 # Ctrl+V
+        Wait-InputText $expression
+        Send-InputKey 65 17 # Ctrl+A
+        Set-Clipboard -Value 'copy control'
+        Send-InputKey 67 17 # Ctrl+C
+        Wait-ForControl {
+            if ([string]::Equals((Get-Clipboard -Raw), $expression, [StringComparison]::Ordinal)) { $true }
+        } 'Unicode clipboard copy' 5 | Out-Null
+        Set-Clipboard -Value 'cut control'
+        Send-InputKey 88 17 # Ctrl+X
+        Wait-InputText ''
+        if (![string]::Equals((Get-Clipboard -Raw), $expression, [StringComparison]::Ordinal)) { throw 'Wrong cut text' }
+        Send-InputKey 86 17
+        Wait-InputText $expression
+        Send-InputKey 9 # Tab
+        Wait-PresetFocus '追加'
+        Send-InputKey 9 16 # Shift+Tab
+        Wait-InputText $expression
+        Send-InputKey 35 # End
+        Send-InputKey 32 # Space
+        Send-InputKey 77 # M
+        Wait-InputText "$expression m"
+        Save-InputView 'clipboard'
+        Send-InputKey 27 # Esc, discard
+        Wait-PresetFocus 'メニュー'
+        Assert-OriginalVideo
+        if (Test-Path -LiteralPath $filters) { throw 'Canceled edit was persisted' }
+        Write-Host "$dpi DPI Ctrl+V/A/C/X/V exact Unicode, Tab, Shift+Tab, End, Space, M, Esc: paused 5s, unmuted, selection retained"
+    } finally { Set-Clipboard -Value '' }
+}
+
+function Test-ExplorerDrop {
+    [TrialWindow]::Resize($app.Id, $handle, 835, 55, 1040, 820)
+    $shell = New-Object -ComObject Shell.Application
+    $target = Join-Path $videoDir.FullName $secondName
+    Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $target)
+    $explorer = Wait-ForControl {
+        foreach ($item in $shell.Windows()) {
+            if ($item.Document.Folder.Self.Path -eq $videoDir.FullName -and
+                $item.Document.SelectedItems().Count -eq 1 -and
+                $item.Document.SelectedItems().Item(0).Path -ceq $target) { return $item }
+        }
+    } 'only the synthetic second clip selected in Explorer' 15
+    try {
+        $source = [IntPtr]$explorer.HWND
+        $root = [Windows.Automation.AutomationElement]::FromHandle($source)
+        $ownerId = $root.Current.ProcessId
+        if ((Get-Process -Id $ownerId).ProcessName -ne 'explorer' -or $root.Current.ClassName -ne 'CabinetWClass') {
+            throw 'Expected the Windows File Explorer window'
+        }
+        [TrialWindow]::Resize($ownerId, $source, 10, 55, 805, 820)
+        Start-Sleep -Milliseconds 600
+        $row = Wait-ForControl {
+            foreach ($label in $secondName, [IO.Path]::GetFileNameWithoutExtension($secondName)) {
+                $el = Find-NamedElement $root $label
+                if ($el -and !$el.Current.IsOffscreen -and $el.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem -and
+                    $el.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return $el }
+            }
+        } 'visible selected Explorer list item' 8
+        $from = $row.Current.BoundingRectangle
+        $dest = $window.Current.BoundingRectangle
+        $x = $from.X + [Math]::Min(52, $from.Width/2)
+        $y = $from.Y + $from.Height/2
+        Write-Host "$dpi DPI explorer.exe PID $ownerId, $($root.Current.ClassName) selected $($row.Current.Name) at $from, player $dest"
+        [InputDesktop]::Drag($source, $ownerId, $x, $y, $handle, $app.Id, $dest.X+$dest.Width*0.75, $dest.Y+$dest.Height*0.45)
+        Wait-ForSwitch $target
+        $slider = Get-PlayerRange '再生位置'
+        $start = $slider.Current.Value
+        $after = Wait-ForControl { if ($slider.Current.Value -gt $start + 0.35) { $slider.Current.Value } } 'new movie advancing' 5
+        if (!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash $clip).Hash) {
+            throw 'Drag modified the source'
+        }
+        Write-Host "$dpi DPI Explorer mouse drop -> $($app.MainWindowTitle) $start to $after seconds, source unchanged"
+    } finally { $explorer.Quit() }
+}
+
 Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
 Test-DisplayScales {
     param($dpi)
     $trial = Join-Path $folder "試用 $dpi"
     $videoDir = New-Item -ItemType Directory -Path (Join-Path $folder "日本語の動画 $dpi")
-    $video = Join-Path $videoDir.FullName '夜の街　第一話 ＃１.mp4'
+    $firstName = '夜の街　第一話 ＃１.mp4'
+    $secondName = '春の庭 第二話.mp4'
+    $filters = Join-Path $trial 'NiconeonMyGo/comment-filters.json'
+    $video = Join-Path $videoDir.FullName $firstName
+    Copy-Item -LiteralPath $clip -Destination (Join-Path $videoDir.FullName $secondName)
     Copy-Item -LiteralPath $clip -Destination $video
     $app = Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList ('--profile-dir "{0}" "{1}"' -f $trial, $video) -PassThru
     $watch = [TrialPicker]::Watch($app)
@@ -19,11 +147,19 @@ Test-DisplayScales {
         $position = Get-PlayerRange '再生位置'
         $at = Wait-ForControl { if ($position.Current.Value -gt 0.25) { $position.Current.Value } } 'moving clock'
         Write-Host "$actual DPI, $($app.MainWindowTitle), position $at"
-        Pause-AtStart -Exact | Out-Null
-        Invoke-PlayerMenuItem '本文フィルター'
-        $inputField = Wait-ForControl { Find-NamedElement $window '正規表現' } 'regex field'
-        Write-Host "Input field $($inputField.Current.BoundingRectangle), focus=$($inputField.Current.HasKeyboardFocus)"
-        Invoke-PlayerButton '閉じる'
+        [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
+        $position = Pause-AtStart -Exact
+        $position.SetValue(5)
+        Wait-ForControl { if ($position.Current.Value -eq 5) { $true } } '5s' 5 | Out-Null
+        Invoke-PlayerMenuItem 'ファイルパネル'
+        $fileLabels = @("ファイル $secondName")
+        $second = Wait-ForControl { Find-NamedElement $window $fileLabels[0] } 'second movie row'
+        $rowHeight = $second.Current.BoundingRectangle.Height
+        Click-FileRow 0
+        Wait-FileSelection 0 1
+        Assert-OriginalVideo
+        Test-ClipboardInput
+        Test-ExplorerDrop
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw "Exit code $($app.ExitCode)"
         }

@@ -20,32 +20,28 @@ jobs:
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture,ProductType
           Get-Process -Name explorer,ctfmon -ErrorAction SilentlyContinue | Select-Object Name,SessionId
           Write-Host "Runner $env:RUNNER_ARCH, PowerShell $($PSVersionTable.PSVersion), session $((Get-Process -Id $PID).SessionId)"
-          powershell.exe -NoProfile -Command 'Get-WinUserLanguageList; Get-WindowsCapability -Online | Where-Object Name -Match "Language.Basic~~~ja-JP|Language.Fonts.Jpan" | Format-Table Name, State'
-          . ./tools/player-display.ps1
-          Write-Host "Screen $([PlayerDisplay]::Current()) count=$([PlayerDisplay]::GetSystemMetrics(80))"
-      - name: Check Microsoft Japanese typing and fonts on this disposable Windows 11 desktop
-        shell: powershell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e514aef215dde64bc23bef10ff5678ecd03f2049
+          path: baseline
+          persist-credentials: false
+      - name: Verify main's x64 ZIP from the previous successful build
+        working-directory: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Require an isolated hosted desktop' }
-          Get-Service wuauserv, bits | Format-Table Name, Status, StartType
-          foreach ($feature in 'Language.Basic~~~ja-JP~0.0.1.0','Language.Fonts.Jpan~~~und-JPAN~0.0.1.0') {
-            try {
-              $status = Get-WindowsCapability -Online -Name $feature
-              if ($status.State -ne 'Installed') {
-                Add-WindowsCapability -Online -Name $feature -ErrorAction Stop | Format-List Online,RestartNeeded
-              }
-            } catch {
-              Write-Warning "$feature -> $($_.Exception.Message)"
-            }
-            Get-WindowsCapability -Online -Name $feature | Format-List Name, State
-          }
-          $before = Get-WinUserLanguageList
-          $lang = Get-WinUserLanguageList
-          $lang.Add('ja-JP')
-          try {
-            Set-WinUserLanguageList $lang -Force
-            Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
-            Get-ChildItem "$env:windir/System32/IME/IMEJP" -File -ErrorAction SilentlyContinue | Select-Object Name
-            Get-ChildItem "$env:windir/Fonts" -File -Include 'meiryo*','YuGo*','msgothic*' -ErrorAction SilentlyContinue | Select-Object Name
-          } finally { Set-WinUserLanguageList $before -Force }
-          if ((Get-WindowsCapability -Online -Name 'Language.Basic~~~ja-JP~0.0.1.0').State -ne 'Installed') { throw 'Japanese basic typing not installed' }
+          gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
+      - name: Test input focus, clipboard and an actual Explorer drag at both scales
+        working-directory: baseline
+        run: ../tools/windows-input-smoke.ps1
+
+      - name: Save the synthetic player views
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-input
+          path: baseline/dist/windows-input/*.png
+          if-no-files-found: warn
+          retention-days: 14
