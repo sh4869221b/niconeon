@@ -120,7 +120,9 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
     $fileLabels = $names | ForEach-Object { if ($_ -ceq $names[0]) { "フォルダー項目 $_" } else { "ファイル $_" } }
     $details = $names | ForEach-Object { if ($_ -ceq $names[0]) { "フォルダー　$_" } else { "ファイル　$_" } }
     $child = Join-Path $paths[0] $nested
-    New-Item -ItemType Directory -Path $root,$env:APPDATA,$paths[0],([IO.Path]::GetDirectoryName($child)) | Out-Null
+    New-Item -ItemType Directory -Path $root,$env:APPDATA,$paths[0] | Out-Null
+    if ($Mode -eq 'unrelated') { Start-Sleep -Milliseconds 20 }
+    New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($child)) | Out-Null
     foreach ($f in @($child) + $paths[1..4]) { [IO.File]::Copy($clip,$f) }
     if ($Mode -eq 'unrelated') {
         Write-Host "Created fixture directory enumeration $([IO.DirectoryInfo]::new($root).GetDirectories()[0].LastWriteTimeUtc.ToFileTimeUtc())"

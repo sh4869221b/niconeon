@@ -16,6 +16,8 @@ func TestRecycleFixtureSnapshot(t *testing.T) {
 	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Skip()
 	}
+	t.Setenv("TMP", os.Getenv("RUNNER_TEMP"))
+	t.Setenv("TEMP", os.Getenv("RUNNER_TEMP"))
 	ctx := context.Background()
 	probe := func(root string) bool {
 		rows, err := readFolder(ctx, root, os.Open)
@@ -28,7 +30,7 @@ func TestRecycleFixtureSnapshot(t *testing.T) {
 			}
 			f, err := openBinPath(e.path, fileReadAttributes, shareRW|syscall.FILE_SHARE_DELETE)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("fixture %s: %v", e.path, err)
 			}
 			defer f.Close()
 			i, err := f.Stat()
