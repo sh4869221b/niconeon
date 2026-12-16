@@ -1,3 +1,4 @@
+param([switch]$JapaneseIME)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 . "$PSScriptRoot/player-display.ps1"
 
@@ -43,7 +44,63 @@ function Assert-OriginalVideo {
     Wait-FileSelection 0 1 -IgnoreFocus
 }
 
+function Select-InputLanguage([int]$Language) {
+    $current = [InputDesktop]::Language($handle, $app.Id)
+    Write-Host ('Keyboard language {0:x4} -> {1:x4}' -f $current, $Language)
+    if ($current -ne $Language) {
+        Send-InputKey 32 91 # Win+Space switches the two configured input profiles.
+        Wait-ForControl {
+            if ([InputDesktop]::Language($handle, $app.Id) -eq $Language -and
+                [TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true }
+        } "input language $Language" 8 | Out-Null
+        Start-Sleep -Milliseconds 900
+    }
+}
+
+function Test-JapaneseInput {
+    Invoke-PlayerMenuItem '本文フィルター'
+    Wait-InputText ''
+    Select-InputLanguage 0x0411
+    Send-InputKey 0x16 # IME On
+    Start-Sleep -Milliseconds 700
+    Wait-InputText ''
+    foreach ($letter in 'NIHONGO'.ToCharArray()) {
+        Send-InputKey ([int]$letter)
+        Start-Sleep -Milliseconds 150
+    }
+    Start-Sleep -Milliseconds 700
+    Save-InputView '1-preedit'
+    Wait-InputText '' # MyGo exposes only committed text through UIA Value.
+    Send-InputKey 32 # conversion
+    Start-Sleep -Milliseconds 700
+    Save-InputView '2-conversion'
+    Wait-InputText ''
+    if (!(Find-NamedElement $window '0 / 32 件') -or (Test-Path -LiteralPath $filters)) { throw 'Conversion added a rule' }
+    Send-InputKey 13 # accept the IME candidate, keep the modal open
+    Wait-InputText '日本語'
+    Start-Sleep -Milliseconds 350
+    Save-InputView '3-commit'
+    Wait-InputText '日本語'
+    $app.Refresh()
+    if (!$app.MainWindowTitle.StartsWith("$firstName  ・  一時停止") -or !(Find-NamedElement $window '0 / 32 件') -or
+        (Test-Path -LiteralPath $filters)) { throw 'IME confirmation leaked into an action' }
+    Write-Host "$dpi DPI Microsoft IME via virtual keys NIHONGO and Space: UIA empty during composition, Enter -> 日本語, zero rules, same paused movie"
+    Send-InputKey 13 # now, and only now, register the filter
+    Wait-ForControl { Find-NamedElement $window '式を追加しました。' } 'added exactly one rule' 5 | Out-Null
+    $rules = (Get-Content -LiteralPath $filters -Raw | ConvertFrom-Json).patterns
+    if ($rules.Count -ne 1 -or $rules[0] -cne '日本語' -or !(Find-NamedElement $window '1 / 32 件')) {
+        throw 'Expected one committed Japanese rule'
+    }
+    Save-InputView '4-submitted'
+    Select-InputLanguage 0x0409
+    Send-InputKey 27
+    Wait-PresetFocus 'メニュー'
+    Assert-OriginalVideo
+    Write-Host "$dpi DPI second Enter -> exactly one 日本語 filter, Esc returned focus to menu, original clip paused at ${pausedAt}s"
+}
+
 function Test-ClipboardInput {
+    $before = if (Test-Path -LiteralPath $filters) { (Get-FileHash -LiteralPath $filters).Hash }
     Invoke-PlayerMenuItem '本文フィルター'
     Wait-InputText ''
     $expression = '^予告　春の空・🌸[0-9]+$'
@@ -75,7 +132,8 @@ function Test-ClipboardInput {
         Send-InputKey 27 # Esc, discard
         Wait-PresetFocus 'メニュー'
         Assert-OriginalVideo
-        if (Test-Path -LiteralPath $filters) { throw 'Canceled edit was persisted' }
+        $after = if (Test-Path -LiteralPath $filters) { (Get-FileHash -LiteralPath $filters).Hash }
+        if ($after -ne $before) { throw 'Canceled edit was persisted' }
         Write-Host "$dpi DPI Ctrl+V/A/C/X/V exact Unicode, Tab, Shift+Tab, End, Space, M, Esc: paused at ${pausedAt}s, unmuted, selection retained"
     } finally { Set-Clipboard -Value '' }
 }
@@ -149,6 +207,16 @@ Test-DisplayScales {
         $at = Wait-ForControl { if ($position.Current.Value -gt 0.25) { $position.Current.Value } } 'moving clock'
         Write-Host "$actual DPI, $($app.MainWindowTitle), position $at"
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
+        $active = [InputDesktop]::ForegroundPid()
+        Write-Host "Foreground PID $active ($((Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName)), player $($app.Id), UIA $($window.Current.ProcessId)"
+        [InputDesktop]::Raise($handle, $app.Id)
+        Start-Sleep -Milliseconds 500
+        $label = (Find-NamedElement $window $firstName).Current.BoundingRectangle
+        $x = $label.X + $label.Width/2
+        $y = $label.Y + $label.Height/2
+        Write-Host "Foreground PID after raise $([InputDesktop]::ForegroundPid()), file name $label"
+        [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+        Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 4 | Out-Null
         Wait-ForControl { if ($position.Current.Value -ge 5) { $true } } 'five seconds of playback' 10 | Out-Null
         Invoke-PlayerButton '一時停止'
         Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused' 5 | Out-Null
@@ -166,7 +234,10 @@ Test-DisplayScales {
         Assert-OriginalVideo
         Write-Host "Selected a different target, first movie paused at $pausedAt"
         Save-InputView 'selected'
-        try { Test-ClipboardInput } catch {
+        try {
+            if ($JapaneseIME) { Test-JapaneseInput }
+            Test-ClipboardInput
+        } catch {
             $field = Find-NamedElement $window '正規表現'
             if ($field) {
                 $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value

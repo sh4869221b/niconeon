@@ -11,6 +11,8 @@ using System.Threading;
 public static class InputDesktop {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long point);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out long point);
@@ -33,11 +35,23 @@ public static class InputDesktop {
         return thread;
     }
 
+    public static uint ForegroundPid() {
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint owner);
+        return owner;
+    }
+
+    public static void Raise(IntPtr hwnd, uint pid) {
+        ThreadOf(hwnd, pid);
+        if (!SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 3))
+            throw new InvalidOperationException("Could not raise test window");
+        SetForegroundWindow(hwnd);
+    }
+
     public static int Language(IntPtr hwnd, uint pid) =>
         (int)(GetKeyboardLayout(ThreadOf(hwnd, pid)).ToInt64() & 0xffff);
 
     static Input Key(ushort key, bool up) =>
-        new Input { type=1, key=key, scan=(ushort)MapVirtualKeyW(key,0), keyFlags=up ? 2u : 0u };
+        new Input { type=1, key=key, scan=(ushort)MapVirtualKeyW(key,0), keyFlags=(up ? 2u : 0u) | (key == 91 || (key >= 33 && key <= 40) ? 1u : 0u) };
 
     public static void Press(IntPtr hwnd, uint pid, ushort key, ushort modifier) {
         ThreadOf(hwnd, pid);
