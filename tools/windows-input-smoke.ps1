@@ -308,24 +308,43 @@ Test-DisplayScales {
         $actual = [PlayerDisplay]::GetDpiForWindow($handle)
         if ($actual -ne $dpi) { throw "Expected $dpi DPI, window got $actual" }
         Wait-ForControl { Find-NamedElement $window '動画を開く' } 'normal startup' 10 | Out-Null
+        # The VM can still have its shell in front of the new player. Put
+        # the window on this display before opening a native dialog.
+        [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
         [InputDesktop]::Raise($handle, $app.Id, $true)
-        Write-Host "No arguments, native open dialog, folder $($videoDir.Name)"
+        Start-Sleep -Milliseconds 700
+        if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+            $bounds = $window.Current.BoundingRectangle
+            $y = $bounds.Top + 54*$dpi/96
+            $clicked = $false
+            foreach ($fraction in 0.50,0.25,0.74) {
+                $x = $bounds.Left + $bounds.Width*$fraction
+                try { [TrialDrop]::Move($app.Id,$x,$y) } catch { continue }
+                [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+                $clicked = $true
+                break
+            }
+            if (!$clicked) { throw 'No accessible player header point' }
+        }
+        Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground before file picker' 5 | Out-Null
+        Write-Host "No arguments, focused player, native open dialog, folder $($videoDir.Name)"
         Select-LocalSample '動画を開く' $video
+        $timeoutText = '動画の準備がタイムアウトしました。別の動画を開いてください。'
+        $outcome = Wait-ForControl {
+            if ($app.MainWindowTitle.StartsWith("$firstName  ・  再生中")) { 'playing' }
+            elseif ($app.MainWindowTitle.StartsWith("$firstName  ・  再生エラー") -and (Find-NamedElement $window $timeoutText)) { 'timeout' }
+        } 'playing or player timeout' 30
+        if ($outcome -eq 'timeout') {
+            $failures.Add("$dpi DPI timeout on initial picker")
+            Write-Warning "$dpi DPI $timeoutText Trying Ctrl+O with the same file and PID, keeping the failure recorded"
+            Send-InputKey 79 17
+            Submit-LocalSample $video
+        }
         Wait-ForSwitch $video
         $position = Get-PlayerRange '再生位置'
         $at = Wait-ForControl { if ($position.Current.Value -gt 0.25) { $position.Current.Value } } 'moving clock'
-        Write-Host "$actual DPI, $($app.MainWindowTitle), position $at"
-        [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
-        $active = [InputDesktop]::ForegroundPid()
-        Write-Host "Foreground PID $active ($((Get-Process -Id $active -ErrorAction SilentlyContinue).ProcessName)), player $($app.Id), UIA $($window.Current.ProcessId)"
-        [InputDesktop]::Raise($handle, $app.Id, $true)
-        Start-Sleep -Milliseconds 500
-        $label = (Find-NamedElement $window $firstName).Current.BoundingRectangle
-        $x = $label.X + $label.Width/2
-        $y = $label.Y + $label.Height/2
-        Write-Host "Foreground PID after raise $([InputDesktop]::ForegroundPid()), file name $label"
-        [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
-        Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 4 | Out-Null
+        Write-Host "$actual DPI, $($app.MainWindowTitle), position $at, first open $outcome"
+        Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 5 | Out-Null
         Wait-ForControl { if ($position.Current.Value -ge 5.35) { $true } } 'five seconds of playback' 10 | Out-Null
         Invoke-PlayerButton '一時停止'
         Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused' 5 | Out-Null

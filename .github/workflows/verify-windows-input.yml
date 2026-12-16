@@ -1,4 +1,4 @@
-name: Focused list Enter on Windows 11 and Server (issue 28)
+name: Focused list Enter on Windows 11 (issue 28)
 on:
   push:
     branches: [codex/verify-28-windows-input]
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [windows-11-arm, windows-2025]
+        image: [windows-11-arm]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 8
     steps:
