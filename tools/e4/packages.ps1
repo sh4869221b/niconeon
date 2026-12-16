@@ -111,7 +111,7 @@ function Confirm-Neighbors([string]$Phase) {
     if ((Get-Neighbors) -join "`n" -cne $neighbors) { throw "Changed neighbor at $Phase" }
     Report "PASS $Phase Qt registry, data/cache markers, Desktop playback/library, both EXEs, shims and shortcuts unchanged"
 }
-function Confirm-Profile([string]$Stage, [bool]$Panel, [string]$Baseline) {
+function Confirm-Profile([string]$Stage, [bool]$Panel, [string]$Baseline, [switch]$Hidden) {
     Confirm-User
     $settings = Read-Json "$roaming\settings.json"
     $filters = Read-Json "$local\comment-filters.json"
@@ -121,7 +121,7 @@ function Confirm-Profile([string]$Stage, [bool]$Panel, [string]$Baseline) {
         $filters.patterns[0] -cne $rule -or $ng.version -ne 1 -or $ng.blocked.Count -ne 1) { throw "$Stage profile mismatch" }
     if ($Panel) {
         $saved = Read-Json "$local\file-panel.json"
-        if ($saved.version -ne 1 -or !$saved.visible -or !$saved.descending -or $saved.folder -ine $media) {
+        if ($saved.version -ne 1 -or $saved.visible -ne (!$Hidden) -or !$saved.descending -or $saved.folder -ine $media) {
             throw "$Stage panel preferences not saved"
         }
     } elseif (Test-Path "$local\file-panel.json") { throw "$Stage unexpected panel file" }
@@ -137,10 +137,10 @@ function Confirm-Profile([string]$Stage, [bool]$Panel, [string]$Baseline) {
         throw "$Stage changed app files or modification times"
     }
     $kind = if ($Baseline) { 'bytes and timestamps unchanged' } else { 'baseline' }
-    Report "PASS $Stage profile $kind SID=$ExpectedSid speed=150 offline=true regex=1 NG=1 panel=$Panel"
-    if ($Case -ne 'clean') { Confirm-Neighbors $Stage }
+    Report "PASS $Stage profile $kind SID=$ExpectedSid speed=150 offline=true regex=1 NG=1 panelFile=$Panel"
+    if ($Case -in 'upgrade','recovery') { Confirm-Neighbors $Stage }
 }
-function Test-HashFailure {
+function Test-HashFailure([bool]$PanelExists, [string]$Snapshot) {
     $official = [IO.File]::ReadAllText("$work\new.json")
     $wrong = $official.Replace($release['0.1.11'].Zip, $invalid)
     if ($wrong -ceq $official -or $wrong.Replace($invalid, $release['0.1.11'].Zip) -cne $official) { throw 'Unexpected negative control manifest' }
@@ -155,10 +155,10 @@ function Test-HashFailure {
         Confirm-Install '0.1.10'
         $after = (Get-Inventory @("$pkg\0.1.10", $shortcut, $shim, "$env:SCOOP\shims\niconeon-mygo.shim")) -join "`n"
         if ($after -cne $before) { throw 'Hash rejection changed old installation or links' }
-        Confirm-Profile 'hash rejection' $false $initial
+        Confirm-Profile 'hash rejection' $PanelExists $Snapshot
         Invoke-Player 'after hash rejection' '0.1.10' $false
         Invoke-Player 'after hash rejection' '0.1.10' $false -ShortcutTest
-        Confirm-Profile 'old player recovered through both entry points' $false $initial
+        Confirm-Profile 'old player recovered through both entry points' $PanelExists $Snapshot
     } finally {
         Copy-Item -LiteralPath "$work\new.json" -Destination $manifest -Force
     }

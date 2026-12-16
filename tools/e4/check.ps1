@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExpectedSid, [ValidateSet('clean','upgrade','recovery')][string]$Case)
+﻿param([Parameter(Mandatory)][string]$ExpectedSid, [ValidateSet('clean','upgrade','recovery','roundtrip')][string]$Case)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 function Report([string]$Message) {
@@ -119,7 +119,7 @@ try {
 '@
     [IO.File]::WriteAllText("$media\合成 動画.comments.json", $comments)
     $inputs = (Get-Inventory @($media)) -join "`n"
-    if ($Case -ne 'clean') {
+    if ($Case -in 'upgrade','recovery') {
         $qtKey = 'HKCU:\Software\sh4869221b\Niconeon'
         $qtData = "$env:APPDATA\sh4869221b\niconeon"
         $qtCache = "$env:LOCALAPPDATA\sh4869221b\niconeon"
@@ -137,7 +137,7 @@ try {
         $initial = (Get-Inventory @($roaming, $local)) -join "`n"
         Invoke-Player 'old normal restart' '0.1.10' $false
         Confirm-Profile 'old restart' $false $initial
-        if ($Case -eq 'recovery') { Test-HashFailure }
+        if ($Case -eq 'recovery') { Test-HashFailure $false $initial }
         Copy-Item -LiteralPath "$work\new.json" -Destination $manifest -Force
         Report 'POSITIVE CONTROL: unmodified public manifest in e4'
         Invoke-Package update niconeon-mygo
@@ -156,6 +156,26 @@ try {
     }
     Confirm-Profile 'v0.1.11 wrote panel state' $true
     $final = (Get-Inventory @($roaming, $local)) -join "`n"
+    # Extra control: a real v0.1.11 profile passes through a v0.1.10 install.
+    # This tests retention of an unknown file. It cannot replace a future
+    # upgrade from v0.1.11 to a newer published version.
+    if ($Case -eq 'roundtrip') {
+        Invoke-Package uninstall niconeon-mygo
+        Confirm-Removed
+        Confirm-Profile 'before installing older player' $true $final
+        Copy-Item -LiteralPath "$work\old.json" -Destination $manifest -Force
+        Invoke-Package install e4/niconeon-mygo
+        Confirm-Install '0.1.10'
+        Confirm-Profile 'older package beside existing 0.1.11 profile' $true $final
+        Invoke-Player 'panel file unknown to old player' '0.1.10' $false
+        Confirm-Profile 'old player ignored newer panel file' $true $final
+        Test-HashFailure $true $final
+        Invoke-Package update niconeon-mygo
+        Confirm-Install '0.1.11'
+        Confirm-Profile 'newer panel passed through older package' $true $final
+        Invoke-Player 'back on current' '0.1.11' $true
+        Confirm-Profile 'panel usable again after upgrade' $true $final
+    }
     Invoke-Player 'before removal' '0.1.11' $true -ShortcutTest
     Confirm-Profile 'before uninstall' $true $final
     Invoke-Package uninstall niconeon-mygo
@@ -168,6 +188,21 @@ try {
     Invoke-Player 'reinstalled' '0.1.11' $true -ShortcutTest
     Confirm-Profile 'reinstalled after both launches' $true $final
     if ((Get-Inventory @($media)) -join "`n" -cne $inputs -or (Get-Digest $manifest) -cne (Get-Digest "$work\new.json")) { throw 'Fixture changed' }
+    if ($Case -eq 'clean') {
+        Invoke-Player 'hide after reinstall' '0.1.11' $true -ShortcutTest -HidePanel
+        Confirm-Profile 'hidden panel' $true -Hidden
+        $hidden = (Get-Inventory @($roaming, $local)) -join "`n"
+        Invoke-Package uninstall niconeon-mygo
+        Confirm-Removed
+        Confirm-Profile 'uninstalled with hidden panel' $true $hidden -Hidden
+        Invoke-Package install e4/niconeon-mygo
+        Confirm-Install '0.1.11'
+        Confirm-Profile 'reinstalled with hidden panel' $true $hidden -Hidden
+        Invoke-Player 'hidden after reinstall' '0.1.11' $false -ShortcutTest
+        Confirm-Profile 'hidden after first launch' $true $hidden -Hidden
+        Invoke-Player 'reopen after reinstall' '0.1.11' $false -ReopenPanel
+        Confirm-Profile 'visible again with previous folder and sort' $true
+    }
     Invoke-Package list
     Report "PASS $Case lifecycle complete"
     Report 'PASS end of standard-user checks'

@@ -1,5 +1,5 @@
 # Only the hosted VM provisions the disposable local account. No product runs here.
-param([Parameter(Mandatory)][ValidateSet('clean','upgrade','recovery')][string]$Case)
+param([Parameter(Mandatory)][ValidateSet('clean','upgrade','recovery','roundtrip')][string]$Case)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:GITHUB_REPOSITORY_ID -ne '1496335049' -or $env:GITHUB_REF -ne 'refs/heads/verify/31-scoop-lifecycle-20261216') {
@@ -33,6 +33,8 @@ try {
     $params.RedirectStandardError = $true
     $params.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$stage\check.ps1`" $($local.SID.Value) $Case"
     Write-Host "Hosted runner $env:ImageOS $env:ImageVersion, $env:RUNNER_ARCH. Launching $account in a new profile."
+    $trace = "$account-starts"
+    Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $trace | Out-Null
     $worker = [Diagnostics.Process]::Start($params)
     $stdout = $worker.StandardOutput.ReadToEndAsync()
     $stderr = $worker.StandardError.ReadToEndAsync()
@@ -50,7 +52,21 @@ try {
         Write-Host $stderr.Result
         throw "Standard-user check did not pass (exit $($worker.ExitCode))"
     }
+    # Keep only process names for the disposable SID. No environment,
+    # command line, window content, or events belonging to other accounts.
+    $started = foreach ($record in (Get-Event -SourceIdentifier $trace)) {
+        $entry = $record.SourceEventArgs.NewEvent
+        if ($entry.Sid.Length -ge 8 -and ([Security.Principal.SecurityIdentifier]::new([byte[]]$entry.Sid, 0)).Value -eq $local.Sid.Value) {
+            $entry.ProcessName
+        }
+    }
+    Write-Host "User processes: $(($started | Sort-Object -Unique) -join ', ')"
+    if ($started -notcontains 'powershell.exe' -or $started -notcontains 'NiconeonMyGo.exe' -or
+        $started -match '^(go|git|gcc|cl|clang|msbuild|devenv|dotnet|node|npm|python|py|qmake|cmake|ffmpeg|7z|aria2c)\.exe$') {
+        throw 'Missing process evidence or unexpected external build utility'
+    }
 } finally {
+    if ($trace) { Unregister-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue }
     # The VM is also discarded by the hosted runner after this job.
     Remove-LocalUser -SID $local.SID
     $secret.Dispose()

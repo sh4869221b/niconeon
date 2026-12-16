@@ -301,7 +301,7 @@ function Confirm-PlayerModules {
     }
     Report "PASS $($modules.Count) modules at playback: only the installed EXE and Windows, including d3d11 and mfplat"
 }
-function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$Create, [switch]$SavePanel, [switch]$ShortcutTest) {
+function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$Create, [switch]$SavePanel, [switch]$ShortcutTest, [switch]$HidePanel, [switch]$ReopenPanel) {
     Confirm-User
     if (Get-Process -Name NiconeonMyGo -ErrorAction Ignore) { throw 'Unexpected running player' }
     $mode = "v$Version $Phase"
@@ -374,6 +374,14 @@ function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$
                     if ($panelState.visible -and $panelState.descending -and $panelState.top.name -and $panelState.folder -eq $media) { $true }
                 } 'sorted panel committed by the application' 10 | Out-Null
             }
+        }
+        if ($HidePanel) {
+            Invoke-PlayerButton 'ファイルパネルを隠す'
+            Wait-ForControl { if (!(Find-NamedElement $window 'ファイル一覧')) { $true } } 'hidden panel' | Out-Null
+        }
+        if ($ReopenPanel) {
+            Invoke-PlayerMenuItem 'ファイルパネル'
+            Confirm-Panel $true
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $null -eq $app.ExitCode -or $app.ExitCode -ne 0) {
             throw "Player did not close normally ($($app.ExitCode))"

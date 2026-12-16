@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [clean, recovery]
+        case: [clean, upgrade, recovery, roundtrip]
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
