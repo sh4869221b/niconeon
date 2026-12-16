@@ -59,6 +59,9 @@ func TestWindowsPackagedRecovery(t *testing.T) {
 	write(filters, `{"version":1,"patterns":["^HIDE$"]}`)
 	panel := filepath.Join(base, "file-panel.json")
 	write(panel, `{"version":1,"visible":false,"width":287,"column":2,"descending":true,"folder":""}`)
+	if state, ok := decodePanelState(read(panel)); !ok || state.Width != 287 || !state.Descending {
+		t.Fatal("invalid synthetic panel settings")
+	}
 	posters, _, err := openPosterStore(store)
 	if err != nil {
 		t.Fatal(err)

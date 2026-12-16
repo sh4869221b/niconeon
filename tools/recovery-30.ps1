@@ -13,6 +13,7 @@ foreach ($dir in $env:APPDATA,$env:LOCALAPPDATA,$env:E3_PROFILE) {
 $evidence = New-Item -Force -ItemType Directory -Path dist/recovery-30
 $sample = Join-Path $folder '障害復旧 [sm9].mp4'
 Copy-Item -LiteralPath $avReplacement -Destination $sample
+Write-Host "Verified package SHA-256 $expected, EXE $((Get-FileHash -LiteralPath $exe).Hash), sync.mp4 $((Get-FileHash -LiteralPath $sample).Hash)"
 $settings = Join-Path $env:E3_PROFILE 'NiconeonMyGo/settings.json'
 $cache = Join-Path $env:E3_PROFILE 'NiconeonMyGo/comments/sm9.json'
 $network = 'ニコニコと通信できませんでした'
@@ -114,9 +115,22 @@ if ($Mode -ne 'absent') { $start.ArgumentList = '"{0}"' -f $sample }
 if ($Mode -eq 'restart') {
     $start.ArgumentList = '--profile-dir "{0}" "{1}"' -f $env:E3_PROFILE,$sample
 } elseif ($env:E3_PROFILE -ne $env:APPDATA -or $env:E3_PROFILE -ne $env:LOCALAPPDATA) { throw 'Unexpected default directory' }
-$app = Start-Process @start
-$watch = [TrialPicker]::Watch($app)
+$app = $watch = $null
 try {
+    $original = (Get-FileHash -LiteralPath $settings).Hash
+    if ($Mode -eq 'recover') {
+        # Only the fresh default settings directory. No inheritance into the comments store.
+        icacls.exe $settingsDir /deny '*S-1-1-0:(WD)' | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not set test directory permissions' }
+        $denied = $true
+        try {
+            [IO.File]::WriteAllText((Join-Path $settingsDir 'write-check.tmp'),'test')
+            throw 'Unexpectedly writable settings directory'
+        } catch [UnauthorizedAccessException] { Write-Host 'Verified write denial before starting the player' }
+        if ((Get-FileHash -LiteralPath $settings).Hash -ne $original) { throw 'Existing settings no longer readable' }
+    }
+    $app = Start-Process @start
+    $watch = [TrialPicker]::Watch($app)
     $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
     if ($Mode -eq 'absent') { Select-LocalSample '動画を開く' $sample }
@@ -132,20 +146,9 @@ try {
     Test-AV 'initial' $initial
 
     if ($Mode -in 'denied','recover') {
-        $original = (Get-FileHash -LiteralPath $settings).Hash
         if ($Mode -eq 'denied') {
             $lock = [IO.File]::Open($settings, 'Open', 'Read', 'Read')
             Write-Host 'Settings readable but replacement blocked by the test handle'
-        } else {
-            # Only this test's fresh application directory. No inheritance into the comments store.
-            icacls.exe $settingsDir /deny '*S-1-1-0:(WD)' | Out-Null
-            if ($LASTEXITCODE) { throw 'Could not set test directory permissions' }
-            $denied = $true
-            try {
-                [IO.File]::WriteAllText((Join-Path $settingsDir 'write-check.tmp'),'test')
-                throw 'Unexpectedly writable settings directory'
-            } catch [UnauthorizedAccessException] { Write-Host 'Verified write denial on the disposable settings directory' }
-            if ((Get-FileHash -LiteralPath $settings).Hash -ne $original) { throw 'Existing settings no longer readable' }
         }
         Select-Speed '1.5×'
         Assert-Visible $writeError
@@ -158,8 +161,15 @@ try {
         Save-Player 'combined'
         Test-AV 'combined' 1.5
         Invoke-PlayerMenuItem '設定'
-        Use-SettingsWindow { Assert-Visible $writeError }
-        Use-CommentWindow { Assert-Visible $network; Assert-Visible $cacheError }
+        Use-SettingsWindow {
+            Assert-Visible $writeError
+            if ($Mode -eq 'denied') { Save-Player 'settings' }
+        }
+        Use-CommentWindow {
+            Assert-Visible $network
+            Assert-Visible $cacheError
+            if ($Mode -eq 'denied') { Save-Player 'comment-list' }
+        }
         if ((Get-FileHash -LiteralPath $settings).Hash -ne $original) { throw 'Original settings altered' }
         if ($Mode -eq 'denied') {
             Invoke-PlayerButton '消音'
@@ -223,9 +233,11 @@ try {
     }
     Write-Host "PID $($app.Id) exit $($app.ExitCode)"
 } finally {
-    $watch.Dispose()
-    if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
-    $app.Dispose()
+    if ($watch) { $watch.Dispose() }
+    if ($app) {
+        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+        $app.Dispose()
+    }
     if ($lock) { $lock.Dispose() }
     if ($denied) { icacls.exe $settingsDir /remove:d '*S-1-1-0' | Out-Null }
 }
