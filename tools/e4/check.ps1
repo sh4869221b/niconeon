@@ -31,20 +31,22 @@ function Invoke-Package([switch]$ExpectHashFailure) {
     Confirm-User
     Report "scoop $args"
     $ErrorActionPreference = 'Continue'
-    $out = & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $scoop @args 2>&1
+    $out = & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\scoop-command.ps1" @args 2>&1
     $status = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     $message = ($out -join "`n") -replace '\x1b\[[\d;]*m', ''
     Report "$message`nexit=$status"
     if ($ExpectHashFailure) {
-        if ($status -eq 0 -or $message -notmatch 'Hash check failed!' -or $message -notmatch "Expected:\s+$invalid" -or
+        if ($status -ne 1 -or $message -notmatch 'Scoop LASTEXITCODE=1' -or $message -notmatch 'Hash check failed!' -or $message -notmatch "Expected:\s+$invalid" -or
             $message -notmatch "Actual:\s+$($release['0.1.11'].Zip)" -or $message -match "Uninstalling 'niconeon-mygo'") {
             throw 'Negative control failed for an unexpected reason'
         }
         Report "EXPECTED FAILURE update exit=$status confirmed bad expected and correct downloaded SHA256"
         return
     }
-    if ($status -ne 0) { throw "scoop $args failed" }
+    if ($status -ne 0 -or $message -match '\bERROR\b|Hash check failed!' -or $message -notmatch 'Scoop LASTEXITCODE=0') {
+        throw "scoop $args failed"
+    }
 }
 try {
     # Require the actual, loaded user profile before staging Scoop or test files.
@@ -90,7 +92,6 @@ try {
     Receive-Checked "https://codeload.github.com/ScoopInstaller/Scoop/zip/$core" "$work\core.zip" '54ba36ba836d4046fddac0f45fe8a38306d2a1de0ed4b48f519a33a6d98d07d8'
     Expand-Archive -LiteralPath "$work\core.zip" -DestinationPath $work
     Move-Item -LiteralPath "$work\Scoop-$core" -Destination "$env:SCOOP\apps\scoop\current"
-    $scoop = "$env:SCOOP\apps\scoop\current\bin\scoop.ps1"
     $source = 'https://raw.githubusercontent.com/sh4869221b/scoop-bucket'
     $previous = 'fd9b90c72f452ef617ef5e5ce95de5d7d6c6419f'
     $currentBucket = 'f1fc55cc67f19bbda3d83d4372fdc484f8144106'

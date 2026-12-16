@@ -289,6 +289,18 @@ function Confirm-Filter([switch]$Create) {
     Wait-Text '本文で非表示 1 件'
     Report "PASS filter in application: $rule"
 }
+function Confirm-PlayerModules {
+    $app.Refresh()
+    $modules = @($app.Modules)
+    $unexpected = @($modules | Where-Object {
+        $_.FileName -notlike "$env:SystemRoot\*" -and $_.FileName -ine $app.Path
+    })
+    if ($unexpected.Count) { throw "Non-system dependencies $($unexpected.ModuleName -join ', ')" }
+    foreach ($dll in 'd3d11.dll','mfplat.dll') {
+        if ($modules.ModuleName -notcontains $dll) { throw "Missing media module $dll" }
+    }
+    Report "PASS $($modules.Count) modules at playback: only the installed EXE and Windows, including d3d11 and mfplat"
+}
 function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$Create, [switch]$SavePanel, [switch]$ShortcutTest) {
     Confirm-User
     if (Get-Process -Name NiconeonMyGo -ErrorAction Ignore) { throw 'Unexpected running player' }
@@ -336,6 +348,7 @@ function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$
             Select-Speed '1.5×'
         }
         if ((Get-OfflineState) -ne 'On') { throw 'Offline mode was not restored' }
+        Confirm-PlayerModules
         Test-PlaybackSpeed 'Actual clock' 1.5
         $position = Pause-AtStart -Exact
         if ($ShortcutTest) {
@@ -354,6 +367,12 @@ function Invoke-Player([string]$Phase, [string]$Version, [bool]$Panel, [switch]$
                 Wait-Text 'ファイル 合成 動画.mp4'
                 Invoke-PlayerButton '昇順'
                 Confirm-Panel $true
+                # The sort and the durable top row are published asynchronously.
+                Wait-ForControl {
+                    if (![IO.File]::Exists("$local\file-panel.json")) { return }
+                    $panelState = Read-Json "$local\file-panel.json"
+                    if ($panelState.visible -and $panelState.descending -and $panelState.top.name -and $panelState.folder -eq $media) { $true }
+                } 'sorted panel committed by the application' 10 | Out-Null
             }
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $null -eq $app.ExitCode -or $app.ExitCode -ne 0) {

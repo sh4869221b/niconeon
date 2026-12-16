@@ -128,7 +128,14 @@ function Confirm-Profile([string]$Stage, [bool]$Panel, [string]$Baseline) {
     if ((Test-Path "$env:SCOOP\persist\niconeon-mygo") -or (Test-Path "$local\settings.json") -or
         (Test-Path "$roaming\file-panel.json") -or (Test-Path "$roaming\comment-filters.json")) { throw 'Wrong settings location' }
     $snapshot = (Get-Inventory @($roaming, $local)) -join "`n"
-    if ($Baseline -and $Baseline -cne $snapshot) { throw "$Stage changed app files or modification times" }
+    if ($Panel) { Report "Saved panel visible=$($saved.visible) descending=$($saved.descending) top=$($saved.top.name) width=$($saved.width)" }
+    if ($Baseline -and $Baseline -cne $snapshot) {
+        foreach ($entry in (Compare-Object ($Baseline -split "`n") ($snapshot -split "`n"))) {
+            $parts = $entry.InputObject.Split('|')
+            Report "Changed file $($entry.SideIndicator) $([IO.Path]::GetFileName($parts[0])) at $($parts[1])"
+        }
+        throw "$Stage changed app files or modification times"
+    }
     $kind = if ($Baseline) { 'bytes and timestamps unchanged' } else { 'baseline' }
     Report "PASS $Stage profile $kind SID=$ExpectedSid speed=150 offline=true regex=1 NG=1 panel=$Panel"
     if ($Case -ne 'clean') { Confirm-Neighbors $Stage }

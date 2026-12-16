@@ -14,7 +14,7 @@ try {
     if ($local.SID.Value -in (Get-LocalGroupMember -SID 'S-1-5-32-544').SID.Value) { throw 'Admin membership' }
     $stage = Join-Path $env:ProgramData $account
     New-Item -ItemType Directory -Path $stage, "$stage\result" | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot\check.ps1", "$PSScriptRoot\packages.ps1", "$PSScriptRoot\ui.ps1", "$PSScriptRoot\..\..\testdata\silent.mp4" -Destination $stage
+    Copy-Item -LiteralPath "$PSScriptRoot\check.ps1", "$PSScriptRoot\scoop-command.ps1", "$PSScriptRoot\packages.ps1", "$PSScriptRoot\ui.ps1", "$PSScriptRoot\..\..\testdata\silent.mp4" -Destination $stage
     & icacls.exe $stage /grant ("*{0}:(OI)(CI)RX" -f $local.SID.Value) | Out-Null
     if ($LASTEXITCODE) { throw 'Staging inputs failed' }
     & icacls.exe "$stage\result" /grant ("*{0}:(OI)(CI)M" -f $local.SID.Value) | Out-Null
