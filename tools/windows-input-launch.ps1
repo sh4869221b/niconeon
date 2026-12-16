@@ -5,6 +5,17 @@
 . "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
 . "$PSScriptRoot/windows-input-desktop.ps1"
 
+# Explorer is the parent, so a late Get-Process lookup cannot obtain
+# an exit code. Keep this verified player process handle until it exits.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ExplorerPlayerStatus {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+}
+'@
+
 function Wait-ExplorerAction([scriptblock]$Read,[string]$Description) {
     $watcher = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -61,13 +72,16 @@ Test-DisplayScales {
         $sourcePid = $root.Current.ProcessId
         [TrialWindow]::Resize($sourcePid,$source,30,40,1300,940)
         [InputDesktop]::Raise($source,$sourcePid,$true)
+        Start-Sleep -Milliseconds 650
         $row = Wait-ExplorerAction {
             $items = $root.FindAll([Windows.Automation.TreeScope]::Descendants,$itemType)
             foreach ($item in $items) {
-                if (!$item.Current.IsOffscreen -and $item.Current.Name -cin @('NiconeonMyGo','NiconeonMyGo.exe') -and
-                    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) { return $item }
+                if (!$item.Current.IsOffscreen -and $item.Current.Name -cin @('NiconeonMyGo','NiconeonMyGo.exe')) { return $item }
             }
-        } 'the selected package executable'
+        } 'the exact package executable'
+        $selection = $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+        if (!$selection.Current.IsSelected) { $selection.Select() }
+        Wait-ExplorerAction { if ($selection.Current.IsSelected) { $true } } 'selected executable' | Out-Null
         Write-Host "$dpi DPI explorer.exe $sourcePid $directory, selected $($row.Current.Name)"
         $invoke = $null
         if ($row.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
@@ -90,6 +104,7 @@ Test-DisplayScales {
         if ($info.ExecutablePath -ne $playerPath -or $info.CommandLine.Trim().Trim('"') -ne $playerPath) {
             throw 'The command line did not match the package executable without arguments'
         }
+        $processHandle = $app.Handle
         Write-Host "$dpi DPI packaged EXE path and zero arguments verified, player PID $($app.Id), parent PID $($info.ParentProcessId)"
         $root.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
         $root = $null
@@ -114,7 +129,11 @@ Test-DisplayScales {
         $first = $slider.Current.Value
         $last = Wait-ForControl { if ($slider.Current.Value -gt $first+0.5) { $slider.Current.Value } } 'moving clock' 6
         Write-Host "$dpi DPI Ctrl+O from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
-        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw "Exit code $($app.ExitCode)" }
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Player did not close normally' }
+        $code = [uint32]0
+        if (![ExplorerPlayerStatus]::GetExitCodeProcess($processHandle,[ref]$code)) { throw 'Exit status not available' }
+        Write-Host "$dpi DPI Explorer-launched player exit code $code"
+        if ($code -ne 0) { throw "Unexpected exit code $code" }
     } catch {
         Write-Warning "$dpi DPI: $_ $($_.ScriptStackTrace)"
         $failures.Add($_.Exception.Message)
