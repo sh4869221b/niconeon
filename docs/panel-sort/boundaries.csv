@@ -1,0 +1,21 @@
+rows,initialOrder,phase,before,closingFrame,saved,firstRestart,nextSave,chosen,idCheck
+2,desc,control,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,,OK
+2,desc,pending,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,合成 動画.comments.json,合成 動画.comments.json,,OK
+2,desc,published,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,合成 動画.comments.json,合成 動画.comments.json,,OK
+2,desc,drawn,合成 動画.mp4,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,,OK
+2,desc,settled,合成 動画.mp4,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,,OK
+2,asc,control,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,,OK
+2,asc,pending,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,合成 動画.mp4,合成 動画.mp4,,OK
+2,asc,published,合成 動画.comments.json,合成 動画.comments.json,合成 動画.comments.json,合成 動画.mp4,合成 動画.mp4,,OK
+2,asc,drawn,合成 動画.comments.json,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,,OK
+2,asc,settled,合成 動画.comments.json,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,合成 動画.mp4,,OK
+128,desc,control,084.mp4,084.mp4,084.mp4,084.mp4,084.mp4,080.mp4,OK
+128,desc,pending,084.mp4,084.mp4,084.mp4,084.mp4,084.mp4,080.mp4,OK
+128,desc,published,084.mp4,084.mp4,084.mp4,084.mp4,084.mp4,080.mp4,OK
+128,desc,drawn,084.mp4,068.mp4,068.mp4,068.mp4,068.mp4,080.mp4,OK
+128,desc,settled,084.mp4,068.mp4,068.mp4,068.mp4,068.mp4,080.mp4,OK
+128,asc,control,043.mp4,043.mp4,043.mp4,043.mp4,043.mp4,047.mp4,OK
+128,asc,pending,043.mp4,043.mp4,043.mp4,043.mp4,043.mp4,047.mp4,OK
+128,asc,published,043.mp4,043.mp4,043.mp4,043.mp4,043.mp4,047.mp4,OK
+128,asc,drawn,043.mp4,059.mp4,059.mp4,059.mp4,059.mp4,047.mp4,OK
+128,asc,settled,043.mp4,059.mp4,059.mp4,059.mp4,059.mp4,047.mp4,OK
