@@ -1,4 +1,4 @@
-// Verify the extracted EXE on GitHub-hosted Windows with a new scroll and click.
+// Observe an independent Windows test build with MYGO_FRAME_STATS on isolated runners.
 // Never touch the user's desktop or files. Only capture this process's visible list.
 using System;
 using System.Collections.Generic;
@@ -54,6 +54,42 @@ class Probe {
         public override string ToString() {
             return String.Format("{0}/{1}({2:0.#}px) sel={3} visible={4} png={5}", top, next, firstHeight, selected ?? "-", visibleRows, pixel ?? "-");
         }
+    }
+    class Frame {
+        public long Tick {get;set;}
+        public string Kind {get;set;}
+        public string Top {get;set;}
+        public string Next {get;set;}
+        public string Selected {get;set;}
+        public string Place {get;set;}
+        public bool Pending {get;set;}
+        public bool Descending {get;set;}
+        public bool Closed {get;set;}
+        public string Detail {get;set;}
+    }
+    static long hitStart,hitEnd,requestBegin,requestEnd;
+    static object Frames(string stage, View hit, Panel written, long started) {
+        string raw=File.ReadAllText(Path.Combine(profile,"trace.json"));
+        File.WriteAllText(Path.Combine(output,prefix+"-"+stage+"-trace.json"),raw);
+        var events=json.Deserialize<Frame[]>(raw);
+        var closing=events.Single(v=>v.Kind=="close");
+        var closed=events.Single(v=>v.Kind=="closed");
+        var frames=events.Where(v=>v.Kind=="frame" && v.Top!="" && !v.Detail.Contains("(not shown)")).ToList();
+        Require(frames.Count>0, "no displayed frames logged");
+        var last=frames.Last();
+        var first=frames.First();
+        Require(last.Tick<=closing.Tick && closing.Tick<=closed.Tick && requestBegin<=closing.Tick && closed.Closed, "non-monotonic times");
+        string phase=closing.Pending?"pending":closing.Top==""?"before-layout":"laid-out";
+        string measured=hit==null?"-":hit.top;
+        string selected=written.selected==null?"":written.selected.name;
+        bool finalOK=last.Top==written.top.name && last.Selected==selected;
+        double delta=hit==null?0:(last.Tick-hitEnd)*1000.0/Stopwatch.Frequency;
+        Log(String.Format("WINDOW {0} phase={1} hit=[{2}] lastFrame=[{3}] closeLayout=[{4}] saved=[{5}] firstFrame=[{6}] choice=[{7}] frameAfterHitMs={8:0.000} finalOK={9}",
+            stage,phase,measured,last.Top,closing.Top,written.top.name,first.Top,last.Selected,delta,finalOK));
+        return new {frequency=Stopwatch.Frequency,started,hitStart=hit==null?0:hitStart,hitEnd=hit==null?0:hitEnd,
+            requestBegin,requestEnd,firstTick=first.Tick,first=first.Top,lastTick=last.Tick,last=last.Top,
+            lastNext=last.Next,lastSelected=last.Selected,phase,atClose=closing.Top,closeTick=closing.Tick,
+            closedTick=closed.Tick,closedPlace=closed.Place,finalOK,frameCount=frames.Count};
     }
     static readonly JavaScriptSerializer json = new JavaScriptSerializer();
     static readonly Dictionary<string,Item> files = new Dictionary<string,Item>();
@@ -161,7 +197,10 @@ class Probe {
     static void Close() {
         Require(Foreground(), "not foreground at close");
         long instant = time.ElapsedMilliseconds;
-        Require(player.CloseMainWindow() && player.WaitForExit(10000) && player.ExitCode==0, "normal close failed");
+        requestBegin=Stopwatch.GetTimestamp();
+        bool sent=player.CloseMainWindow();
+        requestEnd=Stopwatch.GetTimestamp();
+        Require(sent && player.WaitForExit(10000) && player.ExitCode==0, "normal close failed");
         Log("CloseMainWindow at " + instant + "ms exit=0");
         player.Dispose();
         player=null;
@@ -226,7 +265,9 @@ class Probe {
                 new PropertyCondition(SelectionItemPattern.IsSelectedProperty,true)));
             v.selected=choice==null?null:choice.Current.Name.Substring("ファイル ".Length);
         }
+        hitStart=Stopwatch.GetTimestamp();
         v.top=Hit(3);
+        hitEnd=Stopwatch.GetTimestamp();
         return v;
     }
     static Bitmap Picture() {
@@ -328,7 +369,7 @@ class Probe {
         bool sort=mode!="control";
         bool finalDown=sort ? !descending : descending;
         var button=(InvokePattern)Find(Dir(descending)).GetCurrentPattern(InvokePattern.Pattern);
-        if(mode=="fast" || mode=="chain") {
+        if(mode=="fast" || mode=="chain" || mode=="gap") {
             Wait(delegate { var sanity=FastView(); return sanity.top==before.top && sanity.selected==before.selected; },"point check");
         }
         View early=null, last=null;
@@ -337,15 +378,16 @@ class Probe {
         File.WriteAllText(Path.Combine(output,prefix+"-prior.json"),rawPrior);
         Log("before sort on disk top=" + prior.top + " selected=" + prior.selected);
         time.Restart();
+        long started=Stopwatch.GetTimestamp();
         long directionAt=-1;
         if (sort) {
             button.Invoke();
-            if (mode=="direct" || mode=="fast" || mode=="chain") {
+            if (mode=="direct" || mode=="fast" || mode=="chain" || mode=="gap") {
                 while (Find(Dir(finalDown))==null) Require(time.ElapsedMilliseconds<2000,"direction timeout");
             } else Wait(delegate { return Find(Dir(finalDown)) != null; }, "direction label");
             directionAt=time.ElapsedMilliseconds;
         }
-        if(mode=="fast" || mode=="chain") {
+        if(mode=="fast" || mode=="chain" || mode=="gap") {
             Wait(delegate { last=FastView(); return last.top!=null; }, "hit on top row");
         } else if(mode!="button" && mode!="direct") {
             early=ReadRows();
@@ -358,10 +400,11 @@ class Probe {
             }
             last=ReadRows();
         }
-        var image=(mode=="direct" || mode=="fast" || mode=="chain") ? null : Picture();
+        var image=(mode=="direct" || mode=="fast" || mode=="chain" || mode=="gap") ? null : Picture();
         long sampleAt=time.ElapsedMilliseconds;
         View atClose=last;
         if(image!=null) Wait(delegate { atClose=FastView(); return atClose.top!=null; }, "final UIA hit");
+        if (mode=="gap") Thread.Sleep(8);
         long closeAt=time.ElapsedMilliseconds;
         Close();
         Log("point at close " + closeAt + "ms " + atClose);
@@ -369,6 +412,7 @@ class Probe {
         Log(String.Format("direction {0}ms, after-button {1}, last UIA {2}, list png at {3}ms {4} ({5})", directionAt, early, last, sampleAt,pixel,pixel=="-"?"unmeasured":pixel==before.pixel?"pre-sort":"other"));
         if (mode=="control" || mode=="drawn" || mode=="settled") CheckRows(last,finalDown);
         Panel saved=Saved("save",finalDown);
+        var trace=Frames("save",atClose,saved,started);
         var restart=Open(finalDown);
         Log("first non-empty UIA on restart " + restart);
         Thread.Sleep(220);
@@ -377,10 +421,11 @@ class Probe {
         Log("restart " + stable);
         Close();
         var next=Saved("again",finalDown);
+        var againTrace=Frames("restart",null,next,0);
         CheckRows(stable,finalDown);
         View reveal=null;
         if(!small && stable.selectedHeight==0) reveal=Reveal(finalDown,next);
-        var record=new { prefix, prior, directionAt, sampleAt, closeAt, first, before, early, last, atClose, pixel, saved, restart, stable, next, reveal };
+        var record=new { prefix, trace, againTrace, prior, directionAt, sampleAt, closeAt, first, before, early, last, atClose, pixel, saved, restart, stable, next, reveal };
         File.AppendAllText(Path.Combine(output,"results.ndjson"),json.Serialize(record)+"\n");
         Log(String.Format("RESULT pre={0} early={1} lastUIA={2} pixels={3} save={4} firstRestart={5} settled={6} reSave={7} selected={8}/{9}/{10}/{11}",
           before.top,early==null?"-":early.top,last==null?"-":last.top,pixel=="-"?"-":pixel==before.pixel?"old":"changed",saved.top,restart.top,stable.top,next.top,before.selected,saved.selected,restart.selected,next.selected));
@@ -410,7 +455,7 @@ class Probe {
             }
             Require(files.Values.Select(f=>f.id).Distinct().Count()==count,"duplicate identities");
             File.WriteAllText(Path.Combine(output,"file-ids.json"),json.Serialize(files));
-            var modes = new [] { "control","settled","drawn","rows","button","fast","direct","fast","direct","fast","direct","fast","direct" };
+            var modes = new [] { "control","settled","drawn","rows","button","fast","direct","fast","direct","fast","direct","fast","direct","fast","fast","fast","fast","gap","gap","gap","gap" };
             int n=0;
             foreach (string m in modes) for (int i=0;i<2;i++) Run(m,++n,i==0);
             if(small) for(int i=0;i<8;i++) Run("chain",++n,i%2==0);

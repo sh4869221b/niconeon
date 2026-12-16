@@ -1,0 +1,43 @@
+name: Panel sort | native frame end and close
+on:
+  push:
+    branches: ['verify/84-panel-sort-frames']
+    paths: ['.github/workflows/panel-frames.yml', 'tools/panel-frames/**', 'tools/panel-sort/Probe.cs']
+permissions:
+  contents: read
+jobs:
+  trace:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [release, main]
+        folder: [middle, two]
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+      PANEL_CASE: ${{ matrix.folder }}
+      SOURCE: ${{ matrix.version == 'release' && 'a77ef5454b817385d71323b1987f60d13b1d27b7' || 'a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: target
+          ref: ${{ env.SOURCE }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: target/go.mod
+      - name: Observe frame completion and Windows close delivery in an isolated test process
+        run: ./tools/panel-frames/run.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: trace-${{ matrix.version }}-${{ matrix.folder }}
+          path: dist/probe
+          if-no-files-found: warn
+          retention-days: 14
