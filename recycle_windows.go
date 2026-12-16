@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ var (
 	getDriveType         = kernel32.NewProc("GetDriveTypeW")
 	getVolumeInformation = kernel32.NewProc("GetVolumeInformationW")
 	getFinalPath         = kernel32.NewProc("GetFinalPathNameByHandleW")
+	getFileInfoEx        = kernel32.NewProc("GetFileInformationByHandleEx")
 	queryRecycleBin      = shell32.NewProc("SHQueryRecycleBinW")
 
 	errBinPath        = errors.New("パスやリンクを安全に確認できません")
@@ -54,16 +56,17 @@ func checkBinDrive(root string) error {
 		return errBinPath
 	}
 	drive, _, _ := getDriveType.Call(uintptr(unsafe.Pointer(p)))
-	if drive != 3 {
+	const driveFixed = 3
+	if drive != driveFixed {
 		return errBinDrive
-	} // DRIVE_FIXED only
+	}
 	var fs [32]uint16
 	var flags uint32
 	ok, _, _ := getVolumeInformation.Call(uintptr(unsafe.Pointer(p)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&flags)),
 		uintptr(unsafe.Pointer(&fs[0])), uintptr(len(fs)))
 	// Readdir must capture file IDs during enumeration, not open the
 	// path lazily at the time of the first SameFile comparison.
-	const required = 0x10000 | 0x1000000 // FILE_SUPPORTS_OBJECT_IDS | FILE_SUPPORTS_OPEN_BY_FILE_ID
+	const required = 0x00010000 | 0x01000000 // FILE_SUPPORTS_OBJECT_IDS | FILE_SUPPORTS_OPEN_BY_FILE_ID
 	if ok == 0 || syscall.UTF16ToString(fs[:]) != "NTFS" || flags&required != required {
 		return errBinDrive
 	}
@@ -112,6 +115,17 @@ func openBinPath(path string, access, share uint32) (*os.File, error) {
 		syscall.CloseHandle(h)
 		return nil, errBinPath
 	}
+	if data.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		// A directory with case-sensitive lookup may have two entries
+		// the Shell considers equivalent. Never let it choose between them.
+		const fileCaseSensitiveInfo = 23
+		var flags uint32
+		ok, _, _ := getFileInfoEx.Call(uintptr(h), fileCaseSensitiveInfo, uintptr(unsafe.Pointer(&flags)), unsafe.Sizeof(flags))
+		if ok == 0 || flags != 0 {
+			syscall.CloseHandle(h)
+			return nil, errBinPath
+		}
+	}
 	f := os.NewFile(uintptr(h), path)
 	if finalName(f) != path {
 		f.Close()
@@ -127,6 +141,47 @@ func matchesEntry(f *os.File, e folderEntry) bool {
 }
 
 const shareRW = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE
+
+// A folder is one item. Reject it as a whole if the tree contains a
+// reparse point (including ones the browser omits). Only inspect metadata
+// after confirmation. Never follow a link or recursively delete children.
+func checkRecycleFolder(ctx context.Context, path string, expected os.FileInfo) error {
+	f, err := openBinPath(path, syscall.FILE_LIST_DIRECTORY|fileReadAttributes, shareRW)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !os.SameFile(info, expected) {
+		return errBinChanged
+	}
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		entries, err := f.Readdir(256)
+		for _, entry := range entries {
+			data, ok := entry.Sys().(*syscall.Win32FileAttributeData)
+			if !ok || data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+				return errBinPath
+			}
+			child := filepath.Join(path, entry.Name())
+			if !validBinPath(child) {
+				return errBinPath
+			}
+			if entry.IsDir() {
+				if err := checkRecycleFolder(ctx, child, entry); err != nil {
+					return err
+				}
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
 
 // Only touch the active decoder if the item is the same file or a real
 // ancestor. An alias or stale path must never select a different video.
@@ -210,8 +265,11 @@ func moveToRecycleBin(ctx context.Context, e folderEntry, player *recyclePlayer)
 	return recycleResult{moved: true}
 }
 
+const fileReadAttributes = 0x80
+
 func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (string, error) {
-	if !validBinPath(e.path) || e.name != filepath.Base(e.path) || e.info == nil || e.parent == nil {
+	if !validBinPath(e.path) || e.name != filepath.Base(e.path) || e.info == nil || e.parent == nil ||
+		e.info.Name() != e.name || !e.parent.IsDir() {
 		return "", errBinPath
 	}
 	if err := checkBinDrive(e.path[:3]); err != nil {
@@ -222,7 +280,7 @@ func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (stri
 	parent := filepath.Dir(e.path)
 	path := e.path[:3]
 	for {
-		f, err := openBinPath(path, syscall.FILE_LIST_DIRECTORY, shareRW)
+		f, err := openBinPath(path, syscall.FILE_LIST_DIRECTORY|fileReadAttributes, shareRW)
 		if err != nil {
 			return "", err
 		}
@@ -240,14 +298,18 @@ func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (stri
 		part, _, _ := strings.Cut(strings.TrimPrefix(parent[len(path):], `\`), `\`)
 		path = filepath.Join(path, part)
 	}
-	const attributes = 0x80 // FILE_READ_ATTRIBUTES
-	target, err := openBinPath(e.path, attributes, shareRW|syscall.FILE_SHARE_DELETE)
+	target, err := openBinPath(e.path, fileReadAttributes, shareRW|syscall.FILE_SHARE_DELETE)
 	if err != nil {
 		return "", err
 	}
 	defer target.Close()
 	if !matchesEntry(target, e) {
 		return "", errBinChanged
+	}
+	if e.dir {
+		if err := checkRecycleFolder(ctx, e.path, e.info); err != nil {
+			return "", err
+		}
 	}
 	dst, err := recycleShell(e.path, func() error {
 		if ctx.Err() != nil {
@@ -261,7 +323,7 @@ func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (stri
 		}
 		// Recheck after decoder shutdown, immediately before RecycleItem.
 		const deleteAccess = 0x10000 // DELETE permission, no disposition change
-		check, err := openBinPath(e.path, attributes|deleteAccess, shareRW)
+		check, err := openBinPath(e.path, fileReadAttributes|deleteAccess, shareRW)
 		if err != nil {
 			return err
 		}

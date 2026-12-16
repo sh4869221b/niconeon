@@ -11,7 +11,8 @@ import (
 	"testing"
 )
 
-func TestWindowsRecycleRoundTrip(t *testing.T) {
+func recycleTestDir(t *testing.T) string {
+	t.Helper()
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("RUNNER_TEMP") == "" {
 		t.Skip("Requires an isolated GitHub-hosted Windows runner")
 	}
@@ -19,6 +20,11 @@ func TestWindowsRecycleRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+func TestWindowsRecycleRoundTrip(t *testing.T) {
+	dir := recycleTestDir(t)
 	for _, folder := range []bool{false, true} {
 		t.Run(map[bool]string{false: "file", true: "folder"}[folder], func(t *testing.T) {
 			name := "MyGo-" + rand.Text()
