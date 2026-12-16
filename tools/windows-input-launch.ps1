@@ -331,6 +331,31 @@ Test-DisplayScales {
                 throw 'Shell drop modified the movie'
             }
         }
+        if ($InputDPI -and !$LiveScale) {
+            # The package's own deadline starts when the window is
+            # visible. Do not label a harness timeout as a player error.
+            $preparation = [Diagnostics.Stopwatch]::StartNew()
+            $reason = '動画の準備がタイムアウトしました。別の動画を開いてください。'
+            foreach ($turn in 1,2) {
+                $outcome = Wait-ForControl {
+                    if ($app.MainWindowTitle.StartsWith("$firstName  ・  再生中")) { return 'playing' }
+                    if ($app.MainWindowTitle.Contains('再生エラー')) {
+                        if (Find-NamedElement $window $reason) { return 'preparation timeout' }
+                        throw "Different failure: $($app.MainWindowTitle)"
+                    }
+                } 'first frame or visible player timeout message' 35
+                Write-Host "$dpi DPI keyboard picker $turn, same PID $($app.Id), $outcome after $($preparation.Elapsed.TotalSeconds)s"
+                if ($outcome -eq 'playing') { break }
+                $failures.Add("$dpi DPI keyboard picker $turn, $reason")
+                if ($turn -eq 2) { throw 'Both picker attempts timed out' }
+                $pickerWatch.Dispose()
+                $pickerWatch = [TrialPicker]::Watch($app)
+                Write-Warning "Recording first failure, reopening the same path via Ctrl+O"
+                [InputDesktop]::Press($handle, $app.Id, 79, 17)
+                Confirm-PlayerFile $movie
+                $preparation.Restart()
+            }
+        }
         Wait-ForSwitch $movie
         $slider = Get-PlayerRange '再生位置'
         $first = $slider.Current.Value
