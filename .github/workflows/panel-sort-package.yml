@@ -1,4 +1,4 @@
-name: Panel sort | wheel and selection in the verified main ZIP
+name: Panel sort | last-page limit in the verified main ZIP
 on:
   push:
     branches: ['verify/84-panel-sort-live']
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        folder: [middle, two]
+        folder: [middle]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: fresh-main-${{ matrix.folder }}
+          name: edge-main-128
           path: dist/probe
           if-no-files-found: warn
           retention-days: 14

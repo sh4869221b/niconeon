@@ -1,4 +1,4 @@
-name: "Panel sort | fresh wheel and selection in the public ZIP"
+name: "Panel sort | last-page limit in the public ZIP"
 on:
   push:
     branches: ['verify/84-panel-sort-live']
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: fresh-release-${{ matrix.folder }}
+          name: edge-release-128
           path: dist/probe
           if-no-files-found: warn
           retention-days: 14

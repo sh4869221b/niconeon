@@ -49,6 +49,7 @@ class Probe {
     }
     class View {
         public string top, next, selected, pixel;
+        public string[] names;
         public int visibleRows;
         public double firstHeight, selectedHeight;
         public override string ToString() {
@@ -206,6 +207,7 @@ class Probe {
         v.top=visible.Values.First();
         v.next=visible.Values.Skip(1).First();
         v.visibleRows=visible.Count;
+        v.names=visible.Values.ToArray();
         return v;
     }
     static string Hit(double y) {
@@ -283,7 +285,7 @@ class Probe {
         Require(first.top==(down ? "127.mp4" : "000.mp4") && first.selected==null, "not a fresh list");
         int x=area.Left+35, y=area.Top+120;
         OwnPoint(x,y);
-        var wheel=new Input {mouseData=-15*120, flags=0x0800};
+        var wheel=new Input {mouseData=-2*120, flags=0x0800};
         Require(SendInput(1,new [] {wheel},Marshal.SizeOf(typeof(Input)))==1,"wheel failed");
         Wait(delegate { return Hit(3)!=null && Hit(3)!=first.top; }, "wheel movement");
         Thread.Sleep(300);
@@ -296,7 +298,7 @@ class Probe {
             moved=ReadRows();
         }
         int index=int.Parse(Path.GetFileNameWithoutExtension(moved.top));
-        Require(index>=18 && index<=109 && moved.selected==null && Hit(3)==moved.top, "not in the middle " + moved);
+        Require((down ? index>=120 && index<127 : index>0 && index<=7) && moved.selected==null && Hit(3)==moved.top, "not near the start " + moved);
         target=moved.top;
         selection=(index+(down ? -4 : 4)).ToString("D3")+".mp4";
         var choice=Find("ファイル "+selection);
@@ -387,7 +389,17 @@ class Probe {
         Require(restart.top==stable.top && stable.top==next.top.name, "first view did not persist");
         if (small) Require(stable.top==(sort?other:target) && stable.visibleRows==2, "two-row layout");
         else {
-            Require(stable.top==saved.top.name, "unexpected middle restore");
+            Require(restart.names.SequenceEqual(stable.names), "changed visible range after restart");
+            Require(restart.names.Contains(saved.top.name) && restart.selected==selection && restart.selectedHeight>0,
+                    "missing previous top or choice");
+            bool endLimit=sort && saved.top.name==before.top;
+            if(endLimit) {
+                string lastName=finalDown?"000.mp4":"127.mp4";
+                Require(restart.top!=saved.top.name && restart.names.Last()==lastName,
+                        "expected a full last page that contains the saved file");
+                Log("END_LIMIT saved=" + saved.top.name + " restart=" + String.Join(",",restart.names)
+                    + " oldTopRow=" + (Array.IndexOf(restart.names,saved.top.name)+1) + " choice=" + restart.selected);
+            } else Require(stable.top==saved.top.name, "unexpected restore away from the limit");
             Require(next.selected.id==saved.selected.id,"changed choice on restart");
         }
         if (mode=="settled" || mode=="drawn" || mode=="control") Require(saved.top.name==last.top,"stable view did not save");
