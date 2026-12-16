@@ -1,4 +1,4 @@
-name: Server x64 Ctrl+O after startup or timeout (issue 28)
+name: Microsoft IME on Server x64 (issue 28)
 on:
   push:
     branches: [codex/verify-28-windows-input]
@@ -14,7 +14,7 @@ jobs:
       matrix:
         image: [windows-2025]
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 15
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,6 +37,28 @@ jobs:
           gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
-      - name: Test Ctrl+O with a Japanese sibling or the exact file after a startup timeout
+      - name: Enable only the Microsoft Japanese IME on this disposable Server VM
+        shell: powershell
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Require an isolated hosted desktop' }
+          $name = 'Language.Basic~~~ja-JP~0.0.1.0'
+          Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Format-List Online, RestartNeeded
+          $support = Get-WindowsCapability -Online -Name $name
+          $support | Format-List Name, State
+          if ($support.State -ne 'Installed') { throw 'Japanese input unavailable' }
+          $lang = New-WinUserLanguageList 'en-US'
+          $lang.Add('ja-JP')
+          Set-WinUserLanguageList $lang -Force
+          Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
+      - name: Test input focus, clipboard and an actual Explorer drag at both scales
         working-directory: baseline
-        run: ../tools/windows-input-paths.ps1 -CheckCtrlO
+        run: ../tools/windows-input-smoke.ps1 -JapaneseIME -EnterControl
+
+      - name: Save the synthetic player views
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-input-${{ matrix.image }}
+          path: baseline/dist/windows-input/*.png
+          if-no-files-found: warn
+          retention-days: 14
