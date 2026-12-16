@@ -76,7 +76,7 @@ func TestWindowsPackagedRecovery(t *testing.T) {
 	response := guestThreads(strings.Replace(mainThread, liveRow, rows, 1), ownerThread)
 	run := func(mode string, drops, want int32) {
 		t.Helper()
-		f := guestFixture{disconnectFirst: drops}
+		f := guestFixture{disconnectFirst: drops, waitOnLastDisconnect: mode == "denied"}
 		cmd := exec.CommandContext(t.Context(), "pwsh", "-NoProfile", "-File", "tools/recovery-30.ps1", "-Mode", mode)
 		config, local := root, store
 		if mode == "restart" {

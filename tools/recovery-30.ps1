@@ -96,6 +96,10 @@ function Test-AV([string]$Stage,[double]$Rate) {
     if ([Math]::Abs($actual-$Rate) -gt 0.25 -or [Math]::Abs($rendered-$Rate) -gt 0.35 -or ($null -eq $peak -or $peak -le 0.002)) {
         throw "No confirmed video and audio in $Stage"
     }
+    if ($script:lastClipTime -and ($first.Media -lt $script:lastClipTime.Media -or $first.Marker -lt $script:lastClipTime.Marker)) {
+        throw "Playback jumped back across $Stage"
+    }
+    $script:lastClipTime = $last
 }
 
 function Test-Notice([bool]$Corrupt) {
@@ -155,6 +159,13 @@ try {
         if ($Mode -eq 'denied') {
             Invoke-PlayerMenuItem '再取得'
             $expectedExit = 2
+            Wait-ForControl { if (Test-Path -LiteralPath ($env:SSL_CERT_FILE + '.waiting')) { $true } } 'pending loopback connection' 5 | Out-Null
+            Assert-Visible '取得中…'
+            Assert-Visible $writeError
+            if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $cacheError)) { throw 'Stale notices during retry' }
+            Save-Player 'waiting'
+            Test-AV 'waiting on retry before disconnect' 1.5
+            [IO.File]::WriteAllText($env:SSL_CERT_FILE + '.drop','')
         }
         Test-Notice $true
         Assert-Visible $writeError
@@ -181,6 +192,7 @@ try {
             Invoke-PlayerButton '消音解除'
             Assert-Visible '消音'
             $position = Pause-AtStart -Exact
+            $script:lastClipTime = $null
             Test-SeekPicture 0 'hidden'
             Invoke-PlayerButton '再生'
             Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
@@ -220,6 +232,7 @@ try {
         Assert-Visible '本文で非表示 1 件'
         Assert-Visible 'NG非表示 1 件'
         $position = Pause-AtStart -Exact
+        $script:lastClipTime = $null
         Test-SeekPicture 0 'yellow'
         Save-Player 'filtered'
         $position.SetValue(5)
