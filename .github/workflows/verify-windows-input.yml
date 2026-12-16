@@ -37,9 +37,21 @@ jobs:
           gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
+      - name: Add Japanese input and Japanese fonts to the disposable VM
+        shell: powershell
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Require an isolated hosted desktop' }
+          foreach ($feature in 'Language.Basic~~~ja-JP~0.0.1.0','Language.Fonts.Jpan~~~und-JPAN~0.0.1.0') {
+            Write-Host $feature
+            Add-WindowsCapability -Online -Name $feature -ErrorAction Stop | Format-List Online, RestartNeeded
+          }
+          $lang = New-WinUserLanguageList 'en-US'
+          $lang.Add('ja-JP')
+          Set-WinUserLanguageList $lang -Force
+          Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
       - name: Test input focus, clipboard and an actual Explorer drag at both scales
         working-directory: baseline
-        run: ../tools/windows-input-smoke.ps1
+        run: ../tools/windows-input-smoke.ps1 -JapaneseIME
 
       - name: Save the synthetic player views
         if: always()

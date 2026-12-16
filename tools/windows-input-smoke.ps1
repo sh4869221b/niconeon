@@ -8,6 +8,8 @@ param([switch]$JapaneseIME)
 
 $captures = New-Item -ItemType Directory -Force -Path 'dist/windows-input'
 function Save-InputView([string]$Name) {
+    # Allow the compositor to present after an observed UIA update.
+    Start-Sleep -Milliseconds 350
     if ($window.Current.ProcessId -ne $app.Id -or [TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
         throw 'Expected foreground test window'
     }
@@ -152,6 +154,7 @@ function Test-ClipboardInput {
 }
 
 function Test-ExplorerDrop {
+    Assert-OriginalVideo
     [TrialWindow]::Resize($app.Id, $handle, 835, 55, 1040, 820)
     $target = Join-Path $videoDir.FullName $secondName
     $cabinet = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'CabinetWClass')
@@ -224,13 +227,18 @@ Test-DisplayScales {
     $video = Join-Path $videoDir.FullName $firstName
     Copy-Item -LiteralPath $clip -Destination (Join-Path $videoDir.FullName $secondName)
     Copy-Item -LiteralPath $clip -Destination $video
-    $app = Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList ('--profile-dir "{0}" "{1}"' -f $trial, $video) -PassThru
+    New-Item -ItemType Directory -Path $trial | Out-Null
+    $app = Start-Process -FilePath $exe -WorkingDirectory $folder -Environment @{APPDATA=$trial; LOCALAPPDATA=$trial} -PassThru
     $watch = [TrialPicker]::Watch($app)
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         $actual = [PlayerDisplay]::GetDpiForWindow($handle)
         if ($actual -ne $dpi) { throw "Expected $dpi DPI, window got $actual" }
+        Wait-ForControl { Find-NamedElement $window '動画を開く' } 'normal startup' 10 | Out-Null
+        [InputDesktop]::Raise($handle, $app.Id, $true)
+        Write-Host "No arguments, native open dialog, folder $($videoDir.Name)"
+        Select-LocalSample '動画を開く' $video
         Wait-ForSwitch $video
         $position = Get-PlayerRange '再生位置'
         $at = Wait-ForControl { if ($position.Current.Value -gt 0.25) { $position.Current.Value } } 'moving clock'
@@ -246,7 +254,7 @@ Test-DisplayScales {
         Write-Host "Foreground PID after raise $([InputDesktop]::ForegroundPid()), file name $label"
         [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
         Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground player' 4 | Out-Null
-        Wait-ForControl { if ($position.Current.Value -ge 5) { $true } } 'five seconds of playback' 10 | Out-Null
+        Wait-ForControl { if ($position.Current.Value -ge 5.35) { $true } } 'five seconds of playback' 10 | Out-Null
         Invoke-PlayerButton '一時停止'
         Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused' 5 | Out-Null
         Start-Sleep -Milliseconds 300
