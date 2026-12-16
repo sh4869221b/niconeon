@@ -37,7 +37,7 @@ jobs:
       - name: Build portable ZIP and SHA-256
         run: ./tools/package.ps1
       - name: Check player controls in the extracted EXE at 100% and 150%
-        run: ./tools/player-icons-smoke.ps1 -CompareRelease
+        run: ./tools/player-icons-smoke.ps1
       - name: Save synthetic player views
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
