@@ -147,6 +147,7 @@ function Close-Player29 {
 }
 Write-Host "Source $(Get-Content "$folder/SOURCE.txt"), EXE $((Get-FileHash $exe).Hash)"
 $mode = 'repeat'
+$startupTimeouts = 0
 $dpiContext = [PlayerDisplay]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $initialDisplay = [PlayerDisplay]::Current()
 $resizeDisplay = $initialDisplay.Width -lt 1500 -or $initialDisplay.Height -lt 950
@@ -190,11 +191,40 @@ foreach ($session in 1,2) {
         foreach ($step in 0..($order.Length-1)) {
             $n = $order[$step]
             $previous = $app.MainWindowTitle
+            $prior = if ($step -gt 0) { (Get-PlayerRange '再生位置').Current.Value } else { -1 }
             $watch = [Diagnostics.Stopwatch]::StartNew()
             if ($step -eq 0) { Select-LocalSample '動画を開く' $movies[$n] }
             elseif ($step % 3 -eq 0) { Select-LocalSample '開く' $movies[$n] }
             else { Send-LocalDrop $movies[$n] }
-            Confirm-Playback29 $n
+            try {
+                Confirm-Playback29 $n
+            } catch {
+                if (!$_.Exception.Message.Contains('動画の準備がタイムアウトしました。') -or $app.HasExited -or $app.MainWindowHandle -ne $handle) { throw }
+                $startupTimeouts++
+                Write-Host "TIMEOUT attempt=$step target=$n seconds=$($watch.Elapsed.TotalSeconds) PID=$($app.Id) HWND=$handle before=$previous now=$($app.MainWindowTitle)"
+                Get-Picture29 "timeout-$step"
+                if ($step -gt 0) {
+                    $old = [IO.Path]::GetFileName($movies[$order[$step-1]])
+                    if (!$app.MainWindowTitle.StartsWith($old)) { throw 'Unexpected video after timeout' }
+                    $oldClock = (Get-PlayerRange '再生位置').Current.Value
+                    if ($previous.Contains('一時停止')) {
+                        if ($previous -ne $app.MainWindowTitle -or [Math]::Abs($oldClock-$prior) -gt 0.05) { throw 'Lost paused state after timeout' }
+                    }
+                    if (!$app.MainWindowTitle.Contains('再生中')) { Invoke-PlayerButton '再生' }
+                    Wait-ForControl { if ($app.MainWindowTitle.StartsWith("$old  ・  再生中")) { $true } } 'old player resumed' 8 | Out-Null
+                    $moving=Get-PlayerRange '再生位置'
+                    $from=$moving.Current.Value
+                    Wait-ForControl { if ($moving.Current.Value -ge $from+0.6) { $true } } 'old movie advancing' 8 | Out-Null
+                    Write-Host "RECOVERY old=$old prior=$prior retained=$oldClock from=$from to=$($moving.Current.Value) PID=$($app.Id) HWND=$($app.MainWindowHandle)"
+                    Select-LocalSample '開く' $movies[$n]
+                } else {
+                    # The first launch has no previous player.
+                    if (Find-NamedElement $window '動画を開く') { Select-LocalSample '動画を開く' $movies[$n] }
+                    else { Select-LocalSample '開く' $movies[$n] }
+                }
+                Confirm-Playback29 $n
+                Write-Host "RETRIED attempt=$step target=$n PID=$($app.Id) HWND=$($app.MainWindowHandle) title=$($app.MainWindowTitle)"
+            }
             $mode = "session $session stage $step movie $n"
             Write-Host ("{0}: {1} -> {2} in {3:F2}s" -f $mode,$previous,$app.MainWindowTitle,$watch.Elapsed.TotalSeconds)
             $position = Pause-AtStart -Exact
@@ -242,6 +272,8 @@ foreach ($session in 1,2) {
     }
 }
 Write-Host 'All rounds completed; minimize/restore only. See powercfg /a for sleep capability.'
+Write-Host "Startup timeouts $startupTimeouts"
+if ($startupTimeouts) { throw "Retries succeeded after $startupTimeouts startup timeouts. Review the original failures." }
 } finally {
     if ($resizeDisplay) { [PlayerDisplay]::Resize($initialDisplay.Width,$initialDisplay.Height) }
     [void][PlayerDisplay]::SetThreadDpiAwarenessContext($dpiContext)

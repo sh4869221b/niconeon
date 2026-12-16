@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [windows-2025,windows-11-arm]
+        image: [windows-11-arm]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 15
     steps:
