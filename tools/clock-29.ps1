@@ -9,7 +9,12 @@ $store = (New-Item -ItemType Directory -Path "$profile/NiconeonMyGo" -Force).Ful
 [IO.File]::WriteAllText("$store/settings.json",'{"version":1,"offline":true,"playbackRatePercent":100}')
 $copy = Join-Path $folder 'no-reorder.mp4'
 Copy-Item "$PSScriptRoot/../testdata/29/no-reorder.mp4" $copy
-foreach ($movie in $clip,$copy) {
+# Copy the original H.264 packets without re-encoding. All 960 presentation
+# timestamps match silent.mp4. This file uses signed MP4 composition offsets.
+# ffmpeg -i testdata/silent.mp4 -map 0:v -c:v copy -movflags +negative_cts_offsets+faststart -map_metadata -1 signed-offsets.mp4
+$signed = Join-Path $folder 'signed-offsets.mp4'
+Copy-Item "$PSScriptRoot/../testdata/29/signed-offsets.mp4" $signed
+foreach ($movie in $clip,$signed,$copy) {
     $cues=@(
         @{body='ONE MS'; vposMs=1; commands=@('ue','big','cyan')},
         @{body='FIVE'; vposMs=5000; commands=@('ue','big','yellow')},
@@ -65,8 +70,8 @@ try {
     [TrialWindow]::Resize($app.Id,$handle,40,40,1060,720)
     Show-Player29
     $first=$true
-    foreach ($movie in $clip,$copy) {
-        $kind=if ($movie -eq $clip) {'original'}else{'no-reorder'}
+    foreach ($movie in $clip,$signed,$copy) {
+        $kind=if ($movie -eq $clip) {'original'}elseif ($movie -eq $signed) {'signed-offsets'}else{'no-reorder'}
         $name=[IO.Path]::GetFileName($movie)
         if ($first) { $first=$false; Select-LocalSample '動画を開く' $movie }
         else { Send-LocalDrop $movie }

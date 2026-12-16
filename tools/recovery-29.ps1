@@ -48,6 +48,24 @@ function Close-Player29 {
     foreach ($path in $movies+@($exe)) { [IO.File]::Open($path,'Open','Read','None').Dispose() }
     Write-Host "PID $($app.Id) exit 0; no process, former HWND or exclusive-open conflict"
 }
+function Read-Diagnostic29([int]$Step, [string]$Code) {
+    Invoke-PlayerMenuItem 'バージョン情報'
+    Use-PlayerWindow 'バージョン情報' {
+        Invoke-PlayerButton '診断情報を表示'
+        Wait-ForControl { Find-NamedElement $window "エラー分類　$Code" } 'packaged status preview' 6 | Out-Null
+        $items=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+        $names=@($items | ForEach-Object { $_.Current.Name })
+        if ($names -cnotcontains ("コミット　"+(Get-Content "$folder/SOURCE.txt" -Raw).Trim())) { throw 'Unexpected diagnostic source' }
+        $fields=foreach ($prefix in '再生経路','段階','経過','エラー分類') {
+            $match=@($names | Where-Object { $_.StartsWith($prefix+'　') })
+            if ($match.Count -ne 1 -or $match[0].Length -gt 48 -or $match[0] -match '[\\/:@.]') {
+                throw "Expected a single anonymous diagnostic field $prefix"
+            }
+            $match[0]
+        }
+        Write-Host "DIAGNOSTICS attempt=$Step PID=$($app.Id) $($fields -join ' | ')"
+    }
+}
 Write-Host "Source $(Get-Content "$folder/SOURCE.txt"), EXE $((Get-FileHash $exe).Hash)"
 $mode = 'repeat'
 $startupTimeouts = 0
@@ -80,6 +98,7 @@ $session = 1
                 $startupTimeouts++
                 Write-Host "TIMEOUT attempt=$step target=$n seconds=$($watch.Elapsed.TotalSeconds) PID=$($app.Id) HWND=$handle before=$previous now=$($app.MainWindowTitle)"
                 Get-Picture29 "timeout-$step"
+                Read-Diagnostic29 $step 'START_TIMEOUT'
                 if ($step -gt 0) {
                     $old = [IO.Path]::GetFileName($movies[$order[$step-1]])
                     if (!$app.MainWindowTitle.StartsWith($old)) { throw 'Unexpected video after timeout' }
@@ -93,6 +112,12 @@ $session = 1
                     $from=$moving.Current.Value
                     Wait-ForControl { if ($moving.Current.Value -ge $from+0.6) { $true } } 'old movie advancing' 8 | Out-Null
                     Write-Host "RECOVERY old=$old prior=$prior retained=$oldClock from=$from to=$($moving.Current.Value) PID=$($app.Id) HWND=$($app.MainWindowHandle)"
+                    if ($moving.Current.Value -lt 2.5) {
+                        $oldPicture = Test-SeekPicture 0 $colors[$order[$step-1]][0] -Playing
+                        Write-Host "RECOVERED-PICTURE attempt=$step old=$old $oldPicture"
+                    } else {
+                        Write-Host "RECOVERED-PICTURE attempt=$step old=$old beyond initial cue window"
+                    }
                     Select-LocalSample '開く' $movies[$n]
                 } else {
                     # The first launch has no previous player.
@@ -101,6 +126,7 @@ $session = 1
                 }
                 Confirm-Playback29 $n
                 Write-Host "RETRIED attempt=$step target=$n PID=$($app.Id) HWND=$($app.MainWindowHandle) title=$($app.MainWindowTitle)"
+                Read-Diagnostic29 $step 'なし'
             }
             $mode = "session $session stage $step movie $n"
             Write-Host ("{0}: {1} -> {2} in {3:F2}s" -f $mode,$previous,$app.MainWindowTitle,$watch.Elapsed.TotalSeconds)
@@ -118,6 +144,7 @@ $session = 1
             Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume after all switches' | Out-Null
         }
         Test-PlaybackSpeed 'After 96 switches' 1
+        Read-Diagnostic29 $order.Length 'なし'
         Close-Player29
         Write-Host "All changes completed. Player timeouts $startupTimeouts"
         if ($startupTimeouts) { throw "Recovered after $startupTimeouts timeout events. Review the recorded failures." }
