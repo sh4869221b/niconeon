@@ -1,0 +1,73 @@
+run_id,job_id,case,sequence,scoop,before,target,zip_source,sha256_check,scoop_exit,after,appdata,neighbors
+49757057523,153282377465,clean,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49757057523,153282377465,clean,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49757057523,153282377465,clean,3,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49757057523,153282377465,clean,4,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49757057523,153282377465,clean,5,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49757057523,153282377292,upgrade,1,install,none,v0.1.10,download,matched,0,v0.1.10,new profile,unchanged
+49757057523,153282377292,upgrade,2,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,unchanged
+49757057523,153282377292,upgrade,3,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,unchanged
+49757057523,153282377292,upgrade,4,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,unchanged
+49757057523,153282376740,recovery,1,install,none,v0.1.10,download,matched,0,v0.1.10,new profile,unchanged
+49757057523,153282376740,recovery,2,update,v0.1.10,v0.1.11,download,rejected (local zero hash),1,v0.1.10,unchanged,unchanged
+49757057523,153282376740,recovery,3,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,unchanged
+49757057523,153282376740,recovery,4,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,unchanged
+49757057523,153282376740,recovery,5,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,unchanged
+49757057523,153282379350,roundtrip,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49757057523,153282379350,roundtrip,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49757057523,153282379350,roundtrip,3,install,none,v0.1.10,download,matched,0,v0.1.10,unchanged,not installed
+49757057523,153282379350,roundtrip,4,update,v0.1.10,v0.1.11,cache,rejected (local zero hash),1,v0.1.10,unchanged,not installed
+49757057523,153282379350,roundtrip,5,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,not installed
+49757057523,153282379350,roundtrip,6,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49757057523,153282379350,roundtrip,7,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49757057523,153282377877,timing,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49757057523,153282377877,timing,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49757057523,153282377877,timing,3,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755856042,153278368553,clean,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49755856042,153278368553,clean,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755856042,153278368553,clean,3,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755856042,153278368553,clean,4,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755856042,153278368553,clean,5,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755856042,153278368434,upgrade,1,install,none,v0.1.10,download,matched,0,v0.1.10,new profile,unchanged
+49755856042,153278368434,upgrade,2,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,unchanged
+49755856042,153278368434,upgrade,3,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,unchanged
+49755856042,153278368434,upgrade,4,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,unchanged
+49755856042,153278368395,recovery,1,install,none,v0.1.10,download,matched,0,v0.1.10,new profile,unchanged
+49755856042,153278368395,recovery,2,update,v0.1.10,v0.1.11,download,rejected (local zero hash),1,v0.1.10,unchanged,unchanged
+49755856042,153278368395,recovery,3,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,unchanged
+49755856042,153278368395,recovery,4,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,unchanged
+49755856042,153278368395,recovery,5,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,unchanged
+49755856042,153278368555,roundtrip,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49755856042,153278368555,roundtrip,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755856042,153278368555,roundtrip,3,install,none,v0.1.10,download,matched,0,v0.1.10,unchanged,not installed
+49755856042,153278368555,roundtrip,4,update,v0.1.10,v0.1.11,cache,rejected (local zero hash),1,v0.1.10,unchanged,not installed
+49755856042,153278368555,roundtrip,5,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,not installed
+49755856042,153278368555,roundtrip,6,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755856042,153278368555,roundtrip,7,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755856042,153278367978,timing,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49755856042,153278367978,timing,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755856042,153278367978,timing,3,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755258657,153276370336,clean,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49755258657,153276370336,clean,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755258657,153276370336,clean,3,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755258657,153276370336,clean,4,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755258657,153276370336,clean,5,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755258657,153276370828,upgrade,1,install,none,v0.1.10,download,matched,0,v0.1.10,new profile,unchanged
+49755258657,153276370828,upgrade,2,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,unchanged
+49755258657,153276370828,upgrade,3,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,unchanged
+49755258657,153276370828,upgrade,4,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,unchanged
+49755258657,153276370969,recovery,1,install,none,v0.1.10,download,matched,0,v0.1.10,new profile,unchanged
+49755258657,153276370969,recovery,2,update,v0.1.10,v0.1.11,download,rejected (local zero hash),1,v0.1.10,unchanged,unchanged
+49755258657,153276370969,recovery,3,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,unchanged
+49755258657,153276370969,recovery,4,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,unchanged
+49755258657,153276370969,recovery,5,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,unchanged
+49755258657,153276370909,roundtrip,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49755258657,153276370909,roundtrip,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755258657,153276370909,roundtrip,3,install,none,v0.1.10,download,matched,0,v0.1.10,unchanged,not installed
+49755258657,153276370909,roundtrip,4,update,v0.1.10,v0.1.11,cache,rejected (local zero hash),1,v0.1.10,unchanged,not installed
+49755258657,153276370909,roundtrip,5,update,v0.1.10,v0.1.11,download,matched,0,v0.1.11,unchanged,not installed
+49755258657,153276370909,roundtrip,6,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755258657,153276370909,roundtrip,7,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed
+49755258657,153276370793,timing,1,install,none,v0.1.11,download,matched,0,v0.1.11,new profile,not installed
+49755258657,153276370793,timing,2,uninstall,v0.1.11,none,none,n/a,0,none,unchanged,not installed
+49755258657,153276370793,timing,3,install,none,v0.1.11,cache,matched,0,v0.1.11,unchanged,not installed

@@ -1,0 +1,135 @@
+run_id,job_id,case,launch,version,phase,entry,selected_rate,measured_rate,media_seconds,elapsed_seconds,frames,app_exit
+49757057523,153282377465,clean,1,v0.1.11,fresh current,shim,1.5,1.50,1.797,1.202,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377465,clean,2,v0.1.11,before removal,shortcut,1.5,1.50,1.804,1.201,0s yellow,0
+49757057523,153282377465,clean,3,v0.1.11,reinstalled,shim,1.5,1.47,1.771,1.209,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377465,clean,4,v0.1.11,reinstalled,shortcut,1.5,1.52,1.831,1.206,0s yellow,0
+49757057523,153282377465,clean,5,v0.1.11,hide after reinstall,shortcut,1.5,1.49,1.797,1.202,0s yellow,0
+49757057523,153282377465,clean,6,v0.1.11,hidden after reinstall,shortcut,1.5,1.47,1.762,1.202,0s yellow,0
+49757057523,153282377465,clean,7,v0.1.11,reopen after reinstall,shim,1.5,1.50,1.820,1.213,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377292,upgrade,1,v0.1.10,fresh old,shim,1.5,1.49,1.792,1.202,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377292,upgrade,2,v0.1.10,old normal restart,shim,1.5,1.51,1.817,1.201,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377292,upgrade,3,v0.1.11,upgraded,shim,1.5,1.51,1.815,1.201,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377292,upgrade,4,v0.1.11,before removal,shortcut,1.5,1.50,1.800,1.202,0s yellow,0
+49757057523,153282377292,upgrade,5,v0.1.11,reinstalled,shim,1.5,1.47,1.771,1.201,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377292,upgrade,6,v0.1.11,reinstalled,shortcut,1.5,1.50,1.805,1.203,0s yellow,0
+49757057523,153282376740,recovery,1,v0.1.10,fresh old,shim,1.5,1.49,1.805,1.211,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282376740,recovery,2,v0.1.10,old normal restart,shim,1.5,1.51,1.816,1.201,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282376740,recovery,3,v0.1.10,after hash rejection,shim,1.5,1.50,1.809,1.208,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282376740,recovery,4,v0.1.10,after hash rejection,shortcut,1.5,1.50,1.824,1.216,0s yellow,0
+49757057523,153282376740,recovery,5,v0.1.11,upgraded,shim,1.5,1.48,1.775,1.202,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282376740,recovery,6,v0.1.11,before removal,shortcut,1.5,1.49,1.796,1.205,0s yellow,0
+49757057523,153282376740,recovery,7,v0.1.11,reinstalled,shim,1.5,1.50,1.798,1.202,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282376740,recovery,8,v0.1.11,reinstalled,shortcut,1.5,1.52,1.857,1.224,0s yellow,0
+49757057523,153282379350,roundtrip,1,v0.1.11,fresh current,shim,1.5,1.51,1.833,1.215,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282379350,roundtrip,2,v0.1.10,panel file unknown to old player,shim,1.5,1.49,1.794,1.202,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282379350,roundtrip,3,v0.1.10,after hash rejection,shim,1.5,1.51,1.830,1.213,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282379350,roundtrip,4,v0.1.10,after hash rejection,shortcut,1.5,1.49,1.808,1.214,0s yellow,0
+49757057523,153282379350,roundtrip,5,v0.1.11,back on current,shim,1.5,1.50,1.816,1.210,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282379350,roundtrip,6,v0.1.11,before removal,shortcut,1.5,1.48,1.779,1.202,0s yellow,0
+49757057523,153282379350,roundtrip,7,v0.1.11,reinstalled,shim,1.5,1.50,1.796,1.201,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282379350,roundtrip,8,v0.1.11,reinstalled,shortcut,1.5,1.51,1.814,1.201,0s yellow,0
+49757057523,153282377877,timing,1,v0.1.11,fresh current,shim,1.5,1.51,1.817,1.206,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377877,timing,2,v0.1.11,first launch following immediate close,shortcut,1.5,1.51,1.821,1.206,0s yellow,0
+49757057523,153282377877,timing,3,v0.1.11,before removal,shortcut,1.5,1.47,1.769,1.202,0s yellow,0
+49757057523,153282377877,timing,4,v0.1.11,reinstalled,shim,1.5,1.51,1.818,1.203,0s hidden / 5s cyan / 10s hidden,0
+49757057523,153282377877,timing,5,v0.1.11,reinstalled,shortcut,1.5,1.51,1.841,1.219,0s yellow,0
+49757057523,153282377877,timing,6,v0.1.11,sort and close 1,shortcut,1.5,1.49,1.793,1.204,0s yellow,0
+49757057523,153282377877,timing,7,v0.1.11,restart after sort 1,shortcut,1.5,1.48,1.800,1.215,0s yellow,0
+49757057523,153282377877,timing,8,v0.1.11,sort and close 2,shortcut,1.5,1.49,1.791,1.202,0s yellow,0
+49757057523,153282377877,timing,9,v0.1.11,restart after sort 2,shortcut,1.5,1.48,1.787,1.204,0s yellow,0
+49757057523,153282377877,timing,10,v0.1.11,sort and close 3,shortcut,1.5,1.49,1.795,1.206,0s yellow,0
+49757057523,153282377877,timing,11,v0.1.11,restart after sort 3,shortcut,1.5,1.49,1.792,1.204,0s yellow,0
+49757057523,153282377877,timing,12,v0.1.11,sort and close 4,shortcut,1.5,1.49,1.790,1.201,0s yellow,0
+49757057523,153282377877,timing,13,v0.1.11,restart after sort 4,shortcut,1.5,1.50,1.801,1.202,0s yellow,0
+49757057523,153282377877,timing,14,v0.1.11,sort and close 5,shortcut,1.5,1.49,1.792,1.204,0s yellow,0
+49757057523,153282377877,timing,15,v0.1.11,restart after sort 5,shortcut,1.5,1.51,1.821,1.205,0s yellow,0
+49757057523,153282377877,timing,16,v0.1.11,sort and close 6,shortcut,1.5,1.49,1.795,1.205,0s yellow,0
+49757057523,153282377877,timing,17,v0.1.11,restart after sort 6,shortcut,1.5,1.50,1.798,1.201,0s yellow,0
+49757057523,153282377877,timing,18,v0.1.11,sort and close 7,shortcut,1.5,1.50,1.819,1.212,0s yellow,0
+49757057523,153282377877,timing,19,v0.1.11,restart after sort 7,shortcut,1.5,1.47,1.774,1.206,0s yellow,0
+49757057523,153282377877,timing,20,v0.1.11,sort and close 8,shortcut,1.5,1.48,1.794,1.211,0s yellow,0
+49757057523,153282377877,timing,21,v0.1.11,restart after sort 8,shortcut,1.5,1.50,1.797,1.202,0s yellow,0
+49755856042,153278368553,clean,1,v0.1.11,fresh current,shim,1.5,1.51,1.842,1.218,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368553,clean,2,v0.1.11,before removal,shortcut,1.5,1.48,1.774,1.201,0s yellow,0
+49755856042,153278368553,clean,3,v0.1.11,reinstalled,shim,1.5,1.52,1.820,1.201,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368553,clean,4,v0.1.11,reinstalled,shortcut,1.5,1.49,1.806,1.212,0s yellow,0
+49755856042,153278368553,clean,5,v0.1.11,hide after reinstall,shortcut,1.5,1.49,1.787,1.201,0s yellow,0
+49755856042,153278368553,clean,6,v0.1.11,hidden after reinstall,shortcut,1.5,1.47,1.764,1.201,0s yellow,0
+49755856042,153278368553,clean,7,v0.1.11,reopen after reinstall,shim,1.5,1.49,1.786,1.201,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368434,upgrade,1,v0.1.10,fresh old,shim,1.5,1.49,1.795,1.204,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368434,upgrade,2,v0.1.10,old normal restart,shim,1.5,1.50,1.796,1.201,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368434,upgrade,3,v0.1.11,upgraded,shim,1.5,1.50,1.830,1.221,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368434,upgrade,4,v0.1.11,before removal,shortcut,1.5,1.50,1.798,1.202,0s yellow,0
+49755856042,153278368434,upgrade,5,v0.1.11,reinstalled,shim,1.5,1.48,1.777,1.201,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368434,upgrade,6,v0.1.11,reinstalled,shortcut,1.5,1.50,1.825,1.218,0s yellow,0
+49755856042,153278368395,recovery,1,v0.1.10,fresh old,shim,1.5,1.52,1.831,1.202,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368395,recovery,2,v0.1.10,old normal restart,shim,1.5,1.51,1.817,1.202,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368395,recovery,3,v0.1.10,after hash rejection,shim,1.5,1.47,1.763,1.201,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368395,recovery,4,v0.1.10,after hash rejection,shortcut,1.5,1.51,1.841,1.217,0s yellow,0
+49755856042,153278368395,recovery,5,v0.1.11,upgraded,shim,1.5,1.50,1.819,1.215,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368395,recovery,6,v0.1.11,before removal,shortcut,1.5,1.51,1.829,1.213,0s yellow,0
+49755856042,153278368395,recovery,7,v0.1.11,reinstalled,shim,1.5,1.49,1.794,1.204,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368395,recovery,8,v0.1.11,reinstalled,shortcut,1.5,1.50,1.810,1.210,0s yellow,0
+49755856042,153278368555,roundtrip,1,v0.1.11,fresh current,shim,1.5,1.50,1.804,1.206,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368555,roundtrip,2,v0.1.10,panel file unknown to old player,shim,1.5,1.50,1.821,1.216,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368555,roundtrip,3,v0.1.10,after hash rejection,shim,1.5,1.51,1.836,1.215,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368555,roundtrip,4,v0.1.10,after hash rejection,shortcut,1.5,1.50,1.842,1.228,0s yellow,0
+49755856042,153278368555,roundtrip,5,v0.1.11,back on current,shim,1.5,1.48,1.776,1.202,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368555,roundtrip,6,v0.1.11,before removal,shortcut,1.5,1.51,1.822,1.206,0s yellow,0
+49755856042,153278368555,roundtrip,7,v0.1.11,reinstalled,shim,1.5,1.47,1.770,1.202,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278368555,roundtrip,8,v0.1.11,reinstalled,shortcut,1.5,1.50,1.820,1.213,0s yellow,0
+49755856042,153278367978,timing,1,v0.1.11,fresh current,shim,1.5,1.51,1.839,1.217,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278367978,timing,2,v0.1.11,first launch following immediate close,shortcut,1.5,1.48,1.791,1.207,0s yellow,0
+49755856042,153278367978,timing,3,v0.1.11,before removal,shortcut,1.5,1.49,1.816,1.221,0s yellow,0
+49755856042,153278367978,timing,4,v0.1.11,reinstalled,shim,1.5,1.49,1.812,1.214,0s hidden / 5s cyan / 10s hidden,0
+49755856042,153278367978,timing,5,v0.1.11,reinstalled,shortcut,1.5,1.50,1.839,1.223,0s yellow,0
+49755856042,153278367978,timing,6,v0.1.11,sort and close 1,shortcut,1.5,1.51,1.822,1.203,0s yellow,0
+49755856042,153278367978,timing,7,v0.1.11,restart after sort 1,shortcut,1.5,1.50,1.807,1.201,0s yellow,0
+49755856042,153278367978,timing,8,v0.1.11,sort and close 2,shortcut,1.5,1.50,1.822,1.214,0s yellow,0
+49755856042,153278367978,timing,9,v0.1.11,restart after sort 2,shortcut,1.5,1.50,1.798,1.201,0s yellow,0
+49755856042,153278367978,timing,10,v0.1.11,sort and close 3,shortcut,1.5,1.51,1.811,1.202,0s yellow,0
+49755856042,153278367978,timing,11,v0.1.11,restart after sort 3,shortcut,1.5,1.51,1.844,1.221,0s yellow,0
+49755856042,153278367978,timing,12,v0.1.11,sort and close 4,shortcut,1.5,1.46,1.833,1.253,0s yellow,0
+49755856042,153278367978,timing,13,v0.1.11,restart after sort 4,shortcut,1.5,1.50,1.808,1.201,0s yellow,0
+49755856042,153278367978,timing,14,v0.1.11,sort and close 5,shortcut,1.5,1.50,1.817,1.211,0s yellow,0
+49755856042,153278367978,timing,15,v0.1.11,restart after sort 5,shortcut,1.5,1.49,1.812,1.219,0s yellow,0
+49755856042,153278367978,timing,16,v0.1.11,sort and close 6,shortcut,1.5,1.50,1.819,1.212,0s yellow,0
+49755856042,153278367978,timing,17,v0.1.11,restart after sort 6,shortcut,1.5,1.48,1.781,1.201,0s yellow,0
+49755856042,153278367978,timing,18,v0.1.11,sort and close 7,shortcut,1.5,1.49,1.789,1.205,0s yellow,0
+49755856042,153278367978,timing,19,v0.1.11,restart after sort 7,shortcut,1.5,1.50,1.796,1.201,0s yellow,0
+49755856042,153278367978,timing,20,v0.1.11,sort and close 8,shortcut,1.5,1.50,1.810,1.205,0s yellow,0
+49755856042,153278367978,timing,21,v0.1.11,restart after sort 8,shortcut,1.5,1.48,1.788,1.204,0s yellow,0
+49755258657,153276370336,clean,1,v0.1.11,fresh current,shim,1.5,1.50,1.824,1.215,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370336,clean,2,v0.1.11,before removal,shortcut,1.5,1.49,1.796,1.207,0s yellow,0
+49755258657,153276370336,clean,3,v0.1.11,reinstalled,shim,1.5,1.47,1.770,1.202,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370336,clean,4,v0.1.11,reinstalled,shortcut,1.5,1.50,1.799,1.201,0s yellow,0
+49755258657,153276370336,clean,5,v0.1.11,hide after reinstall,shortcut,1.5,1.46,1.763,1.204,0s yellow,0
+49755258657,153276370336,clean,6,v0.1.11,hidden after reinstall,shortcut,1.5,1.50,1.816,1.208,0s yellow,0
+49755258657,153276370336,clean,7,v0.1.11,reopen after reinstall,shim,1.5,1.47,1.769,1.207,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370828,upgrade,1,v0.1.10,fresh old,shim,1.5,1.51,1.821,1.202,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370828,upgrade,2,v0.1.10,old normal restart,shim,1.5,1.51,1.834,1.212,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370828,upgrade,3,v0.1.11,upgraded,shim,1.5,1.49,1.804,1.214,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370828,upgrade,4,v0.1.11,before removal,shortcut,1.5,1.50,1.825,1.216,0s yellow,0
+49755258657,153276370828,upgrade,5,v0.1.11,reinstalled,shim,1.5,1.49,1.787,1.201,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370828,upgrade,6,v0.1.11,reinstalled,shortcut,1.5,1.50,1.805,1.201,0s yellow,0
+49755258657,153276370969,recovery,1,v0.1.10,fresh old,shim,1.5,1.50,1.823,1.212,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370969,recovery,2,v0.1.10,old normal restart,shim,1.5,1.48,1.805,1.216,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370969,recovery,3,v0.1.10,after hash rejection,shim,1.5,1.50,1.816,1.212,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370969,recovery,4,v0.1.10,after hash rejection,shortcut,1.5,1.53,1.870,1.220,0s yellow,0
+49755258657,153276370969,recovery,5,v0.1.11,upgraded,shim,1.5,1.51,1.819,1.202,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370969,recovery,6,v0.1.11,before removal,shortcut,1.5,1.48,1.801,1.215,0s yellow,0
+49755258657,153276370969,recovery,7,v0.1.11,reinstalled,shim,1.5,1.49,1.794,1.201,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370969,recovery,8,v0.1.11,reinstalled,shortcut,1.5,1.50,1.798,1.201,0s yellow,0
+49755258657,153276370909,roundtrip,1,v0.1.11,fresh current,shim,1.5,1.51,1.832,1.215,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370909,roundtrip,2,v0.1.10,panel file unknown to old player,shim,1.5,1.50,1.801,1.202,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370909,roundtrip,3,v0.1.10,after hash rejection,shim,1.5,1.50,1.812,1.204,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370909,roundtrip,4,v0.1.10,after hash rejection,shortcut,1.5,1.51,1.831,1.213,0s yellow,0
+49755258657,153276370909,roundtrip,5,v0.1.11,back on current,shim,1.5,1.51,1.809,1.202,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370909,roundtrip,6,v0.1.11,before removal,shortcut,1.5,1.49,1.795,1.206,0s yellow,0
+49755258657,153276370909,roundtrip,7,v0.1.11,reinstalled,shim,1.5,1.48,1.801,1.216,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370909,roundtrip,8,v0.1.11,reinstalled,shortcut,1.5,1.49,1.795,1.205,0s yellow,0
+49755258657,153276370793,timing,1,v0.1.11,fresh current,shim,1.5,1.49,1.796,1.205,0s yellow / 0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370793,timing,2,v0.1.11,first launch following immediate close,shortcut,1.5,1.48,1.784,1.202,0s yellow,0
+49755258657,153276370793,timing,3,v0.1.11,before removal,shortcut,1.5,1.46,1.761,1.202,0s yellow,0
+49755258657,153276370793,timing,4,v0.1.11,reinstalled,shim,1.5,1.47,1.774,1.206,0s hidden / 5s cyan / 10s hidden,0
+49755258657,153276370793,timing,5,v0.1.11,reinstalled,shortcut,1.5,1.48,1.789,1.205,0s yellow,0
