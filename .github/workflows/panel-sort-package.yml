@@ -1,0 +1,38 @@
+name: Panel sort | wheel and selection in the verified main ZIP
+on:
+  push:
+    branches: ['verify/84-panel-sort-live']
+    paths: ['.github/workflows/panel-sort-package.yml', 'tools/panel-latest.ps1', 'tools/panel-sort/Probe.cs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: [middle, two]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read the exact Windows build from main after PR 83
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49761604291 --repo "$env:GITHUB_REPOSITORY" --name NiconeonMyGo-win-x64 --dir "$env:RUNNER_TEMP/panel-package"
+          if ($LASTEXITCODE) { throw 'Cannot download package' }
+      - name: Validate the source, ZIP and EXE then observe the live panel
+        env:
+          PANEL_CASE: ${{ matrix.folder }}
+        run: ./tools/panel-latest.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: fresh-main-${{ matrix.folder }}
+          path: dist/probe
+          if-no-files-found: warn
+          retention-days: 14
