@@ -1,0 +1,697 @@
+name: Verify Niconeon MyGo v0.1.10 from Scoop PR 71 on Windows
+on:
+  push:
+    branches: ['verify/scoop-niconeon-mygo-0.1.10-pr-71']
+permissions: {}
+jobs:
+  windows:
+    name: Scoop ${{ matrix.mode }} and playback on Windows x64
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/verify/scoop-niconeon-mygo-0.1.10-pr-71' && github.event.deleted == false && github.event.created && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [upgrade, clean]
+    steps:
+      - name: Load offline fixtures and UI tests at the exact release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e93315c8a823f40333c990f6acb7c2b81ea40f24
+          fetch-depth: 6
+          path: player-source
+          persist-credentials: false
+      - name: Get the same Scoop Core as the bucket tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ScoopInstaller/Scoop
+          ref: e6aa3b366bdee8ed138c1e0f7b85192ebdd35d0f
+          path: scoop-root/apps/scoop/current
+          persist-credentials: false
+      - name: Install from the pinned manifest-only bucket PR, verify files and play through niconeon-mygo
+        shell: pwsh
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Requires GitHub-hosted Windows x64' }
+          $env:SCOOP = Join-Path $env:GITHUB_WORKSPACE 'scoop-root'
+          $env:SCOOP_GLOBAL = Join-Path $env:RUNNER_TEMP 'global'
+          $env:SCOOP_CACHE = Join-Path $env:RUNNER_TEMP 'cache-mygo'
+          $env:XDG_CONFIG_HOME = Join-Path $env:RUNNER_TEMP 'config-mygo'
+          New-Item -ItemType Directory -Path "$env:SCOOP\buckets" -Force | Out-Null
+          New-Item -ItemType Directory -Path "$env:SCOOP\shims" -Force | Out-Null
+          $env:PATH = "$env:SCOOP\shims;$env:PATH"
+          $core = Join-Path $env:SCOOP 'apps\scoop\current'
+          $scoop = Join-Path $core 'bin\scoop.ps1'
+          $bucket = Join-Path $env:SCOOP 'buckets\sh4869221b'
+          $pkg = Join-Path $env:SCOOP 'apps\niconeon-mygo'
+          $current = Join-Path $pkg 'current'
+          $shim = Join-Path $env:SCOOP 'shims\niconeon-mygo.exe'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\Scoop Apps\Niconeon MyGo.lnk'
+          if (Test-Path $pkg) { throw 'Unexpected package in clean root' }
+          if (Test-Path $shortcut) { throw 'Unexpected existing shortcut' }
+          if ((git -C $core rev-parse HEAD) -ne 'e6aa3b366bdee8ed138c1e0f7b85192ebdd35d0f') { throw 'Unexpected Scoop core' }
+          $before = '64f7924a920b731a0bc4f7fcfdbb5df2e7b0e403'
+          $after = '98897d733cd31f9d5277d15a565ba41ab08ece6c'
+          $oldBlob = 'b20c96bce543654e345a18daeb92702f65ca6be4'
+          $newBlob = 'd92d50ba9e57edd8c94bc60524dff77a60b7414f'
+          $oldHash = '55eccd57bb8985b5d542b98566c6d45ad3945a9dec257fb6704264ed1ae618e8'
+          $newHash = '7844b680d39daf6fdc167ef8d483f67827b726f008dde8d057f3d05bc850aa9e'
+          $exeHash = '4428e708128463258421530c37c00093de0c90a7b244d1597af8d5f7081d86fa'
+          $demoHash = 'dc59e4145d7a69f5a7137904264b3e83e3eb6ab266948c7cb090b6ed7ae65d21'
+          if ((git -C player-source rev-parse HEAD) -cne 'e93315c8a823f40333c990f6acb7c2b81ea40f24' -or
+              (git -C player-source rev-parse HEAD~4) -cne '3b1a2fa1bf89a21ad30920a40d3280b4e98db091') { throw 'Release ancestry changed' }
+          $chain = @(git -C player-source rev-list --reverse HEAD~4..HEAD)
+          if ($LASTEXITCODE -or ($chain -join ' ') -cne '63d968412a1877d08b260d2aa6afc7bf4087084b a386cdf9ed0ded9e6424ea4e96421a37b7f74f8c ee08aad2ec74280f825c33c3053a8cc776104e18 e93315c8a823f40333c990f6acb7c2b81ea40f24') { throw 'Wrong four-commit release history' }
+          $tagRows = @(git -C player-source ls-remote --tags origin refs/tags/v0.1.9 refs/tags/v0.1.10)
+          if ($LASTEXITCODE -or $tagRows.Count -ne 2 -or
+              $tagRows -cnotcontains "3b1a2fa1bf89a21ad30920a40d3280b4e98db091`trefs/tags/v0.1.9" -or
+              $tagRows -cnotcontains "e93315c8a823f40333c990f6acb7c2b81ea40f24`trefs/tags/v0.1.10") { throw 'Wrong release tags' }
+          Write-Host 'PASS source ancestry and tags on Windows, four commits from v0.1.9 to v0.1.10'
+          $tagRows | ForEach-Object { Write-Host $_ }
+          function Invoke-ScoopCommand {
+              Write-Host "scoop $args"
+              & pwsh -NoProfile -NonInteractive -File $scoop @args
+              if ($LASTEXITCODE -ne 0) { throw "Scoop command failed with $LASTEXITCODE" }
+          }
+          function Confirm-Manifest([string]$Blob) {
+              $path = 'bucket/niconeon-mygo.json'
+              $actual = git -C $bucket rev-parse "HEAD:$path"
+              if ($LASTEXITCODE -or $actual -ne $Blob) { throw "Unexpected manifest $actual" }
+              git -C $bucket diff --exit-code HEAD -- $path
+              if ($LASTEXITCODE) { throw 'Unexpected worktree change' }
+              Write-Host "Bucket $(git -C $bucket rev-parse HEAD), manifest $actual"
+          }
+          function Confirm-Install([string]$Ver,[string]$Hash,[string]$Source) {
+              $m = Get-Content -Raw -LiteralPath "$current\scoop-manifest.json" | ConvertFrom-Json
+              $install = Get-Content -Raw -LiteralPath "$current\scoop-install.json" | ConvertFrom-Json
+              if ($m.version -ne $Ver -or $m.architecture.'64bit'.hash -ne $Hash -or $install.bucket -ne 'sh4869221b' -or $install.architecture -ne '64bit') { throw 'Invalid Scoop installation metadata' }
+              $url = "https://github.com/sh4869221b/niconeon-mygo/releases/download/v$Ver/NiconeonMyGo-$Ver-win-x64.zip"
+              if ($m.architecture.'64bit'.url -cne $url) { throw 'Unexpected release URL' }
+              if ((Get-Content -Raw "$current\SOURCE.txt").Trim() -cne $Source) { throw 'Unexpected SOURCE.txt' }
+              $entry = (Get-Command niconeon-mygo -CommandType Application -ErrorAction Stop).Source
+              if ($entry -ine $shim) { throw "Unexpected shim $entry" }
+              $shimText = (Get-Content -Raw "$env:SCOOP\shims\niconeon-mygo.shim").Trim()
+              $expected = Join-Path $current 'NiconeonMyGo.exe'
+              if ($shimText -ine ('path = "' + $expected + '"')) { throw "Unexpected shim target $shimText" }
+              if (!(Test-Path -LiteralPath $shortcut)) { throw 'Missing start menu shortcut' }
+              $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+              if ($link.TargetPath -ine $expected) { throw "Shortcut points to $($link.TargetPath)" }
+              $archive = @(Get-ChildItem -Path $env:SCOOP_CACHE -File | Where-Object { $_.Name -like ('niconeon-mygo#' + $Ver + '#*.zip') })
+              if ($archive.Count -ne 1 -or (Get-FileHash $archive[0].FullName).Hash -ne $Hash) { throw 'Scoop cache checksum mismatch' }
+              Write-Host "Verified version $Ver, source $Source, archive $Hash, executable shim, Start menu shortcut and 64-bit metadata"
+              if ($Ver -eq '0.1.9' -and (Get-FileHash $expected).Hash -ne 'bf610c7aa20ec52778f8e3f37611e81deb6103b8f50795343bfa4c5dd1bf0d7a') { throw 'Unexpected old binary' }
+              if ($Ver -eq '0.1.10') {
+                  if ((Get-FileHash $expected).Hash -ne $exeHash -or (Get-FileHash "$current\sync.mp4").Hash -ne $demoHash) { throw 'Unexpected executable or demo' }
+                  if (!(Test-Path "$current\NOTICES.md") -or @(Get-ChildItem -File "$current\third_party").Count -ne 13) { throw 'Missing credits' }
+              }
+          }
+          Invoke-ScoopCommand --version
+          Invoke-ScoopCommand config last_update ([DateTime]::Now.ToString('o'))
+          Invoke-ScoopCommand config aria2-enabled false
+          Invoke-ScoopCommand bucket add sh4869221b https://github.com/sh4869221b/scoop-bucket
+          $prRef = 'refs/heads/bucket/niconeon-mygo-0.1.10'
+          if ((git -C $bucket rev-parse origin/master) -cne $before) { throw 'Unexpected bucket base' }
+          git -C $bucket fetch --no-tags origin $prRef
+          if ($LASTEXITCODE -or (git -C $bucket rev-parse FETCH_HEAD) -cne $after) { throw 'Unexpected PR revision' }
+          if ((git -C $bucket rev-parse "$after^") -cne $before) { throw 'Unexpected PR parent' }
+          $prHead = @(git -C $bucket ls-remote origin refs/pull/71/head)
+          if ($LASTEXITCODE -or $prHead.Count -ne 1 -or $prHead[0] -cne "$after`trefs/pull/71/head") { throw 'PR head changed' }
+          git -C $bucket merge-base --is-ancestor $before $after
+          if ($LASTEXITCODE -or (git -C $bucket rev-list --parents -1 $after) -cne "$after $before") { throw 'PR must be a direct single-parent child of the bucket base' }
+          git -C $bucket switch --detach $after
+          if ($LASTEXITCODE -or (git -C $bucket rev-parse HEAD) -cne $after) { throw 'Cannot select the requested PR revision' }
+          Write-Host "Testing PR $prRef at $after against its parent $before"
+          $changed = @(git -C $bucket diff --name-only $before $after)
+          if ($LASTEXITCODE -or $changed.Count -ne 1 -or $changed[0] -cne 'bucket/niconeon-mygo.json') { throw 'Unexpected bucket delta' }
+          Confirm-Manifest $newBlob
+          $prior = git -C $bucket show "${before}:bucket/niconeon-mygo.json" | Out-String
+          $expectedManifest = $prior.Replace('0.1.9','0.1.10').Replace($oldHash,$newHash)
+          $manifestNow = git -C $bucket show "${after}:bucket/niconeon-mygo.json" | Out-String
+          if ($manifestNow -cne $expectedManifest) { throw 'Manifest change exceeds version, URL and hash' }
+          Write-Host 'PASS only the requested version, URL and SHA-256 changed.'
+          # Trust the same pinned source and public ZIP as the actual installation.
+          # The reference EXE is never launched. Verify the CLI shim and the installed Start menu shortcut.
+          Push-Location (Join-Path $env:GITHUB_WORKSPACE 'player-source')
+          try {
+              if ((git rev-parse HEAD) -cne 'e93315c8a823f40333c990f6acb7c2b81ea40f24') { throw 'Wrong player controls' }
+              New-Item -ItemType Directory -Path dist | Out-Null
+              $urlBase = 'https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.10'
+              $fileName = 'NiconeonMyGo-0.1.10-win-x64.zip'
+              Invoke-WebRequest -Uri "$urlBase/$fileName" -OutFile 'dist/NiconeonMyGo-win-x64.zip'
+              Invoke-WebRequest -Uri "$urlBase/SHA256SUMS.txt" -OutFile 'dist/SHA256SUMS.txt'
+              $download = Get-Item 'dist/NiconeonMyGo-win-x64.zip'
+              if ($download.Length -ne 6079140 -or (Get-FileHash $download.FullName).Hash -ne $newHash) { throw 'Invalid public download' }
+              if ((Get-FileHash 'dist/SHA256SUMS.txt').Hash -ne '7262c98f15d5ddc0003a71293f3f66c0c85fca1ab4ca388953bd08f505cce516' -or (Get-Content -Raw 'dist/SHA256SUMS.txt').Trim() -cne "$newHash  $fileName") { throw 'Invalid checksum file' }
+              $candidate = $manifestNow | ConvertFrom-Json
+              $auto = $candidate.autoupdate
+              $autoUrl = $auto.architecture.'64bit'.url.Replace('$version', $candidate.version)
+              $hashUrl = $auto.hash.url.Replace('$version', $candidate.version)
+              if ($candidate.version -cne '0.1.10' -or $candidate.checkver -cne 'github' -or
+                  $autoUrl -cne "$urlBase/$fileName" -or $hashUrl -cne "$urlBase/SHA256SUMS.txt") { throw 'Unexpected autoupdate URLs' }
+              $pattern = $auto.hash.regex.Replace('$sha256','([A-Fa-f0-9]{64})').Replace('$basename',[regex]::Escape($fileName))
+              $sumMatches = [regex]::Matches((Get-Content -Raw -LiteralPath 'dist/SHA256SUMS.txt'),$pattern)
+              if ($sumMatches.Count -ne 1 -or $sumMatches[0].Groups[1].Value -cne $newHash) { throw 'Wrong autoupdate checksum match' }
+              Write-Host "PASS version $($candidate.version), autoupdate URLs and SHA-256 extracted by manifest regex: $newHash"
+              . ./tools/smoke.ps1 -PrepareOnly
+              . ./tools/preset-smoke.ps1 -KeysOnly
+          } finally {
+              Pop-Location
+          }
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne $exeHash) { throw 'Unexpected reference executable' }
+          $referenceFiles = @(
+              'NiconeonMyGo.exe', 'SOURCE.txt', 'sync.mp4', 'README.md', 'NOTICES.md'
+              Get-ChildItem -LiteralPath "$folder\third_party" -File | ForEach-Object { 'third_party\' + $_.Name }
+          )
+          if ($referenceFiles.Count -ne 18) { throw 'Wrong file count in reference' }
+          function Confirm-AllFiles {
+              foreach ($relative in $referenceFiles) {
+                  $refHash = (Get-FileHash -LiteralPath (Join-Path $folder $relative)).Hash
+                  $installedHash = (Get-FileHash -LiteralPath (Join-Path $current $relative)).Hash
+                  if ($refHash -ne $installedHash) { throw "Unexpected installed content in $relative" }
+              }
+              Write-Host 'PASS all 18 installed files match the public ZIP, including README, SOURCE, credits, demo and EXE.'
+          }
+          $scratch = Join-Path $env:RUNNER_TEMP '検証用 動画'
+          New-Item -Path $scratch -ItemType Directory | Out-Null
+          $profileFolder = Join-Path $scratch '新規プロファイル'
+          New-Item -ItemType Directory -Path "$profileFolder\Local" -Force | Out-Null
+          $settingsPath = Join-Path $profileFolder 'NiconeonMyGo\settings.json'
+          if (Test-Path -LiteralPath $settingsPath) { throw 'Unexpected player settings' }
+          $volume = if ($env:MODE -eq 'upgrade') { 37 } else { 50 }
+          $oldExe = 'bf610c7aa20ec52778f8e3f37611e81deb6103b8f50795343bfa4c5dd1bf0d7a'
+          function Invoke-MyGoSession([string]$mode,[string]$testHash,[string]$inputMode,[scriptblock]$Exercise) {
+              $profileBefore = $env:APPDATA
+              $localBefore = $env:LOCALAPPDATA
+              $env:APPDATA = $profileFolder
+              $env:LOCALAPPDATA = Join-Path $profileFolder 'Local'
+              $launch = @{ FilePath = (Get-Command niconeon-mygo -CommandType Application).Source; WorkingDirectory = $scratch; PassThru = $true }
+              if ($launch.FilePath -ine $shim) { throw 'The command no longer resolves to the Scoop shim' }
+              if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Unexpected running player' }
+              $entryKind = 'Scoop shim'
+              switch ($inputMode) {
+                  'shortcut' {
+                      if ($testHash -ne $exeHash -or !(Test-Path -LiteralPath $shortcut)) { throw 'Invalid Start menu target' }
+                      $launch.FilePath = $shortcut
+                      $entryKind = 'Start menu shortcut'
+                      $title = [IO.Path]::GetFileName($clip)
+                  }
+                  'start' { $title = 'sync.mp4' }
+                  'silent' { $title = [IO.Path]::GetFileName($clip); $launch.ArgumentList = ('--demo "{0}"' -f $clip) }
+                  'local' { $title = [IO.Path]::GetFileName($clip); $launch.ArgumentList = ('"{0}"' -f $clip) }
+                  default { throw 'Unknown test mode' }
+              }
+              Write-Host "Launching niconeon-mygo $($launch.ArgumentList) via $entryKind in $env:MODE ($mode)"
+              $app = $watch = $launcher = $null
+              try {
+                  $launcher = Start-Process @launch
+                  $timer = [Diagnostics.Stopwatch]::StartNew()
+                  do {
+                      $active = @(Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pkg\*" })
+                      if ($active.Count -eq 1) { $app = $active[0]; break }
+                      Start-Sleep -Milliseconds 100
+                  } while ($timer.Elapsed.TotalSeconds -lt 20)
+                  if ($null -eq $app) { throw "$entryKind did not launch the installed EXE" }
+                  $playerHandle = $app.SafeHandle
+                  if ($playerHandle.IsInvalid) { throw 'Invalid player process handle' }
+                  $watch = [TrialPicker]::Watch($app)
+                  if ((Get-FileHash -LiteralPath $app.Path).Hash -ne $testHash) { throw 'Wrong running binary' }
+                  $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
+                  $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+                  if ($inputMode -eq 'shortcut') {
+                      if ((Get-OfflineState) -ne 'On') { throw 'Shortcut lost the saved offline setting' }
+                      Select-LocalSample '動画を開く' $clip
+                  }
+                  if ($inputMode -eq 'start') {
+                      if ($testHash -ne $exeHash) { throw 'Wrong version for new menu test' }
+                      Invoke-PlayerMenuItem '同期デモ'
+                  }
+                  Wait-ForControl {
+                      if ($app.MainWindowTitle.Contains('再生エラー')) { throw "Playback failed in $mode" }
+                      if ($app.MainWindowTitle.Contains($title) -and $app.MainWindowTitle.Contains('再生中')) { $true }
+                  } "playing $title" | Out-Null
+                  if ($inputMode -in 'local', 'shortcut') {
+                      Wait-ForSwitch $clip
+                  } else {
+                      Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'offline cues' | Out-Null
+                  }
+                  if ((Get-PlayerRange '音量').Current.Value -ne $volume) { throw "Wrong restored volume in $mode" }
+                  Write-Host "PID $($app.Id) $mode $($app.MainWindowTitle) through Scoop. Volume $volume%, SHA256 $testHash"
+                  & $Exercise
+                  if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Player did not exit normally' }
+                  if ($null -eq $app.ExitCode -or $app.ExitCode -ne 0) { throw "Unexpected player exit $($app.ExitCode)" }
+                  Write-Host "PASS $env:MODE $mode via $entryKind, exit code 0."
+              } finally {
+                  if ($watch) { $watch.Dispose() }
+                  if ($app) {
+                      if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+                      $app.Dispose()
+                  }
+                  if ($launcher) { $launcher.Dispose() }
+                  $env:APPDATA = $profileBefore
+                  $env:LOCALAPPDATA = $localBefore
+              }
+          }
+          function Confirm-Settings([int]$rate, [string]$presets = '', [int]$size = 26, [bool]$hidden = $false, [bool]$offline = $false) {
+              $saved = [IO.File]::ReadAllText($settingsPath) | ConvertFrom-Json
+              if ($saved.version -ne 1 -or $saved.playbackRatePercent -ne $rate -or $saved.volumePercent -ne $volume -or
+                  ($saved.playbackRatePresetsPercent -join ',') -cne $presets -or [bool]$saved.danmakuHidden -ne $hidden -or [bool]$saved.offline -ne $offline -or
+                  ($size -eq 26 -and $null -ne $saved.danmakuFontSize) -or ($size -ne 26 -and $saved.danmakuFontSize -ne $size)) {
+                  throw "Unexpected preferences $($saved | ConvertTo-Json -Compress)"
+              }
+              if (Get-ChildItem -Force -LiteralPath (Split-Path $settingsPath) -Filter '.settings-*.tmp') { throw 'Temporary settings file left behind' }
+              Write-Host "PASS stored settings $($saved | ConvertTo-Json -Compress)"
+          }
+          function Confirm-NoWrite {
+              if ($env:MODE -eq 'upgrade') {
+                  if ((Get-FileHash -LiteralPath $settingsPath).Hash -cne $originalHash -or [IO.File]::GetLastWriteTimeUtc($settingsPath) -ne $originalTime) { throw 'Saved v0.1.9 preferences changed during update or first playback' }
+                  Write-Host "PASS v0.1.9 preferences unchanged including time and SHA256 $originalHash"
+              } elseif (Test-Path -LiteralPath $settingsPath) { throw 'Clean playback wrote unsolicited settings' }
+          }
+          # UI automation and pixel sampling helpers from the pinned player tests.
+          function Set-CommentSize([int]$From, [string]$To, [switch]$Invalid) {
+              Invoke-PlayerMenuItem "文字サイズ $From"
+              Use-SettingsWindow {
+                  $field = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'font size input'
+                  $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                  if ($value.Current.Value -cne "$From") { throw 'Wrong current size in editor' }
+                  if ($To -eq 'reset') {
+                      Invoke-PlayerButton '既定値に戻す（26）'
+                  } else {
+                      $value.SetValue($To)
+                      Wait-ForControl { if ($value.Current.Value -ceq $To) { $true } } 'typed size' | Out-Null
+                      Invoke-PlayerButton '適用'
+                      if ($Invalid) {
+                          Wait-ForControl { Find-NamedElement $window '範囲内の半角整数を入力してください。' } 'invalid size' | Out-Null
+                      }
+                  }
+              }
+              if ($To -eq 'reset') { $To = '26' } elseif ($Invalid) { $To = "$From" }
+              Test-PlayerMenuItem "文字サイズ $To"
+          }
+
+          # The bottom quarter of the movie has no white pixels. Only the demo's
+          # bottom captions are white there. Exclude the padded control bar below.
+          function Get-CaptionBounds {
+              $b = $window.Current.BoundingRectangle
+              $play = (Find-NamedElement $window '再生').Current.BoundingRectangle
+              $top = (Find-NamedElement $window '開く').Current.BoundingRectangle.Bottom
+              $bottom = [int]($play.Top - $play.Width * 10/90)
+              $w = [int]($b.Width * 0.9)
+              $h = [int](($bottom - $top)/4)
+              $image = [Drawing.Bitmap]::new($w, $h)
+              $graphics = [Drawing.Graphics]::FromImage($image)
+              try {
+                  $graphics.CopyFromScreen([int]($b.X + ($b.Width-$w)/2), $bottom-$h, 0, 0, $image.Size)
+                  $left = $w
+                  $first = $h
+                  $right = $last = -1
+                  for ($y = 0; $y -lt $h; $y++) {
+                      for ($x = 0; $x -lt $w; $x++) {
+                          $p = $image.GetPixel($x, $y)
+                          if ($p.R -le 200 -or $p.G -le 200 -or $p.B -le 200) { continue }
+                          if ($x -lt $left) { $left = $x }
+                          if ($x -gt $right) { $right = $x }
+                          if ($y -lt $first) { $first = $y }
+                          $last = $y
+                      }
+                  }
+                  if ($right -gt $left -and $last -gt $first) {
+                      return [pscustomobject]@{ Width=$right-$left+1; Height=$last-$first+1; Top=$bottom-$h+$first; Center=($left+$right-$w)/2 }
+                  }
+              } finally {
+                  $graphics.Dispose()
+                  $image.Dispose()
+              }
+          }
+
+          function Measure-Caption([int]$At, [int]$Size, $Reference, [double]$Ratio = 1, [switch]$Seek) {
+              $position = Get-PlayerRange '再生位置'
+              $kind = @{5='normal'; 10='big'; 15='small'}[$At]
+              # Confirm the movie counter on each seek. Stay on that same paused
+              # frame for edits: at size 39 a white scrolling cue can cover part of 05.
+              if ($Seek) {
+                  $position.SetValue($At)
+                  Wait-ForControl { if ([Math]::Abs($position.Current.Value - $At) -le 0.02) { $true } } "seek to ${At}s" | Out-Null
+              }
+              # UIA SetValue focuses the seek slider. Its white keyboard hint sits
+              # over the caption. Move focus to the checkbox without toggling it.
+              $toggle = Wait-ForControl { Find-NamedElement $window '弾幕' } 'overlay checkbox'
+              $toggle.SetFocus()
+              Wait-ForControl { if ($toggle.Current.HasKeyboardFocus) { $true } } 'focus away from the slider' | Out-Null
+              $sample = @{}
+              try {
+                  $box = Wait-ForControl {
+                      $sample.Position = $position.Current.Value
+                      if (!$app.MainWindowTitle.Contains('一時停止') -or [Math]::Abs($sample.Position - $At) -gt 0.02) { return }
+                      $picture = $sample.Picture = Get-PictureSamples
+                      $caption = $sample.Caption = Get-CaptionBounds
+                      if (($Seek -and $picture.Counter -ne $At) -or $picture.White -lt 30 -or
+                          ($picture.Cyan -gt 0) -ne ($At -eq 5) -or ($picture.Yellow -gt 0) -ne ($At -eq 10)) { return }
+                      if (!$caption -or $caption.Width -lt 50 -or $caption.Height -lt 6 -or [Math]::Abs($caption.Center) -gt 12) { return }
+                      if ($Reference -and ([Math]::Abs($caption.Width/$Reference.Width - $Ratio) -gt 0.08 -or
+                          [Math]::Abs($caption.Height - $Reference.Height*$Ratio) -gt 4)) { return }
+                      $caption
+                  } "paused $kind caption at ${At}s size $Size, ratio $Ratio" 8
+              } catch {
+                  Write-Host ("Last paused sample " + ($sample | ConvertTo-Json -Compress))
+                  throw
+              }
+              Write-Host ("PID {0} paused {1}s, size {2} {3}: {4}x{5} px, top={6}, offset from center={7}" -f
+                  $app.Id, $At, $Size, $kind, $box.Width, $box.Height, $box.Top, $box.Center)
+              return $box
+          }
+
+          function Test-PrimaryControls([string]$PlayLabel) {
+              $bounds = $window.Current.BoundingRectangle
+              foreach ($name in '開く',$PlayLabel,'再生位置','再生速度','音量','消音','弾幕','メニュー') {
+                  # Native window bounds can update before MyGo commits the new layout.
+                  Wait-ForControl {
+                      $item = Find-NamedElement $window $name
+                      $r = $item.Current.BoundingRectangle
+                      if ($item.Current.IsEnabled -and $r.Width -ge 10 -and $r.Height -ge 10 -and $bounds.Contains($r)) { $true }
+                  } "usable $name in $bounds" 5 | Out-Null
+              }
+              foreach ($name in '動画ID','コメントを開く','文字サイズ 26','速度を編集','本文フィルター','コメント一覧・NGユーザー','設定','オフラインモード') {
+                  if (Find-NamedElement $window $name) { throw "Auxiliary control outside menu: $name" }
+              }
+              Write-Output "Main controls inside $bounds, auxiliary commands hidden"
+          }
+
+          # Win32 message delivery can finish before MyGo builds the next frame.
+          # Wait for the popup's selection, distinct from the committed trigger value.
+          $optionType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+              [Windows.Automation.ControlType]::ListItem)
+          function Wait-PresetHighlight([string]$Label) {
+              $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Label)
+              $match = [Windows.Automation.AndCondition]::new($optionType, $name)
+              Wait-ForControl {
+                  $option = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $match)
+                  if ($option -and $option.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) {
+                      return $true
+                  }
+              } "highlight on $Label" | Out-Null
+              Write-Output "Keyboard highlight $Label"
+          }
+
+          function Wait-PresetValue([string]$Name, [string]$Expected) {
+              Wait-ForControl {
+                  $item = Find-NamedElement $window $Name
+                  if ($item -and $item.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $Expected) {
+                      return $item
+                  }
+              } "$Name = $Expected"
+          }
+
+          function Test-PresetMenu([string]$Current, [string]$Expected, [switch]$ChooseEnd) {
+              $selector = Wait-PresetValue '再生速度' $Current
+              $selector.SetFocus()
+              Wait-PresetFocus '再生速度'
+              Send-PresetKey Space
+              $options = Wait-ForControl {
+                  $items = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $optionType)
+                  if ($items.Count) { return ($items | ForEach-Object { $_.Current.Name }) -join ' ' }
+              } 'speed options'
+              Write-Output "Keyboard selector $Current, ordered options [$options]"
+              if ($options -cne $Expected) { throw "Expected [$Expected]" }
+              if ($ChooseEnd) {
+                  Send-PresetKey End
+                  Wait-PresetHighlight '2×'
+                  Wait-PresetValue '再生速度' $Current | Out-Null
+                  Send-PresetKey Enter
+                  Wait-PresetValue '再生速度' '2×' | Out-Null
+              } else {
+                  Send-PresetKey Escape
+              }
+              Wait-ForControl {
+                  if ($selector.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq 'Collapsed') { $true }
+              } 'closed selector' | Out-Null
+          }
+
+          function Submit-Preset([string]$Text) {
+              $field = Wait-ForControl { Find-NamedElement $window '追加する速度' } 'preset input'
+              $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
+              Wait-PresetValue '追加する速度' $Text | Out-Null
+              Wait-PresetFocus '追加する速度'
+              Send-PresetKey Enter
+          }
+
+          function Pause-PresetPlayer {
+              Invoke-PlayerButton '一時停止'
+              Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'paused editor test' | Out-Null
+              return (Get-PlayerRange '再生位置').Current.Value
+          }
+
+          function Resume-PresetPlayer([double]$Position) {
+              $app.Refresh()
+              $after = (Get-PlayerRange '再生位置').Current.Value
+              if (!$app.MainWindowTitle.Contains('一時停止') -or [Math]::Abs($after - $Position) -gt 0.02) {
+                  throw "Edit moved or resumed the paused video: $Position to $after"
+              }
+              Write-Output "Paused edit retained media time $after"
+              Invoke-PlayerButton '再生'
+              Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume after editing' | Out-Null
+          }
+
+          $factory = '0.5× 0.75× 1× 1.25× 1.5× 1.75× 2×'
+          $added = '0.5× 0.75× 1× 1.15× 1.25× 1.5× 1.75× 2×'
+          $custom = '50,75,100,115,125,150,175,200'
+
+          function Save-PlayerPreferences([string]$Version, [string]$Hash) {
+              Invoke-MyGoSession "custom settings in v$Version" $Hash 'local' {
+                  Test-DanmakuState 'On'
+                  Test-PlaybackSpeed 'Before editing' 1
+                  $at = Pause-PresetPlayer
+                  Test-PresetMenu '1×' $factory
+                  Invoke-PlayerMenuItem '速度を編集'
+                  Use-SettingsWindow { Submit-Preset '1.15' }
+                  Test-PresetMenu '1.15×' $added
+                  Set-CommentSize 26 '39'
+                  Switch-Danmaku 'Off'
+                  Resume-PresetPlayer $at
+                  Test-PlaybackSpeed "v$Version new preset" 1.15 0.08
+              }
+              Confirm-Settings 115 $custom 39 $true
+          }
+          function Confirm-CurrentPlayer([string]$State, [string]$Visibility, [int]$Size) {
+              if ((Get-OfflineState) -ne $State) { throw "Expected offline $State in the player menu" }
+              Test-DanmakuState $Visibility
+              Test-PlayerMenuItem "文字サイズ $Size"
+              Write-Host "PASS installed player menu, offline $State, comments $Visibility, size $Size"
+          }
+          function Switch-Density([string]$Expected) {
+              Invoke-PlayerMenuItem '設定'
+              Use-SettingsWindow {
+                  $box = Find-NamedElement $window 'コメント密度'
+                  $toggle = $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                  if ($toggle.Current.ToggleState -eq $Expected) { throw "Density already $Expected" }
+                  $toggle.Toggle()
+                  Wait-ForControl { if ($toggle.Current.ToggleState -eq $Expected) { $true } } "density $Expected" | Out-Null
+              }
+              Test-DanmakuState 'Off'
+              if ((Get-PlayerRange '再生位置').Current.Value -ne 0) { throw 'Settings moved the paused movie' }
+          }
+
+          function Confirm-SettingsWindow([string]$State, [string]$Visibility, [int]$Size, [string]$Density = 'On') {
+              Test-PrimaryControls '一時停止'
+              $bounds = $window.Current.BoundingRectangle
+              [TrialDrop]::RightClick($app.Id, $bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
+              $item = Wait-ForControl { Find-NamedElement $window '設定' } 'settings on right-click'
+              $r = $item.Current.BoundingRectangle
+              [TrialDrop]::Pointer($app.Id, $r.X + $r.Width/2, $r.Y + $r.Height/2, $r.X + $r.Width/2, $r.Y + $r.Height/2)
+              Wait-PlayerMenuClosed
+              Use-SettingsWindow {
+                  $font = Wait-ForControl { Find-NamedElement $window '標準文字サイズ' } 'size field'
+                  $mark = (Find-NamedElement $window '弾幕を表示').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                  $offline = (Find-NamedElement $window 'オフラインモード').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                  if ($offline.Current.ToggleState -ne $State -or $mark.Current.ToggleState -ne $Visibility -or
+                      $font.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne "$Size") {
+                      throw 'Independent settings window does not reflect player preferences'
+                  }
+                  $densityBox = (Find-NamedElement $window 'コメント密度').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                  if ($densityBox.Current.ToggleState -ne $Density) { throw "Expected heatmap $Density" }
+                  Write-Host "PASS right-click > settings > comment density $Density, comments $Visibility, offline $State"
+                  Write-Host "PASS right-click settings HWND $handle owned by player HWND $ownerHandle, offline $State, comments $Visibility, size $Size"
+              }
+          }
+
+          if ($env:MODE -eq 'upgrade') {
+              git -C $bucket switch --detach $before
+              if ($LASTEXITCODE) { throw 'Old revision checkout failed' }
+              Confirm-Manifest $oldBlob
+              Invoke-ScoopCommand install sh4869221b/niconeon-mygo
+              Confirm-Install '0.1.9' $oldHash '3b1a2fa1bf89a21ad30920a40d3280b4e98db091'
+              # Seed only the non-default starting volume. The previous EXE writes the preferences under test.
+              New-Item -ItemType Directory -Path (Split-Path $settingsPath) -Force | Out-Null
+              [IO.File]::WriteAllText($settingsPath, '{"version":1,"volumePercent":37,"playbackRatePercent":100}')
+              Save-PlayerPreferences '0.1.9' $oldExe
+              Invoke-MyGoSession 'enable offline in v0.1.9 before updating' $oldExe 'local' {
+                  Confirm-CurrentPlayer 'Off' 'Off' 39
+                  Invoke-PlayerMenuItem 'オフラインモード'
+                  Confirm-CurrentPlayer 'On' 'Off' 39
+              }
+              Confirm-Settings 115 $custom 39 $true $true
+              Invoke-MyGoSession 'disable comment density in v0.1.9' $oldExe 'silent' {
+                  $null = Pause-AtStart -Exact
+                  Switch-Density 'Off'
+              }
+              if ((Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json).commentDensityHidden -ne $true) { throw 'Baseline did not save the hidden heatmap' }
+              Confirm-Settings 115 $custom 39 $true $true
+              $oldZip = @(Get-ChildItem -Path $env:SCOOP_CACHE -File | Where-Object { $_.Name -like 'niconeon-mygo#0.1.9#*.zip' })
+              if ($oldZip.Count -ne 1 -or (Get-FileHash -LiteralPath $oldZip[0].FullName).Hash -ine $oldHash) { throw 'Wrong v0.1.9 archive' }
+              $oldSums = Join-Path $env:RUNNER_TEMP '0.1.9-SHA256SUMS.txt'
+              Invoke-WebRequest -Uri 'https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.9/SHA256SUMS.txt' -OutFile $oldSums
+              if ((Get-FileHash -LiteralPath $oldSums).Hash -ine 'bba3f348d464d9e6378cc0ba10c7f1b2de2c981fc3be96ae3dbae5eccff63789' -or (Get-Content -Raw -LiteralPath $oldSums).Trim() -cne "$oldHash  NiconeonMyGo-0.1.9-win-x64.zip") { throw 'Wrong v0.1.9 checksums' }
+              Write-Host 'PASS v0.1.9 control archive and release checksum file verified.'
+              $originalHash = (Get-FileHash -LiteralPath $settingsPath).Hash
+              $originalTime = [IO.File]::GetLastWriteTimeUtc($settingsPath)
+              git -C $bucket switch --detach $after
+              if ($LASTEXITCODE) { throw 'PR checkout failed' }
+              Confirm-Manifest $newBlob
+              Invoke-ScoopCommand update niconeon-mygo
+          } elseif ($env:MODE -eq 'clean') {
+              Invoke-ScoopCommand install sh4869221b/niconeon-mygo
+          } else { throw 'Unexpected test mode' }
+          Confirm-Install '0.1.10' $newHash 'e93315c8a823f40333c990f6acb7c2b81ea40f24'
+          Confirm-AllFiles
+          Confirm-NoWrite
+          Invoke-ScoopCommand list niconeon-mygo
+          $fileInfo = (Get-Item -LiteralPath "$current\NiconeonMyGo.exe").VersionInfo
+          Write-Host "Package version 0.1.10, FileVersion=[$($fileInfo.FileVersion)], ProductVersion=[$($fileInfo.ProductVersion)]"
+          if ($fileInfo.ProductVersion -and $fileInfo.ProductVersion -notin '0.1.10','0.1.10.0','v0.1.10') { throw 'Wrong binary version' }
+          $signature = Get-AuthenticodeSignature -LiteralPath "$current\NiconeonMyGo.exe"
+          if ($signature.Status -ne 'NotSigned') { throw "Unexpected signature status $($signature.Status)" }
+          Write-Host "Public ZIP $($download.Length) bytes, $newHash. Signature $($signature.Status)."
+
+          Invoke-MyGoSession 'first v0.1.10 playback' $exeHash 'start' {
+              if ($env:MODE -eq 'upgrade') {
+                  Confirm-CurrentPlayer 'On' 'Off' 39
+                  Confirm-SettingsWindow 'On' 'Off' 39 'Off'
+                  Test-PlaybackSpeed 'Restored v0.1.9 speed' 1.15 0.08
+                  $null = Pause-AtStart -Exact
+                  Test-SeekPicture 0 'hidden'
+                  Test-PresetMenu '1.15×' $added
+              } else {
+                  Confirm-CurrentPlayer 'Off' 'On' 26
+                  Confirm-SettingsWindow 'Off' 'On' 26
+                  Test-PlaybackSpeed 'Clean install speed' 1
+                  $null = Pause-AtStart -Exact
+                  Test-SeekPicture 0 'yellow'
+                  Test-PresetMenu '1×' $factory
+              }
+          }
+          Confirm-NoWrite
+          if ($env:MODE -eq 'upgrade') {
+              Invoke-MyGoSession 'restore comment density after checking inherited settings' $exeHash 'silent' {
+                  $null = Pause-AtStart -Exact
+                  Switch-Density 'On'
+              }
+              if ($null -ne (Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json).commentDensityHidden) { throw 'Density was not restored' }
+          }
+          if ($env:MODE -eq 'clean') { Save-PlayerPreferences '0.1.10' $exeHash }
+          Confirm-Settings 115 $custom 39 $true ($env:MODE -eq 'upgrade')
+
+          Invoke-MyGoSession 'check offline on a local video without an ID' $exeHash 'local' {
+              if ($env:MODE -eq 'clean') {
+                  Confirm-CurrentPlayer 'Off' 'Off' 39
+                  Invoke-PlayerMenuItem 'オフラインモード'
+              }
+              Confirm-CurrentPlayer 'On' 'Off' 39
+              Wait-ForControl { Find-NamedElement $window 'オフライン' } 'offline indicator' | Out-Null
+              Test-PlaybackSpeed 'Uninterrupted after enabling offline' 1.15 0.08
+              Send-LocalDrop $replacement
+              Wait-ForSwitch $replacement
+              Test-DanmakuState 'Off'
+              Test-PlaybackSpeed 'Offline after file switch' 1.15 0.08
+          }
+          Confirm-Settings 115 $custom 39 $true $true
+
+          Invoke-MyGoSession 'save hidden heatmap with danmaku off' $exeHash 'silent' {
+              $null = Pause-AtStart -Exact
+              Switch-Density 'Off'
+          }
+          if ((Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json).commentDensityHidden -ne $true) { throw 'Did not save hidden heatmap' }
+          Confirm-Settings 115 $custom 39 $true $true
+          Invoke-MyGoSession 'check heatmap after restart and restore' $exeHash 'silent' {
+              Confirm-SettingsWindow 'On' 'Off' 39 'Off'
+              $null = Pause-AtStart -Exact
+              Switch-Density 'On'
+          }
+          if ($null -ne (Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json).commentDensityHidden) { throw 'Expected omitted heatmap setting after restoring' }
+          Confirm-Settings 115 $custom 39 $true $true
+          Write-Host 'PASS heatmap off, restart, on, with independent danmaku and offline preferences.'
+          Invoke-MyGoSession 'restart offline with all saved preferences' $exeHash 'silent' {
+              Confirm-CurrentPlayer 'On' 'Off' 39
+              Test-PlaybackSpeed 'Retained offline speed' 1.15 0.08
+              $pos = Pause-AtStart -Exact
+              Test-SeekPicture 0 'hidden'
+              Test-PresetMenu '1.15×' $added
+              $pos.SetValue(5)
+              Test-SeekPicture 5 'hidden'
+              Switch-Danmaku 'On'
+              $larger = Measure-Caption 5 39
+              Set-CommentSize 39 'reset'
+              $normal = Measure-Caption 5 26 $larger (26/39)
+              if ($normal.Top -le $larger.Top) { throw 'Expected lower caption after resetting size' }
+          }
+          Confirm-Settings 115 $custom 26 $false $true
+
+          Invoke-MyGoSession 'final offline restart with visible captions' $exeHash 'local' {
+              Confirm-SettingsWindow 'On' 'On' 26
+              Confirm-CurrentPlayer 'On' 'On' 26
+              Test-PlaybackSpeed 'Final restart' 1.15 0.08
+              Test-PresetMenu '1.15×' $added
+          }
+          Confirm-Settings 115 $custom 26 $false $true
+          $finalHash = (Get-FileHash -LiteralPath $settingsPath).Hash
+          $finalTime = [IO.File]::GetLastWriteTimeUtc($settingsPath)
+          Invoke-MyGoSession 'open a local video via the installed shortcut' $exeHash 'shortcut' {
+              Confirm-CurrentPlayer 'On' 'On' 26
+              Test-PlaybackSpeed 'Start menu playback' 1.15 0.08
+              Test-PresetMenu '1.15×' $added
+          }
+          if ((Get-FileHash -LiteralPath $settingsPath).Hash -cne $finalHash -or [IO.File]::GetLastWriteTimeUtc($settingsPath) -ne $finalTime) { throw 'Shortcut playback rewrote settings' }
+          Confirm-Settings 115 $custom 26 $false $true
+          Write-Host "PASS Start menu link opened the installed EXE and the native file picker. Saved settings unchanged: $finalHash"
+          if ((Test-Path "$profileFolder\NiconicoDesktopMyGo") -or (Test-Path "$profileFolder\Niconeon")) { throw 'Legacy profile created' }
+          Confirm-Manifest $newBlob
+          Confirm-Install '0.1.10' $newHash 'e93315c8a823f40333c990f6acb7c2b81ea40f24'
+          Confirm-AllFiles
+          Write-Host "PASS Scoop $env:MODE via shim on Windows x64. Playback speed, presets, visibility, font size, offline mode, file switch and restarts."
+      - name: Test the file panel and playback on the installed Windows EXE
+        shell: pwsh
+        working-directory: player-source
+        env:
+          SCOOP_TEST_MODE: ${{ matrix.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Requires GitHub-hosted Windows x64' }
+          $env:SCOOP = Join-Path $env:GITHUB_WORKSPACE 'scoop-root'
+          $installed = Join-Path $env:SCOOP 'apps\niconeon-mygo\current'
+          if ((git rev-parse HEAD) -cne 'e93315c8a823f40333c990f6acb7c2b81ea40f24') { throw 'Wrong source' }
+          if ((Get-FileHash -LiteralPath 'dist/NiconeonMyGo-win-x64.zip').Hash -ine '7844b680d39daf6fdc167ef8d483f67827b726f008dde8d057f3d05bc850aa9e') { throw 'Reference ZIP changed' }
+          if ((Get-Content -Raw "$installed\SOURCE.txt").Trim() -cne (git rev-parse HEAD)) { throw 'Unexpected installed source revision' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE) { throw 'Tracked files changed' }
+          # Unpack synthetic movies and UI helpers into a temporary directory. Run only the Scoop-installed executable.
+          . ./tools/smoke.ps1 -PrepareOnly
+          $profileDir = Join-Path $folder 'panel-profiles'
+          New-Item -ItemType Directory -Path $profileDir | Out-Null
+          $exe = Join-Path $installed 'NiconeonMyGo.exe'
+          $panelClip = Join-Path $installed 'sync.mp4'
+          $expected = '4428e708128463258421530c37c00093de0c90a7b244d1597af8d5f7081d86fa'
+          if ((Get-FileHash -LiteralPath $exe).Hash -ine $expected) { throw 'Unexpected installed executable' }
+          if ((Get-FileHash -LiteralPath $panelClip).Hash -ine 'dc59e4145d7a69f5a7137904264b3e83e3eb6ab266948c7cb090b6ed7ae65d21') { throw 'Unexpected installed demo' }
+          if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Player still running' }
+          Write-Host "Testing $env:SCOOP_TEST_MODE on the installed player $exe, SHA-256 $expected"
+          . ./tools/menu-smoke.ps1
+          . ./tools/file-panel-smoke.ps1
+          . ./tools/folder-smoke.ps1
+          . ./tools/file-playback-smoke.ps1
+          if ((Get-FileHash -LiteralPath $exe).Hash -ine $expected -or $exe -ine (Join-Path $installed 'NiconeonMyGo.exe')) { throw 'Installed executable changed' }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE) { throw 'Tracked files changed' }
+          Write-Host "PASS installed menu, panel, navigation, sorting, selection, Enter, right click, rejected video, OLE drop and live rate change in $env:SCOOP_TEST_MODE."
