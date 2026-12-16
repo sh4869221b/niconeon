@@ -16,7 +16,7 @@ function Get-FilePanel([string]$Opener = '開く') {
 function Test-PanelLayout([string]$Stage, [string]$Play, [string]$Mute) {
     $panel = Get-FilePanel
     $bounds = $window.Current.BoundingRectangle
-    foreach ($name in '開く','弾幕','メニュー',$Play,'再生位置','再生速度',$Mute,'音量') {
+    foreach ($name in '開く','弾幕','メニュー',$Play,'再生位置','再生速度',$Mute,'音量','全画面にする') {
         $item = Find-NamedElement $window $name
         $r = $item.Current.BoundingRectangle
         if (!$item.Current.IsEnabled -or !$bounds.Contains($r) -or $r.Left -le $panel.Right -or
@@ -96,7 +96,9 @@ function Test-PackagedFilePanel {
         [TrialWindow]::Resize($app.Id, $handle, 24, 24, 940, 560)
         $original = Wait-ForControl {
             $r = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
-            if ($r.Width -gt 300 -and $r.Width -lt 500) { $r }
+            $bounds = $window.Current.BoundingRectangle
+            $full = (Find-NamedElement $window '全画面にする').Current.BoundingRectangle
+            if ($bounds.Width -eq 940 -and $r.Width -gt 500 -and $full -and $bounds.Contains($full)) { $r }
         } 'normal player controls' 5
 
         # Keep the first yellow cue visible long enough on slower runners.

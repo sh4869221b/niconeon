@@ -120,8 +120,14 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
     $fileLabels = $names | ForEach-Object { if ($_ -ceq $names[0]) { "フォルダー項目 $_" } else { "ファイル $_" } }
     $details = $names | ForEach-Object { if ($_ -ceq $names[0]) { "フォルダー　$_" } else { "ファイル　$_" } }
     $child = Join-Path $paths[0] $nested
-    New-Item -ItemType Directory -Path $root,$env:APPDATA,$paths[0],([IO.Path]::GetDirectoryName($child)) | Out-Null
-    foreach ($f in @($child) + $paths[1..4]) { [IO.File]::Copy($clip,$f) }
+    # Publish the completed tree in one rename. Adding Child after the
+    # parent appears can leave the NTFS listing with an older write time
+    # than the directory handle, even before the app opens the panel.
+    $stage = Join-Path $folder "Stage-$seed"
+    $payload = Join-Path $stage $nested
+    New-Item -ItemType Directory -Path $root,$env:APPDATA,$stage,([IO.Path]::GetDirectoryName($payload)) | Out-Null
+    foreach ($f in @($payload) + $paths[1..4]) { [IO.File]::Copy($clip,$f) }
+    [IO.Directory]::Move($stage,$paths[0])
     $isParent = $Mode.StartsWith('parent')
     $unrelated = $Mode -in 'unrelated','replaced','denied','junction'
     $playing = if ($isParent) { $child } else { $paths[1] }

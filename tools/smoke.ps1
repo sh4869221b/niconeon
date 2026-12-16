@@ -376,6 +376,10 @@ function Find-PickerControl($Root, [string]$Id, [string]$ClassName) {
 
 function Select-LocalSample([string]$Trigger, [string]$Path, [switch]$Directory) {
     Invoke-PlayerButton $Trigger
+    Submit-LocalSample $Path -Directory:$Directory
+}
+
+function Submit-LocalSample([string]$Path, [switch]$Directory) {
     $sameProcess = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
     $class = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
     $match = [Windows.Automation.AndCondition]::new($sameProcess, $class)

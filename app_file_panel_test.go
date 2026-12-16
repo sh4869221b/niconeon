@@ -155,7 +155,7 @@ func TestFilePanelNarrowWindow(t *testing.T) {
 	for _, w := range []int{620, 640, 720, 800, 860, 1060, 1920} {
 		v.SetSize(w, 360)
 		divider := fileDivider(t, v)
-		for _, name := range []string{"開く", "弾幕", "メニュー", "再生", "再生位置", "再生速度", "消音", "音量"} {
+		for _, name := range []string{"開く", "弾幕", "メニュー", "再生", "再生位置", "再生速度", "消音", "音量", "全画面にする"} {
 			item, ok := v.Access(name)
 			r := item.Bounds
 			if !ok || item.Disabled || item.Offscreen || r.X < divider.Bounds.X+divider.Bounds.W ||
@@ -171,6 +171,18 @@ func TestFilePanelNarrowWindow(t *testing.T) {
 		}
 	}
 	v.SetSize(620, 360)
+	play, _ := v.Access("再生")
+	for _, name := range []string{"再生速度", "消音", "音量", "全画面にする"} {
+		control, _ := v.Access(name)
+		r := control.Bounds
+		v.Move(r.X+r.W/2, r.Y+r.H/2)
+		v.Advance(time.Second)
+		v.Frame()
+		tip, ok := v.AccessByRole(ui.RoleTooltip, control.Description)
+		if !ok || r.Y < play.Bounds.Y+play.Bounds.H || tip.Bounds.Y+tip.Bounds.H > play.Bounds.Y {
+			t.Fatalf("wrapped %s tooltip %+v, first row %+v", name, tip, play.Bounds)
+		}
+	}
 	r := checkDensityHint(t, v, "0:00～")
 	v.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	v.Key(0, ui.KeyRight)

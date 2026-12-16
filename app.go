@@ -31,6 +31,7 @@ type application struct {
 	comments           *commentWindow
 	panel              filePanel
 	menuButton         ui.Handle
+	fullScreenButton   ui.Handle
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -353,6 +354,7 @@ func (a *application) draw(c *ui.Context) {
 	// Full screen temporarily hides the split. Keep the user's choice and
 	// preferred width even when the window was maximized or width-limited.
 	showPanel := a.panel.open && !a.fullScreen()
+	fullScreenFocused := a.fullScreenButton.Focused(c)
 	a.drawPanes(c, showPanel, func(root ui.Element) {
 		// Keep the controls' identities and keyboard focus when an
 		// asynchronous save adds or clears the status above them.
@@ -361,10 +363,10 @@ func (a *application) draw(c *ui.Context) {
 		ui.Text(c, a.posters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.posters.notice == "")
 		ui.Text(c, a.filters.notice).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.filters.notice == "" || a.filters.open)
 		if p := a.current; p != nil {
-			ui.Row(c).FillWidth().Padding(6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "開く").Tooltip("動画を開く（Ctrl+O）").Disabled(a.picking).Clicked() {
-					a.choose()
-				}
+			ui.Row(c).FillWidth().Padding(3, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+				// Let the NG drop target expand into the filename without
+				// covering the danmaku toggle or moving it during a drag.
+				a.drawHeaderButtons(c, p)
 				// Keep a rejected switch within the header so the active
 				// picture and its comments retain their size and position.
 				ui.Column(c).Grow(1).MinWidth(0).Height(38).Justify(ui.Center).Children(func() {
@@ -377,13 +379,16 @@ func (a *application) draw(c *ui.Context) {
 						ui.Text(c, status).FillWidth().SingleLine().FontSize(12).Role(ui.RoleStatus).Tooltip(status)
 					}
 				})
-				visible := p.visible
-				if ui.Checkbox(c, &visible, "弾幕").Changed() {
-					a.setDanmakuVisible(visible)
-				}
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
 			a.drawPlayer(c, p, menuOpen, showPanel)
+			// Hiding or restoring the split replaces the button. Keep it
+			// focused unless the file list already took focus back.
+			if fullScreenFocused && root.Focused() {
+				if button := c.Resolve(a.fullScreenButton); button.Valid() {
+					button.Focus()
+				}
+			}
 		} else {
 			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
 			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -490,12 +495,9 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		a.setTitle("一時停止")
 	}
 	duration := s.Duration()
-	ui.Row(c).FillWidth().Padding(8, 12).Gap(9).Wrap().AlignItems(ui.Center).Children(func() {
-		play := "再生"
-		if s.Playing() {
-			play = "一時停止"
-		}
-		if playerToggleButton(c, ui.Button(c, play).Width(90).Tooltip("Space")) {
+	ui.Row(c).FillWidth().Padding(5, 12, 3, 12).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+		play := playButton(c, s.Playing())
+		if playerToggleButton(c, play) {
 			p.toggle()
 			c.Invalidate()
 		}
@@ -517,29 +519,21 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
 		ui.Text(c, formatPlaybackTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
 		drawRateAndAudio := func() {
-			a.drawRate(c, "再生速度")
-			label := "消音"
-			if a.muted {
-				label = "消音解除"
-			}
-			if playerToggleButton(c, ui.Button(c, label).Width(84).Tooltip("M")) {
+			playerHint(c, play, a.drawRate(c, "再生速度"), "再生速度")
+			if playerToggleButton(c, a.muteButton(c, play)) {
 				a.toggleMute(s)
 				c.Invalidate()
 			}
 			volume := a.volume * 100
-			if ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量").Tooltip(strconv.Itoa(int(volume+0.5)) + "%").Changed() {
+			slider := ui.Slider(c, &volume, 0, 100).Step(1).Width(80).Label("音量")
+			if playerHint(c, play, slider, "音量 "+strconv.Itoa(int(volume+0.5))+"%").Changed() {
 				a.volume = volume / 100
 				a.applyAudio(s)
 			}
+			a.drawFullScreenButton(c, play)
 		}
-		// Keep speed, mute and volume together when the panel leaves too
-		// little room for a single line. Preserve the original wrapping
-		// and seek range for long videos with the panel hidden.
-		if showPanel {
-			ui.Row(c).Gap(9).AlignItems(ui.Center).Children(drawRateAndAudio)
-		} else {
-			drawRateAndAudio()
-		}
+		// Wrap the whole group below the seek bar and clock in a narrow pane.
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawRateAndAudio)
 	})
 	if p.rateNotice != "" {
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()

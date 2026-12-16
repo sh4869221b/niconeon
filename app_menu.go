@@ -9,17 +9,25 @@ import (
 // Both triggers use MyGo's in-window menu. The video keeps presenting
 // while it is open, including during keyboard navigation.
 func (a *application) drawPlayerMenu(c *ui.Context, root ui.Element) bool {
-	const shortcut = "右クリック / Shift+F10"
-	label, hint := "メニュー", shortcut
+	const shortcut = "メニュー（右クリック / Shift+F10）"
+	hint := shortcut
 	p, e := a.current, &a.posters
 	canDrop := p != nil && p.visible && p.allCues != nil && e.save != nil && !e.writing && c.WindowActive()
+	dropping := canDrop && p.danmaku.drag.moving && p.danmaku.drag.token != ""
 	if canDrop {
 		hint = shortcut + "　弾幕をここにドラッグしてNG登録"
-		if p.danmaku.drag.moving && p.danmaku.drag.token != "" {
+	}
+	var button ui.Element
+	if p == nil || dropping {
+		label := "メニュー"
+		if dropping {
 			label = "NGにドロップ"
 		}
+		button = ui.Button(c, label).Width(122).Label("メニュー").Tooltip(hint)
+	} else {
+		button = playerIcon(c, ui.ButtonBase(c), menuSymbol, "メニュー").Tooltip(hint)
 	}
-	button := ui.Button(c, label).Width(122).Label("メニュー").Tooltip(hint).Bind(&a.menuButton)
+	button.KeyShortcuts(ui.Shift, ui.KeyF10).Bind(&a.menuButton)
 	if canDrop {
 		if _, over := ui.DragOver[*posterDrag](button); over {
 			button.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
