@@ -18,20 +18,23 @@ try {
     if ($LASTEXITCODE) { throw 'Staging inputs failed' }
     & icacls.exe "$stage\result" /grant ("*{0}:(OI)(CI)M" -f $local.SID.Value) | Out-Null
     if ($LASTEXITCODE) { throw 'Staging result folder failed' }
-    $cred = [Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$account", $secret)
-    $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $params = @{
-        FilePath = $exe
-        Credential = $cred
-        LoadUserProfile = $true
-        ArgumentList = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$stage\check.ps1`" $($local.SID.Value)"
-        WorkingDirectory = $stage
-        PassThru = $true
-        RedirectStandardOutput = "$env:RUNNER_TEMP\e4-stdout.txt"
-        RedirectStandardError = "$env:RUNNER_TEMP\e4-stderr.txt"
-    }
+    # Let Windows build an environment for this account. Start-Process with
+    # -Credential can still forward the runner's USERPROFILE and PATH.
+    $params = [Diagnostics.ProcessStartInfo]::new()
+    $params.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $params.Domain = $env:COMPUTERNAME
+    $params.UserName = $account
+    $params.Password = $secret
+    $params.LoadUserProfile = $true
+    $params.WorkingDirectory = $stage
+    $params.UseShellExecute = $false
+    $params.RedirectStandardOutput = $true
+    $params.RedirectStandardError = $true
+    $params.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$stage\check.ps1`" $($local.SID.Value)"
     Write-Host "Hosted runner $env:ImageOS $env:ImageVersion, $env:RUNNER_ARCH. Launching $account in a new profile."
-    $worker = Start-Process @params
+    $worker = [Diagnostics.Process]::Start($params)
+    $stdout = $worker.StandardOutput.ReadToEndAsync()
+    $stderr = $worker.StandardError.ReadToEndAsync()
     $report = "$stage\result\check.log"
     $count = 0
     do {
@@ -43,7 +46,7 @@ try {
     } until ($done)
     $worker.WaitForExit()
     if ($worker.ExitCode -ne 0 -or $lines[-1] -cne 'PASS end of standard-user checks') {
-        Get-Content "$env:RUNNER_TEMP\e4-stderr.txt" -Tail 25
+        Write-Host $stderr.Result
         throw "Standard-user check did not pass (exit $($worker.ExitCode))"
     }
 } finally {

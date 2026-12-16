@@ -54,6 +54,10 @@ try {
     $env:APPDATA = "$userDir\AppData\Roaming"
     $env:LOCALAPPDATA = "$userDir\AppData\Local"
     $env:TMP = $env:TEMP = "$env:LOCALAPPDATA\Temp"
+    [IO.Directory]::CreateDirectory($env:TEMP) | Out-Null
+    foreach ($known in 'ApplicationData', 'LocalApplicationData', 'StartMenu') {
+        Report "$known created: $([Environment]::GetFolderPath($known, 'Create'))"
+    }
     Report "Windows known folders: $([Environment]::GetFolderPath('UserProfile')), $([Environment]::GetFolderPath('ApplicationData')), $([Environment]::GetFolderPath('LocalApplicationData'))"
     $env:SCOOP = "$env:USERPROFILE\scoop"
     $env:SCOOP_CACHE = "$env:SCOOP\cache"
