@@ -281,7 +281,11 @@ func TestPanelRejectDamagedState(t *testing.T) {
 		prefix + `"folder":"C:\\trial","selected":{"name":"alias.mp4","id":"bad"}}`,
 		`{"version":1,"visible":true,"width":120,"column":1}`, `{"version":1,"width":900000}`,
 		`{"version":1,"width":300,"column":-1}`, `{"version":1,"width":300,"column":3}`,
-		`{"version":1,"width":300,"visible":true,"column":null}`, prefix + `"selected":null}`,
+		`{"version":1,"width":300,"visible":true,"descending":true,"column":null,"folder":""}`,
+		`{"version":1,"width":300,"column":1,"folder":"","descending":true}`,
+		`{"version":1,"width":300,"column":1,"folder":"","visible":true}`,
+		prefix + `"folder":null}`, prefix + `"folder":"","selected":null}`, prefix + `"folder":"","top":{}}`,
+		strings.TrimSuffix(prefix, ",") + "}",
 	} {
 		base := t.TempDir()
 		path := filepath.Join(base, appName, "file-panel.json")

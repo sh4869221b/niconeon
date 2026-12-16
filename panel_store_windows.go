@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -85,16 +84,26 @@ func (s panelState) valid() bool {
 }
 
 func decodePanelState(data []byte) (panelState, bool) {
-	s := panelState{Column: -1}
+	var s panelState
 	if json.Unmarshal(data, &s, json.RejectUnknownMembers(true)) != nil || !s.valid() {
 		return panelState{}, false
 	}
-	// JSON null otherwise silently becomes zero (e.g. sort by name).
-	d := jsontext.NewDecoder(bytes.NewReader(data))
-	for d.PeekKind() != 0 {
-		if token, err := d.ReadToken(); err != nil || token.Kind() == 'n' {
+	// Missing fields and JSON null otherwise silently become zero (e.g.
+	// sort by name). Only the two row references may be absent.
+	var fields map[string]jsontext.Value
+	if json.Unmarshal(data, &fields) != nil {
+		return panelState{}, false
+	}
+	for _, name := range []string{"version", "visible", "width", "column", "descending", "folder"} {
+		if v := fields[name]; v == nil || v.Kind() == 'n' {
 			return panelState{}, false
 		}
+	}
+	if _, present := fields["top"]; present && s.Top.Name == "" {
+		return panelState{}, false
+	}
+	if _, present := fields["selected"]; present && s.Selected.Name == "" {
+		return panelState{}, false
 	}
 	return s, true
 }

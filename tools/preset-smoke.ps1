@@ -43,6 +43,16 @@ function Wait-PresetFocus([string]$Name) {
     Wait-ForControl { if ((Find-NamedElement $window $Name).Current.HasKeyboardFocus) { $true } } "focus on $Name" | Out-Null
 }
 
+# Also used by the packaged restart checks with -KeysOnly.
+function Wait-PresetValue([string]$Name, [string]$Expected) {
+    Wait-ForControl {
+        $item = Find-NamedElement $window $Name
+        if ($item -and $item.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $Expected) {
+            return $item
+        }
+    } "$Name = $Expected"
+}
+
 if ($KeysOnly) { return }
 
 # Win32 message delivery can finish before MyGo builds the next frame.
@@ -59,15 +69,6 @@ function Wait-PresetHighlight([string]$Label) {
         }
     } "highlight on $Label" | Out-Null
     Write-Output "Keyboard highlight $Label"
-}
-
-function Wait-PresetValue([string]$Name, [string]$Expected) {
-    Wait-ForControl {
-        $item = Find-NamedElement $window $Name
-        if ($item -and $item.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $Expected) {
-            return $item
-        }
-    } "$Name = $Expected"
 }
 
 function Test-PresetMenu([string]$Current, [string]$Expected, [switch]$ChooseEnd) {
