@@ -158,8 +158,8 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 	fetch, cache, post := a.fetch, a.cache.reader(id), a.post
 	go func() {
 		defer cancel()
-		rows, snapshot, err := cache.lookup(ctx, id, cacheOnly, fetch)
-		cues, bodies := prepareComments(rows)
+		result := cache.lookup(ctx, id, cacheOnly, fetch)
+		cues, bodies := prepareComments(result.rows)
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
 			// the save queue closes but before the current file is released.
@@ -167,11 +167,11 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 				return
 			}
 			p.pending = nil
-			if rows != nil {
+			if result.rows != nil {
 				p.allCues, p.bodies = cues, bodies
 				p.filterText(a)
 			}
-			if cacheOnly || err != nil {
+			if err := result.err; cacheOnly || err != nil {
 				prefix := ""
 				if offline {
 					prefix = "オフライン・"
@@ -192,8 +192,10 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 				default:
 					p.notice = err.Error()
 				}
-				if rows != nil {
+				if result.rows != nil {
 					p.savedNotice = fmt.Sprintf("保存済みコメント %d 件", len(cues))
+				} else if result.fallbackErr != nil && !errors.Is(result.fallbackErr, os.ErrNotExist) {
+					p.savedNotice = "保存分を使えません"
 				}
 				return
 			}
@@ -202,8 +204,8 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 			} else {
 				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
 			}
-			if snapshot != nil {
-				a.cache.enqueue(*snapshot, p, job, post)
+			if result.snapshot != nil {
+				a.cache.enqueue(*result.snapshot, p, job, post)
 			}
 		})
 	}()
