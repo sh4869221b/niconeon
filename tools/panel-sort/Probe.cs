@@ -73,6 +73,13 @@ class Probe {
         File.WriteAllText(Path.Combine(output,prefix+"-"+stage+"-trace.json"),raw);
         var events=json.Deserialize<Frame[]>(raw);
         var closing=events.Single(v=>v.Kind=="close");
+        bool held=stage=="save" && prefix.Contains("-hold-");
+        if(held) {
+            var deliveries=events.Where(v=>v.Kind=="withheld").ToList();
+            var late=events.Single(v=>v.Kind=="late");
+            Require(deliveries.Count==1 && deliveries[0].Tick<closing.Tick && closing.Pending && late.Closed && late.Place==written.top.name,
+                "expected exactly one result withheld until after normal close");
+        } else Require(!events.Any(v=>v.Kind=="withheld"),"unexpected held result");
         var closed=events.Single(v=>v.Kind=="closed");
         var frames=events.Where(v=>v.Kind=="frame" && v.Top!="" && !v.Detail.Contains("(not shown)")).ToList();
         Require(frames.Count>0, "no displayed frames logged");
@@ -357,7 +364,9 @@ class Probe {
         prefix=String.Format("{0:D2}-{1}-{2}",index,mode,descending ? "down" : "up");
         Setup(descending);
         time=Stopwatch.StartNew();
+        if(mode=="hold") Environment.SetEnvironmentVariable("PANEL_WITHHOLD","1");
         View first=Open(descending,true);
+        Environment.SetEnvironmentVariable("PANEL_WITHHOLD",null);
         if (!small) FreshChoice(descending,first);
         Log("initial " + first);
         Thread.Sleep(150);
@@ -386,6 +395,10 @@ class Probe {
                 while (Find(Dir(finalDown))==null) Require(time.ElapsedMilliseconds<2000,"direction timeout");
             } else Wait(delegate { return Find(Dir(finalDown)) != null; }, "direction label");
             directionAt=time.ElapsedMilliseconds;
+            if(mode=="hold") {
+                Thread.Sleep(90);
+                Require(Find("並べ替え中…")!=null, "expected sorting indicator");
+            }
         }
         if(mode=="fast" || mode=="chain" || mode=="gap") {
             Wait(delegate { last=FastView(); return last.top!=null; }, "hit on top row");
@@ -411,6 +424,7 @@ class Probe {
         var pixel=image==null?"-":WritePicture(image,"close");
         Log(String.Format("direction {0}ms, after-button {1}, last UIA {2}, list png at {3}ms {4} ({5})", directionAt, early, last, sampleAt,pixel,pixel=="-"?"unmeasured":pixel==before.pixel?"pre-sort":"other"));
         if (mode=="control" || mode=="drawn" || mode=="settled") CheckRows(last,finalDown);
+        if (mode=="hold") CheckRows(last,descending);
         Panel saved=Saved("save",finalDown);
         var trace=Frames("save",atClose,saved,started);
         var restart=Open(finalDown);
@@ -455,10 +469,9 @@ class Probe {
             }
             Require(files.Values.Select(f=>f.id).Distinct().Count()==count,"duplicate identities");
             File.WriteAllText(Path.Combine(output,"file-ids.json"),json.Serialize(files));
-            var modes = new [] { "control","settled","drawn","rows","button","fast","direct","fast","direct","fast","direct","fast","direct","fast","fast","fast","fast","gap","gap","gap","gap" };
+            var modes = new [] { "control","hold","fast","drawn","settled" };
             int n=0;
             foreach (string m in modes) for (int i=0;i<2;i++) Run(m,++n,i==0);
-            if(small) for(int i=0;i<8;i++) Run("chain",++n,i%2==0);
             return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine(ex);

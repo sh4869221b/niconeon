@@ -1,4 +1,4 @@
-name: Panel sort | native frame end and close
+name: Panel sort | controlled delivery in the native window
 on:
   push:
     branches: ['verify/84-panel-sort-frames']
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: trace-${{ matrix.version }}-${{ matrix.folder }}
+          name: delivery-${{ matrix.version }}-${{ matrix.folder }}
           path: dist/probe
           if-no-files-found: warn
           retention-days: 14

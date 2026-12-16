@@ -104,6 +104,30 @@ func TestMain(_ *testing.M) {
 		a.start(args)
 		a.win.OnClose(func(*mygo.CloseEvent) { trace.record("close", "") })
 		a.win.OnClosed(func() { trace.record("closed", "") })
+		// Only the dedicated "hold" case gates delivery. The folder sort
+		// still runs to completion. OnClosed runs a.close before we release
+		// the work, so the real stale-result guard sees a closed application.
+		if os.Getenv("PANEL_WITHHOLD") == "1" {
+			initial, post := a.panel.order, a.post
+			var pending []func()
+			a.post = func(fn func()) {
+				post(func() {
+					b := &a.panel
+					if !a.closed && b.pending != nil && b.list != nil && b.order != initial {
+						trace.record("withheld", "")
+						pending = append(pending, fn)
+						return
+					}
+					fn()
+				})
+			}
+			a.win.OnClosed(func() {
+				for _, fn := range pending {
+					fn()
+				}
+				trace.record("late", "")
+			})
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		panic(err)
