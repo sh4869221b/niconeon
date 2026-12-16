@@ -80,9 +80,14 @@ function Confirm-Foreground012 {
     }
     if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
         $b = $window.Current.BoundingRectangle
-        $x = $b.Left + $b.Width/2
         $y = $b.Top + 54*$dpi/96
-        [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+        Write-Host "Focus check: foreground $((Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue).ProcessName), expected player $b"
+        foreach ($fraction in 0.5,0.25,0.74) {
+            $x = $b.Left + $b.Width*$fraction
+            try { [TrialDrop]::Move($app.Id,$x,$y) } catch { continue }
+            [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+            break
+        }
     }
     Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'player in foreground' 5 | Out-Null
 }
@@ -159,6 +164,18 @@ function Test-Launch012([string]$Version,[string]$Kind,[string]$Route,[int]$Pass
 
 Test-DisplayScales {
     param($dpi)
+    $foreground = [TrialPlayerWindow]::GetForegroundWindow()
+    $frontProcess = Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue
+    Write-Host "Disposable host at $dpi DPI, foreground process $($frontProcess.ProcessName)"
+    if ($frontProcess.ProcessName -eq 'WWAHost') {
+        $front = [Windows.Automation.AutomationElement]::FromHandle($foreground)
+        if ($front.Current.Name -eq 'Microsoft account' -and $front.Current.ClassName -eq 'Windows.UI.Core.CoreWindow' -and
+            $front.Current.ProcessId -eq $frontProcess.Id) {
+            [InputDesktop]::RequestClose($foreground, $frontProcess.Id)
+            Start-Sleep -Milliseconds 2000
+            Write-Host "Dismissed optional hosted welcome: $([TrialPlayerWindow]::GetForegroundWindow() -ne $foreground)"
+        }
+    }
     foreach ($pass in 1,2) {
         $reverse = ($batch + $pass + ($dpi - 96)/48) % 2
         $versions = if ($reverse) { '0.1.12','0.1.11' } else { '0.1.11','0.1.12' }
