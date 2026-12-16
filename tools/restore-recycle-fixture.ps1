@@ -6,12 +6,13 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     !$IsWindows -or !$env:RUNNER_TEMP -or
     !$Original.StartsWith("$env:RUNNER_TEMP\", [StringComparison]::OrdinalIgnoreCase) -or
     [IO.Path]::GetFullPath($Original) -cne $Original -or
-    [IO.Path]::GetFileName($Original) -cnotmatch '^MyGo-[A-Z2-7]{26}$' -or
+    [IO.Path]::GetFileName($Original) -cnotmatch '^(MyGo-[A-Z2-7]{26}|MyGo-[A-Z]-[0-9a-f]{32}(\.mp4)?)$' -or
     (Test-Path -LiteralPath $Original)) { throw 'Unexpected restore target' }
 $shell = New-Object -ComObject Shell.Application
 $bin = $shell.Namespace(10)
 $items = @($bin.Items() | Where-Object { $_.Path -ceq $Recycled })
-if ($items.Count -ne 1 -or $items[0].Name -cne [IO.Path]::GetFileName($Original) -or
+if ($items.Count -ne 1 -or $items[0].Name -cnotin @([IO.Path]::GetFileName($Original),[IO.Path]::GetFileNameWithoutExtension($Original)) -or
+    [IO.Path]::GetExtension($Recycled) -cne [IO.Path]::GetExtension($Original) -or
     $items[0].ExtendedProperty('System.Recycle.DeletedFrom') -cne [IO.Path]::GetDirectoryName($Original)) {
     throw "Cannot identify the synthetic item for restore ($($items.Count))"
 }

@@ -40,13 +40,27 @@ type recycleBatch struct {
 	list    ui.ListState
 	cancel  context.CancelFunc
 	results []recycleResult
+	summary string
+}
+
+func (b *recycleBatch) label(i int) string {
+	e := b.targets[i]
+	kind := "ファイル"
+	if e.dir {
+		kind = "フォルダー"
+	}
+	label := kind + "　" + e.name
+	if b.results != nil {
+		label += "　" + b.results[i].label()
+	}
+	return label
 }
 
 func (a *application) recycleMenu(c *ui.Context, m *ui.Menu, index int) {
 	b := &a.panel
 	l, entry := b.list, b.rows[index]
 	n := l.selected.Len()
-	enabled := !a.picking && a.candidate == nil && b.pending == nil && b.recycle == nil
+	enabled := b.moveToBin != nil && !a.picking && a.candidate == nil && b.pending == nil && b.recycle == nil
 	detail := fmt.Sprintf("選択した %d 件", n)
 	if n <= 1 {
 		kind := "ファイル"
@@ -59,7 +73,12 @@ func (a *application) recycleMenu(c *ui.Context, m *ui.Menu, index int) {
 		detail = fmt.Sprintf("選択した %d 件の上で右クリックしてください", n)
 		enabled = false
 	}
-	if !m.Item("ごみ箱に移す").Subtitle(detail).Tooltip(detail).Disabled(!enabled).Chosen() {
+	item := m.Item("ごみ箱に移す")
+	if name := []rune(detail); len(name) > 34 {
+		item.Tooltip(detail)
+		detail = string(name[:23]) + "…" + string(name[len(name)-10:])
+	}
+	if !item.Subtitle(detail).Disabled(!enabled).Chosen() {
 		return
 	}
 	batch := &recycleBatch{anchor: index}
@@ -95,16 +114,7 @@ func (a *application) drawRecycle(c *ui.Context) {
 		title = fmt.Sprintf("%d 件を処理中…", n)
 	} else if done {
 		title = "ごみ箱への移動結果"
-		moved, cancelled := 0, 0
-		for _, r := range batch.results {
-			if r.moved {
-				moved++
-			}
-			if r.cancelled {
-				cancelled++
-			}
-		}
-		hint = fmt.Sprintf("成功 %d 件　失敗 %d 件　キャンセル %d 件", moved, n-moved-cancelled, cancelled)
+		hint = batch.summary
 	}
 	w, h := c.Size()
 	width := min(620, w-100)
@@ -113,6 +123,7 @@ func (a *application) drawRecycle(c *ui.Context) {
 		path := ui.Text(c, b.dir).Width(width).SingleLine().TruncateMiddle()
 		showFullName(c, path, b.dir)
 		ui.Text(c, hint).Width(width).Role(ui.RoleStatus).Wrap()
+		batch.list.Label = batch.label
 		ui.List(c, &batch.list, n, func(i int) {
 			entry := batch.targets[i]
 			kind := "ファイル"
@@ -198,11 +209,18 @@ func (a *application) runRecycle(batch *recycleBatch) {
 	go func() {
 		defer cancel()
 		results := make([]recycleResult, len(batch.targets))
+		moved, cancelled := 0, 0
 		for i, entry := range batch.targets {
 			if ctx.Err() != nil {
 				return
 			}
 			results[i] = move(ctx, entry, player)
+			if results[i].moved {
+				moved++
+			}
+			if results[i].cancelled {
+				cancelled++
+			}
 		}
 		rows, err := readFolder(ctx, dir, open)
 		if ctx.Err() != nil {
@@ -214,6 +232,7 @@ func (a *application) runRecycle(batch *recycleBatch) {
 				return
 			}
 			batch.results, batch.cancel, batch.list = results, nil, ui.ListState{}
+			batch.summary = fmt.Sprintf("成功 %d 件　失敗 %d 件　キャンセル %d 件", moved, len(results)-moved-cancelled, cancelled)
 			b.message = ""
 			if err != nil {
 				b.message = folderError(err)
