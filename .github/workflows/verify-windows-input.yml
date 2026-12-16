@@ -1,0 +1,41 @@
+name: Windows 11 input check (issue 28)
+on:
+  push:
+    branches: [codex/verify-28-windows-input]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  input:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Identify the hosted Windows desktop and Japanese input support
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture,ProductType
+          Get-Process -Name explorer,ctfmon -ErrorAction SilentlyContinue | Select-Object Name,SessionId
+          Write-Host "Runner $env:RUNNER_ARCH, PowerShell $($PSVersionTable.PSVersion), session $((Get-Process -Id $PID).SessionId)"
+          powershell.exe -NoProfile -Command 'Get-WinUserLanguageList; Get-WindowsCapability -Online | Where-Object Name -Match "Language.Basic~~~ja-JP|Language.Fonts.Jpan" | Format-Table Name, State'
+          . ./tools/player-display.ps1
+          Write-Host "Screen $([PlayerDisplay]::Current()) count=$([PlayerDisplay]::GetSystemMetrics(80))"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e514aef215dde64bc23bef10ff5678ecd03f2049
+          path: baseline
+          persist-credentials: false
+      - name: Verify main's x64 ZIP from the previous successful build
+        working-directory: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong main ZIP' }
+      - name: Start the packaged x64 EXE on one display at both scales
+        working-directory: baseline
+        run: ../tools/windows-input-smoke.ps1
