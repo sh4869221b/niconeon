@@ -1,0 +1,47 @@
+name: Windows ZIP repeated switch and in-place recovery (issue 29)
+on:
+  push:
+    branches: [codex/verify-29-windows-duration]
+    paths: [.github/workflows/verify-29-recovery.yml, tools/recovery-29.ps1]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  operate:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-11-arm,windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e9151c60c384544b4162b6e5452f5a6e3dee1d9e
+          path: baseline
+          persist-credentials: false
+      - name: Verify the exact portable x64 package built on main
+        working-directory: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49757089916 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash -ne '84d9831eac8c0601cae698ae4849d7041f7c2334b2854d62ddd65a6f36e04efd') { throw 'Wrong main ZIP' }
+          Get-Content dist/SHA256SUMS.txt
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
+          powercfg.exe /a
+      - name: Record 96 switches and check recovery in the original player on a startup timeout
+        working-directory: baseline
+        run: ../tools/recovery-29.ps1
+      - name: Save synthetic playback measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Recovery-29-${{ matrix.image }}
+          path: baseline/dist/evidence/
+          if-no-files-found: warn
+          retention-days: 14
