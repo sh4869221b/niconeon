@@ -1,6 +1,7 @@
-# Independent transition observation on the disposable x64 desktop.
+# Independent transition observation on the disposable Windows desktop.
 $ErrorActionPreference = 'Stop'
 . ./tools/smoke.ps1 -PrepareOnly
+. "$PSScriptRoot/desk-29.ps1"
 $report = (New-Item -ItemType Directory dist/evidence).FullName
 $profile = Join-Path $folder 'trial'
 $store = (New-Item -ItemType Directory -Path "$profile/NiconeonMyGo" -Force).FullName
@@ -93,11 +94,33 @@ $observe = {
 }
 $state = [hashtable]::Synchronized(@{count=0;wrong=0;stage=0;unknown=0;unavailable=0;last='';stop=$false;fault=''})
 $worker = $null
+$timeouts=0
+$timeoutMessage='動画の準備がタイムアウトしました。別の動画を開いてください。'
+function Wait-Scene29 {
+    Wait-ForControl {
+        if ($state.fault) { throw $state.fault }
+        if ($app.MainWindowTitle.StartsWith("$to.mp4  ・  再生中") -and $state.last -eq $expected) { $true }
+        foreach ($errorText in $mediaErrors) { if (Find-NamedElement $window $errorText) { throw $errorText } }
+    } "new movie $expected" 35 | Out-Null
+}
 $app=Start-Process $exe -PassThru -WorkingDirectory $folder -ArgumentList ('--profile-dir "{0}" "{1}\A.mp4"' -f $profile,$folder)
 try {
     $handle=Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
     $window=[Windows.Automation.AutomationElement]::FromHandle($handle)
-    Wait-ForControl { Find-NamedElement $window '同名ファイル 10 件（動画ID未照合）' } 'A file' 35 | Out-Null
+    [TrialWindow]::Resize($app.Id,$handle,40,40,1060,720)
+    Show-Player29
+    try {
+        Wait-ForControl {
+            if (Find-NamedElement $window $timeoutMessage) { throw $timeoutMessage }
+            Find-NamedElement $window '同名ファイル 10 件（動画ID未照合）'
+        } 'A file' 35 | Out-Null
+    } catch {
+        if (!$_.Exception.Message.Contains($timeoutMessage) -or $app.HasExited) { throw }
+        $timeouts++
+        Write-Host "TIMEOUT initial A.mp4 PID=$($app.Id) HWND=$handle, retrying before observation"
+        Send-LocalDrop (Join-Path $folder 'A.mp4')
+        Wait-ForControl { Find-NamedElement $window '同名ファイル 10 件（動画ID未照合）' } 'first file retry' 35 | Out-Null
+    }
     $b=$window.Current.BoundingRectangle
     $top=[int](Find-NamedElement $window '開く').Current.BoundingRectangle.Bottom
     $bottom=[int](Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
@@ -119,12 +142,22 @@ try {
         $state.stage=$i
         $before=$state.count
         $previous=$state.last
+        $priorTitle=$app.MainWindowTitle
+        $priorPosition=(Get-PlayerRange '再生位置').Current.Value
         Send-LocalDrop (Join-Path $folder "$to.mp4")
-        Wait-ForControl {
-            if ($state.fault) { throw $state.fault }
-            if ($app.MainWindowTitle.StartsWith("$to.mp4  ・  再生中") -and $state.last -eq $expected) { $true }
-            foreach ($errorText in $mediaErrors) { if (Find-NamedElement $window $errorText) { throw $errorText } }
-        } "new movie $expected" 30 | Out-Null
+        try { Wait-Scene29 } catch {
+            if (!$_.Exception.Message.Contains($timeoutMessage) -or $app.HasExited -or $app.MainWindowHandle -ne $handle) { throw }
+            $timeouts++
+            $afterPosition=(Get-PlayerRange '再生位置').Current.Value
+            Write-Host "TIMEOUT step=$i target=$to previous=$previous now=$($state.last) oldPosition=$priorPosition newPosition=$afterPosition HWND=$handle PID=$($app.Id)"
+            if ($priorTitle -ne $app.MainWindowTitle -or $state.last -ne $previous) { throw 'Previous picture or player changed' }
+            if ($priorTitle.Contains('一時停止')) {
+                if ([Math]::Abs($afterPosition-$priorPosition) -gt 0.05) { throw 'Lost pause across timeout' }
+            } elseif ($afterPosition -lt $priorPosition+1) { throw 'No progress in previous movie during timeout' }
+            Send-LocalDrop (Join-Path $folder "$to.mp4")
+            Wait-Scene29
+            Write-Host "RETRIED step=$i target=$to picture=$($state.last) PID=$($app.Id) HWND=$($app.MainWindowHandle)"
+        }
         $range=Get-PlayerRange '再生位置'
         $from=$range.Current.Value
         Wait-ForControl { if ($range.Current.Value -gt $from+0.4) { $true } } 'progress' 6 | Out-Null
@@ -136,11 +169,15 @@ try {
     $worker.Dispose(); $worker=$null
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Exit failed' }
     if (Get-Process -Name NiconeonMyGo -ErrorAction SilentlyContinue) { throw 'Player remains' }
+    if ([View29]::IsWindow($handle)) { throw 'Player window remains' }
+    foreach ($path in $exe,"$folder/A.mp4","$folder/B.mp4","$folder/C.mp4") { [IO.File]::Open($path,'Open','Read','None').Dispose() }
     Write-Host "Normal exit 0, $i changes, $($state.count) observations, $($state.unknown) unknown, $($state.unavailable) unavailable, $($state.wrong) mismatches"
     if ($state.fault -or $state.wrong) { throw "Review transitions: $($state.fault)" }
+    if ($timeouts) { throw "Recovered after $timeouts timeouts, review observations and retry" }
 } finally {
     $state.stop=$true
     if ($worker) { $worker.Stop(); $worker.Dispose() }
     if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
     $app.Dispose()
+    Reset-Desktop29
 }
