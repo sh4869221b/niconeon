@@ -1,0 +1,167 @@
+Source a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01, EXE 6F42B1076C9F8B49FB0203BC6EAA3B9D3AD3B95769081CE1FB3537D086543487
+Session 1, PID 8944, HWND 328476, foreground 131530
+Demo seek (repeat, 再生中) 0.692s yellow: counter=00, white=1042, yellow=498, cyan=0
+session 1 stage 0 movie 0: NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 10.29s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 0 movie 0, 再生中) 0.341s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 1 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.63s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 1 movie 1, 再生中) 0.277s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 2 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.52s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 2 movie 2, 再生中) 0.356s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 3 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+OLE drop accepted: 丙 C.mp4
+TIMEOUT attempt=4 target=2 seconds=20.2541683 PID=8944 HWND=328476 before=甲 A.mp4  ・  再生中  |  NiconeonMyGo now=甲 A.mp4  ・  再生終了  |  NiconeonMyGo
+DIAGNOSTICS attempt=4 PID=8944 再生経路　プレーヤーにドロップ（切替） | 段階　最初の映像の読み込みで失敗 | 経過　20 秒 | エラー分類　START_TIMEOUT
+RECOVERY old=甲 A.mp4 prior=0.3559894 retained=16.0255712 from=0.0129655 to=0.7157775 PID=8944 HWND=328476
+RECOVERED-PICTURE attempt=4 old=甲 A.mp4 Demo seek (session 1 stage 3 movie 0, 再生中) 0.765s yellow: counter=00, white=1042, yellow=514, cyan=0
+Demo seek (session 1 stage 3 movie 0, 再生中) 0.279s hidden: counter=00, white=1042, yellow=0, cyan=0
+RETRIED attempt=4 target=2 PID=8944 HWND=328476 title=丙 C.mp4  ・  再生中  |  NiconeonMyGo
+DIAGNOSTICS attempt=4 PID=8944 再生経路　ファイル選択 | 段階　再生中 | 経過　0 秒 | エラー分類　なし
+session 1 stage 4 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 23.05s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 4 movie 2, 再生中) 0.341s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 5 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+Demo seek (session 1 stage 5 movie 1, 再生中) 0.281s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 6 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.14s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 6 movie 0, 再生中) 0.369s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 7 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.52s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 7 movie 1, 再生中) 0.269s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 8 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 8 movie 2, 再生中) 0.342s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 9 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 9 movie 0, 再生中) 0.301s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 10 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.51s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 10 movie 2, 再生中) 0.337s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 11 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+Demo seek (session 1 stage 11 movie 1, 再生中) 0.419s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 12 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.12s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 12 movie 0, 再生中) 0.303s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 13 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+OLE drop accepted: 丙 C.mp4
+TIMEOUT attempt=14 target=2 seconds=20.2864431 PID=8944 HWND=328476 before=乙 B.mp4  ・  再生中  |  NiconeonMyGo now=乙 B.mp4  ・  再生終了  |  NiconeonMyGo
+DIAGNOSTICS attempt=14 PID=8944 再生経路　プレーヤーにドロップ（切替） | 段階　最初の映像の読み込みで失敗 | 経過　20 秒 | エラー分類　START_TIMEOUT
+RECOVERY old=乙 B.mp4 prior=0.3026669 retained=16 from=0 to=0.6159152 PID=8944 HWND=328476
+RECOVERED-PICTURE attempt=14 old=乙 B.mp4 Demo seek (session 1 stage 13 movie 1, 再生中) 0.675s cyan: counter=00, white=1042, yellow=0, cyan=493
+Demo seek (session 1 stage 13 movie 1, 再生中) 0.261s hidden: counter=00, white=1042, yellow=0, cyan=0
+RETRIED attempt=14 target=2 PID=8944 HWND=328476 title=丙 C.mp4  ・  再生中  |  NiconeonMyGo
+DIAGNOSTICS attempt=14 PID=8944 再生経路　ファイル選択 | 段階　再生中 | 経過　0 秒 | エラー分類　なし
+session 1 stage 14 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 23.04s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 14 movie 2, 再生中) 0.309s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 15 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+OLE drop accepted: 丙 C.mp4
+TIMEOUT attempt=16 target=2 seconds=20.1899271 PID=8944 HWND=328476 before=甲 A.mp4  ・  再生中  |  NiconeonMyGo now=甲 A.mp4  ・  再生終了  |  NiconeonMyGo
+DIAGNOSTICS attempt=16 PID=8944 再生経路　プレーヤーにドロップ（切替） | 段階　最初の映像の読み込みで失敗 | 経過　20 秒 | エラー分類　START_TIMEOUT
+RECOVERY old=甲 A.mp4 prior=0.3088065 retained=16.171823199 from=0 to=0.6745674 PID=8944 HWND=328476
+RECOVERED-PICTURE attempt=16 old=甲 A.mp4 Demo seek (session 1 stage 15 movie 0, 再生中) 0.738s yellow: counter=00, white=1042, yellow=514, cyan=0
+Demo seek (session 1 stage 15 movie 0, 再生中) 0.373s hidden: counter=00, white=1042, yellow=0, cyan=0
+RETRIED attempt=16 target=2 PID=8944 HWND=328476 title=丙 C.mp4  ・  再生中  |  NiconeonMyGo
+DIAGNOSTICS attempt=16 PID=8944 再生経路　ファイル選択 | 段階　再生中 | 経過　0 秒 | エラー分類　なし
+session 1 stage 16 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 22.91s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 16 movie 2, 再生中) 0.749s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 17 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.92s
+Demo seek (session 1 stage 17 movie 1, 再生中) 0.388s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 18 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.00s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 18 movie 0, 再生中) 0.315s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 19 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+OLE drop accepted: 丙 C.mp4
+TIMEOUT attempt=20 target=2 seconds=20.2535641 PID=8944 HWND=328476 before=乙 B.mp4  ・  再生中  |  NiconeonMyGo now=乙 B.mp4  ・  再生終了  |  NiconeonMyGo
+DIAGNOSTICS attempt=20 PID=8944 再生経路　プレーヤーにドロップ（切替） | 段階　最初の映像の読み込みで失敗 | 経過　20 秒 | エラー分類　START_TIMEOUT
+RECOVERY old=乙 B.mp4 prior=0.3528457 retained=16.0782309 from=0 to=0.7017933 PID=8944 HWND=328476
+RECOVERED-PICTURE attempt=20 old=乙 B.mp4 Demo seek (session 1 stage 19 movie 1, 再生中) 0.752s cyan: counter=00, white=1042, yellow=0, cyan=493
+Demo seek (session 1 stage 19 movie 1, 再生中) 0.264s hidden: counter=00, white=1042, yellow=0, cyan=0
+RETRIED attempt=20 target=2 PID=8944 HWND=328476 title=丙 C.mp4  ・  再生中  |  NiconeonMyGo
+DIAGNOSTICS attempt=20 PID=8944 再生経路　ファイル選択 | 段階　再生中 | 経過　0 秒 | エラー分類　なし
+session 1 stage 20 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 22.89s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 20 movie 2, 再生中) 0.323s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 21 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.47s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 21 movie 0, 再生中) 0.333s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 22 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.53s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 22 movie 2, 再生中) 0.346s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 23 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+Demo seek (session 1 stage 23 movie 1, 再生中) 0.406s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 24 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.02s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 24 movie 0, 再生中) 0.291s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 25 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.44s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 25 movie 1, 再生中) 0.379s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 26 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.56s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 26 movie 2, 再生中) 0.369s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 27 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.53s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 27 movie 0, 再生中) 0.319s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 28 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.51s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 28 movie 2, 再生中) 0.357s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 29 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+Demo seek (session 1 stage 29 movie 1, 再生中) 0.387s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 30 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.99s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 30 movie 0, 再生中) 0.322s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 31 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+OLE drop accepted: 丙 C.mp4
+TIMEOUT attempt=32 target=2 seconds=20.2710572 PID=8944 HWND=328476 before=乙 B.mp4  ・  再生中  |  NiconeonMyGo now=乙 B.mp4  ・  再生終了  |  NiconeonMyGo
+DIAGNOSTICS attempt=32 PID=8944 再生経路　プレーヤーにドロップ（切替） | 段階　最初の映像の読み込みで失敗 | 経過　20 秒 | エラー分類　START_TIMEOUT
+RECOVERY old=乙 B.mp4 prior=0.3219776 retained=16.1204135 from=0 to=0.6992484 PID=8944 HWND=328476
+RECOVERED-PICTURE attempt=32 old=乙 B.mp4 Demo seek (session 1 stage 31 movie 1, 再生中) 0.791s cyan: counter=00, white=1042, yellow=0, cyan=493
+Demo seek (session 1 stage 31 movie 1, 再生中) 0.356s hidden: counter=00, white=1042, yellow=0, cyan=0
+RETRIED attempt=32 target=2 PID=8944 HWND=328476 title=丙 C.mp4  ・  再生中  |  NiconeonMyGo
+DIAGNOSTICS attempt=32 PID=8944 再生経路　ファイル選択 | 段階　再生中 | 経過　0 秒 | エラー分類　なし
+session 1 stage 32 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 22.98s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 32 movie 2, 再生中) 0.322s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 33 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 33 movie 0, 再生中) 0.368s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 34 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.62s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 34 movie 2, 再生中) 0.265s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 35 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.46s
+Demo seek (session 1 stage 35 movie 1, 再生中) 0.346s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 36 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.00s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 36 movie 0, 再生中) 0.355s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 37 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 37 movie 1, 再生中) 0.286s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 38 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.48s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 38 movie 2, 再生中) 0.356s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 39 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 39 movie 0, 再生中) 0.362s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 40 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.59s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 40 movie 2, 再生中) 0.337s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 41 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+Demo seek (session 1 stage 41 movie 1, 再生中) 0.425s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 42 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.11s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 42 movie 0, 再生中) 0.303s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 43 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.48s
+OLE drop accepted: 丙 C.mp4
+TIMEOUT attempt=44 target=2 seconds=20.2041814 PID=8944 HWND=328476 before=乙 B.mp4  ・  再生中  |  NiconeonMyGo now=乙 B.mp4  ・  再生終了  |  NiconeonMyGo
+DIAGNOSTICS attempt=44 PID=8944 再生経路　プレーヤーにドロップ（切替） | 段階　最初の映像の読み込みで失敗 | 経過　20 秒 | エラー分類　START_TIMEOUT
+RECOVERY old=乙 B.mp4 prior=0.3294527 retained=16.0113688 from=0 to=0.6773352 PID=8944 HWND=328476
+RECOVERED-PICTURE attempt=44 old=乙 B.mp4 Demo seek (session 1 stage 43 movie 1, 再生中) 0.717s cyan: counter=00, white=1042, yellow=0, cyan=493
+Demo seek (session 1 stage 43 movie 1, 再生中) 0.247s hidden: counter=00, white=1042, yellow=0, cyan=0
+RETRIED attempt=44 target=2 PID=8944 HWND=328476 title=丙 C.mp4  ・  再生中  |  NiconeonMyGo
+>> TerminatingError(): "No one active, restored バージョン情報 window. Title 丙 C.mp4  ・  再生中  |  NiconeonMyGo"
+>> TerminatingError(): "No one active, restored バージョン情報 window. Title 丙 C.mp4  ・  再生中  |  NiconeonMyGo"
+>> TerminatingError(): "No one active, restored バージョン情報 window. Title 丙 C.mp4  ・  再生中  |  NiconeonMyGo"
+FINAL FAILURE session 1 stage 43 movie 1 PID=8944 title=丙 C.mp4  ・  再生中  |  NiconeonMyGo exited=False

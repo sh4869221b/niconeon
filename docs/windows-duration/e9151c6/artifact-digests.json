@@ -1,0 +1,65 @@
+{
+  "arm/operations.zip": {
+    "run": 49760873556,
+    "artifact": "Operations-29-windows-11-arm",
+    "id": 16981431959,
+    "digest": "sha256:c4b75533de4f7ac991e1b6511744e571f8287bcb836572fabfb02a2ea6e2d03f",
+    "size": 304777
+  },
+  "arm-timeout/operations.zip": {
+    "run": 49760044475,
+    "artifact": "Operations-29-windows-11-arm",
+    "id": 16979089234,
+    "digest": "sha256:792ddfe4fef19499dd33c7c4820a860e831a72860dd1c6122449f078631b6224",
+    "size": 385016
+  },
+  "clock-arm/marker.zip": {
+    "run": 49760044417,
+    "artifact": "Clock-29-windows-11-arm",
+    "id": 16979229666,
+    "digest": "sha256:441ff850abe9cc92d6d938b5b70b9697a324815101a829ce58cb512aabb8aea2",
+    "size": 437298
+  },
+  "clock-x64/marker.zip": {
+    "run": 49760044417,
+    "artifact": "Clock-29-windows-2025",
+    "id": 16980312758,
+    "digest": "sha256:8ac0c28b7f7ad475ae1afc154c57a1e6dbceaab6ce2082009b47f9369249b7c7",
+    "size": 411527
+  },
+  "passive-x64/passive.zip": {
+    "run": 49760044534,
+    "artifact": "Passive-29-windows-2025",
+    "id": 16979808689,
+    "digest": "sha256:29892b514d8472da180b5ee7fc3fa3094fae0b51805de283ec44f8c26e1cde96",
+    "size": 468995
+  },
+  "recovery-arm/recovery.zip": {
+    "run": 49761060197,
+    "artifact": "Recovery-29-windows-11-arm",
+    "id": 16981247999,
+    "digest": "sha256:04e6d0a20846c82133500fde4d2c83084b87cf54250806d1951fc221e7cbe6be",
+    "size": 172555
+  },
+  "recovery-x64/recovery.zip": {
+    "run": 49761060197,
+    "artifact": "Recovery-29-windows-2025",
+    "id": 16980564825,
+    "digest": "sha256:53e632575afb51bb9c18c65ce5e52c13efaca4c511b066ca391d87f2a3e6196c",
+    "size": 5198
+  },
+  "transitions/transitions.zip": {
+    "run": 49760044731,
+    "artifact": "Transition-29-windows-2025",
+    "id": 16981215325,
+    "digest": "sha256:2eb9e85afaacc50e609f9b639614bd6ab01b749e61a0e397f8416e975eb68666",
+    "size": 7360
+  },
+  "x64/operations.zip": {
+    "run": 49760044475,
+    "artifact": "Operations-29-windows-2025",
+    "id": 16978764261,
+    "digest": "sha256:e1885836c5e7daf708a0cef5aabb724b8e29ef2327840546d69459c6c6e46900",
+    "size": 202301
+  }
+}

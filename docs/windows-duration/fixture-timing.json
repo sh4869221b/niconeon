@@ -1,0 +1,62 @@
+{
+  "details": [
+    {
+      "filename": "silent.mp4",
+      "sha256": "00ef83586e440c59e7946d94490c2d5b64933dfbe795e82a87a314e24bf57ec1",
+      "stream": {
+        "width": 480,
+        "height": 270,
+        "has_b_frames": 2,
+        "time_base": "1/15360",
+        "start_time": "0.000000",
+        "duration": "16.000000",
+        "nb_frames": "960"
+      },
+      "first_composition_offset_ticks": 512,
+      "ctts_version": 0,
+      "edit_media_time_ticks": 512,
+      "edit_media_time_ms": 33.333333333333336,
+      "h264_packet_sha256": "6f010eb3c42fea7d913ff0fb9c3b6c4ea5c68c67eb4cb8a773e61829b5016317"
+    },
+    {
+      "filename": "signed-offsets.mp4",
+      "sha256": "95e35c04e7b83ed39adad38495fa600d808a9132494191fcf4146a5290a7c276",
+      "stream": {
+        "width": 480,
+        "height": 270,
+        "has_b_frames": 2,
+        "time_base": "1/15360",
+        "start_time": "0.000000",
+        "duration": "16.000000",
+        "nb_frames": "960"
+      },
+      "first_composition_offset_ticks": 0,
+      "ctts_version": 1,
+      "edit_media_time_ticks": 0,
+      "edit_media_time_ms": 0.0,
+      "h264_packet_sha256": "6f010eb3c42fea7d913ff0fb9c3b6c4ea5c68c67eb4cb8a773e61829b5016317"
+    },
+    {
+      "filename": "no-reorder.mp4",
+      "sha256": "e3a2e0dcb151fe7032dd472f5ceb85ec06796be7fcd9a0f366a8f74d2ea1af9d",
+      "stream": {
+        "width": 480,
+        "height": 270,
+        "has_b_frames": 0,
+        "time_base": "1/15360",
+        "start_time": "0.000000",
+        "duration": "16.000000",
+        "nb_frames": "960"
+      },
+      "first_composition_offset_ticks": null,
+      "ctts_version": null,
+      "edit_media_time_ticks": 0,
+      "edit_media_time_ms": 0.0,
+      "h264_packet_sha256": "42e7c85ddd787ce13d8dff66dce9f0a9a6282071f2c330e5b38a7d4537ae0632"
+    }
+  ],
+  "identical_packets_equal_pts_and_lengths": 960,
+  "signed_minus_original_dts_ticks": [
+    256
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "x64": {
+    "switches": 12,
+    "from_paused": 6,
+    "from_playing": 6,
+    "drop": 8,
+    "picker_switch": 4,
+    "paused_steps": 91,
+    "live_steps": 26,
+    "checked_frames": 121,
+    "paused_frames": 107,
+    "restored": 3,
+    "normal_exits": 2,
+    "post_relaunch_clean": true,
+    "paused_outside_20ms": 0,
+    "raw_offsets_ms": "bounds only"
+  },
+  "arm": {
+    "switches": 12,
+    "from_paused": 6,
+    "from_playing": 6,
+    "drop": 8,
+    "picker_switch": 4,
+    "paused_steps": 91,
+    "live_steps": 26,
+    "checked_frames": 121,
+    "paused_frames": 107,
+    "restored": 3,
+    "normal_exits": 2,
+    "post_relaunch_clean": true,
+    "paused_outside_20ms": 94,
+    "raw_offsets_ms": {
+      "0.0": 13,
+      "33.3333": 94
+    }
+  }
+}

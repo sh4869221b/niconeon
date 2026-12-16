@@ -1,0 +1,248 @@
+Source a7aaf4e4fc1a34167892dec56ff0d8dd3a64ad01, EXE 6F42B1076C9F8B49FB0203BC6EAA3B9D3AD3B95769081CE1FB3537D086543487
+Session 1, PID 10072, HWND 197060, foreground 197058
+Demo seek (repeat, 再生中) 2.004s yellow: counter=-01, white=718, yellow=498, cyan=0
+session 1 stage 0 movie 0: NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 16.64s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 0 movie 0, 再生中) 0.319s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 1 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.57s
+Demo seek (session 1 stage 1 movie 1, 再生中) 0.338s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 2 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.97s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 2 movie 2, 再生中) 0.411s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 3 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.58s
+Demo seek (session 1 stage 3 movie 0, 再生中) 0.361s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 4 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.54s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 4 movie 2, 再生中) 0.307s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 5 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+Demo seek (session 1 stage 5 movie 1, 再生中) 0.357s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 6 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.41s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 6 movie 0, 再生中) 0.327s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 7 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.58s
+Demo seek (session 1 stage 7 movie 1, 再生中) 0.375s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 8 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.16s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 8 movie 2, 再生中) 0.332s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 9 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.57s
+Demo seek (session 1 stage 9 movie 0, 再生中) 0.333s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 10 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.13s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 10 movie 2, 再生中) 0.469s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 11 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.75s
+Demo seek (session 1 stage 11 movie 1, 再生中) 0.380s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 12 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.16s
+Demo seek (session 1 stage 12 movie 0, 再生中) 0.370s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 13 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.12s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 13 movie 1, 再生中) 0.356s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 14 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.64s
+Demo seek (session 1 stage 14 movie 2, 再生中) 0.368s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 15 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.12s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 15 movie 0, 再生中) 0.447s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 16 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.68s
+Demo seek (session 1 stage 16 movie 2, 再生中) 0.309s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 17 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.05s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 17 movie 1, 再生中) 0.339s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 18 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.56s
+Demo seek (session 1 stage 18 movie 0, 再生中) 0.359s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 19 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.30s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 19 movie 1, 再生中) 0.320s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 20 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.52s
+Demo seek (session 1 stage 20 movie 2, 再生中) 0.378s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 21 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.30s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 21 movie 0, 再生中) 0.327s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 22 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.52s
+Demo seek (session 1 stage 22 movie 2, 再生中) 0.366s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 23 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.27s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 23 movie 1, 再生中) 0.375s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 24 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.57s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 24 movie 0, 再生中) 0.318s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 25 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.52s
+Demo seek (session 1 stage 25 movie 1, 再生中) 0.389s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 26 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.37s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 26 movie 2, 再生中) 0.352s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 27 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.55s
+Demo seek (session 1 stage 27 movie 0, 再生中) 0.351s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 28 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.42s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 28 movie 2, 再生中) 0.353s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 29 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.54s
+Demo seek (session 1 stage 29 movie 1, 再生中) 0.377s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 30 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.45s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 30 movie 0, 再生中) 0.375s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 31 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.70s
+Demo seek (session 1 stage 31 movie 1, 再生中) 0.378s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 32 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.17s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 32 movie 2, 再生中) 0.287s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 33 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.60s
+Demo seek (session 1 stage 33 movie 0, 再生中) 0.405s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 34 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.28s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 34 movie 2, 再生中) 0.346s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 35 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.59s
+Demo seek (session 1 stage 35 movie 1, 再生中) 0.365s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 36 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.25s
+Demo seek (session 1 stage 36 movie 0, 再生中) 0.449s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 37 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.29s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 37 movie 1, 再生中) 0.328s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 38 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.60s
+Demo seek (session 1 stage 38 movie 2, 再生中) 0.319s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 39 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.11s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 39 movie 0, 再生中) 0.348s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 40 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.60s
+Demo seek (session 1 stage 40 movie 2, 再生中) 0.295s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 41 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.13s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 41 movie 1, 再生中) 0.316s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 42 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.54s
+Demo seek (session 1 stage 42 movie 0, 再生中) 0.385s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 43 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.33s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 43 movie 1, 再生中) 0.337s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 44 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.52s
+Demo seek (session 1 stage 44 movie 2, 再生中) 0.338s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 45 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.18s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 45 movie 0, 再生中) 0.425s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 46 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.61s
+Demo seek (session 1 stage 46 movie 2, 再生中) 0.394s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 47 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.35s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 47 movie 1, 再生中) 0.262s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 48 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.48s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 48 movie 0, 再生中) 0.336s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 49 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.51s
+Demo seek (session 1 stage 49 movie 1, 再生中) 0.288s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 50 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.22s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 50 movie 2, 再生中) 0.317s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 51 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+Demo seek (session 1 stage 51 movie 0, 再生中) 0.360s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 52 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.31s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 52 movie 2, 再生中) 0.404s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 53 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.61s
+Demo seek (session 1 stage 53 movie 1, 再生中) 0.371s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 54 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.26s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 54 movie 0, 再生中) 0.424s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 55 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.64s
+Demo seek (session 1 stage 55 movie 1, 再生中) 0.361s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 56 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.10s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 56 movie 2, 再生中) 0.395s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 57 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.66s
+Demo seek (session 1 stage 57 movie 0, 再生中) 0.326s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 58 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.16s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 58 movie 2, 再生中) 0.379s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 59 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.61s
+Demo seek (session 1 stage 59 movie 1, 再生中) 0.334s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 60 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.09s
+Demo seek (session 1 stage 60 movie 0, 再生中) 0.354s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 61 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.09s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 61 movie 1, 再生中) 0.395s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 62 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.62s
+Demo seek (session 1 stage 62 movie 2, 再生中) 0.358s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 63 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.12s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 63 movie 0, 再生中) 0.317s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 64 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.58s
+Demo seek (session 1 stage 64 movie 2, 再生中) 0.312s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 65 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.08s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 65 movie 1, 再生中) 0.303s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 66 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.54s
+Demo seek (session 1 stage 66 movie 0, 再生中) 0.311s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 67 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.19s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 67 movie 1, 再生中) 0.303s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 68 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.48s
+Demo seek (session 1 stage 68 movie 2, 再生中) 0.292s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 69 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.12s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 69 movie 0, 再生中) 0.371s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 70 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.56s
+Demo seek (session 1 stage 70 movie 2, 再生中) 0.344s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 71 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.23s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 71 movie 1, 再生中) 0.470s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 72 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.62s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 72 movie 0, 再生中) 0.314s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 73 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+Demo seek (session 1 stage 73 movie 1, 再生中) 0.338s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 74 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.16s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 74 movie 2, 再生中) 0.317s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 75 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.47s
+Demo seek (session 1 stage 75 movie 0, 再生中) 0.363s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 76 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.24s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 76 movie 2, 再生中) 0.412s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 77 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.60s
+Demo seek (session 1 stage 77 movie 1, 再生中) 0.735s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 78 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 2.03s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 78 movie 0, 再生中) 0.408s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 79 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.64s
+Demo seek (session 1 stage 79 movie 1, 再生中) 0.403s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 80 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.15s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 80 movie 2, 再生中) 0.302s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 81 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.58s
+Demo seek (session 1 stage 81 movie 0, 再生中) 0.354s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 82 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 1.07s
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 82 movie 2, 再生中) 0.309s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 83 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.50s
+Demo seek (session 1 stage 83 movie 1, 再生中) 0.341s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 84 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.05s
+Demo seek (session 1 stage 84 movie 0, 再生中) 0.357s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 85 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.09s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 85 movie 1, 再生中) 0.393s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 86 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.63s
+Demo seek (session 1 stage 86 movie 2, 再生中) 0.334s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 87 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.06s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 87 movie 0, 再生中) 0.363s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 88 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.54s
+Demo seek (session 1 stage 88 movie 2, 再生中) 0.327s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 89 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.07s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 89 movie 1, 再生中) 0.344s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 90 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.59s
+Demo seek (session 1 stage 90 movie 0, 再生中) 0.292s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 91 movie 1: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.21s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 91 movie 1, 再生中) 0.379s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 92 movie 2: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.59s
+Demo seek (session 1 stage 92 movie 2, 再生中) 0.339s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 93 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.27s
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 93 movie 0, 再生中) 0.340s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 94 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+Demo seek (session 1 stage 94 movie 2, 再生中) 0.299s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 95 movie 1: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.27s
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 95 movie 1, 再生中) 0.313s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 96 movie 0: 乙 B.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.48s
+After 96 switches (session 1 stage 96 movie 0) selected 1×, measured 1.01× (1.221s media / 1.204s elapsed)
+DIAGNOSTICS attempt=97 PID=10072 再生経路　プレーヤーにドロップ | 段階　再生中 | 経過　3 秒 | エラー分類　なし
+PID 10072 exit 0; no process, former HWND or exclusive-open conflict
+All changes completed. Player timeouts 0

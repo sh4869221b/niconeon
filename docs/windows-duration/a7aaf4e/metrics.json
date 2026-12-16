@@ -1,0 +1,375 @@
+{
+  "recovery-arm-first": {
+    "pid": "8944",
+    "hwnd": "328476",
+    "completed_measurements_after_initial_open": 43,
+    "attempted_switches": 44,
+    "initial_loading_timeouts": 6,
+    "old_playback_observed": 6,
+    "reselected_same_process": 6,
+    "reason": "Post-retry package information window was not confirmed active on attempt 44",
+    "normal_exit_observed": false
+  },
+  "x64": {
+    "switches": 12,
+    "from_paused": 6,
+    "from_playing": 6,
+    "drop": 8,
+    "picker_switch": 4,
+    "paused_steps": 91,
+    "live_steps": 26,
+    "checked_frames": 121,
+    "paused_frames": 107,
+    "restored": 3,
+    "normal_exits": 2,
+    "post_relaunch_clean": true,
+    "paused_outside_20ms": 0,
+    "raw_offsets_ms": {
+      "0.0": 107
+    }
+  },
+  "recovery-x64": {
+    "pid": "9148",
+    "hwnd": "197074",
+    "changes": 96,
+    "first_try_success": 96,
+    "from_paused": 48,
+    "from_playing": 48,
+    "drop": 80,
+    "picker_changes": 16,
+    "first_picture_checked": 97,
+    "timeouts": [],
+    "combinations": null,
+    "diagnostics": [
+      "DIAGNOSTICS attempt=97 PID=9148 再生経路　ファイル選択 | 段階　再生中 | 経過　2 秒 | エラー分類　なし"
+    ],
+    "recovered_picture": [],
+    "normal_exit": true,
+    "first_min_max_last": {
+      "privateBytes": [
+        99405824,
+        99405824,
+        124612608,
+        118083584
+      ],
+      "handles": [
+        1094,
+        1094,
+        1232,
+        1212
+      ],
+      "threads": [
+        36,
+        36,
+        53,
+        49
+      ]
+    }
+  },
+  "balanced-x64": {
+    "pid": "6052",
+    "hwnd": "262488",
+    "changes": 96,
+    "first_try_success": 96,
+    "from_paused": 48,
+    "from_playing": 48,
+    "drop": 48,
+    "picker_changes": 48,
+    "first_picture_checked": 97,
+    "timeouts": [],
+    "combinations": 24,
+    "diagnostics": [
+      "DIAGNOSTICS attempt=97 PID=6052 再生経路　プレーヤーにドロップ | 段階　再生中 | 経過　2 秒 | エラー分類　なし"
+    ],
+    "recovered_picture": [],
+    "normal_exit": true,
+    "first_min_max_last": {
+      "privateBytes": [
+        98545664,
+        98545664,
+        126009344,
+        125964288
+      ],
+      "handles": [
+        1089,
+        1089,
+        1215,
+        1181
+      ],
+      "threads": [
+        35,
+        35,
+        68,
+        66
+      ]
+    }
+  },
+  "arm": {
+    "switches": 12,
+    "from_paused": 6,
+    "from_playing": 6,
+    "drop": 8,
+    "picker_switch": 4,
+    "paused_steps": 91,
+    "live_steps": 26,
+    "checked_frames": 121,
+    "paused_frames": 107,
+    "restored": 3,
+    "normal_exits": 2,
+    "post_relaunch_clean": true,
+    "paused_outside_20ms": 94,
+    "raw_offsets_ms": {
+      "0.0": 13,
+      "33.3333": 94
+    }
+  },
+  "balanced-arm": {
+    "pid": "10072",
+    "hwnd": "197060",
+    "changes": 96,
+    "first_try_success": 96,
+    "from_paused": 48,
+    "from_playing": 48,
+    "drop": 48,
+    "picker_changes": 48,
+    "first_picture_checked": 97,
+    "timeouts": [],
+    "combinations": 24,
+    "diagnostics": [
+      "DIAGNOSTICS attempt=97 PID=10072 再生経路　プレーヤーにドロップ | 段階　再生中 | 経過　3 秒 | エラー分類　なし"
+    ],
+    "recovered_picture": [],
+    "normal_exit": true,
+    "first_min_max_last": {
+      "privateBytes": [
+        144601088,
+        144601088,
+        175742976,
+        163700736
+      ],
+      "handles": [
+        1341,
+        1341,
+        1555,
+        1513
+      ],
+      "threads": [
+        43,
+        43,
+        70,
+        65
+      ]
+    }
+  },
+  "exit-attempt-x64": [
+    {
+      "index": 1,
+      "pid": "620",
+      "hwnd": "131524",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    },
+    {
+      "index": 2,
+      "pid": "7376",
+      "hwnd": "262612",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    }
+  ],
+  "exit-attempt-arm": [
+    {
+      "index": 1,
+      "pid": "7180",
+      "hwnd": "590528",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {
+        "exe": {
+          "failures": [
+            [
+              1,
+              18,
+              32
+            ],
+            [
+              40,
+              42,
+              32
+            ],
+            [
+              55,
+              56,
+              32
+            ],
+            [
+              117,
+              118,
+              32
+            ]
+          ],
+          "first_of_consecutive_clear_ms": 214
+        }
+      },
+      "last_all_clear": true
+    },
+    {
+      "index": 2,
+      "pid": "5640",
+      "hwnd": "197398",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    }
+  ],
+  "exits-x64": [
+    {
+      "index": 1,
+      "pid": "6884",
+      "hwnd": "131440",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    },
+    {
+      "index": 2,
+      "pid": "8172",
+      "hwnd": "131420",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    },
+    {
+      "index": 3,
+      "pid": "5268",
+      "hwnd": "196934",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    },
+    {
+      "index": 4,
+      "pid": "3432",
+      "hwnd": "1769514",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    },
+    {
+      "index": 5,
+      "pid": "6656",
+      "hwnd": "524332",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    }
+  ],
+  "exits-arm": [
+    {
+      "index": 1,
+      "pid": "9208",
+      "hwnd": "131396",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {
+        "exe": {
+          "failures": [
+            [
+              1,
+              15,
+              32
+            ],
+            [
+              37,
+              39,
+              32
+            ],
+            [
+              54,
+              55,
+              32
+            ],
+            [
+              102,
+              103,
+              32
+            ]
+          ],
+          "first_of_consecutive_clear_ms": 213
+        }
+      },
+      "last_all_clear": true
+    },
+    {
+      "index": 2,
+      "pid": "9616",
+      "hwnd": "262576",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    },
+    {
+      "index": 3,
+      "pid": "10844",
+      "hwnd": "66386",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {
+        "exe": {
+          "failures": [
+            [
+              0,
+              0,
+              32
+            ]
+          ],
+          "first_of_consecutive_clear_ms": 35
+        }
+      },
+      "last_all_clear": true
+    },
+    {
+      "index": 4,
+      "pid": "7080",
+      "hwnd": "393550",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    },
+    {
+      "index": 5,
+      "pid": "6788",
+      "hwnd": "2359814",
+      "observations": 14,
+      "ordinary_exit": true,
+      "window_or_player_after_exit": false,
+      "sharing_conflicts": {},
+      "last_all_clear": true
+    }
+  ]
+}

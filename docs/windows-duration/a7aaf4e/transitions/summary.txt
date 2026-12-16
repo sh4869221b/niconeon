@@ -1,0 +1,3 @@
+Captured pairs Counter({('B', 'B'): 252, ('A', 'A'): 222, ('C', '-'): 188, ('A', '-'): 20, ('B', '-'): 19})
+701 samples across 42 changes, largest sampling gap in ms 94 longest transition until matching overlay 359
+No reversion after new visual or stale overlay detected in captured pairs

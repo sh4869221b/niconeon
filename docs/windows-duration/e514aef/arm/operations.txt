@@ -1,0 +1,298 @@
+Source e514aef215dde64bc23bef10ff5678ecd03f2049, EXE AD1839FC89AACD18416FAF3AD43E9AD3B7D2D4A2BD58F20F013DF97665F62764
+Session 1, PID 10744, HWND 196772, foreground 65978
+Demo seek (repeat, 再生中) 0.908s yellow: counter=00, white=1042, yellow=498, cyan=0
+session 1 stage 0 movie 0: NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 16.83s
+After rewind optimistic position 0
+Final clock session 1 stage 0 movie 0 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 0 movie 0, 一時停止) 0.000s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 0 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 0 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 0 movie 0 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 15.033s cyan: counter=15, white=599, yellow=0, cyan=537
+Final clock session 1 stage 0 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 0 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 0 movie 0 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 0.033s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 0 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Minimize/restore (not sleep): media 5.0333333 -> 5.0333333, 甲 A.mp4  ・  一時停止  |  NiconeonMyGo
+Final clock session 1 stage 0 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 0 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Live seek 5.254 -> 10.367 -> 5.503
+After two live seeks (session 1 stage 0 movie 0) selected 1×, measured 1.00× (1.225s media / 1.223s elapsed)
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 0 movie 0, 再生中) 0.353s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 1 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.64s
+After rewind optimistic position 0
+Final clock session 1 stage 1 movie 1 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 1 movie 1, 一時停止) 0.000s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 1 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 1 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 1 movie 1 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 15.033s yellow: counter=15, white=599, yellow=493, cyan=0
+Final clock session 1 stage 1 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 1 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 1 movie 1 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 0.033s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 1 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Minimize/restore (not sleep): media 5.0333333 -> 5.0333333, 乙 B.mp4  ・  一時停止  |  NiconeonMyGo
+Final clock session 1 stage 1 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 1 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Live seek 5.261 -> 10.384 -> 5.517
+After two live seeks (session 1 stage 1 movie 1) selected 1×, measured 0.99× (1.195s media / 1.211s elapsed)
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 1 movie 1, 再生中) 0.331s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 2 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.63s
+After rewind optimistic position 0
+Final clock session 1 stage 2 movie 2 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 2 movie 2, 一時停止) 0.000s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 2 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 2 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 2 movie 2 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 15.033s hidden: counter=15, white=599, yellow=0, cyan=0
+Final clock session 1 stage 2 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 2 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 2 movie 2 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 0.033s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 2 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Minimize/restore (not sleep): media 5.0333333 -> 5.0333333, 丙 C.mp4  ・  一時停止  |  NiconeonMyGo
+Final clock session 1 stage 2 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 2 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Live seek 5.403 -> 10.472 -> 5.585
+After two live seeks (session 1 stage 2 movie 2) selected 1×, measured 1.01× (1.239s media / 1.228s elapsed)
+Demo seek (session 1 stage 2 movie 2, 再生中) 0.295s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 3 movie 0: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.26s
+After rewind optimistic position 0
+Final clock session 1 stage 3 movie 0 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 3 movie 0, 一時停止) 0.000s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 3 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 3 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 3 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 3 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 3 movie 0 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 3 movie 0, 一時停止) 15.033s cyan: counter=15, white=599, yellow=0, cyan=537
+Final clock session 1 stage 3 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 3 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 3 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 3 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 3 movie 0 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 3 movie 0, 一時停止) 0.033s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 3 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 3 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Live seek 5.389 -> 10.533 -> 5.615
+After two live seeks (session 1 stage 3 movie 0) selected 1×, measured 1.00× (1.219s media / 1.218s elapsed)
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 3 movie 0, 再生中) 0.361s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 4 movie 2: 甲 A.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.64s
+After rewind optimistic position 0
+Final clock session 1 stage 4 movie 2 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 4 movie 2, 一時停止) 0.000s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 4 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 4 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 4 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 4 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 4 movie 2 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 4 movie 2, 一時停止) 15.033s hidden: counter=15, white=599, yellow=0, cyan=0
+Final clock session 1 stage 4 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 4 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 4 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 4 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 4 movie 2 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 4 movie 2, 一時停止) 0.033s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 4 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 4 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Live seek 5.284 -> 10.404 -> 5.494
+After two live seeks (session 1 stage 4 movie 2) selected 1×, measured 0.99× (1.223s media / 1.231s elapsed)
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 4 movie 2, 再生中) 0.349s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 5 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.59s
+After rewind optimistic position 0
+Final clock session 1 stage 5 movie 1 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 5 movie 1, 一時停止) 0.000s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 5 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 5 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 5 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 5 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 5 movie 1 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 5 movie 1, 一時停止) 15.033s yellow: counter=15, white=599, yellow=493, cyan=0
+Final clock session 1 stage 5 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 5 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 5 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 5 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 5 movie 1 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 5 movie 1, 一時停止) 0.033s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 5 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 5 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Live seek 5.265 -> 10.366 -> 5.482
+After two live seeks (session 1 stage 5 movie 1) selected 1×, measured 1.00× (1.211s media / 1.207s elapsed)
+Demo seek (session 1 stage 5 movie 1, 再生中) 0.436s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 6 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.99s
+After rewind optimistic position 0
+Final clock session 1 stage 6 movie 0 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 6 movie 0, 一時停止) 0.000s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 6 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 6 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 6 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 6 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 6 movie 0 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 6 movie 0, 一時停止) 15.033s cyan: counter=15, white=599, yellow=0, cyan=537
+Final clock session 1 stage 6 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 6 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 6 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 6 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 6 movie 0 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 6 movie 0, 一時停止) 0.033s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 6 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 6 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Live seek 5.264 -> 10.350 -> 5.461
+After two live seeks (session 1 stage 6 movie 0) selected 1×, measured 0.97× (1.177s media / 1.212s elapsed)
+OLE drop accepted: 乙 B.mp4
+Demo seek (session 1 stage 6 movie 0, 再生中) 0.387s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 7 movie 1: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 0.63s
+After rewind optimistic position 0
+Final clock session 1 stage 7 movie 1 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 7 movie 1, 一時停止) 0.000s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 7 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 7 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 7 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 7 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 7 movie 1 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 7 movie 1, 一時停止) 15.033s yellow: counter=15, white=599, yellow=493, cyan=0
+Final clock session 1 stage 7 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 7 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 7 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 7 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 7 movie 1 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 7 movie 1, 一時停止) 0.033s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 7 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 7 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Live seek 5.263 -> 10.356 -> 5.465
+After two live seeks (session 1 stage 7 movie 1) selected 1×, measured 1.00× (1.213s media / 1.211s elapsed)
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 7 movie 1, 再生中) 0.344s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 8 movie 2: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.60s
+After rewind optimistic position 0
+Final clock session 1 stage 8 movie 2 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 8 movie 2, 一時停止) 0.000s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 8 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 8 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 8 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 8 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 8 movie 2 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 8 movie 2, 一時停止) 15.033s hidden: counter=15, white=599, yellow=0, cyan=0
+Final clock session 1 stage 8 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 8 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 8 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 8 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 8 movie 2 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 8 movie 2, 一時停止) 0.033s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 8 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 8 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Live seek 5.342 -> 10.426 -> 5.558
+After two live seeks (session 1 stage 8 movie 2) selected 1×, measured 0.99× (1.205s media / 1.216s elapsed)
+Demo seek (session 1 stage 8 movie 2, 再生中) 0.408s cyan: counter=00, white=1042, yellow=0, cyan=493
+session 1 stage 9 movie 1: 丙 C.mp4  ・  一時停止  |  NiconeonMyGo -> 乙 B.mp4  ・  再生中  |  NiconeonMyGo in 1.30s
+After rewind optimistic position 0
+Final clock session 1 stage 9 movie 1 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 9 movie 1, 一時停止) 0.000s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 9 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 9 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 9 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 9 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 9 movie 1 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 9 movie 1, 一時停止) 15.033s yellow: counter=15, white=599, yellow=493, cyan=0
+Final clock session 1 stage 9 movie 1 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 9 movie 1, 一時停止) 10.033s cyan: counter=10, white=723, yellow=0, cyan=509
+Final clock session 1 stage 9 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 9 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Final clock session 1 stage 9 movie 1 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 9 movie 1, 一時停止) 0.033s cyan: counter=00, white=1042, yellow=0, cyan=493
+Final clock session 1 stage 9 movie 1 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 9 movie 1, 一時停止) 5.033s yellow: counter=05, white=919, yellow=476, cyan=0
+Live seek 5.394 -> 10.505 -> 5.621
+After two live seeks (session 1 stage 9 movie 1) selected 1×, measured 0.99× (1.193s media / 1.207s elapsed)
+OLE drop accepted: 甲 A.mp4
+Demo seek (session 1 stage 9 movie 1, 再生中) 0.317s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 10 movie 0: 乙 B.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 0.60s
+After rewind optimistic position 0
+Final clock session 1 stage 10 movie 0 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 10 movie 0, 一時停止) 0.000s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 10 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 10 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 10 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 10 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 10 movie 0 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 10 movie 0, 一時停止) 15.033s cyan: counter=15, white=599, yellow=0, cyan=537
+Final clock session 1 stage 10 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 10 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 10 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 10 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 10 movie 0 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 10 movie 0, 一時停止) 0.033s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 10 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 10 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Live seek 5.281 -> 10.379 -> 5.498
+After two live seeks (session 1 stage 10 movie 0) selected 1×, measured 0.99× (1.211s media / 1.221s elapsed)
+OLE drop accepted: 丙 C.mp4
+Demo seek (session 1 stage 10 movie 0, 再生中) 0.336s hidden: counter=00, white=1042, yellow=0, cyan=0
+session 1 stage 11 movie 2: 甲 A.mp4  ・  一時停止  |  NiconeonMyGo -> 丙 C.mp4  ・  再生中  |  NiconeonMyGo in 0.49s
+After rewind optimistic position 0
+Final clock session 1 stage 11 movie 2 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 11 movie 2, 一時停止) 0.000s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 11 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 11 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 11 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 11 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 11 movie 2 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 11 movie 2, 一時停止) 15.033s hidden: counter=15, white=599, yellow=0, cyan=0
+Final clock session 1 stage 11 movie 2 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 11 movie 2, 一時停止) 10.033s hidden: counter=10, white=723, yellow=0, cyan=0
+Final clock session 1 stage 11 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 11 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Final clock session 1 stage 11 movie 2 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 11 movie 2, 一時停止) 0.033s hidden: counter=00, white=1042, yellow=0, cyan=0
+Final clock session 1 stage 11 movie 2 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 11 movie 2, 一時停止) 5.033s hidden: counter=05, white=919, yellow=0, cyan=0
+Live seek 5.385 -> 10.476 -> 5.596
+After two live seeks (session 1 stage 11 movie 2) selected 1×, measured 1.00× (1.227s media / 1.226s elapsed)
+Demo seek (session 1 stage 11 movie 2, 再生中) 0.333s yellow: counter=00, white=1042, yellow=514, cyan=0
+session 1 stage 12 movie 0: 丙 C.mp4  ・  再生中  |  NiconeonMyGo -> 甲 A.mp4  ・  再生中  |  NiconeonMyGo in 1.32s
+After rewind optimistic position 0
+Final clock session 1 stage 12 movie 0 target=0 actual=0 offsetMs=0 inside20ms=True
+Demo seek (session 1 stage 12 movie 0, 一時停止) 0.000s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 12 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 12 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 12 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 12 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 12 movie 0 target=15 actual=15.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 12 movie 0, 一時停止) 15.033s cyan: counter=15, white=599, yellow=0, cyan=537
+Final clock session 1 stage 12 movie 0 target=10 actual=10.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 12 movie 0, 一時停止) 10.033s yellow: counter=10, white=723, yellow=518, cyan=0
+Final clock session 1 stage 12 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 12 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Final clock session 1 stage 12 movie 0 target=0 actual=0.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 12 movie 0, 一時停止) 0.033s yellow: counter=00, white=1042, yellow=514, cyan=0
+Final clock session 1 stage 12 movie 0 target=5 actual=5.0333333 offsetMs=33.3333 inside20ms=False
+Demo seek (session 1 stage 12 movie 0, 一時停止) 5.033s cyan: counter=05, white=919, yellow=0, cyan=519
+Live seek 5.281 -> 10.400 -> 5.498
+After two live seeks (session 1 stage 12 movie 0) selected 1×, measured 0.99× (1.189s media / 1.206s elapsed)
+PID 10744 exit 0; no process, former HWND or exclusive-open conflict
+Session 2, PID 4264, HWND 131880, foreground 131880
+Demo seek (session 1 stage 12 movie 0, 再生中) 0.371s hidden: counter=00, white=1042, yellow=0, cyan=0
+No comments after clean relaunch (session 1 stage 12 movie 0) selected 1×, measured 0.99× (1.186s media / 1.203s elapsed)
+PID 4264 exit 0; no process, former HWND or exclusive-open conflict
+All rounds completed; minimize/restore only. See powercfg /a for sleep capability.

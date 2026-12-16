@@ -1,0 +1,51 @@
+{
+  "arm/attempt4.zip": {
+    "run": 49753527686,
+    "artifact": "Operations-29-windows-11-arm",
+    "id": 16977103443,
+    "digest": "sha256:7903bce5d8241e43d0a1f5aa0785d567233612f0a4c68d07672fdbf7ac428148",
+    "size": 74078
+  },
+  "arm/operations.zip": {
+    "run": 49754460656,
+    "artifact": "Operations-29-windows-11-arm",
+    "id": 16977343432,
+    "digest": "sha256:edbc638a6c62dd4432c24d7532483fc42c5fc1a8197fa8311375fe11fcfa47b2",
+    "size": 208198
+  },
+  "clock-arm/marker.zip": {
+    "run": 49757232913,
+    "artifact": "Clock-29-windows-11-arm",
+    "id": 16979797164,
+    "digest": "sha256:f933bf0b84813f5d53d9f05d9d2bed53892842482893d13f22b5732552401d9b",
+    "size": 443718
+  },
+  "clock-x64/marker.zip": {
+    "run": 49756719464,
+    "artifact": "Clock-29-windows-2025",
+    "id": 16978733875,
+    "digest": "sha256:78f00368a9e67c4b4de0940f995797c11445817c5f56ea18c41070728065046e",
+    "size": 407797
+  },
+  "passive-x64/passive.zip": {
+    "run": 49757524260,
+    "artifact": "Passive-29-windows-2025",
+    "id": 16980475135,
+    "digest": "sha256:5921edd8e65b5a9b4010c2e0aad797acfbf300cf8c54b1a4a047191f9a5073bd",
+    "size": 469002
+  },
+  "transitions/transitions.zip": {
+    "run": 49755583168,
+    "artifact": "Transition-29-windows-2025",
+    "id": 16976889844,
+    "digest": "sha256:d42c649483354067164112bc91a7adaecfb633eaab79e65fbd81d356ea4b4940",
+    "size": 7350
+  },
+  "x64/operations.zip": {
+    "run": 49752461435,
+    "artifact": "Operations-29-windows-2025",
+    "id": 16976994595,
+    "digest": "sha256:7e38051489d5a7ff02493571d31e40fee4369776f131cfbe2ca671b621142c93",
+    "size": 182386
+  }
+}
