@@ -1,4 +1,4 @@
-param([switch]$CheckCtrlO)
+param([switch]$CheckCtrlO, [switch]$Diagnose)
 # Probe the one previously observed startup error. Compare the same bytes
 # and the same EXE under Japanese and ASCII paths. In every case use
 # the normal profile code and a new isolated APPDATA for just that player.
@@ -9,6 +9,11 @@ param([switch]$CheckCtrlO)
 . "$PSScriptRoot/windows-input-desktop.ps1"
 
 Write-Host "Extracted x64 EXE SHA256 $((Get-FileHash -LiteralPath $exe).Hash)"
+if ($Diagnose) {
+    if (!$CheckCtrlO) { throw 'Diagnostic mode needs the keyboard comparison' }
+    Write-Host 'The reference EXE above is not used for the following diagnostic run.'
+    $exe = & "$PSScriptRoot/windows-input-diagnose.ps1"
+}
 $failures = [Collections.Generic.List[string]]::new()
 $initialTimeouts = [Collections.Generic.List[string]]::new()
 $hash = (Get-FileHash -LiteralPath $clip).Hash
@@ -28,6 +33,7 @@ function Test-PathLaunch([string]$Kind,[string]$Route,[int]$Pass) {
     $window = $null
     New-Item -ItemType Directory -Path $trial | Out-Null
     $startParams = @{FilePath=$exe; WorkingDirectory=$folder; Environment=@{APPDATA=$trial; LOCALAPPDATA=$trial}; PassThru=$true}
+    if ($Diagnose) { $startParams.Environment.NICON_W28_TEST = '1' }
     if ($Route -eq 'Argument') { $startParams.ArgumentList = ('"{0}"' -f $video) }
     $app = Start-Process @startParams
     $watch = [TrialPicker]::Watch($app)
@@ -71,6 +77,10 @@ function Test-PathLaunch([string]$Kind,[string]$Route,[int]$Pass) {
                 # Keep the initial failure visible, even if the same process can
                 # now reopen exactly the same file via the normal picker.
                 $initialTimeouts.Add($tag)
+                if ($Diagnose) {
+                    $state = Get-Content -LiteralPath (Join-Path $trial 'player-state.txt') -Raw
+                    Write-Host "$tag diagnostic on timeout: $state"
+                }
                 $next = $video
                 Write-Warning "$tag playback preparation timeout, Ctrl+O will reopen the exact same file"
             } else {
@@ -106,6 +116,9 @@ function Test-PathLaunch([string]$Kind,[string]$Route,[int]$Pass) {
             }
         }
     } finally {
+        if ($Diagnose -and (Test-Path -LiteralPath (Join-Path $trial 'player-state.txt'))) {
+            Write-Host "$tag final diagnostic file: $(Get-Content -LiteralPath (Join-Path $trial 'player-state.txt') -Raw)"
+        }
         $watch.Dispose()
         if (!$app.HasExited -and (!$app.CloseMainWindow() -or !$app.WaitForExit(10000))) {
             $failures.Add("$tag Could not close player")
