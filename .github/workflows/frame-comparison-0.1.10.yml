@@ -1,0 +1,277 @@
+name: Compare v0.1.9 and v0.1.10 in all six playback test orders
+on:
+  push:
+    branches: ['verify/windows-frame-comparison-0.1.10-49692011954']
+permissions: {}
+jobs:
+  windows:
+    name: Repeat the frame comparisons on a second Windows runner
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/verify/windows-frame-comparison-0.1.10-49692011954' && github.event.deleted == false && github.event.created && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+      GOOS: windows
+    steps:
+      - name: Check out the exact Windows CI source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e93315c8a823f40333c990f6acb7c2b81ea40f24
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Rebuild the EXE only with the exact tools/package.ps1 flags
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne 'e93315c8a823f40333c990f6acb7c2b81ea40f24') { throw 'Wrong checkout' }
+          if ((go env GOVERSION) -cne 'go1.27.5') { throw 'Wrong toolchain' }
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly -trimpath -buildvcs=false -tags 'mygo_nowebview,mygo_noinspector' -ldflags '-s -w -H windowsgui -X github.com/egoist/mygo.production=1' -o "$env:RUNNER_TEMP/rebuilt.exe" .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go version -m "$env:RUNNER_TEMP/rebuilt.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify exact CI artifact, compare every original file and extract the unchanged ZIP
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          from pathlib import Path
+          from hashlib import sha256, sha1
+          from zipfile import ZipFile
+          from io import BytesIO
+          import json, struct
+          def digest(data):
+              return sha256(data).hexdigest()
+          def check_zip(data, source, files):
+              with ZipFile(BytesIO(data)) as z:
+                  assert sorted(z.namelist()) == sorted([*files,'SOURCE.txt','NiconeonMyGo.exe']), z.namelist()
+                  assert not any(i.file_size > 25000000 or i.flag_bits & 1 for i in z.infolist())
+                  assert z.testzip() is None
+                  assert z.read('SOURCE.txt') == (source+'\r\n').encode('ascii')
+                  for path,oid in files.items():
+                      body=z.read(path)
+                      if not path.endswith('.mp4'):
+                          body=body.replace(b'\r\n', b'\n')
+                      print('Verified',path,oid,'zip entry SHA256',digest(z.read(path)))
+                      assert sha1(b'blob '+str(len(body)).encode()+b'\x00'+body).hexdigest()==oid,path
+                  exe=z.read('NiconeonMyGo.exe')
+                  off,=struct.unpack_from('<I',exe,60)
+                  assert exe[:2]==b'MZ' and exe[off:off+6]==b'PE\x00\x00\x64\x86'
+                  assert struct.unpack_from('<H',exe,off+24)[0]==0x20b
+                  assert struct.unpack_from('<H',exe,off+24+68)[0]==2
+                  assert struct.unpack_from('<I',exe,off+24+108)[0]>=5
+                  assert struct.unpack_from('<II',exe,off+24+112+4*8)==(0,0)
+                  print(f'ZIP {len(data)} bytes SHA256 {digest(data)}')
+                  print('SOURCE.txt',source,'verified README, NOTICES, 13 third_party credits, sync.mp4, total',len(z.filelist),'files')
+                  print(f'EXE Windows x64 PE32+ GUI, unsigned, {len(exe)} bytes SHA256 {digest(exe)}')
+                  print('sync.mp4 SHA256',digest(z.read('sync.mp4')))
+                  return digest(exe)
+          def check_ci(outer, size, outer_hash, inner_hash, source, files):
+              assert len(outer)==size and digest(outer)==outer_hash
+              trial='NiconeonMyGo-win-x64.zip'
+              checks='SHA256SUMS.txt'
+              with ZipFile(BytesIO(outer)) as z:
+                  assert sorted(z.namelist())==sorted([trial,checks])
+                  assert not any(i.file_size > 25000000 or i.flag_bits & 1 for i in z.infolist())
+                  assert z.testzip() is None
+                  inner=z.read(trial)
+                  assert digest(inner)==inner_hash
+                  assert z.read(checks)==(inner_hash+'  '+trial+'\r\n').encode('ascii')
+              exe=check_zip(inner,source,files)
+              return inner,exe
+          pin={'repo': 'sh4869221b/niconeon-mygo', 'repo_id': 1496335049, 'source': 'e93315c8a823f40333c990f6acb7c2b81ea40f24', 'tree': '065fc8bb17f48400bb2953a66b6df0c446508180', 'run': 49692011954, 'attempt': 1, 'job': 153067821228, 'steps': ['Set up job', 'Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5', 'Verify dependencies', 'Test player, Media Foundation and Direct3D 11', 'Vet', 'Build portable ZIP and SHA-256', 'Test playback rate across extracted EXE restarts', 'Test the extracted EXE', 'Test isolated settings in the extracted EXE', 'Test regex filters, failed writes and cached playback in the extracted EXE', 'Test public comment storage across extracted EXE restarts', 'Test offline playback and guest cancellation in the extracted EXE', 'Test trial profiles and rejected startup paths in the extracted EXE', 'Test local poster blocking, profiles and legacy comments in the extracted EXE', 'Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9', 'Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5', 'Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'Complete job'], 'artifact': 16952580818, 'outer_size': 6069575, 'outer_hash': '83a3afafc9205ebf9dc0ea0bc59b26606ab52f882fc812b9ec82b93ca12a9402', 'inner_hash': '7844b680d39daf6fdc167ef8d483f67827b726f008dde8d057f3d05bc850aa9e', 'inner_size': 6079140, 'exe_hash': '4428e708128463258421530c37c00093de0c90a7b244d1597af8d5f7081d86fa', 'exe_size': 14150656}
+          files={'NOTICES.md': '7bbf99cca57a5e6b9a49b44e6cfd880062dec992', 'README.md': '095fa381b41474f9ce8dd16555cc9bca39ae67fd', 'sync.mp4': 'c0dda151faf2cd294dc22145c39f37beb24113d8', 'third_party/Unicode-LICENSE': '56da58912807030b451a4700687d5bd02c72d6ed', 'third_party/go-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/go-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/go-text-typesetting-LICENSE': '789e7cdd83c244baefe07380ebf636b0cad5c7a9', 'third_party/golang-x-image-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-image-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/golang-x-net-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-net-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/golang-x-text-LICENSE': '2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4', 'third_party/golang-x-text-PATENTS': '733099041f84fa1e58611ab2e11af51c1f26d1d2', 'third_party/mygo-LICENSE': '774ef39b1c4031a3799f5025d95a804683c89c63', 'third_party/public-suffix-list-LICENSE': 'd0a1fa1482eea82e19510e7920cbe3a03e41f691', 'third_party/purego-LICENSE': '8dada3edaf50dbc082c9a125058f25def75e625a'}
+          import os,subprocess
+          assert __debug__ and os.environ['RUNNER_ENVIRONMENT']=='github-hosted' and os.environ['RUNNER_OS']=='Windows' and os.environ['RUNNER_ARCH']=='X64'
+          assert os.environ['GITHUB_REPOSITORY']==pin['repo']
+          assert subprocess.check_output(['git','rev-parse','HEAD']).decode().strip()==pin['source']
+          assert subprocess.check_output(['git','rev-parse','HEAD^{tree}']).decode().strip()==pin['tree']
+          print('Exact checkout',pin['source'],pin['tree'])
+          def get(suffix):
+              return json.loads(subprocess.check_output(['gh','api','repos/'+pin['repo']+'/actions/'+suffix]))
+          run=get('runs/'+str(pin['run']))
+          assert run['event']=='push' and run['head_branch']=='main' and run['status']=='completed' and run['conclusion']=='success' and run['run_attempt']==pin['attempt']
+          assert run['repository']['id']==pin['repo_id'] and run['head_repository']['id']==pin['repo_id'] and run['head_sha']==pin['source']
+          assert run['path']=='.github/workflows/windows.yml'
+          job=get('jobs/'+str(pin['job']))
+          assert job['id']==pin['job'] and job['name']=='windows' and job['run_attempt']==pin['attempt']
+          assert job['run_id']==pin['run'] and job['head_sha']==pin['source'] and job['conclusion']=='success'
+          assert [s['name'] for s in job['steps']]==pin['steps'] and all(s['conclusion']=='success' for s in job['steps'])
+          art=get('artifacts/'+str(pin['artifact']))
+          assert art['workflow_run']['id']==pin['run'] and art['workflow_run']['head_sha']==pin['source']
+          assert art['size_in_bytes']==pin['outer_size'] and art['workflow_run']['head_branch']=='main'
+          assert art['workflow_run']['repository_id']==art['workflow_run']['head_repository_id']==pin['repo_id']
+          assert not art['expired'] and art['name']=='NiconeonMyGo-win-x64' and art['digest']=='sha256:'+pin['outer_hash']
+          print('Verified head, run, job, all steps and original artifact',pin['source'],pin['run'],pin['job'],pin['artifact'])
+          outer=subprocess.check_output(['gh','api','repos/'+pin['repo']+'/actions/artifacts/'+str(pin['artifact'])+'/zip'],stderr=subprocess.PIPE)
+          inner,exe=check_ci(outer,pin['outer_size'],pin['outer_hash'],pin['inner_hash'],pin['source'],files)
+          assert exe==pin['exe_hash'] and len(inner)==pin['inner_size']
+          print('Verified original artifact',pin['artifact'],len(outer),digest(outer))
+          with ZipFile(BytesIO(outer)) as z:
+              z.extractall('dist')
+          with ZipFile(BytesIO(inner)) as z:
+              for entry in files:
+                  path=Path('testdata' if entry=='sync.mp4' else '.')/entry
+                  assert z.read(entry)==path.read_bytes(),entry
+              assert z.read('NiconeonMyGo.exe')==Path(os.environ['RUNNER_TEMP'],'rebuilt.exe').read_bytes()
+              print('Original CI EXE matches independent Go rebuild byte-for-byte',exe)
+              print('All 16 bundled files match the Windows checkout byte-for-byte, including line endings')
+      - name: Confirm absolute paths, checksum, source and signature on the extracted Windows x64 player
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archivePath = (Resolve-Path -LiteralPath 'dist/NiconeonMyGo-win-x64.zip').Path
+          $sumPath = (Resolve-Path -LiteralPath 'dist/SHA256SUMS.txt').Path
+          if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine '7844b680d39daf6fdc167ef8d483f67827b726f008dde8d057f3d05bc850aa9e') { throw 'Unexpected CI archive' }
+          if ((Get-Content -Raw -LiteralPath $sumPath).Trim() -cne '7844b680d39daf6fdc167ef8d483f67827b726f008dde8d057f3d05bc850aa9e  NiconeonMyGo-win-x64.zip') { throw 'Unexpected checksum' }
+          . ./tools/smoke.ps1 -PrepareOnly
+          $sourcePath = Join-Path $folder 'SOURCE.txt'
+          foreach ($item in $archivePath, $sumPath, $folder, $exe, $sourcePath, $clip) {
+              if (![IO.Path]::IsPathFullyQualified($item) -or !(Test-Path -LiteralPath $item)) { throw "Missing absolute path $item" }
+              Write-Host "Verified absolute path $item"
+          }
+          if ((Get-Content -Raw -LiteralPath $sourcePath).Trim() -cne 'e93315c8a823f40333c990f6acb7c2b81ea40f24') { throw 'Unexpected packaged source' }
+          if ((Get-FileHash -LiteralPath $exe).Hash -cne (Get-FileHash -LiteralPath (Join-Path $env:RUNNER_TEMP 'rebuilt.exe')).Hash) { throw 'Unexpected extracted EXE' }
+          $versionInfo = (Get-Item -LiteralPath $exe).VersionInfo
+          Write-Host "Package version 0.1.10, FileVersion=[$($versionInfo.FileVersion)] ProductVersion=[$($versionInfo.ProductVersion)]"
+          if ($versionInfo.ProductVersion -and $versionInfo.ProductVersion -notin '0.1.10', '0.1.10.0', 'v0.1.10') { throw 'Conflicting version metadata' }
+          $status = (Get-AuthenticodeSignature -LiteralPath $exe).Status
+          if ($status -ne 'NotSigned') { throw "Unexpected Authenticode status $status" }
+          Write-Host "EXE Authenticode $status. Source e93315c8a823f40333c990f6acb7c2b81ea40f24. ZIP 7844b680d39daf6fdc167ef8d483f67827b726f008dde8d057f3d05bc850aa9e."
+      - name: Compare continuous frame markers and media clocks on the two unmodified Windows packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./tools/smoke.ps1 -PrepareOnly
+          . ./tools/playing-rate-smoke.ps1
+          $previousZip = Join-Path $env:RUNNER_TEMP 'NiconeonMyGo-0.1.9-win-x64.zip'
+          $previousDir = Join-Path $env:RUNNER_TEMP 'baseline'
+          Invoke-WebRequest -Uri 'https://github.com/sh4869221b/niconeon-mygo/releases/download/v0.1.9/NiconeonMyGo-0.1.9-win-x64.zip' -OutFile $previousZip
+          if ((Get-FileHash -LiteralPath $previousZip).Hash -ine '55eccd57bb8985b5d542b98566c6d45ad3945a9dec257fb6704264ed1ae618e8') { throw 'Baseline archive changed' }
+          Expand-Archive -LiteralPath $previousZip -DestinationPath $previousDir
+          $previousExe = Join-Path $previousDir 'NiconeonMyGo.exe'
+          if ((Get-Content -Raw -LiteralPath "$previousDir/SOURCE.txt").Trim() -cne '3b1a2fa1bf89a21ad30920a40d3280b4e98db091') { throw 'Baseline source changed' }
+          if ((Get-FileHash -LiteralPath $previousExe).Hash -ine 'bf610c7aa20ec52778f8e3f37611e81deb6103b8f50795343bfa4c5dd1bf0d7a') { throw 'Baseline player changed' }
+          if ((Get-FileHash -LiteralPath $exe).Hash -ine '4428e708128463258421530c37c00093de0c90a7b244d1597af8d5f7081d86fa') { throw 'Release player changed' }
+          foreach ($demo in $avReplacement,"$previousDir/sync.mp4") {
+              if ((Get-FileHash -LiteralPath $demo).Hash -ine 'dc59e4145d7a69f5a7137904264b3e83e3eb6ab266948c7cb090b6ed7ae65d21') { throw 'Wrong test media' }
+          }
+          Write-Host 'Same Windows runner, local 16 s H.264 480x270 60 fps + AAC demo. Original EXEs, fresh isolated settings per launch. No external video service.'
+          function Measure-ReleaseSegment([double]$Speed, [double]$Span) {
+              $label = $Speed.ToString([CultureInfo]::InvariantCulture) + '×'
+              if ($selector.Current.Value -cne $label) { throw "Wrong speed $label" }
+              Write-Host "SEGMENT $trial $variant $label"
+              $first = Get-PlayingSample
+              $last = $first
+              $group = $first
+              $start = $null
+              $longest = 0
+              $repeat = 0
+              $jumps = 0
+              $n = 1
+              do {
+                  Start-Sleep -Milliseconds 20
+                  $now = Get-PlayingSample
+                  $n++
+                  if ($now.Media -lt $last.Media -or $now.Marker -lt $last.Marker) { throw 'Clock or picture went backwards' }
+                  $wait = $now.PictureTime - $group.PictureTime
+                  if ($wait -gt 1) { throw "No new picture observed within one second at $($group.Marker)" }
+                  if ($now.Marker -ne $last.Marker) {
+                      $repeat = [Math]::Max([double]$repeat, [double]($last.PictureTime-$group.PictureTime))
+                      $longest = [Math]::Max([double]$longest, [double]$wait)
+                      $jumps = [Math]::Max([double]$jumps, [double]($now.Marker-$last.Marker))
+                      $group = $now
+                      if (!$start) { $start = $now }
+                      if ($now.PictureTime - $start.PictureTime -ge $Span) { break }
+                  }
+                  $last = $now
+                  if ($now.PictureTime - $first.PictureTime -gt 6) { throw 'Segment timed out' }
+              } while ($true)
+              $clockRate = ($now.Media-$start.Media) / ($now.ClockTime-$start.ClockTime)
+              $screenRate = ($now.Marker-$start.Marker) / ($now.PictureTime-$start.PictureTime)
+              Write-Host ('RESULT {0} {1} {2} n={3} clock={4:F3} marker={5:F3} longest_to_change_ms={6:F0} repeated_span_ms={7:F0} biggest_step_s={8:F3}' -f $trial,$variant,$label,$n,$clockRate,$screenRate,($longest*1000),($repeat*1000),$jumps)
+              if ($selector.Current.Value -cne $label -or [Math]::Abs($clockRate-$Speed) -gt 0.2 -or [Math]::Abs($screenRate-$Speed) -gt 0.2) { throw 'Segment failed clock or picture speed check' }
+              return $now
+          }
+          function Compare-ReleasePlayback([int]$trial,[string]$variant) {
+              $dir = Join-Path $env:RUNNER_TEMP "profile-$trial-$variant"
+              $env:APPDATA = $env:LOCALAPPDATA = $dir
+              New-Item -ItemType Directory -Path $dir | Out-Null
+              $player = if ($variant -eq 'v0.1.9') { $previousExe } else { $exe }
+              Write-Host "TRIAL $trial $variant EXE $((Get-FileHash $player).Hash)"
+              $app = Start-Process -FilePath $player -WorkingDirectory $folder -PassThru
+              $watch = [TrialPicker]::Watch($app)
+              $image = $graphics = $null
+              try {
+                  $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'test window'
+                  $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+                  Wait-ForControl { Find-NamedElement $window '動画を開く' } 'ordinary empty player' | Out-Null
+                  [TrialWindow]::Maximize($app.Id, $handle, $true)
+                  Wait-ForControl { if ([TrialWindow]::IsZoomed($handle)) { $true } } 'maximized player' 5 | Out-Null
+                  Select-LocalSample '動画を開く' $clip
+                  Wait-ForSwitch $clip
+                  if ($variant -eq 'v0.1.10-open') {
+                      Invoke-PlayerMenuItem 'ファイルパネル'
+                      Wait-ForControl { Find-NamedElement $window 'ファイル一覧' } 'open panel' 6 | Out-Null
+                  } elseif (Find-NamedElement $window 'ファイル一覧') { throw 'Unexpected file panel' }
+                  Select-Speed '2×'
+                  Send-LocalDrop $avReplacement
+                  Wait-ForSwitch $avReplacement
+                  [TrialDrop]::Move($app.Id, 18, 30)
+                  $app.Refresh()
+                  $title = $app.MainWindowTitle
+                  $position = Get-PlayerRange '再生位置'
+                  $selector = (Find-NamedElement $window '再生速度').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                  $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
+                  $right = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle.Right
+                  $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
+                  $image = [Drawing.Bitmap]::new([int]($right - $open.Left), [int]($bottom - $open.Bottom))
+                  $graphics = [Drawing.Graphics]::FromImage($image)
+                  Write-Host "Capturing $title at $($image.Size), HWND $handle"
+                  $timer = [Diagnostics.Stopwatch]::StartNew()
+                  $initial = $position.Current.Value
+                  Wait-ForControl { if ($position.Current.Value -gt $initial + 0.2) { $true } } '2x playback' 3 | Out-Null
+                  $beforeChange = Measure-ReleaseSegment 2 2.40
+                  Select-Speed '1.5×'
+                  $initial = $position.Current.Value
+                  Wait-ForControl { if ($position.Current.Value -gt $initial + 0.2) { $true } } '1.5x playback' 3 | Out-Null
+                  $afterChange = Measure-ReleaseSegment 1.5 3.05
+                  $app.Refresh()
+                  if ($app.MainWindowTitle -cne $title -or $app.MainWindowHandle -ne $handle -or $afterChange.Media -le $beforeChange.Media -or $afterChange.Marker -le $beforeChange.Marker) { throw 'Unexpected restart or switch' }
+                  if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Unexpected player exit' }
+              } finally {
+                  if ($graphics) { $graphics.Dispose() }
+                  if ($image) { $image.Dispose() }
+                  $watch.Dispose()
+                  if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+                  $app.Dispose()
+              }
+          }
+          # Rotate order between rounds, keeping all observations including failures.
+          $variants = @('v0.1.9','v0.1.10-hidden','v0.1.10-open')
+          $errorsFound = @()
+          # Test all six orders on this runner. Each package appears twice in each position.
+          $orders = @('012', '210', '120', '021', '201', '102')
+          foreach ($round in 0,1,2,3,4,5) {
+              foreach ($i in 0,1,2) {
+                  $caseName = $variants[[int]$orders[$round].Substring($i, 1)]
+                  try { Compare-ReleasePlayback ($round+1) $caseName } catch {
+                      $errorsFound += "$caseName round $($round+1) $_"
+                      Write-Host "FAILED $($errorsFound[-1]) $($_.ScriptStackTrace)"
+                  }
+              }
+          }
+          if ($errorsFound.Count) { throw ($errorsFound -join '; ') }
+          Write-Host 'All 18 uninterrupted playback comparisons completed. Frame holds are logged independently of averages.'
