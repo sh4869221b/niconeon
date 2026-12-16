@@ -208,7 +208,17 @@ try {
         Show-Player29
         if ($index -ge 3) {
             $to=@('C','A','B')[$index-3]
-            Select-LocalSample '動画を開く' "$folder/$to.mp4"
+            $localMovie=(Resolve-Path -LiteralPath (Join-Path $folder "$to.mp4")).ProviderPath
+            if ($localMovie.Contains('/')) { throw 'Expected native Windows file picker path' }
+            Write-Host "PICKER session=$index native=$([IO.Path]::GetFileName($localMovie))"
+            Select-LocalSample '動画を開く' $localMovie
+            $dialogFilter=[Windows.Automation.AndCondition]::new(
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,$app.Id),
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty,'#32770'))
+            Wait-ForControl {
+                if (!$window.FindFirst([Windows.Automation.TreeScope]::Descendants,$dialogFilter) -and
+                    ![Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children,$dialogFilter)) { $true }
+            } 'native picker dismissed' 10 | Out-Null
             Wait-ForControl {
                 if ($app.MainWindowTitle.StartsWith("$to.mp4  ・  再生中")) { $true }
                 foreach ($errorText in $mediaErrors) { if (Find-NamedElement $window $errorText) { throw $errorText } }
