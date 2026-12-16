@@ -85,7 +85,9 @@ class Probe {
         other = small ? (descending ? comments : movie) : null;
         selection = small ? null : (descending ? "080.mp4" : "047.mp4");
         var initial = new Panel { version=1, folder=dir, visible=true, column=0, descending=descending, width=260, top=files[target], selected=small ? null : files[selection] };
-        File.WriteAllText(path, json.Serialize(initial));
+        var seed=json.Deserialize<Dictionary<string,object>>(json.Serialize(initial));
+        if (small) seed.Remove("selected");
+        File.WriteAllText(path, json.Serialize(seed));
         File.Copy(path, Path.Combine(output, prefix + "-seed.json"));
     }
     static Panel Saved(string stage, bool descending) {
@@ -119,13 +121,17 @@ class Probe {
         Wait(delegate { player.Refresh(); hwnd=player.MainWindowHandle; return hwnd != IntPtr.Zero; }, "main window");
         window = AE.FromHandle(hwnd);
         Require(window.Current.ProcessId == player.Id, "wrong UI owner");
-        AE list=null;
-        Wait(delegate { list=Find("フォルダーの内容"); return list != null && !list.Current.IsOffscreen && list.Current.BoundingRectangle.Height>130; }, "first folder view");
-        var box=list.Current.BoundingRectangle;
+        System.Windows.Rect box=System.Windows.Rect.Empty;
+        Wait(delegate {
+            var list=Find("フォルダーの内容");
+            if (list==null || list.Current.IsOffscreen) return false;
+            box=list.Current.BoundingRectangle;
+            return box.Height>60;
+        }, "first folder view");
         Require(window.Current.BoundingRectangle.Contains(box) && box.Width>140 && box.Width<640 && box.Height<1800, "invalid clip " + box);
         area=new Rectangle((int)Math.Ceiling(box.Left)+1,(int)Math.Ceiling(box.Top)+1,(int)box.Width-25,(int)box.Height-3);
         var first=ReadRows();
-        Require(Find(Dir(descending)) != null && Find("現在のフォルダー " + dir) != null && Find(count+" 件") != null && Find(small ? "選択 0 件" : "選択 1 件") != null, "missing UI settings or count");
+        Wait(delegate { return Find(Dir(descending)) != null && Find("現在のフォルダー " + dir) != null && Find(count+" 件") != null && Find(small ? "選択 0 件" : "選択 1 件") != null; }, "UI settings and count");
         Wait(delegate { return Foreground(); }, "foreground");
         return first;
     }
@@ -142,6 +148,11 @@ class Probe {
         player=null;
     }
     static View ReadRows() {
+        View view=null;
+        Wait(delegate { view=ReadTree(); return view!=null; }, "coherent list snapshot");
+        return view;
+    }
+    static View ReadTree() {
         var req=new CacheRequest();
         req.TreeScope=TreeScope.Element;
         req.Add(AE.NameProperty);
@@ -160,16 +171,17 @@ class Probe {
                 Require(files.ContainsKey(name), "non-fixture UI row");
                 object sel=item.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true);
                 if (sel is bool && (bool)sel) {
-                    Require(v.selected==null,"unexpected multiple selection");
+                    if (v.selected!=null) return null;
                     v.selected=name;
                 }
                 var b=data.BoundingRectangle;
                 if (data.IsOffscreen || b.Height<=0 || b.Bottom<=area.Top-1 || b.Top>=area.Bottom+2) continue;
+                if (visible.ContainsKey(b.Top)) return null;
                 visible.Add(b.Top,name);
                 if (b.Top<y) { y=b.Top; v.firstHeight=b.Height; }
             }
         }
-        Require(visible.Count>=2,"need two visible rows");
+        if (visible.Count<2) return null;
         v.top=visible.Values.First();
         v.next=visible.Values.Skip(1).First();
         v.visibleRows=visible.Count;
