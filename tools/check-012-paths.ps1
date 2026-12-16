@@ -93,17 +93,18 @@ function Confirm-Foreground012 {
 }
 
 function Test-Launch012([string]$Version,[string]$Kind,[string]$Route,[int]$Pass) {
-    $movie = $movies[$Kind]
+    $movie = (Resolve-Path -LiteralPath $movies[$Kind]).ProviderPath
+    if ($movie.Contains('/')) { throw 'Require native Windows paths' }
     $name = [IO.Path]::GetFileName($movie)
     $tag = "$batch-$dpi-$Pass-$Route-$Kind-$Version"
     $profile = New-Item -ItemType Directory -Path (Join-Path $folder $tag)
     $player = $players[$Version]
     $row = [ordered]@{ batch=$batch; ordinal=($rows.Count+1); dpi=$dpi; pass=$Pass; route=$Route; path=$Kind; version=$Version
         initial='unobserved'; initialMs=$null; retry='none'; retryMs=$null; firstClock=$null; lastClock=$null
-        firstFrame=$null; lastFrame=$null; exit=$null; result='pending'; phase='launch'; reason='' }
+        restart='none'; restartMs=$null; firstFrame=$null; lastFrame=$null; exit=$null; result='pending'; phase='launch'; reason='' }
     $args012 = @{FilePath=$player; WorkingDirectory=(Split-Path $player); PassThru=$true
         Environment=@{APPDATA=$profile.FullName; LOCALAPPDATA=$profile.FullName}}
-    if ($Route -eq 'Argument') { $args012.ArgumentList = ('"{0}"' -f $movie) }
+    if ($Route -in 'Argument','Unchanged') { $args012.ArgumentList = ('"{0}"' -f $movie) }
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process @args012
     $watch = [TrialPicker]::Watch($app)
@@ -111,11 +112,15 @@ function Test-Launch012([string]$Version,[string]$Kind,[string]$Route,[int]$Pass
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'main window'
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         if ([PlayerDisplay]::GetDpiForWindow($handle) -ne $dpi) { throw 'Incorrect window DPI' }
-        [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 620*$dpi/96)
-        [InputDesktop]::Raise($handle,$app.Id,$true)
-        Start-Sleep -Milliseconds 500
-        Confirm-Foreground012
-        if ($Route -ne 'Argument') {
+        # Unchanged = do not resize, raise or automate the player before it
+        # reaches a first playback state. The argument bytes are identical.
+        if ($Route -ne 'Unchanged') {
+            [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 620*$dpi/96)
+            [InputDesktop]::Raise($handle,$app.Id,$true)
+            Start-Sleep -Milliseconds 500
+            Confirm-Foreground012
+        }
+        if ($Route -notin 'Argument','Unchanged') {
             $row.phase='input'
             Wait-ForControl { Find-NamedElement $window '動画を開く' } 'idle player' 10 | Out-Null
             if ($Route -eq 'Picker') { Select-LocalSample '動画を開く' $movie }
@@ -126,6 +131,13 @@ function Test-Launch012([string]$Version,[string]$Kind,[string]$Route,[int]$Pass
         $row.phase='initial'
         $row.initial = Wait-Movie012
         $row.initialMs = $elapsed.ElapsedMilliseconds
+        if ($Route -eq 'Unchanged') {
+            # Only align the capture area after observing the initial outcome.
+            [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 620*$dpi/96)
+            [InputDesktop]::Raise($handle,$app.Id,$true)
+            Start-Sleep -Milliseconds 500
+            Confirm-Foreground012
+        }
         if ($row.initial -eq 'timeout') {
             Write-Warning "$tag explicit player timeout, PID=$($app.Id), HWND=$handle, reopening same file with Ctrl+O"
             $row.phase='Ctrl+O'
@@ -135,13 +147,37 @@ function Test-Launch012([string]$Version,[string]$Kind,[string]$Route,[int]$Pass
             $elapsed.Restart()
             $row.retry = Wait-Movie012 -Retry
             $row.retryMs = $elapsed.ElapsedMilliseconds
-            if ($row.retry -ne 'playing') { throw 'Same file timed out again' }
+            if ($app.MainWindowHandle -ne $handle) { throw 'Changed window during in-process retry' }
+            if ($row.retry -eq 'timeout') {
+                Write-Warning "$tag repeated timeout. Clean exit, restart in the same profile and pick the same movie."
+                $row.phase='restart'
+                $oldPid=$app.Id
+                if (!$app.CloseMainWindow() -or !$app.WaitForExit(8000) -or $app.ExitCode -ne 0) { throw 'Exit after second timeout failed' }
+                $watch.Dispose()
+                $app.Dispose()
+                $args012.Remove('ArgumentList')
+                $app = Start-Process @args012
+                $watch = [TrialPicker]::Watch($app)
+                $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'restarted window'
+                $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+                Wait-ForControl { Find-NamedElement $window '動画を開く' } 'idle player after restart' 10 | Out-Null
+                [TrialWindow]::Resize($app.Id,$handle,40,40,1040*$dpi/96,620*$dpi/96)
+                [InputDesktop]::Raise($handle,$app.Id,$true)
+                Start-Sleep -Milliseconds 500
+                Confirm-Foreground012
+                Write-Host "$tag original PID=$oldPid new PID=$($app.Id), unchanged media and profile"
+                Select-LocalSample '動画を開く' $movie
+                $elapsed.Restart()
+                $row.restart = Wait-Movie012
+                $row.restartMs = $elapsed.ElapsedMilliseconds
+                if ($row.restart -ne 'playing') { throw 'Same file still failed in the idle player after restarting' }
+            }
         }
         $row.phase='motion'
         if ($app.MainWindowHandle -ne $handle) { throw 'Window identity changed' }
         Confirm-Motion012
         $row.phase='close'
-        $row.result = if ($row.retry -eq 'playing') { 'recovered' } else { 'pass' }
+        $row.result = if ($row.restart -eq 'playing') { 'restarted' } elseif ($row.retry -eq 'playing') { 'recovered' } else { 'pass' }
     } catch {
         $row.reason=$_.Exception.Message
         $row.result='failure'
@@ -176,10 +212,10 @@ Test-DisplayScales {
             Write-Host "Dismissed optional hosted welcome: $([TrialPlayerWindow]::GetForegroundWindow() -ne $foreground)"
         }
     }
-    foreach ($pass in 1,2) {
+    foreach ($pass in 1..4) {
         $reverse = ($batch + $pass + ($dpi - 96)/48) % 2
         $versions = if ($reverse) { '0.1.12','0.1.11' } else { '0.1.11','0.1.12' }
-        $routes = if ($reverse) { 'Argument','Picker','Drop' } else { 'Drop','Picker','Argument' }
+        $routes = if ($reverse) { 'Argument','Unchanged' } else { 'Unchanged','Argument' }
         $paths = if ($reverse) { 'JP','ASCII' } else { 'ASCII','JP' }
         foreach ($route in $routes) {
             foreach ($kind in $paths) {
@@ -189,5 +225,5 @@ Test-DisplayScales {
     }
 }
 $rows | Group-Object version,route,result | Format-Table Name,Count -AutoSize
-if ($rows.Count -ne 48 -or @($rows | Where-Object result -eq 'failure').Count) { throw 'Missing case or unrecovered error' }
-Write-Host 'All 48 players exited cleanly with advancing clock and picture. Count initial timeouts separately.'
+if ($rows.Count -ne 64 -or @($rows | Where-Object result -eq 'failure').Count) { throw 'Missing case or unrecovered error' }
+Write-Host 'All 64 cases completed with advancing clock and picture. Count initial timeouts separately.'

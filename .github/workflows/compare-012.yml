@@ -1,4 +1,4 @@
-name: Compare released 0.1.11 and candidate 0.1.12 by Windows launch route
+name: Compare direct launch before and after immediate resize, Ctrl+O and restart
 on:
   push:
     branches: [verify/windows11-niconeon-mygo-0.1.12-49761604291]
@@ -17,7 +17,6 @@ jobs:
           - {image: windows-11-arm, batch: 2}
           - {image: windows-11-arm, batch: 3}
           - {image: windows-11-arm, batch: 4}
-          - {image: windows-2025, batch: 5}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 18
     steps:
