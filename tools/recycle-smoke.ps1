@@ -7,7 +7,25 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 . "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
 . "$PSScriptRoot/file-selection-smoke.ps1"
+. "$PSScriptRoot/playing-rate-smoke.ps1"
 Write-Output "Recycle test EXE SHA-256 $((Get-FileHash -LiteralPath $exe).Hash)"
+
+function Read-RecyclePicture {
+    # Read the silent fixture's visible marker independently of the clock.
+    # Only the right pane of our maximized test window is sampled in memory.
+    $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
+    $right = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle.Right
+    $bottom = (Find-NamedElement $window '再生位置').Current.BoundingRectangle.Top
+    $image = [Drawing.Bitmap]::new([int]($right - $open.Left), [int]($bottom - $open.Bottom))
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {
+        $graphics.CopyFromScreen($open.Left, $open.Bottom, 0, 0, $image.Size)
+        return Read-PlayingMarker $image
+    } finally {
+        $graphics.Dispose()
+        $image.Dispose()
+    }
+}
 
 function Find-FixtureInBin([int]$Index) {
     $original = $paths[$Index]
@@ -105,7 +123,7 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
     New-Item -ItemType Directory -Path $root,$env:APPDATA,$paths[0],([IO.Path]::GetDirectoryName($child)) | Out-Null
     foreach ($f in @($child) + $paths[1..4]) { [IO.File]::Copy($clip,$f) }
     $isParent = $Mode.StartsWith('parent')
-    $unrelated = $Mode -in 'unrelated','replaced','denied'
+    $unrelated = $Mode -in 'unrelated','replaced','denied','junction'
     $playing = if ($isParent) { $child } else { $paths[1] }
     $app = Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList ('"{0}"' -f $playing) -PassThru
     $watch = [TrialPicker]::Watch($app)
@@ -133,6 +151,7 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
         $rowHeight = [Math]::Min($first.Current.BoundingRectangle.Height,$file.Current.BoundingRectangle.Height)
         if ($rowHeight -lt 24) { throw 'Missing or clipped fixture row' }
         Write-Host "$Mode folder height $($first.Current.BoundingRectangle.Height), file height $($file.Current.BoundingRectangle.Height)"
+        if ($Mode -eq 'unrelated') { $firstPicture = Read-RecyclePicture }
         $from = (Get-PlayerRange '再生位置').Current.Value
         $clock = [Diagnostics.Stopwatch]::StartNew()
         if ($Mode -eq 'unrelated') {
@@ -143,6 +162,9 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
             Wait-FileSelection 2 1
             Open-RecycleConfirmation @(1)
             Invoke-PlayerButton 'キャンセル'
+            Wait-FileSelection 2 1
+            Open-RecycleConfirmation @(1)
+            Send-PresetKey Escape
             Wait-FileSelection 2 1
             Test-Fixture 1 $playing
             if (@(Find-FixtureInBin 1).Count) { throw 'Cancellation recycled the movie' }
@@ -162,6 +184,16 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
             [IO.File]::Move($target,$saved)
             [IO.File]::Copy($saved,$target)
             [IO.File]::SetLastWriteTimeUtc($target,[IO.File]::GetLastWriteTimeUtc($saved))
+        }
+        if ($Mode -eq 'junction') {
+            # A link inserted into the selected tree after confirmation must
+            # stop the move, including when it points at another local folder.
+            $other = Join-Path $folder "Outside-$seed"
+            $link = Join-Path $paths[0] "Junction-$seed"
+            $outsideFile = Join-Path $other "Other-$seed.mp4"
+            New-Item -ItemType Directory -Path $other | Out-Null
+            [IO.File]::Copy($clip,$outsideFile)
+            New-Item -ItemType Junction -Path $link -Target $other | Out-Null
         }
         if ($Mode -eq 'denied') {
             # Deny enumeration only on this synthetic directory. Restore its
@@ -187,6 +219,13 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
             if (!$app.MainWindowTitle.StartsWith("$($names[1])  ・  再生中") -or $to -le $from -or
                 [Math]::Abs($to - $from - $elapsed) -gt 0.5) { throw "Playback interrupted: $from to $to in $elapsed s" }
             Write-Host ('{0} same video playing {1:F3}s -> {2:F3}s in {3:F3}s' -f $Mode,$from,$to,$elapsed)
+            if ($Mode -eq 'unrelated') {
+                $lastPicture = Read-RecyclePicture
+                Write-Host ('Unrelated picture marker before and after cancellation and batch {0:F3}s -> {1:F3}s' -f $firstPicture,$lastPicture)
+                if ($lastPicture -le $firstPicture) { throw 'The picture did not advance' }
+            }
+            if ($Mode -eq 'junction' -and (!(Test-Path -LiteralPath $link) -or
+                (Get-FileHash -LiteralPath $outsideFile).Hash -cne $videoHash)) { throw 'A link or its target was changed' }
         } elseif ($app.MainWindowTitle -cne 'NiconeonMyGo' -or (Find-NamedElement $window '再生位置') -or
             !(Find-NamedElement $window '動画を開く')) { throw 'Player did not stop and return to the empty state' }
         foreach ($i in $Indices) {
@@ -234,3 +273,4 @@ Test-PackagedRecycle denied @(0,2) @(2) 0 'アクセスが拒否されました'
 Test-PackagedRecycle locked @(1) @() 1 $releaseError
 Test-PackagedRecycle parent-locked @(0,2) @(2) 0 $releaseError
 Test-PackagedRecycle replaced @(2) @() 3 '一覧の表示後に対象が変わりました'
+Test-PackagedRecycle junction @(0) @() 0 'パスやリンクを安全に確認できません'
