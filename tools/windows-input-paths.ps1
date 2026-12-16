@@ -1,5 +1,6 @@
 # Probe the one previously observed startup error. Compare the same bytes
-# and the same EXE under Japanese and ASCII paths, with no input injection.
+# and the same EXE under Japanese and ASCII paths. Bring the player to
+# the foreground for the last two pairs, before measuring the clock.
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 . "$PSScriptRoot/player-display.ps1"
 . "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
@@ -31,20 +32,34 @@ function Test-PathLaunch([string]$Kind,[string]$Pass) {
         if ($actual -ne $dpi) { throw "Expected $dpi DPI, window got $actual" }
         $front = (Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue).ProcessName
         Write-Host "$tag foreground=$front, $actual DPI, $dir / $name"
+        if ($Pass -in 'third','fourth') {
+            [InputDesktop]::Raise($handle,$app.Id,$true)
+            Start-Sleep -Milliseconds 300
+            if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
+                $bounds = $window.Current.BoundingRectangle
+                $x = $bounds.Left + $bounds.Width/2
+                $y = $bounds.Top + 17*$dpi/96
+                [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
+            }
+            Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'player in foreground' 4 | Out-Null
+            Write-Host "$tag focused player before validation"
+        }
+        $elapsed = [Diagnostics.Stopwatch]::StartNew()
         Wait-ForControl {
             if ($app.MainWindowTitle.Contains('再生エラー')) { throw $app.MainWindowTitle }
             if ($app.MainWindowTitle.StartsWith("$name  ・  再生中")) { $true }
-        } 'playing the named video' 18 | Out-Null
+        } 'playing the named video' 30 | Out-Null # Player timeout is 20 seconds of visible time.
         $position = Get-PlayerRange '再生位置'
         $start = $position.Current.Value
         $at = Wait-ForControl {
             if ($app.MainWindowTitle.Contains('再生エラー')) { throw $app.MainWindowTitle }
             if ($position.Current.Value -gt $start+0.65) { $position.Current.Value }
         } 'moving clock' 6
-        Write-Host "$tag $($app.MainWindowTitle) $start -> $at seconds"
+        Write-Host "$tag $($app.MainWindowTitle) $start -> $at seconds, wait $($elapsed.Elapsed.TotalSeconds)s"
     } catch {
         $failures.Add("$tag $_")
         Write-Warning "$tag $_"
+        Write-Host "Failure foreground $((Get-Process -Id ([InputDesktop]::ForegroundPid()) -ErrorAction SilentlyContinue).ProcessName)"
         if (!$app.HasExited -and $window) {
             foreach ($errorText in $mediaErrors + '音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）') {
                 if (Find-NamedElement $window $errorText) { Write-Host "$tag media status: $errorText" }
