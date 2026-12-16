@@ -187,6 +187,27 @@ class Probe {
         v.visibleRows=visible.Count;
         return v;
     }
+    static string Hit(double y) {
+        var point=new System.Windows.Point(area.Left+35,area.Top+y);
+        AE node=AE.FromPoint(point);
+        for(int n=0;node!=null && n<6;n++) {
+            if (node.Current.ProcessId!=player.Id) return null;
+            if (node.Current.ControlType==ControlType.ListItem && node.Current.Name.StartsWith("ファイル ")) return node.Current.Name.Substring("ファイル ".Length);
+            node=TreeWalker.ControlViewWalker.GetParent(node);
+        }
+        return null;
+    }
+    static View FastView() {
+        View v=new View();
+        if(!small) {
+            var choice=window.FindFirst(TreeScope.Descendants,new AndCondition(
+                new PropertyCondition(AE.ControlTypeProperty,ControlType.ListItem),
+                new PropertyCondition(SelectionItemPattern.IsSelectedProperty,true)));
+            v.selected=choice==null?null:choice.Current.Name.Substring("ファイル ".Length);
+        }
+        v.top=Hit(3);
+        return v;
+    }
     static Bitmap Picture() {
         Require(Foreground(),"wrong window for list");
         var bitmap=new Bitmap(area.Width, area.Height);
@@ -221,15 +242,23 @@ class Probe {
         bool sort=mode!="control";
         bool finalDown=sort ? !descending : descending;
         var button=(InvokePattern)Find(Dir(descending)).GetCurrentPattern(InvokePattern.Pattern);
+        if(mode=="fast") {
+            var sanity=FastView();
+            Require(sanity.top==before.top && sanity.selected==before.selected,"point check " + sanity);
+        }
         View early=null, last=null;
         time.Restart();
         long directionAt=-1;
         if (sort) {
             button.Invoke();
-            Wait(delegate { return Find(Dir(finalDown)) != null; }, "direction label");
+            if (mode=="direct" || mode=="fast") {
+                while (Find(Dir(finalDown))==null) Require(time.ElapsedMilliseconds<2000,"direction timeout");
+            } else Wait(delegate { return Find(Dir(finalDown)) != null; }, "direction label");
             directionAt=time.ElapsedMilliseconds;
         }
-        if (mode!="button") {
+        if(mode=="fast") {
+            Wait(delegate { last=FastView(); return last.top!=null; }, "hit on top row");
+        } else if(mode!="button" && mode!="direct") {
             early=ReadRows();
             if (mode=="settled" || mode=="drawn") {
                 Wait(delegate {
@@ -240,11 +269,11 @@ class Probe {
             }
             last=ReadRows();
         }
-        var image=Picture();
+        var image=(mode=="direct" || mode=="fast") ? null : Picture();
         long sampleAt=time.ElapsedMilliseconds;
         Close();
-        var pixel=WritePicture(image,"close");
-        Log(String.Format("direction {0}ms, after-button {1}, last UIA {2}, list png at {3}ms {4} ({5})", directionAt, early, last, sampleAt,pixel,pixel==before.pixel?"pre-sort":"other"));
+        var pixel=image==null?"-":WritePicture(image,"close");
+        Log(String.Format("direction {0}ms, after-button {1}, last UIA {2}, list png at {3}ms {4} ({5})", directionAt, early, last, sampleAt,pixel,pixel=="-"?"unmeasured":pixel==before.pixel?"pre-sort":"other"));
         if (mode=="control" || mode=="drawn" || mode=="settled") CheckRows(last,finalDown);
         Panel saved=Saved("save",finalDown);
         var restart=Open(finalDown);
@@ -259,7 +288,7 @@ class Probe {
         var record=new { prefix, directionAt, sampleAt, first, before, early, last, pixel, saved, restart, stable, next };
         File.AppendAllText(Path.Combine(output,"results.ndjson"),json.Serialize(record)+"\n");
         Log(String.Format("RESULT pre={0} early={1} lastUIA={2} pixels={3} save={4} firstRestart={5} settled={6} reSave={7} selected={8}/{9}/{10}/{11}",
-          before.top,early==null?"-":early.top,last==null?"-":last.top,pixel==before.pixel?"old":"changed",saved.top,restart.top,stable.top,next.top,before.selected,saved.selected,restart.selected,next.selected));
+          before.top,early==null?"-":early.top,last==null?"-":last.top,pixel=="-"?"-":pixel==before.pixel?"old":"changed",saved.top,restart.top,stable.top,next.top,before.selected,saved.selected,restart.selected,next.selected));
         Require(restart.top==stable.top && stable.top==next.top.name, "first view did not persist");
         if (small) Require(stable.top==(sort?other:target) && stable.visibleRows==2, "two-row layout");
         else Require(stable.top==saved.top.name, "unexpected middle restore");
@@ -281,7 +310,7 @@ class Probe {
             }
             Require(files.Values.Select(f=>f.id).Distinct().Count()==count,"duplicate identities");
             File.WriteAllText(Path.Combine(output,"file-ids.json"),json.Serialize(files));
-            var modes = new [] { "control","settled","drawn","rows","button","button","button","button","button","button","button","button" };
+            var modes = new [] { "control","settled","drawn","rows","button","fast","direct","fast","direct","fast","direct","fast","direct" };
             int n=0;
             foreach (string m in modes) for (int i=0;i<2;i++) Run(m,++n,i==0);
             return 0;
