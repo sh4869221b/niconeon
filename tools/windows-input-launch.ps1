@@ -1,4 +1,4 @@
-param([ValidateSet(0,96,144)][int]$InputDPI = 0,[switch]$DropOnExe,[switch]$MovieKit,[switch]$LiveScale)
+param([ValidateSet(0,96,144)][int]$InputDPI = 0,[switch]$DropOnExe,[switch]$MovieKit,[switch]$LiveScale,[switch]$CompareEnter)
 # Test Explorer's default Open action on the actual extracted executable,
 # in a Japanese directory. Only the temporary GitHub runner's profile is used.
 . "$PSScriptRoot/windows-input-smoke.ps1" -DefinitionsOnly
@@ -414,6 +414,18 @@ Test-DisplayScales {
             }
             $position = $slider
             if ($LiveScale) { Test-LiveScale }
+            elseif ($CompareEnter) {
+                Write-Host 'Control without changing input profiles. First switch via Explorer drop, then compare both directions via one list Enter per choice.'
+                Test-InputSequence -EnterControl
+                foreach ($test in 2,3,4) {
+                    $firstName,$secondName = $secondName,$firstName
+                    $video = Join-Path $movieDir.FullName $firstName
+                    [void]$pickerWatch.Change(60000, -1)
+                    Write-Host "Choice $test of 4, next target $firstName"
+                    Test-DeliberateEnter
+                }
+                Write-Host 'Four list Enter choices, two for each file, all clocks advanced.'
+            }
             else { Test-InputSequence -JapaneseIME -EnterControl }
         }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Player did not close normally' }
