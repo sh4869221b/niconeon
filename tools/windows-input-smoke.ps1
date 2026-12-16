@@ -149,8 +149,12 @@ Test-DisplayScales {
         Write-Host "$actual DPI, $($app.MainWindowTitle), position $at"
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 610*$dpi/96)
         $position = Pause-AtStart -Exact
-        $position.SetValue(5)
-        Wait-ForControl { if ($position.Current.Value -eq 5) { $true } } '5s' 5 | Out-Null
+        Test-SeekPicture 0 'hidden' -Split
+        (Find-NamedElement $window '再生位置').SetFocus()
+        Wait-PresetFocus '再生位置'
+        Send-InputKey 39 # Right
+        Test-SeekPicture 5 'hidden' -Split
+        Write-Host "Right from the first frame: $($position.Current.Value)"
         Invoke-PlayerMenuItem 'ファイルパネル'
         $fileLabels = @("ファイル $secondName")
         $second = Wait-ForControl { Find-NamedElement $window $fileLabels[0] } 'second movie row'
@@ -158,7 +162,15 @@ Test-DisplayScales {
         Click-FileRow 0
         Wait-FileSelection 0 1
         Assert-OriginalVideo
-        Test-ClipboardInput
+        try { Test-ClipboardInput } catch {
+            $field = Find-NamedElement $window '正規表現'
+            if ($field) {
+                $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+                Write-Host "Field value [$value], focus=$($field.Current.HasKeyboardFocus)"
+                Save-InputView 'input-failure'
+            }
+            throw
+        }
         Test-ExplorerDrop
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
             throw "Exit code $($app.ExitCode)"
