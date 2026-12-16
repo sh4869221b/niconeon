@@ -103,13 +103,20 @@ function Confirm-Paused29([int]$Target,[string]$Expected) {
             'cyan' { $p.Cyan -ge 5 -and $p.Yellow -eq 0 }
             'hidden' { $p.Cyan -eq 0 -and $p.Yellow -eq 0 }
         }
-        if ($valid -and $app.MainWindowTitle.Contains('一時停止') -and [Math]::Abs($at-$Target) -le 0.02 -and
-            $p.Counter -eq $Target -and $p.White -ge 30) {
+        # This probe checks cue turnover and stability. Preserve raw timing
+        # separately, including misses outside smoke.ps1's 20 ms threshold.
+        if ($valid -and $app.MainWindowTitle.Contains('一時停止') -and $at -ge $Target - 0.02 -and
+            $at -lt $Target+1 -and $p.Counter -eq $Target -and $p.White -ge 30 -and $clock.Elapsed.TotalSeconds -ge 0.65) {
+            $confirmed = $position.Current.Value
+            if ([Math]::Abs($confirmed-$at) -gt 0.001) { continue }
+            $offset = [Math]::Round(1000*($confirmed-$Target),4)
+            Write-Host "Final clock $mode target=$Target actual=$confirmed offsetMs=$offset inside20ms=$([Math]::Abs($offset) -le 20)"
+
             Write-Host ("Demo seek ($mode, 一時停止) {0:F3}s {1}: counter={2:D2}, white={3}, yellow={4}, cyan={5}" -f $at,$Expected,$p.Counter,$p.White,$p.Yellow,$p.Cyan)
             return
         }
         $reads++
-        if ($reads -le 2 -or $reads % 10 -eq 0) {
+        if ($reads % 10 -eq 0) {
             $split = Get-PictureSamples -Split
             Write-Host "Pending $Target $Expected after $($clock.Elapsed.TotalSeconds)s, clock $at, title $($app.MainWindowTitle), normal $p, split $split"
         }
@@ -191,6 +198,7 @@ foreach ($session in 1,2) {
             $mode = "session $session stage $step movie $n"
             Write-Host ("{0}: {1} -> {2} in {3:F2}s" -f $mode,$previous,$app.MainWindowTitle,$watch.Elapsed.TotalSeconds)
             $position = Pause-AtStart -Exact
+            Write-Host "After rewind optimistic position $($position.Current.Value)"
             Confirm-Paused29 0 $colors[$n][0]
             foreach ($target in 5,10,15,10,5,0,5) {
                 $position.SetValue($target)
