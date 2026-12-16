@@ -57,28 +57,50 @@ func TestWindowsPackagedRecovery(t *testing.T) {
 	}
 	write(settings, `{"version":1,"volumePercent":37,"playbackRatePercent":100,"playbackRatePresetsPercent":[75,100,125,150],"danmakuFontSize":31,"commentDensityHidden":true}`)
 	write(filters, `{"version":1,"patterns":["^HIDE$"]}`)
+	panel := filepath.Join(base, "file-panel.json")
+	write(panel, `{"version":1,"visible":false,"width":287,"column":2,"descending":true,"folder":""}`)
+	posters, _, err := openPosterStore(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := posters.key.identify("sm9", testAnonymous, []string{"184"})
+	if err != nil || blocked == "" || posters.save([]posterToken{blocked}) != nil {
+		t.Fatal("could not initialize synthetic poster rule")
+	}
 	sameSettings, sameFilters, sameOther := unchanged(settings), unchanged(filters), unchanged(other)
-	rows := `{"body":"OK","vposMs":0,"commands":["ue","yellow","big"]},{"body":"HIDE","vposMs":0,"commands":["ue","cyan","big"]}`
+	samePanel, samePosters := unchanged(panel), unchanged(filepath.Join(base, posterFile))
+	rows := `{"body":"OK","vposMs":0,"commands":["ue","yellow","big"]},{"body":"HIDE","vposMs":0,"commands":["ue","cyan","big"]},{"body":"BLOCKED","vposMs":0,"commands":["184","ue","cyan","big"],"userId":"` + testAnonymous + `"}`
 	response := guestThreads(strings.Replace(mainThread, liveRow, rows, 1), ownerThread)
 	run := func(mode string, drops, want int32) {
 		t.Helper()
 		f := guestFixture{disconnectFirst: drops}
 		cmd := exec.CommandContext(t.Context(), "pwsh", "-NoProfile", "-File", "tools/recovery-30.ps1", "-Mode", mode)
-		cmd.Env = f.start(t, store, root, "sm9", response)
+		config, local := root, store
+		if mode == "restart" {
+			config, local = t.TempDir(), commentCache(t.TempDir())
+		}
+		cmd.Env = append(f.start(t, local, config, "sm9", response), "E3_PROFILE="+root)
 		output, err := cmd.CombinedOutput()
+		assertNoPosterIDs(t, output)
 		t.Logf("%s: %s", mode, output)
 		if err != nil {
 			t.Fatal(err)
 		}
 		f.check(t, want)
+		if mode == "restart" {
+			checkPosterDefaults(t, config, local)
+			t.Log("explicit --profile-dir left both alternative defaults untouched")
+		}
 		sameFilters()
 		sameOther()
+		samePanel()
+		samePosters()
 		for _, pattern := range []string{".*.tmp", "comments/*.tmp", "comments/*.lock"} {
 			if files, err := filepath.Glob(filepath.Join(base, pattern)); err != nil || len(files) != 0 {
 				t.Fatalf("stale file: %s", pattern)
 			}
 		}
-		t.Log("unrelated nm9 and text filter unchanged (identity, mtime, bytes), no locks or staging files")
+		t.Log("unrelated nm9, file panel, poster and text filters unchanged (identity, mtime, bytes), no locks or staging files")
 	}
 	run("absent", 1, 1)
 	sameSettings()
@@ -110,8 +132,9 @@ func TestWindowsPackagedRecovery(t *testing.T) {
 	run("rebuild", 1, 3)
 	sameSettings()
 	sameBackup()
-	s, err := store.load("sm9")
-	if err != nil || len(s.rows) != 2 || s.rows[0].Body != "OK" || s.rows[1].Body != "HIDE" {
+	s, err := store.loadChecked("sm9", cacheAccess{key: posters.key, allowed: singleProfileFile})
+	if err != nil || len(s.rows) != 3 || s.rows[0].Body != "OK" || s.rows[1].Body != "HIDE" ||
+		s.rows[2].Body != "BLOCKED" || s.rows[2].poster != blocked {
 		t.Fatalf("could not read new complete cache: %v", err)
 	}
 	sameCache := unchanged(cache)

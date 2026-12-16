@@ -1,22 +1,26 @@
 param([ValidateSet('absent','denied','recover','rebuild','restart')][string]$Mode)
 . "$PSScriptRoot/smoke.ps1" -PrepareOnly
 if ($env:HTTPS_PROXY -notmatch '^http://127\.0\.0\.1:\d+$' -or $env:HTTP_PROXY -ne $env:HTTPS_PROXY -or
-    !$env:SSL_CERT_FILE -or $env:NO_PROXY -or $env:APPDATA -ne $env:LOCALAPPDATA -or
-    !([IO.Path]::GetFullPath($env:APPDATA).StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP) + '\',[StringComparison]::OrdinalIgnoreCase))) {
+    !$env:SSL_CERT_FILE -or $env:NO_PROXY) {
     throw 'Missing loopback fixture or disposable profile'
+}
+foreach ($dir in $env:APPDATA,$env:LOCALAPPDATA,$env:E3_PROFILE) {
+    if (!([IO.Path]::GetFullPath($dir).StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP) + '\TestWindowsPackagedRecovery',[StringComparison]::OrdinalIgnoreCase))) {
+        throw 'Unexpected profile location'
+    }
 }
 . "$PSScriptRoot/playing-rate-smoke.ps1"
 $evidence = New-Item -Force -ItemType Directory -Path dist/recovery-30
 $sample = Join-Path $folder '障害復旧 [sm9].mp4'
 Copy-Item -LiteralPath $avReplacement -Destination $sample
-$settings = Join-Path $env:APPDATA 'NiconeonMyGo/settings.json'
-$cache = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo/comments/sm9.json'
+$settings = Join-Path $env:E3_PROFILE 'NiconeonMyGo/settings.json'
+$cache = Join-Path $env:E3_PROFILE 'NiconeonMyGo/comments/sm9.json'
 $network = 'ニコニコと通信できませんでした'
 $writeError = '設定を保存できませんでした。元の設定は変更していません。'
 $cacheError = '保存分を使えません'
-$badSave = 'コメント 2 件（コメントを保存できませんでした）'
-$goodSave = 'コメント 2 件'
-$saved = '保存済みコメント 2 件'
+$badSave = 'コメント 3 件（コメントを保存できませんでした）'
+$goodSave = 'コメント 3 件'
+$saved = '保存済みコメント 3 件'
 
 function Assert-Visible([string]$Text) {
     $box = Wait-ForControl { Find-NamedElement $window $Text } $Text 5
@@ -80,12 +84,18 @@ function Test-Notice([bool]$Corrupt) {
     if (Find-NamedElement $window $saved) { throw 'Invalid fallback' }
     $hint = [bool](Find-NamedElement $window $cacheError)
     Write-Host "Corrupt file=$Corrupt, separate unusable cache message=$hint"
-    if (!$Corrupt -and $hint) { throw 'False positive cache warning' }
+    if ($Corrupt -ne $hint) { throw 'Wrong damaged cache warning' }
+    if ($Corrupt) { Assert-Visible $cacheError }
 }
 
 $lock = $null
+$denied = $false
+$settingsDir = Split-Path -Parent $settings
 $start = @{FilePath=$exe;WorkingDirectory=$folder;PassThru=$true}
 if ($Mode -ne 'absent') { $start.ArgumentList = '"{0}"' -f $sample }
+if ($Mode -eq 'restart') {
+    $start.ArgumentList = '--profile-dir "{0}" "{1}"' -f $env:E3_PROFILE,$sample
+} elseif ($env:E3_PROFILE -ne $env:APPDATA -or $env:E3_PROFILE -ne $env:LOCALAPPDATA) { throw 'Unexpected default directory' }
 $app = Start-Process @start
 $watch = [TrialPicker]::Watch($app)
 try {
@@ -105,7 +115,20 @@ try {
 
     if ($Mode -in 'denied','recover') {
         $original = (Get-FileHash -LiteralPath $settings).Hash
-        $lock = [IO.File]::Open($settings, 'Open', 'Read', 'Read')
+        if ($Mode -eq 'denied') {
+            $lock = [IO.File]::Open($settings, 'Open', 'Read', 'Read')
+            Write-Host 'Settings readable but replacement blocked by the test handle'
+        } else {
+            # Only this test's fresh application directory. No inheritance into the comments store.
+            icacls.exe $settingsDir /deny '*S-1-1-0:(WD)' | Out-Null
+            if ($LASTEXITCODE) { throw 'Could not set test directory permissions' }
+            $denied = $true
+            try {
+                [IO.File]::WriteAllText((Join-Path $settingsDir 'write-check.tmp'),'test')
+                throw 'Unexpectedly writable settings directory'
+            } catch [UnauthorizedAccessException] { Write-Host 'Verified write denial on the disposable settings directory' }
+            if ((Get-FileHash -LiteralPath $settings).Hash -ne $original) { throw 'Existing settings no longer readable' }
+        }
         Select-Speed '1.5×'
         Assert-Visible $writeError
         if ($Mode -eq 'denied') {
@@ -118,7 +141,7 @@ try {
         Test-AV 'combined' 1.5
         Invoke-PlayerMenuItem '設定'
         Use-SettingsWindow { Assert-Visible $writeError }
-        Use-CommentWindow { Assert-Visible $network }
+        Use-CommentWindow { Assert-Visible $network; Assert-Visible $cacheError }
         if ((Get-FileHash -LiteralPath $settings).Hash -ne $original) { throw 'Original settings altered' }
         if ($Mode -eq 'denied') {
             Invoke-PlayerButton '消音'
@@ -134,16 +157,26 @@ try {
             Invoke-PlayerButton '再生'
             Wait-ForControl { if ($app.MainWindowTitle.Contains('再生中')) { $true } } 'resume' | Out-Null
             Test-AV 'combined after resume and unmute' 1.5
+            Invoke-PlayerMenuItem 'オフラインモード'
+            Assert-Visible 'オフライン・動画のみ（保存分を使えません）'
+            Assert-Visible $writeError
+            if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $cacheError)) { throw 'Stale online notices' }
+            Invoke-PlayerMenuItem '再読み込み'
+            Assert-Visible 'オフライン・動画のみ（保存分を使えません）'
+            Save-Player 'offline'
+            Test-AV 'offline reload with damaged cache' 1.5
         } else {
-            $lock.Dispose()
-            $lock = $null
+            icacls.exe $settingsDir /remove:d '*S-1-1-0' | Out-Null
+            if ($LASTEXITCODE) { throw 'Failed to restore temporary settings permissions' }
+            $denied = $false
             Select-Speed '1.25×'
             Wait-ForControl { if (!(Find-NamedElement $window $writeError) -and ([IO.File]::ReadAllText($settings) | ConvertFrom-Json).playbackRatePercent -eq 125) { $true } } 'save retry' 5 | Out-Null
             Test-Notice $true
             Invoke-PlayerMenuItem '再取得'
             Assert-Visible $badSave
             Assert-Visible '本文で非表示 1 件'
-            if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $writeError)) { throw 'Stale failure after recovery' }
+            Assert-Visible 'NG非表示 1 件'
+            if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $writeError) -or (Find-NamedElement $window $cacheError)) { throw 'Stale failure after recovery' }
             Save-Player 'retried'
             Test-AV 'retried without overwriting damaged cache' 1.25
             $position = Pause-AtStart -Exact
@@ -157,6 +190,7 @@ try {
             if ((Find-NamedElement $window $network) -or (Find-NamedElement $window $badSave)) { throw 'Stale cache failure' }
         } else { Assert-Visible $saved }
         Assert-Visible '本文で非表示 1 件'
+        Assert-Visible 'NG非表示 1 件'
         $position = Pause-AtStart -Exact
         Test-SeekPicture 0 'yellow'
         Save-Player 'filtered'
@@ -175,4 +209,5 @@ try {
     if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
     $app.Dispose()
     if ($lock) { $lock.Dispose() }
+    if ($denied) { icacls.exe $settingsDir /remove:d '*S-1-1-0' | Out-Null }
 }

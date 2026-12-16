@@ -2,6 +2,7 @@ name: Windows packaged fault recovery (issue 30)
 on:
   push:
     branches: [codex/verify-30-recovery]
+    paths-ignore: ['docs/recovery-30/**']
 permissions:
   actions: read
   contents: read
@@ -18,20 +19,9 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e514aef215dde64bc23bef10ff5678ecd03f2049
+          ref: 90df41f1cef97062d4833c8e5479c3be28a7b6fc
           path: target
           persist-credentials: false
-      - name: Verify original ZIP from main
-        working-directory: target
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 49731680469 -R sh4869221b/niconeon-mygo -n NiconeonMyGo-win-x64 -D dist
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $hash = (Get-FileHash 'dist/NiconeonMyGo-win-x64.zip').Hash
-          if ($hash -ne '5c49f1298687dcfa2668f6cd3209fdae4564a7e0d48587eebd75570449ac687c') { throw 'Wrong target ZIP' }
-          Write-Output "Verified SHA256 $hash, expected source $(git rev-parse HEAD)"
-          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
       - name: Provision a temporary signed audio endpoint on the disposable VM
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Requires isolated GitHub Windows x64 VM' }
@@ -66,6 +56,17 @@ jobs:
         with:
           go-version-file: target/go.mod
           cache-dependency-path: target/go.sum
+      - name: Package the exact PR revision with the regular Windows script
+        working-directory: target
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,BuildNumber,OSArchitecture
+          if ((git rev-parse HEAD) -ne '90df41f1cef97062d4833c8e5479c3be28a7b6fc') { throw 'Wrong PR revision' }
+          if (gofmt -l app_comment_cache.go app_comment_fallback_test.go playback.go) { throw 'gofmt changes needed' }
+          go mod download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/package.ps1
       - name: Run isolated loopback, playback and persistence tests
         working-directory: target
         run: |
