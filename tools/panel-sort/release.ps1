@@ -24,6 +24,8 @@ $binary = (Get-FileHash $exe).Hash.ToLowerInvariant()
 if ($source -cne 'a77ef5454b817385d71323b1987f60d13b1d27b7' -or
     $binary -cne '316ddba2e8f0c0cf9e79109092bc47c64e0bac4581b257f69516cf4096cba71a') { throw 'Wrong source or EXE' }
 Write-Host "v0.1.11 ZIP=$hash SOURCE=$source EXE=$binary"
+if ((Get-FileHash 'testdata/silent.mp4').Hash -ne '00ef83586e440c59e7946d94490c2d5b64933dfbe795e82a87a314e24bf57ec1') { throw 'Wrong synthetic sample' }
+Copy-Item 'testdata/silent.mp4' "$root/silent.mp4"
 $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 & "$fx\csc.exe" /nologo /platform:x64 /codepage:65001 "/out:$root/probe.exe" "/lib:$fx\WPF" /r:WindowsBase.dll /r:UIAutomationTypes.dll /r:UIAutomationClient.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll (Join-Path $PSScriptRoot 'Probe.cs')
 if ($LASTEXITCODE) { throw 'Observer compilation failed' }
