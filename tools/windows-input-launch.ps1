@@ -1,4 +1,4 @@
-param([ValidateSet(0,96,144)][int]$InputDPI = 0)
+param([ValidateSet(0,96,144)][int]$InputDPI = 0,[switch]$DropOnExe)
 # Test Explorer's default Open action on the actual extracted executable,
 # in a Japanese directory. Only the temporary GitHub runner's profile is used.
 . "$PSScriptRoot/windows-input-smoke.ps1" -DefinitionsOnly
@@ -49,7 +49,9 @@ Test-DisplayScales {
     Expand-Archive -LiteralPath $zip -DestinationPath $destination
     $playerPath = Join-Path $destination 'NiconeonMyGo.exe'
     if ((Get-FileHash -LiteralPath $playerPath).Hash -ne $binaryHash) { throw 'Wrong extracted EXE' }
-    $movieDir = New-Item -ItemType Directory -Path (Join-Path $destination '自分の動画　その１')
+    $movieDir = if ($DropOnExe) { Get-Item -LiteralPath $destination } else {
+        New-Item -ItemType Directory -Path (Join-Path $destination '自分の動画　その１')
+    }
     $movie = Join-Path $movieDir.FullName '夜の街　第一話 ＃１.mp4'
     Copy-Item -LiteralPath $clip -Destination $movie
     if ($InputDPI) {
@@ -91,7 +93,30 @@ Test-DisplayScales {
         Wait-ExplorerAction { if ($selection.Current.IsSelected) { $true } } 'selected executable' | Out-Null
         Write-Host "$dpi DPI explorer.exe $sourcePid $directory, selected $($row.Current.Name)"
         $invoke = $null
-        if ($row.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
+        if ($DropOnExe) {
+            # A shell drop onto an EXE should pass the movie as an argument.
+            # This is separate from dropping onto an already open player.
+            $movieRow = Wait-ExplorerAction {
+                $items = $root.FindAll([Windows.Automation.TreeScope]::Descendants,$itemType)
+                foreach ($item in $items) {
+                    if (!$item.Current.IsOffscreen -and $item.Current.Name -cin @(
+                        [IO.Path]::GetFileName($movie),[IO.Path]::GetFileNameWithoutExtension($movie))) { return $item }
+                }
+            } 'Japanese movie next to the packaged EXE'
+            $selectedMovie = $movieRow.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+            $selectedMovie.Select()
+            Wait-ExplorerAction {
+                if ($selectedMovie.Current.IsSelected -and !$selection.Current.IsSelected) { $true }
+            } 'only the synthetic movie selected' | Out-Null
+            $from = $movieRow.Current.BoundingRectangle
+            $to = $row.Current.BoundingRectangle
+            $x = $from.X + [Math]::Min(50, $from.Width/2)
+            $y = $from.Y + $from.Height/2
+            $tx = $to.X + [Math]::Min(40, $to.Width/2)
+            $ty = $to.Y + $to.Height/2
+            Write-Host "$dpi DPI Explorer drag $($movieRow.Current.Name) at $from onto $($row.Current.Name) at $to"
+            [InputDesktop]::Drag($source,$sourcePid,$x,$y,$source,$sourcePid,$tx,$ty)
+        } elseif ($row.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
             Write-Host 'Invoking the selected EXE through Explorer'
             $invoke.Invoke()
         } else {
@@ -108,11 +133,18 @@ Test-DisplayScales {
             }
         } 'player from the selected package'
         $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)"
-        if ($info.ExecutablePath -ne $playerPath -or $info.CommandLine.Trim().Trim('"') -ne $playerPath) {
-            throw 'The command line did not match the package executable without arguments'
+        if ($info.ExecutablePath -ne $playerPath) { throw 'Different executable path' }
+        if ($DropOnExe) {
+            if ($info.CommandLine.Trim() -ne ('"{0}" "{1}"' -f $playerPath,$movie)) {
+                throw 'Command line did not match the exact EXE and single movie'
+            }
+            $argsDescription = 'one exact Japanese movie argument'
+        } else {
+            if ($info.CommandLine.Trim().Trim('"') -ne $playerPath) { throw 'Unexpected argument' }
+            $argsDescription = 'zero arguments'
         }
         $processHandle = $app.Handle
-        Write-Host "$dpi DPI packaged EXE path and zero arguments verified, player PID $($app.Id), parent PID $($info.ParentProcessId)"
+        Write-Host "$dpi DPI packaged EXE path and $argsDescription verified, player PID $($app.Id), parent PID $($info.ParentProcessId)"
         $root.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
         $root = $null
         $pickerWatch = [TrialPicker]::Watch($app)
@@ -129,13 +161,24 @@ Test-DisplayScales {
             $y = $bounds.Top + 54*$dpi/96
             [TrialDrop]::Pointer($app.Id,$x,$y,$x,$y)
         }
-        [InputDesktop]::Press($handle, $app.Id, 79, 17)
-        Submit-LocalSample $movie
+        if (!$DropOnExe) {
+            [InputDesktop]::Press($handle, $app.Id, 79, 17)
+            Submit-LocalSample $movie
+        } else {
+            Wait-ForControl {
+                if ($app.MainWindowTitle.Contains('再生エラー')) { throw 'Argument playback failure' }
+                if ($app.MainWindowTitle.Contains('再生中')) { $true }
+            } 'first frame after shell drop' 30 | Out-Null
+            if ((Get-FileHash -LiteralPath $movie).Hash -ne (Get-FileHash -LiteralPath $clip).Hash) {
+                throw 'Shell drop modified the movie'
+            }
+        }
         Wait-ForSwitch $movie
         $slider = Get-PlayerRange '再生位置'
         $first = $slider.Current.Value
         $last = Wait-ForControl { if ($slider.Current.Value -gt $first+0.5) { $slider.Current.Value } } 'moving clock' 6
-        Write-Host "$dpi DPI Ctrl+O from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
+        $method = if ($DropOnExe) { 'Dropped on EXE' } else { 'Ctrl+O' }
+        Write-Host "$dpi DPI $method from the Explorer-launched player -> $($app.MainWindowTitle), $first -> $last seconds"
         if ($InputDPI) {
             $position = $slider
             Test-InputSequence -JapaneseIME -EnterControl
