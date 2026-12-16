@@ -94,7 +94,7 @@ func (a *application) drawAboutWindow(c *ui.Context) {
 		case aboutLicenses:
 			w.drawLicenses(c)
 		case aboutDiagnostics:
-			ui.Scroll(c.Key(w.page)).FillWidth().Grow(1).MinHeight(0).Padding(16).Gap(6).Children(func() {
+			ui.Scroll(c.Key(w.page)).FillWidth().Grow(1).MinHeight(0).Padding(16).Gap(6).Focusable().Label("診断の内容").Children(func() {
 				ui.Text(c, "直近の再生操作").Bold().FontSize(18)
 				for line := range strings.SplitSeq(w.report, "\n") {
 					ui.Text(c, line).FillWidth().Wrap()
@@ -134,7 +134,7 @@ func (a *application) drawAboutWindow(c *ui.Context) {
 
 func drawPackageInfo(c *ui.Context) {
 	version, commit, signature := packageIdentity()
-	ui.Scroll(c.Key(aboutOverview)).FillWidth().Grow(1).MinHeight(0).Padding(16).Gap(8).Children(func() {
+	ui.Scroll(c.Key(aboutOverview)).FillWidth().Grow(1).MinHeight(0).Padding(16).Gap(8).Focusable().Label("パッケージ情報").Children(func() {
 		ui.Text(c, "Niconeon MyGo "+version).Bold().FontSize(22)
 		ui.Text(c, "github.com/sh4869221b/niconeon-mygo").Wrap()
 		ui.Text(c, "コミット　"+commit).FillWidth().Wrap()
@@ -158,7 +158,7 @@ func (w *aboutWindow) drawLicenses(c *ui.Context) {
 		ui.Select(c, &w.license, labels).Label("依存関係").FillWidth().MinWidth(0)
 	})
 	entry := licenses[slices.Index(labels, w.license)]
-	body := ui.Scroll(c.Key(entry.prefix)).FillWidth().Grow(1).MinHeight(0).Padding(0, 16, 16, 16).Gap(12).Focusable()
+	body := ui.Scroll(c.Key(entry.prefix)).FillWidth().Grow(1).MinHeight(0).Padding(0, 16, 16, 16).Gap(12).Focusable().Label("許諾本文")
 	body.Children(func() {
 		ui.Text(c, entry.label).Bold().FillWidth().Wrap()
 		show := func(suffix string) {

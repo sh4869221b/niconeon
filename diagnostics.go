@@ -136,21 +136,55 @@ func (s playbackStage) label() string {
 	}
 }
 
+// Set by the caller of open. Never inspect a path, arguments or metadata
+// to tell how the user initiated playback.
+type playbackRoute uint8
+
+const (
+	routeLocal playbackRoute = iota
+	routeStartup
+	routePicker
+	routeDrop
+	routePanel
+	routeDemo
+)
+
+func (r playbackRoute) label() string {
+	switch r {
+	case routeStartup:
+		return "起動時に指定"
+	case routePicker:
+		return "ファイル選択"
+	case routeDrop:
+		return "プレーヤーにドロップ"
+	case routePanel:
+		return "ファイルパネル"
+	case routeDemo:
+		return "同期デモ"
+	default:
+		return "ローカル動画"
+	}
+}
+
 // The last unsuccessful attempt may already have been closed and the
 // previous movie may still be playing. Retain no decoder, path or error.
 type playbackSample struct {
-	stage           playbackStage
-	issue           playbackIssue
-	demo, switching bool
-	elapsed         time.Duration
+	stage     playbackStage
+	issue     playbackIssue
+	route     playbackRoute
+	switching bool
+	elapsed   time.Duration
 }
 
-func (a *application) failedOpen(demo bool, start time.Time, code playbackIssue) {
+func (a *application) failedOpen(route playbackRoute, start time.Time, code playbackIssue) {
 	stage := stageOpen
 	if code == issuePicker || code == issueInput || code == issueRead {
 		stage = stageInput
 	}
-	a.lastFailure = playbackSample{stage, code, demo, a.current != nil && a.current.stream != nil, time.Since(start)}
+	a.lastFailure = playbackSample{
+		stage: stage, issue: code, route: route, elapsed: time.Since(start),
+		switching: a.current != nil && a.current.stream != nil,
+	}
 }
 
 func (p *playback) sample(switching bool, code playbackIssue) playbackSample {
@@ -170,7 +204,7 @@ func (p *playback) sample(switching bool, code playbackIssue) playbackSample {
 	default:
 		stage = stagePaused
 	}
-	return playbackSample{stage, code, p.demo, switching, time.Since(p.opened)}
+	return playbackSample{stage: stage, issue: code, route: p.route, switching: switching, elapsed: time.Since(p.opened)}
 }
 
 func (a *application) diagnosticReport() string {
@@ -193,14 +227,11 @@ const playbackBackend = "Windows Media Foundation / Direct3D 11"
 // is real time since the open request, frozen on failure, never media time.
 func (s playbackSample) report(system diagnosticSystem) string {
 	version, commit, _ := packageIdentity()
-	route := "ローカル動画"
-	switch {
-	case s.stage == stageIdle:
+	route := s.route.label()
+	if s.stage == stageIdle {
 		route = "未選択"
-	case s.demo:
-		route = "同期デモ"
-	case s.switching:
-		route = "ローカル動画の切替"
+	} else if s.switching {
+		route += "（切替）"
 	}
 	stage := s.stage.label()
 	if s.issue != issueNone {

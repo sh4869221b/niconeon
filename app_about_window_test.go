@@ -30,6 +30,11 @@ func TestAboutWindowAndBundledLicenses(t *testing.T) {
 			t.Fatalf("missing %q from overview: %q", line, view.Texts())
 		}
 	}
+	tabToControl(t, view, "パッケージ情報")
+	view.Key(0, ui.KeyEnd)
+	if line, ok := view.Access("基準は H.264 / AAC の MP4 です。再生可否は Windows のデコーダーに依存します。"); !ok || line.Offscreen {
+		t.Fatal("cannot reach format information at minimum size")
+	}
 	tabToControl(t, view, "依存ライセンス")
 	view.Key(0, ui.KeySpace)
 	if !view.HasText("NOTICES.md") || !view.HasText("third_party") {
@@ -61,6 +66,11 @@ func TestAboutWindowAndBundledLicenses(t *testing.T) {
 	files, err := os.ReadDir("third_party")
 	if err != nil || len(files) != len(seen) {
 		t.Fatalf("incomplete license list: %d files, %d shown (%v)", len(files), len(seen), err)
+	}
+	tabToControl(t, view, "許諾本文")
+	view.Key(0, ui.KeyEnd)
+	if title, ok := view.Access(w.license); !ok || !title.Offscreen {
+		t.Fatal("license text did not scroll by keyboard")
 	}
 	chooseMenu(t, player, aboutTitle)
 	if a.about != w {
@@ -134,6 +144,11 @@ func TestAboutDiagnosticPreviewAndCopy(t *testing.T) {
 		if !view.HasText(line) {
 			t.Fatalf("report line not previewed: %q", line)
 		}
+	}
+	tabToControl(t, view, "診断の内容")
+	view.Key(0, ui.KeyEnd)
+	if line, ok := view.Access("アプリは診断情報を保存・送信しません。コピー後はほかのアプリからも読み取れます。"); !ok || line.Offscreen {
+		t.Fatal("cannot reach the clipboard notice at minimum size")
 	}
 	view.Key(0, ui.KeyM)
 	player.Advance(time.Second)

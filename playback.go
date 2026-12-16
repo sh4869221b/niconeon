@@ -24,6 +24,7 @@ type commentJob struct {
 type playback struct {
 	file, folder, sidecar         string
 	opened                        time.Time
+	route                         playbackRoute
 	startDeadline                 time.Duration
 	pendingRate                   float64
 	failure                       string

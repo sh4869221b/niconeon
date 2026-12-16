@@ -77,11 +77,11 @@ func (a *application) start(args []string) {
 	switch {
 	case len(args) == 0:
 	case len(args) == 1 && args[0] == "--demo":
-		a.open(a.demoPath, true)
+		a.open(a.demoPath, routeDemo)
 	case len(args) == 2 && args[0] == "--demo":
-		a.open(args[1], true)
+		a.open(args[1], routeDemo)
 	default:
-		a.openSelection(args)
+		a.openFrom(args, routeStartup)
 	}
 	if a.panel.open {
 		a.showPanelFolder()
@@ -95,7 +95,7 @@ func (a *application) fileDropped(ev *mygo.FileDropEvent) {
 	paths := slices.Clone(ev.Paths)
 	a.post(func() {
 		if !a.closed {
-			a.openSelection(paths)
+			a.openFrom(paths, routeDrop)
 		}
 	})
 }
@@ -125,10 +125,11 @@ func (a *application) close() {
 }
 
 func (a *application) choose() {
+	start := time.Now()
 	a.pickFile("動画を開く", mygo.FileFilter{Name: "動画ファイル", Extensions: videoExtensions}, func(paths []string, err error) {
 		if err != nil {
 			a.discardCandidate()
-			a.failedOpen(false, time.Now(), issuePicker)
+			a.failedOpen(routePicker, start, issuePicker)
 			a.message = "ファイル選択画面を開けませんでした"
 		} else {
 			a.openSelection(paths)
@@ -159,21 +160,25 @@ func (a *application) pick(opts mygo.OpenDialogOptions, selected func([]string, 
 }
 
 func (a *application) openSelection(paths []string) {
+	a.openFrom(paths, routePicker)
+}
+
+func (a *application) openFrom(paths []string, route playbackRoute) {
 	if a.panel.recycle != nil {
 		return
 	}
 	switch len(paths) {
 	case 0: // Picker cancelled.
 	case 1:
-		a.open(paths[0], false)
+		a.open(paths[0], route)
 	default:
 		a.discardCandidate()
-		a.failedOpen(false, time.Now(), issueInput)
+		a.failedOpen(route, time.Now(), issueInput)
 		a.message = "動画を 1 本だけ選んでください"
 	}
 }
 
-func (a *application) open(path string, demo bool) {
+func (a *application) open(path string, route playbackRoute) {
 	if a.closed || a.panel.recycle != nil {
 		return
 	}
@@ -186,19 +191,19 @@ func (a *application) open(path string, demo bool) {
 		if errors.Is(err, errUnreadable) {
 			code = issueRead
 		}
-		a.failedOpen(demo, start, code)
+		a.failedOpen(route, start, code)
 		a.message = err.Error()
 		return
 	}
 	stream, err := a.openVideo(source.Name())
 	if err != nil {
 		source.Close()
-		a.failedOpen(demo, start, mediaIssue(err))
+		a.failedOpen(route, start, mediaIssue(err))
 		a.message = "Windows の動画再生機能で開けませんでした"
 		return
 	}
-	p := a.replace(stream, source.Name(), demo)
-	p.source, p.opened = source, start
+	p := a.replace(stream, source.Name(), route == routeDemo)
+	p.source, p.opened, p.route = source, start, route
 }
 
 func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) *playback {
@@ -211,6 +216,7 @@ func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) *p
 		p.pendingRate = rate
 	}
 	if demo {
+		p.route = routeDemo
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
 	} else {
 		id, conflict := fileVideoID(p.file)

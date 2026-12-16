@@ -80,6 +80,13 @@ function Test-Report([string]$Route, [string]$Stage, [string]$Code) {
     }
     Test-AboutPrivacy
     Write-Host "Verified preview and explicit local copy: $Route / $Stage / $Code, no private markers"
+    if ($Stage -eq '一時停止') {
+        [Windows.Forms.Clipboard]::SetText($sentinel)
+        Invoke-PlayerButton '更新'
+        Wait-ForControl { if (!(Find-NamedElement $window '診断情報をコピーしました。')) { $true } } 'refreshed preview' 5 | Out-Null
+        if ([Windows.Forms.Clipboard]::GetText() -cne $sentinel) { throw 'Refresh changed clipboard' }
+        Test-AboutPrivacy
+    }
 }
 
 function Test-Licenses {
@@ -152,26 +159,38 @@ try {
             throw 'Unrequested diagnostics or automatic copy'
         }
         Write-Host "ZIP EXE v$version / $source / NotSigned / Media Foundation / D3D11 / MP4 M4V MOV"
-        Test-Report 'ローカル動画' '再生中' 'なし'
+        Test-Report '起動時に指定' '再生中' 'なし'
         Send-PresetKey Escape
     } -Dismissed
     Pause-AtStart -Exact | Out-Null
     Invoke-PlayerMenuItem $title
     Use-PlayerWindow $title {
         Test-Licenses
-        Test-Report 'ローカル動画' '一時停止' 'なし'
+        Test-Report '起動時に指定' '一時停止' 'なし'
     }
     Send-LocalDrop $unsupported
     Wait-ForControl { Find-NamedElement $window $formatError } 'rejected switch' | Out-Null
     Invoke-PlayerMenuItem $title
-    Use-PlayerWindow $title { Test-Report 'ローカル動画の切替' 'ファイルの確認で失敗' 'INPUT' }
+    Use-PlayerWindow $title { Test-Report 'プレーヤーにドロップ（切替）' 'ファイルの確認で失敗' 'INPUT' }
+    Send-LocalDrop $badHeader
+    Wait-ForControl { Find-NamedElement $window $headerError } 'invalid header' | Out-Null
+    Invoke-PlayerMenuItem $title
+    Use-PlayerWindow $title { Test-Report 'プレーヤーにドロップ（切替）' '最初の映像の読み込みで失敗' 'MEDIA (0xC00Dxxxx)' }
+    Send-LocalDrop $badFrames
+    Wait-ForControl { Find-NamedElement $window $frameError } 'damaged video' | Out-Null
+    Invoke-PlayerMenuItem $title
+    Use-PlayerWindow $title { Test-Report 'プレーヤーにドロップ（切替）' '最初の映像の読み込みで失敗' 'NO_FRAME' }
     if ((Get-PlayerRange '再生位置').Current.Value -ne 0 -or !(Find-NamedElement $window '保存済みコメント 1 件')) {
         throw 'Rejected selection changed the paused picture or its comments'
     }
     Send-LocalDrop $replacement
     Wait-ForSwitch $replacement
     Invoke-PlayerMenuItem $title
-    Use-PlayerWindow $title { Test-Report 'ローカル動画' '再生中' 'なし' }
+    Use-PlayerWindow $title { Test-Report 'プレーヤーにドロップ' '再生中' 'なし' }
+    Select-LocalSample '開く' $third
+    Wait-ForSwitch $third
+    Invoke-PlayerMenuItem $title
+    Use-PlayerWindow $title { Test-Report 'ファイル選択' '再生中' 'なし' }
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Failed to exit' }
 } finally {
     $watch.Dispose()

@@ -86,7 +86,7 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 		a.choose()
 	}
 	if p == nil && a.demoPath != "" && m.Item("同期デモ").Disabled(a.picking).Chosen() {
-		a.open(a.demoPath, true)
+		a.open(a.demoPath, routeDemo)
 	}
 	if ready && !p.demo {
 		if m.Item("コメントを開く").Tooltip("yt-dlp のニコニコ .comments.json を選択").

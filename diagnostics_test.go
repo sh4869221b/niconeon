@@ -57,9 +57,9 @@ func TestDiagnosticMediaFamiliesAndTime(t *testing.T) {
 		{errors.New("PII-TEST@example.invalid 0xC00D36FA"), "MEDIA"},
 	} {
 		code := mediaIssue(fmt.Errorf("PII-TEST %w", tc.err))
-		s := playbackSample{stage: stagePresent, issue: code, switching: true, elapsed: 2999 * time.Millisecond}
+		s := playbackSample{stage: stagePresent, issue: code, route: routeDrop, switching: true, elapsed: 2999 * time.Millisecond}
 		want := "Niconeon MyGo v1.20.3\nコミット　" + packageCommit + "\nOS　Windows 10.0.26100 ARM64 / アプリ x64\n" +
-			"再生方式　Windows Media Foundation / Direct3D 11\n再生経路　ローカル動画の切替\n段階　最初の映像の表示で失敗\n経過　2 秒\nエラー分類　" + tc.label
+			"再生方式　Windows Media Foundation / Direct3D 11\n再生経路　プレーヤーにドロップ（切替）\n段階　最初の映像の表示で失敗\n経過　2 秒\nエラー分類　" + tc.label
 		if got := s.report(system); got != want {
 			t.Fatalf("unexpected diagnostic fields: %q", got)
 		}
@@ -97,7 +97,7 @@ func TestDiagnosticRejectedSwitchAndRecovery(t *testing.T) {
 	} {
 		a.openSelection([]string{tc.path})
 		got := a.diagnosticReport()
-		if strings.Contains(got, "PII-TEST") || !strings.Contains(got, "再生経路　ローカル動画の切替\n段階　"+tc.stage+"で失敗") ||
+		if strings.Contains(got, "PII-TEST") || !strings.Contains(got, "再生経路　ファイル選択（切替）\n段階　"+tc.stage+"で失敗") ||
 			!strings.HasSuffix(got, "エラー分類　"+tc.code) || a.current != p || !p.stream.Paused() || got != a.diagnosticReport() {
 			t.Fatalf("failed switch lost its classification or changed playback: %q", got)
 		}
@@ -106,4 +106,30 @@ func TestDiagnosticRejectedSwitchAndRecovery(t *testing.T) {
 	if got := a.diagnosticReport(); !strings.Contains(got, "再生経路　同期デモ\n段階　再生中") || !strings.HasSuffix(got, "エラー分類　なし") {
 		t.Fatalf("stale issue after successful switch: %q", got)
 	}
+}
+
+func TestDiagnosticPlaybackRoutes(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.openVideo = func(string) (*ui.VideoPlayer, error) { return testStream(t), nil }
+	a.post = func(f func()) { f() }
+	clip := filepath.Join("testdata", "silent.mp4")
+	check := func(route string) {
+		t.Helper()
+		got := a.diagnosticReport()
+		if !strings.Contains(got, "再生経路　"+route+"\n") || strings.Contains(got, "silent") {
+			t.Fatalf("unexpected route for the same video: %q", got)
+		}
+	}
+	check("未選択")
+	a.openFrom([]string{clip}, routeStartup)
+	check("起動時に指定")
+	a.openSelection([]string{clip})
+	check("ファイル選択")
+	a.playListed(clip)
+	check("ファイルパネル")
+	a.openFrom([]string{clip}, routeDrop)
+	check("プレーヤーにドロップ")
+	a.open(clip, routeDemo)
+	check("同期デモ")
 }
