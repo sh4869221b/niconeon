@@ -109,6 +109,35 @@ function Confirm-Recycle([int[]]$Indices, [int[]]$Moved, [string]$Failure) {
     Wait-ForControl { if (!(Find-NamedElement $window 'ごみ箱への移動結果')) { $true } } 'dismissed result' 5 | Out-Null
 }
 
+# Only the freshly copied, playing fixture can reach the permanent button.
+function Test-PermanentKey {
+    if ($Indices.Count -ne 1 -or $Indices[0] -ne 1 -or $playing -cne $paths[1]) { throw 'Wrong permanent target' }
+    Test-Fixture 1 $playing
+    foreach ($cancel in $true,$false) {
+        Wait-FileSelection 1 1
+        [TrialDrop]::Chord($app.Id, $handle, $false, 46)
+        Wait-ForControl { Find-NamedElement $window '1 件を完全に削除しますか？' } 'permanent confirmation' 5 | Out-Null
+        Wait-PresetFocus 'キャンセル'
+        $list = Find-NamedElement $window '完全に削除するファイル'
+        if (!(Find-NamedElement $window $root) -or !(Find-NamedElement $list $details[1])) { throw 'Unexpected target' }
+        if ($cancel) {
+            Send-PresetKey Delete
+            Wait-PresetFocus 'キャンセル'
+            if (!(Find-NamedElement $window '1 件を完全に削除しますか？')) { throw 'Delete changed the dialog' }
+            Send-PresetKey Enter
+            Wait-FileSelection 1 1
+            Test-Fixture 1 $playing
+            if (!(Find-NamedElement $window '再生位置')) { throw 'Cancel stopped playback' }
+        } else {
+            Invoke-PlayerButton '1 件を完全に削除'
+            Wait-ForControl { Find-NamedElement $window '完全削除の結果' } 'permanent result' 8 | Out-Null
+            if (!(Find-NamedElement $window '成功 1 件　失敗 0 件　キャンセル 0 件') -or
+                (Test-Path -LiteralPath $playing) -or @(Find-FixtureInBin 1).Count) { throw 'Unexpected deletion result' }
+            Invoke-PlayerButton '閉じる'
+        }
+    }
+}
+
 function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [int]$Focus, [string]$Failure = '') {
     $seed = [Guid]::NewGuid().ToString('N')
     $root = Join-Path $folder "Recycle-$seed"
@@ -181,7 +210,16 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
             Click-FileRow $Indices[$i] -Ctrl:($i -ne 0)
             Wait-FileSelection $Indices[$i] ($i+1)
         }
-        Open-RecycleConfirmation $Indices
+        if ($Mode -eq 'permanent') {
+            Test-PermanentKey
+        } elseif ($Mode -eq 'delete-key') {
+            Send-PresetKey Delete
+            Wait-ForControl { Find-NamedElement $window '1 件をごみ箱に移しますか？' } 'Delete confirmation' 5 | Out-Null
+            Wait-PresetFocus 'キャンセル'
+            if (!(Find-NamedElement $window $root) -or !(Find-NamedElement $window $details[1])) { throw 'Wrong Delete target' }
+        } else {
+            Open-RecycleConfirmation $Indices
+        }
         if ($Mode.EndsWith('locked')) { $lock = [IO.File]::Open($playing, 'Open', 'Read', 'ReadWrite') }
         if ($Mode -eq 'replaced') {
             # Same name, length, contents and mtime, different NTFS file ID.
@@ -214,7 +252,7 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
             } finally {
                 Set-Acl -LiteralPath $paths[0] -AclObject $originalAcl
             }
-        } else {
+        } elseif ($Mode -ne 'permanent') {
             Confirm-Recycle $Indices $Moved $Failure
         }
         if ($lock) { $lock.Dispose(); $lock = $null }
@@ -253,7 +291,7 @@ function Test-PackagedRecycle([string]$Mode, [int[]]$Indices, [int[]]$Moved, [in
         }
         Write-Host "$Mode focus on row $Focus, Down/Up round trip, player state and per-item paths verified"
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Unclean exit' }
-        foreach ($index in $Moved) { Restore-Fixture $index }
+        if ($Mode -ne 'permanent') { foreach ($index in $Moved) { Restore-Fixture $index } }
     } catch {
         if (!$app.HasExited -and $window) {
             $nodes = $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
@@ -280,3 +318,5 @@ Test-PackagedRecycle locked @(1) @() 1 $releaseError
 Test-PackagedRecycle parent-locked @(0,2) @(2) 0 $releaseError
 Test-PackagedRecycle replaced @(2) @() 3 '一覧の表示後に対象が変わりました'
 Test-PackagedRecycle junction @(0) @() 0 'パスやリンクを安全に確認できません'
+Test-PackagedRecycle delete-key @(1) @(1) 2
+Test-PackagedRecycle permanent @(1) @(1) 2

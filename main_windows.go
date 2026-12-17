@@ -15,6 +15,7 @@ func main() {
 	a.systemInfo = windowsDiagnosticSystem
 	a.panel.openDir = openLocalFolder
 	a.panel.moveToBin = moveToRecycleBin
+	a.panel.deleteFile = deletePermanently
 	var profileErr error
 	mygo.App.WhenReady(func() {
 		args, err := a.configureProfile(os.Args[1:])

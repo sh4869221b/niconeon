@@ -19,15 +19,16 @@ type filePanel struct {
 	memory   panelMemory
 	place    folderPlace // last published folder, even during a new read
 
-	openDir   func(string) (*os.File, error)
-	dir       string
-	order     folderOrder
-	rows      []folderEntry
-	list      *folderList
-	message   string
-	pending   *folderJob
-	recycle   *recycleBatch
-	moveToBin recycleOperation
+	openDir    func(string) (*os.File, error)
+	dir        string
+	order      folderOrder
+	rows       []folderEntry
+	list       *folderList
+	message    string
+	pending    *folderJob
+	recycle    *recycleBatch
+	moveToBin  recycleOperation
+	deleteFile recycleOperation
 }
 
 // One visit owns the selection. A new visit, even a refresh of the
@@ -322,6 +323,7 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	// selection. The menu knows the precise row under the pointer.
 	s.MenuKeepsSelection = true
 	list := ui.List(c.Key(l), s, len(rows)).FillWidth().Grow(1).MinHeight(0).Label("フォルダーの内容")
+	a.fileDeleteShortcut(c, list)
 	// List.Submitted also includes double-clicks. Take just Enter before
 	// Rows consumes it, leaving a focused folder button's own Enter alone.
 	if list.Focused() && list.Shortcut(0, ui.KeyEnter) && !c.ShortcutRepeated() && !a.picking && l.selected.Len() == 1 {
