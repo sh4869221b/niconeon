@@ -19,7 +19,11 @@ func testPackagedCommentHistory(t *testing.T) {
 	}
 	rows := make([]timedComment, nativeCommentLimit-1)
 	for i := range rows {
-		rows[i] = timedComment{Body: fmt.Sprintf("TEST %05d", i), VposMs: int64(i) * 100, Commands: []string{"ue", "small"},
+		// Keep the fixed captions above the fixture's cyan and gold frame
+		// markers throughout the measurement. After the first 12 seconds,
+		// the rest of the stored rows are spaced 100 ms apart.
+		at := min(i, 40)*300 + max(0, i-40)*100
+		rows[i] = timedComment{Body: fmt.Sprintf("TEST %05d", i), VposMs: int64(at), Commands: []string{"ue", "small"},
 			origin: &commentOrigin{Key: fmt.Sprintf("%064x", i), PostedAt: time.Unix(1700000000+int64(i), 0).UTC()}}
 	}
 	access := cacheAccess{history: true, key: store.key, allowed: singleProfileFile, prepare: store.prepare}
