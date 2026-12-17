@@ -52,6 +52,21 @@ replace('s.phase = startReady', '''if s.reseeked && s.rejectedPTS > 0 {
         }
     }
     s.phase = startReady''')
+if os.environ['BATCH']=='1':
+    replace('s.reseeked = true','''if !s.stepped {
+            var w, h uint32
+            call(e.engine, engineGetNativeVideoSize, uintptr(unsafe.Pointer(&w)), uintptr(unsafe.Pointer(&h)))
+            if w>0 && h>0 && e.transfer((e.shown+1)%ringSize,int(w),int(h)) { s.transfers++ }
+        }
+        s.reseeked = true''')
+else:
+    replace('s.reseeked = true','''if !s.stepped && e.ex != 0 {
+            s.stepped = true
+            if !failed(call(e.ex, engineExFrameStep, 1)) {
+                return media.Picture{}, false, false
+            }
+        }
+        s.reseeked = true''')
 path.write_text(s)
 with open(os.environ['GITHUB_ENV'],'a') as f:
     print('GOFLAGS='+mod,file=f)
