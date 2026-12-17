@@ -30,6 +30,7 @@ type application struct {
 	preferences        *settingsWindow
 	comments           *commentWindow
 	about              *aboutWindow
+	shortcuts          *shortcutWindow
 	lastFailure        playbackSample
 	systemInfo         func() diagnosticSystem
 	panel              filePanel
@@ -110,7 +111,7 @@ func (a *application) close() {
 	if b := a.panel.recycle; b != nil && b.cancel != nil {
 		b.cancel()
 	}
-	a.preferences, a.comments, a.about = nil, nil, nil
+	a.preferences, a.comments, a.about, a.shortcuts = nil, nil, nil, nil
 	if a.cache.queue != nil {
 		close(a.cache.queue)
 	}
