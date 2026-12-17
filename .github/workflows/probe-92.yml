@@ -24,7 +24,5 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: python tools/observe-start.py
-        env:
-          BATCH: ${{ matrix.batch }}
       - run: ./tools/package.ps1
       - run: ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }}
