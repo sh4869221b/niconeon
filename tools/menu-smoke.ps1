@@ -12,7 +12,7 @@ function Test-PrimaryControls([string]$PlayLabel) {
             if ($item.Current.IsEnabled -and $r.Width -ge 10 -and $r.Height -ge 10 -and $bounds.Contains($r)) { $true }
         } "usable $name in $bounds" 5 | Out-Null
     }
-    foreach ($name in '動画ID','コメントを開く','文字サイズ 26','速度を編集','本文フィルター','コメント一覧・NGユーザー','設定','オフラインモード','バージョン情報') {
+    foreach ($name in '動画ID','コメントを開く','文字サイズ 26','速度を編集','本文フィルター','コメント一覧・NGユーザー','設定','オフラインモード','バージョン情報','ショートカットキー') {
         if (Find-NamedElement $window $name) { throw "Auxiliary control outside menu: $name" }
     }
     Write-Output "Main controls inside $bounds, auxiliary commands hidden"
@@ -24,7 +24,7 @@ function Get-MenuLabels {
         [Windows.Automation.ControlType]::MenuItem)
     $items = $panel.FindAll([Windows.Automation.TreeScope]::Descendants, $type)
     $names = $items | ForEach-Object { $_.Current.Name }
-    foreach ($name in '動画を開く','コメントを開く','動画IDを指定','コメント一覧・NGユーザー','本文フィルター','設定','オフラインモード','文字サイズ 26','速度を編集','全画面','バージョン情報') {
+    foreach ($name in '動画を開く','コメントを開く','動画IDを指定','コメント一覧・NGユーザー','本文フィルター','設定','オフラインモード','文字サイズ 26','速度を編集','全画面','バージョン情報','ショートカットキー') {
         if ($name -notin $names) { throw "Missing $name in $names" }
     }
     return $names -join ' / '
@@ -85,6 +85,19 @@ function Test-PackagedMenu {
 
         Pause-AtStart -Exact | Out-Null
         Test-SeekPicture 0 'yellow'
+        [TrialDrop]::RightClick($app.Id, $x, $y)
+        Invoke-PlayerButton 'ショートカットキー'
+        Wait-PlayerMenuClosed
+        Use-PlayerWindow 'ショートカットキー' {
+            foreach ($name in 'プレーヤー','Space','再生位置にフォーカス','音量にフォーカス','ファイルパネル','Delete','Shift+Delete') {
+                if (!(Find-NamedElement $window $name)) { throw "Missing shortcut section or key $name" }
+            }
+            Send-PresetKey Space
+            Send-PresetKey M
+            Send-PresetKey Escape
+        } -Dismissed
+        Test-SeekPicture 0 'yellow'
+        Test-PrimaryControls '再生'
         [TrialDrop]::RightClick($app.Id, $x, $y)
         $panel = Wait-ForControl { Find-NamedElement $window 'プレーヤーメニュー' } 'paused menu'
         $outside = [int]($bounds.X + $bounds.Width/5)
