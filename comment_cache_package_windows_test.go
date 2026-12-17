@@ -149,6 +149,7 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Fatal("requires an isolated GitHub-hosted Windows runner")
 	}
+	t.Run("LocalHistory", testPackagedCommentHistory)
 	store := commentCache(t.TempDir())
 	config := t.TempDir()
 	run := func(mode, id, threads, notice, cue string) {

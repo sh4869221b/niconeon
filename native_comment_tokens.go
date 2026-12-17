@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Leave the envelope and thread metadata to encoding/json. Their two arrays
@@ -126,6 +127,13 @@ func (threads *commentThreads) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 				return errInvalidStreamJSON
 			}
 			delete(threads.expected, target)
+			// The comments array may precede both thread fields. Bind an
+			// identity only after validating the entire thread against watch.
+			for _, row := range threads.rows[first:] {
+				if row.origin != nil {
+					row.origin.bind(threads.key, threads.video, target)
+				}
+			}
 		}
 		return nil
 	})
@@ -164,7 +172,8 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 		return errInvalidStreamJSON
 	}
 	var body, vpos, commands, user bool
-	var userID string
+	var userID, id string
+	var posted time.Time
 	for {
 		t, err := d.ReadToken()
 		if err != nil {
@@ -178,6 +187,21 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 		}
 		field := t.String()
 		switch commentField(field) {
+		case "id", "postedAt":
+			// Optional history metadata must never reject an ordinary cue.
+			if !keep || d.PeekKind() != '"' {
+				err = d.SkipValue()
+				break
+			}
+			var value jsontext.Token
+			value, err = d.ReadToken()
+			if err == nil {
+				if field == "id" {
+					id = value.String()
+				} else {
+					posted, _ = time.Parse(time.RFC3339Nano, value.String())
+				}
+			}
 		case "userId":
 			// A missing, non-string, noncanonical or ambiguous identity
 			// cannot identify an author. Keep the comment itself.
@@ -238,6 +262,9 @@ func (threads *commentThreads) readCommentRow(d *jsontext.Decoder, row *timedCom
 			return err
 		}
 	}
+	if threads.key != (posterKey{}) && validHistoryID.MatchString(id) && posted.Unix() > 0 {
+		row.origin = &commentOrigin{Key: id, PostedAt: posted.UTC()}
+	}
 	if !body || !vpos {
 		threads.incomplete = true
 		row.Body = ""
@@ -263,6 +290,9 @@ func skipCommentCommands(d *jsontext.Decoder) error {
 
 // Match the ordinary decoder's case-insensitive field names; unknown fields are skipped.
 func commentField(key string) string {
+	if key == "id" || key == "postedAt" {
+		return key
+	}
 	if key == "" {
 		return ""
 	}

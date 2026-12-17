@@ -17,6 +17,7 @@ type fetchComments func(context.Context, string) (fetchedComments, error)
 type commentJob struct {
 	cancel     context.CancelFunc
 	manualFile bool
+	history    bool
 }
 
 // One owner per open file. Every field is UI-thread only. The worker
@@ -38,6 +39,7 @@ type playback struct {
 	bodies                        []string
 	filtering                     context.CancelFunc
 	pending, saving               *commentJob
+	history                       commentHistory
 	fileSource, fileStatus        string
 	id, draft, notice, rateNotice string
 	savedNotice                   string
@@ -64,7 +66,9 @@ func (p *playback) cancel() {
 
 func (p *playback) cancelLookup() {
 	if p.pending != nil {
-		if !p.pending.manualFile {
+		if p.pending.history {
+			p.history.message = ""
+		} else if !p.pending.manualFile {
 			p.notice = ""
 		}
 		p.pending.cancel()
@@ -126,6 +130,7 @@ func (p *playback) request(raw string, a *application) {
 func (p *playback) clearComments() {
 	p.cancel()
 	p.fileSource, p.fileStatus = "", ""
+	p.history = commentHistory{}
 	p.notice = ""
 	p.cues, p.allCues, p.danmaku, p.savedNotice = nil, nil, danmakuOverlay{}, ""
 }
@@ -157,10 +162,15 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 	job := &commentJob{cancel: cancel}
 	p.pending = job
 	fetch, cache, post := a.fetch, a.cache.reader(id), a.post
+	canImport := a.cache.history != nil
 	go func() {
 		defer cancel()
 		result := cache.lookup(ctx, id, cacheOnly, fetch)
 		cues, bodies := prepareComments(result.rows)
+		var seed []timedComment
+		if canImport && result.snapshot != nil {
+			seed = historySeed(result.rows)
+		}
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
 			// the save queue closes but before the current file is released.
@@ -206,6 +216,7 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 				p.notice = fmt.Sprintf("コメント %d 件", len(cues))
 			}
 			if result.snapshot != nil {
+				p.history.seed = seed
 				a.cache.enqueue(*result.snapshot, p, job, post)
 			}
 		})
