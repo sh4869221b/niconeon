@@ -45,6 +45,7 @@ type playback struct {
 	visible, autoFetch            bool
 	demo                          bool
 	rewindPending                 bool
+	playingSession, seekToEnd     bool
 }
 
 func (p *playback) ready() bool {
@@ -263,6 +264,7 @@ func (p *playback) seek(at time.Duration) {
 	p.danmaku.rebuildActive()
 	s := p.stream
 	at = max(0, min(at, s.Duration()))
+	p.seekToEnd = at == s.Duration()
 	s.Seek(at)
 	p.rewindPending = at == 0
 	p.finishRewind()
@@ -294,6 +296,7 @@ func (p *playback) toggle() {
 	if p.stream.Playing() {
 		p.stream.Pause()
 	} else {
+		p.seekToEnd = false
 		p.stream.Play()
 	}
 }

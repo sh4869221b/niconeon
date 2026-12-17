@@ -118,6 +118,19 @@ func (a *application) drawSettingsWindow(c *ui.Context) {
 			} else {
 				ui.Text(c, "動画を開くと再生速度を編集できます。").TextColor(t.TextMuted)
 			}
+			ui.Divider(c)
+			ui.Text(c, "再生時の表示").Bold().FontSize(18)
+			v := &a.settings.values
+			option := func(value *bool, label string, disabled bool) {
+				if ui.Checkbox(c, value, label).Disabled(disabled).Changed() {
+					a.saveSettings(*v)
+					c.Invalidate()
+				}
+			}
+			option(&v.ClosePanelOnStart, "再生開始時にファイルパネルを閉じる", v.AutoFullScreen)
+			option(&v.OpenPanelOnEnd, "再生終了時にファイルパネルを開く", v.AutoFullScreen)
+			option(&v.AutoFullScreen, "再生中だけ自動で全画面にする", v.ClosePanelOnStart || v.OpenPanelOnEnd)
+			ui.Text(c, "全画面を解除すると元のパネル表示に戻るため、自動全画面とパネルの自動開閉は併用できません。").FillWidth().Wrap().TextColor(t.TextMuted)
 		})
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Shrink(0).Padding(12, 20).Gap(12).AlignItems(ui.Center).Children(func() {

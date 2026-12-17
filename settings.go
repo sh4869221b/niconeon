@@ -23,6 +23,9 @@ type playerSettings struct {
 	DanmakuHidden        bool            `json:"danmakuHidden,omitempty"`
 	CommentDensityHidden bool            `json:"commentDensityHidden,omitempty"`
 	DanmakuFontSize      danmakuFontSize `json:"danmakuFontSize,omitempty"`
+	ClosePanelOnStart    bool            `json:"closePanelOnStart,omitempty"`
+	OpenPanelOnEnd       bool            `json:"openPanelOnEnd,omitempty"`
+	AutoFullScreen       bool            `json:"autoFullScreen,omitempty"`
 	Offline              bool            `json:"offline,omitempty"`
 }
 
@@ -43,7 +46,8 @@ func (s playerSettings) valid() bool {
 			return false
 		}
 	}
-	return s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
+	return !(s.AutoFullScreen && (s.ClosePanelOnStart || s.OpenPanelOnEnd)) &&
+		s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
 		slices.Contains(s.RatePresets, s.PlaybackRatePercent) && s.DanmakuFontSize.valid()
 }
 
@@ -130,28 +134,19 @@ func decodeSettings(data []byte) (playerSettings, error) {
 	s = defaultSettings()
 	var haveVersion, haveVolume, haveRate, haveFontSize bool
 	var presets []int
-	var hidden, densityHidden, offline *bool
+	flags := map[string]*bool{
+		"offline": &s.Offline, "danmakuHidden": &s.DanmakuHidden, "commentDensityHidden": &s.CommentDensityHidden,
+		"closePanelOnStart": &s.ClosePanelOnStart, "openPanelOnEnd": &s.OpenPanelOnEnd, "autoFullScreen": &s.AutoFullScreen,
+	}
 	for d.More() {
 		key, _ := d.Token()
-		if key == "offline" {
-			if offline != nil || d.Decode(&offline) != nil || offline == nil {
+		if dst := flags[key.(string)]; dst != nil {
+			var value *bool
+			if d.Decode(&value) != nil || value == nil {
 				return s, errInvalidSettings
 			}
-			s.Offline = *offline
-			continue
-		}
-		if key == "danmakuHidden" {
-			if hidden != nil || d.Decode(&hidden) != nil || hidden == nil {
-				return s, errInvalidSettings
-			}
-			s.DanmakuHidden = *hidden
-			continue
-		}
-		if key == "commentDensityHidden" {
-			if densityHidden != nil || d.Decode(&densityHidden) != nil || densityHidden == nil {
-				return s, errInvalidSettings
-			}
-			s.CommentDensityHidden = *densityHidden
+			*dst = *value
+			delete(flags, key.(string))
 			continue
 		}
 		if key == "playbackRatePresetsPercent" {
