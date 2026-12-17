@@ -64,7 +64,7 @@ func (a *application) toggleFilePanel(c *ui.Context) {
 		b.rememberRows()
 		b.cancel()
 		b.rows, b.list = nil, nil
-	} else {
+	} else if b.list == nil && b.pending == nil {
 		a.showPanelFolder()
 	}
 	c.Invalidate()
