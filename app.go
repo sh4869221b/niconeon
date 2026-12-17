@@ -35,6 +35,7 @@ type application struct {
 	panel              filePanel
 	menuButton         ui.Handle
 	fullScreenButton   ui.Handle
+	autoFullScreen     bool
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -427,6 +428,7 @@ func (a *application) draw(c *ui.Context) {
 		}
 		a.drawTextFilters(c)
 	})
+	a.updatePlaybackVisibility(c)
 	a.trackPanel(c)
 	a.syncSettingsSpeed()
 	if a.panel.recycle != nil {
@@ -451,6 +453,7 @@ func (a *application) fullScreen() bool {
 }
 
 func (a *application) setFullScreen(on bool) {
+	a.autoFullScreen = false
 	if a.win == nil {
 		return
 	}

@@ -64,7 +64,7 @@ func (a *application) toggleFilePanel(c *ui.Context) {
 		b.rememberRows()
 		b.cancel()
 		b.rows, b.list = nil, nil
-	} else {
+	} else if b.list == nil && b.pending == nil {
 		a.showPanelFolder()
 	}
 	c.Invalidate()
@@ -337,6 +337,12 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
 		row, open := drawFolderEntry(r, entry, r.Index == l.cursor)
+		// A double click is reported on the second press. Use the
+		// actual row, never the cursor left by a previous selection.
+		if row.RowDoubleClicked() && c.Modifiers() == 0 && !a.picking && entry.video() &&
+			l.selected.Len() == 1 && l.selected.Has(entry.path) {
+			a.playListed(entry.path)
+		}
 		row.PopoverMenu(func(m *ui.Menu) {
 			if !c.WindowActive() || a.panel.list != l {
 				return

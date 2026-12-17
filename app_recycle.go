@@ -186,14 +186,7 @@ func (a *application) runRecycle(batch *recycleBatch) {
 					stopped <- false
 					return
 				}
-				// Media Foundation shutdown may dispatch queued window events.
-				a.current, a.title, a.message = nil, "", ""
-				a.lastFailure = playbackSample{}
-				if a.win != nil {
-					a.win.SetTitle(appName)
-				}
-				p.close()
-				a.invalidateCommentWindow()
+				a.stopPlayback(p)
 				stopped <- !a.closed
 			})
 			select {
