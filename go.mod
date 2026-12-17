@@ -12,4 +12,4 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/sh4869221b/niconico-desktop-mygo/dependencies/mygo v0.0.0-20261217232226-b88ec4f07b93
+replace github.com/egoist/mygo => github.com/sh4869221b/niconico-desktop-mygo/dependencies/mygo v0.0.0-20261217232742-e1c7fcf0a470

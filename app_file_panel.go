@@ -19,15 +19,16 @@ type filePanel struct {
 	memory   panelMemory
 	place    folderPlace // last published folder, even during a new read
 
-	openDir   func(string) (*os.File, error)
-	dir       string
-	order     folderOrder
-	rows      []folderEntry
-	list      *folderList
-	message   string
-	pending   *folderJob
-	recycle   *recycleBatch
-	moveToBin recycleOperation
+	openDir    func(string) (*os.File, error)
+	dir        string
+	order      folderOrder
+	rows       []folderEntry
+	list       *folderList
+	message    string
+	pending    *folderJob
+	recycle    *recycleBatch
+	moveToBin  recycleOperation
+	deleteFile recycleOperation
 }
 
 // One visit owns the selection. A new visit, even a refresh of the
@@ -64,7 +65,7 @@ func (a *application) toggleFilePanel(c *ui.Context) {
 		b.rememberRows()
 		b.cancel()
 		b.rows, b.list = nil, nil
-	} else {
+	} else if b.list == nil && b.pending == nil {
 		a.showPanelFolder()
 	}
 	c.Invalidate()
@@ -322,6 +323,7 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	// selection. The menu knows the precise row under the pointer.
 	s.MenuKeepsSelection = true
 	list := ui.List(c.Key(l), s, len(rows)).FillWidth().Grow(1).MinHeight(0).Label("フォルダーの内容")
+	a.fileDeleteShortcut(c, list)
 	// List.Submitted also includes double-clicks. Take just Enter before
 	// Rows consumes it, leaving a focused folder button's own Enter alone.
 	if list.Focused() && list.Shortcut(0, ui.KeyEnter) && !c.ShortcutRepeated() && !a.picking && l.selected.Len() == 1 {
@@ -337,6 +339,12 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
 		row, open := drawFolderEntry(r, entry, r.Index == l.cursor)
+		// A double click is reported on the second press. Use the
+		// actual row, never the cursor left by a previous selection.
+		if row.RowDoubleClicked() && c.Modifiers() == 0 && !a.picking && entry.video() &&
+			l.selected.Len() == 1 && l.selected.Has(entry.path) {
+			a.playListed(entry.path)
+		}
 		row.PopoverMenu(func(m *ui.Menu) {
 			if !c.WindowActive() || a.panel.list != l {
 				return

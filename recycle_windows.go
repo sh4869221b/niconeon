@@ -50,7 +50,7 @@ func validBinPath(path string) bool {
 	return true
 }
 
-func checkBinDrive(root string) error {
+func checkBinDrive(root string, needBin bool) error {
 	p, err := syscall.UTF16PtrFromString(root)
 	if err != nil {
 		return errBinPath
@@ -69,6 +69,9 @@ func checkBinDrive(root string) error {
 	const required = 0x00010000 | 0x01000000 // FILE_SUPPORTS_OBJECT_IDS | FILE_SUPPORTS_OPEN_BY_FILE_ID
 	if ok == 0 || syscall.UTF16ToString(fs[:]) != "NTFS" || flags&required != required {
 		return errBinDrive
+	}
+	if !needBin {
+		return nil
 	}
 	var info struct {
 		size         uint32
@@ -267,15 +270,17 @@ func moveToRecycleBin(ctx context.Context, e folderEntry, player *recyclePlayer)
 
 const fileReadAttributes = 0x80
 
-func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (string, error) {
+// Hold every parent and the original identity throughout the operation.
+// Only the recycle path needs a Shell bin and supports directories.
+func withPinnedEntry(ctx context.Context, e folderEntry, needBin bool, apply func(*os.File) (string, error)) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	if !validBinPath(e.path) || e.name != filepath.Base(e.path) || e.info == nil || e.parent == nil ||
+	if (!needBin && e.dir) || !validBinPath(e.path) || e.name != filepath.Base(e.path) || e.info == nil || e.parent == nil ||
 		e.info.Name() != e.name || !e.parent.IsDir() {
 		return "", errBinPath
 	}
-	if err := checkBinDrive(e.path[:3]); err != nil {
+	if err := checkBinDrive(e.path[:3], needBin); err != nil {
 		return "", err
 	}
 	// Pin each component from the root down. A reparse point at any
@@ -319,38 +324,93 @@ func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (stri
 	if !matchesEntry(target, e) {
 		return "", errBinChanged
 	}
-	dst, err := recycleShell(e.path, func() error {
-		if ctx.Err() != nil {
+	return apply(target)
+}
+
+const deleteAccess = 0x10000
+
+func recycleOne(ctx context.Context, e folderEntry, player *recyclePlayer) (string, error) {
+	return withPinnedEntry(ctx, e, true, func(target *os.File) (string, error) {
+		dst, err := recycleShell(e.path, func() error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if finalName(target) != e.path || !matchesEntry(target, e) {
+				return errBinChanged
+			}
+			if err := releaseForRecycle(ctx, e, player); err != nil {
+				return err
+			}
+			// Recheck after decoder shutdown, immediately before RecycleItem.
+			check, err := openBinPath(e.path, fileReadAttributes|deleteAccess, shareRW)
+			if err != nil {
+				return err
+			}
+			same := matchesEntry(check, e)
+			if check.Close() != nil || !same {
+				return errBinChanged
+			}
 			return ctx.Err()
+		})
+		if err != nil {
+			return "", err
+		}
+		if !strings.HasPrefix(strings.ToUpper(dst), strings.ToUpper(e.path[:3])+`$RECYCLE.BIN\`) {
+			return "", errBinVerify
+		}
+		now, err := profileIdentity(dst)
+		_, originalErr := os.Lstat(e.path)
+		if err != nil || !os.SameFile(now, e.info) || !os.IsNotExist(originalErr) {
+			return "", errBinVerify
+		}
+		return dst, nil
+	})
+}
+
+var setFileInformation = kernel32.NewProc("SetFileInformationByHandle")
+
+// The only permanent operation. Never delete by path after checking a
+// handle: request disposition on that very handle, with no sharing.
+func deletePermanently(ctx context.Context, e folderEntry, player *recyclePlayer) recycleResult {
+	_, err := withPinnedEntry(ctx, e, false, func(target *os.File) (string, error) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 		if finalName(target) != e.path || !matchesEntry(target, e) {
-			return errBinChanged
+			return "", errBinChanged
 		}
 		if err := releaseForRecycle(ctx, e, player); err != nil {
-			return err
+			return "", err
 		}
-		// Recheck after decoder shutdown, immediately before RecycleItem.
-		const deleteAccess = 0x10000 // DELETE permission, no disposition change
-		check, err := openBinPath(e.path, fileReadAttributes|deleteAccess, shareRW)
+		f, err := openBinPath(e.path, fileReadAttributes|deleteAccess, 0)
 		if err != nil {
-			return err
+			return "", err
 		}
-		same := matchesEntry(check, e)
-		if check.Close() != nil || !same {
-			return errBinChanged
+		defer f.Close()
+		if !matchesEntry(f, e) || finalName(target) != e.path {
+			return "", errBinChanged
 		}
-		return ctx.Err()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		const fileDispositionInfo = 4
+		disposition := byte(1) // FILE_DISPOSITION_INFO.DeleteFile
+		ok, _, callErr := setFileInformation.Call(f.Fd(), fileDispositionInfo,
+			uintptr(unsafe.Pointer(&disposition)), unsafe.Sizeof(disposition))
+		if ok == 0 {
+			return "", callErr
+		}
+		return "", nil
 	})
 	if err != nil {
-		return "", err
+		failure := recycleFailure(err)
+		if failure.reason == errBinUnavailable.Error() {
+			failure.reason = "完全に削除できませんでした"
+		}
+		return failure
 	}
-	if !strings.HasPrefix(strings.ToUpper(dst), strings.ToUpper(e.path[:3])+`$RECYCLE.BIN\`) {
-		return "", errBinVerify
+	if _, err := os.Lstat(e.path); !os.IsNotExist(err) {
+		return recycleResult{reason: "完全削除を確認できません。元の場所を確認してください"}
 	}
-	now, err := profileIdentity(dst)
-	_, originalErr := os.Lstat(e.path)
-	if err != nil || !os.SameFile(now, e.info) || !os.IsNotExist(originalErr) {
-		return "", errBinVerify
-	}
-	return dst, nil
+	return recycleResult{deleted: true}
 }

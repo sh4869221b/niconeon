@@ -30,11 +30,13 @@ type application struct {
 	preferences        *settingsWindow
 	comments           *commentWindow
 	about              *aboutWindow
+	shortcuts          *shortcutWindow
 	lastFailure        playbackSample
 	systemInfo         func() diagnosticSystem
 	panel              filePanel
 	menuButton         ui.Handle
 	fullScreenButton   ui.Handle
+	autoFullScreen     bool
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -110,7 +112,7 @@ func (a *application) close() {
 	if b := a.panel.recycle; b != nil && b.cancel != nil {
 		b.cancel()
 	}
-	a.preferences, a.comments, a.about = nil, nil, nil
+	a.preferences, a.comments, a.about, a.shortcuts = nil, nil, nil, nil
 	if a.cache.queue != nil {
 		close(a.cache.queue)
 	}
@@ -427,6 +429,7 @@ func (a *application) draw(c *ui.Context) {
 		}
 		a.drawTextFilters(c)
 	})
+	a.updatePlaybackVisibility(c)
 	a.trackPanel(c)
 	a.syncSettingsSpeed()
 	if a.panel.recycle != nil {
@@ -451,6 +454,7 @@ func (a *application) fullScreen() bool {
 }
 
 func (a *application) setFullScreen(on bool) {
+	a.autoFullScreen = false
 	if a.win == nil {
 		return
 	}

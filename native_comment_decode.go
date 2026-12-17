@@ -16,6 +16,7 @@ type timedComment struct {
 	VposMs   int64
 	Commands []string
 	poster   posterToken
+	origin   *commentOrigin
 }
 
 // All bytes of one bounded response, kept until decoding succeeds.

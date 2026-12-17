@@ -37,6 +37,11 @@ func TestCommentFileMatchesGuest(t *testing.T) {
 	source := commentFileSource{os.Open, key}
 	path := writeComments(t, "別名 [SM9].comments.JSON", "\ufeff"+string(data))
 	rows, matched, err := source.read(t.Context(), path, "sm9")
+	// A local file has no watch-verified thread. Compare the same display
+	// data as before and require that file rows have no history identity.
+	for i := range guest.rows {
+		guest.rows[i].origin = nil
+	}
 	if err != nil || !matched || !reflect.DeepEqual(rows, guest.rows) {
 		t.Fatalf("rows differ from guest, matched=%t err=%v: %+v", matched, err, rows)
 	}

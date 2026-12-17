@@ -117,7 +117,7 @@ function Test-Startup([string]$Route, [string]$Kind, [int]$Pass) {
         initial='unobserved'; initialMs=$null; stage=$null; retry=$false; phase='launch'; result='failure'
         firstFrame=$null; lastFrame=$null; firstClock=$null; lastClock=$null; exit=$null}
     $params = @{FilePath=$exe; WorkingDirectory=$folder; PassThru=$true
-        Environment=@{APPDATA=$profile.FullName; LOCALAPPDATA=$profile.FullName; STARTUP_OUTPUT=(Join-Path $profile.FullName "startup.txt")}}
+        Environment=@{APPDATA=$profile.FullName; LOCALAPPDATA=$profile.FullName}}
     if ($Route -eq 'argument') { $params.ArgumentList = ('"{0}"' -f $movie) }
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process @params
@@ -174,8 +174,6 @@ function Test-Startup([string]$Route, [string]$Kind, [int]$Pass) {
         if (!$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(10000) }
         $watch.Dispose()
         $app.Dispose()
-        $trace = Join-Path $profile.FullName 'startup.txt'
-        if (Test-Path -LiteralPath $trace) { Get-Content -LiteralPath $trace }
         $rows.Add([PSCustomObject]$row)
         Write-Host "STARTUP $(ConvertTo-Json -InputObject $row -Compress)"
     }
@@ -197,13 +195,13 @@ Test-DisplayScales {
         }
     }
     foreach ($pass in 1..$Passes) {
-        $routes = @('argument')
+        $routes = if ($pass % 2) { 'argument','dialog' } else { 'dialog','argument' }
         foreach ($kind in 'ASCII','JP') {
             foreach ($route in $routes) { Test-Startup $route $kind $pass }
         }
     }
 }
 $rows | Group-Object dpi,route,initial,stage,result | Format-Table Name,Count -AutoSize
-if ($rows.Count -ne 4*$Passes -or @($rows | Where-Object result -eq 'failure').Count) {
+if ($rows.Count -ne 8*$Passes -or @($rows | Where-Object result -eq 'failure').Count) {
     throw 'Missing observation, test failure or unrecovered error'
 }

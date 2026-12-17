@@ -142,6 +142,13 @@ function Test-PackagedListPlayback {
         Invoke-ListedPlay 1
         Wait-ListedMovie 1 On '消音' cyan
         Test-PlaybackSpeed 'B via right click with visible comments' 2
+        $r = (Find-NamedElement $window $fileLabels[0]).Current.BoundingRectangle
+        $x = $r.Left + $r.Width/2
+        $y = $r.Top + $r.Height/2
+        [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+        [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+        Wait-ListedMovie 0 On '消音' yellow
+        Test-PlaybackSpeed 'A via double click with visible comments' 2
         $bounds = $window.Current.BoundingRectangle
         [TrialDrop]::RightClick($app.Id, $bounds.X + $bounds.Width/2, $bounds.Y + $bounds.Height/2)
         Write-Output "Right click on video: $(Get-MenuLabels)"

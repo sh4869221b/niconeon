@@ -167,3 +167,72 @@ func TestWindowsRecycleChangedAndLinkedItems(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowsDeleteByHandle(t *testing.T) {
+	dir := recycleTestDir(t)
+	fixture := func() folderEntry {
+		t.Helper()
+		path := filepath.Join(dir, "MyGo-"+rand.Text()+".mp4")
+		if err := os.WriteFile(path, []byte("synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return listedFixture(t, path)
+	}
+	refuse := func(e folderEntry, player *recyclePlayer) {
+		t.Helper()
+		if got := deletePermanently(t.Context(), e, player); got.deleted || got.moved || got.reason == "" {
+			t.Fatal(got)
+		}
+		if data, err := os.ReadFile(e.path); err != nil || string(data) != "synthetic" {
+			t.Fatal("rejected file changed")
+		}
+	}
+	t.Run("replacement", func(t *testing.T) {
+		e := fixture()
+		if err := os.Rename(e.path, e.path+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(e.path, []byte("synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(e.path, e.modified, e.modified); err != nil {
+			t.Fatal(err)
+		}
+		refuse(e, nil)
+	})
+	t.Run("hardlink", func(t *testing.T) {
+		e := fixture()
+		if err := os.Link(e.path, e.path+".alias"); err != nil {
+			t.Fatal(err)
+		}
+		refuse(e, nil)
+	})
+	t.Run("locked", func(t *testing.T) {
+		e := fixture()
+		lock, err := os.Open(e.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		refuse(e, nil)
+	})
+	t.Run("unknown", func(t *testing.T) {
+		refuse(fixture(), &recyclePlayer{})
+	})
+	t.Run("active", func(t *testing.T) {
+		e := fixture()
+		source, err := os.Open(e.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer source.Close()
+		stopped := false
+		got := deletePermanently(t.Context(), e, &recyclePlayer{source: source, stop: func() bool {
+			stopped = true
+			return source.Close() == nil
+		}})
+		if _, err := os.Stat(e.path); !stopped || !got.deleted || !os.IsNotExist(err) {
+			t.Fatalf("stop=%t result=%+v err=%v", stopped, got, err)
+		}
+	})
+}

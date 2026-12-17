@@ -88,6 +88,14 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	if p == nil && a.demoPath != "" && m.Item("同期デモ").Disabled(a.picking).Chosen() {
 		a.open(a.demoPath, routeDemo)
 	}
+	if ready && (a.settings.values.AutoFullScreen || a.autoFullScreen) &&
+		m.Item("再生を停止").ID("stop").Disabled(a.candidate != nil || a.picking).Chosen() {
+		a.post(func() {
+			if a.panel.recycle == nil {
+				a.stopPlayback(p)
+			}
+		})
+	}
 	if ready && !p.demo {
 		if m.Item("コメントを開く").Tooltip("yt-dlp のニコニコ .comments.json を選択").
 			Disabled(a.picking || a.candidate != nil).Chosen() {
@@ -129,6 +137,9 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	fullScreen := a.fullScreen()
 	if m.Item("ファイルパネル").ID("file-panel").Disabled(fullScreen).Checked(a.panel.open && !fullScreen).Chosen() {
 		a.toggleFilePanel(c)
+	}
+	if m.Item(shortcutTitle).ID("shortcuts").Tooltip("キーと操作の一覧を別のウィンドウで開く").Chosen() {
+		a.openShortcutWindow()
 	}
 	if m.Item(aboutTitle).ID("about").Tooltip("出典・依存ライセンス・診断情報を確認").Chosen() {
 		a.openAboutWindow()
