@@ -294,8 +294,8 @@ function Test-AutomaticDisplay([bool]$Full) {
     $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir "automatic-display-$Full"
     $config = Join-Path $env:APPDATA 'NiconeonMyGo'
     [IO.Directory]::CreateDirectory($config) | Out-Null
-    $settings = if ($Full) { '{"version":1,"autoFullScreen":true}' } else {
-        '{"version":1,"closePanelOnStart":true,"openPanelOnEnd":true}'
+    $settings = if ($Full) { '{"version":1,"playbackRatePercent":200,"autoFullScreen":true}' } else {
+        '{"version":1,"playbackRatePercent":200,"closePanelOnStart":true,"openPanelOnEnd":true}'
     }
     [IO.File]::WriteAllText((Join-Path $config 'settings.json'), $settings)
     $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
@@ -315,10 +315,10 @@ function Test-AutomaticDisplay([bool]$Full) {
         Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
         if ($Full) { Wait-PanelFullScreen | Out-Null }
         if (Find-NamedElement $window 'ファイル一覧') { throw 'Pause restored the panel' }
-        $slider = Get-PlayerRange '再生位置'
-        $slider.SetValue($slider.Current.Maximum - 2)
+        # UIA SetValue advances one keyboard step, not directly to the target.
+        # Let the entire 16-second fixture run at its saved 2x speed.
         Invoke-PlayerButton '再生'
-        Wait-ForControl { if ($app.MainWindowTitle.Contains('再生終了')) { $true } } 'natural finish' 8 | Out-Null
+        Wait-ForControl { if ($app.MainWindowTitle.Contains('再生終了')) { $true } } 'natural finish' 20 | Out-Null
         Wait-ForControl { if ($bounds.Equals($window.Current.BoundingRectangle)) { $true } } 'original window' 5 | Out-Null
         if ($before.Width -ne (Get-FilePanel).Width) { throw 'Panel width changed' }
         if ($Full) {
