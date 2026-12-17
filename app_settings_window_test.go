@@ -42,6 +42,11 @@ func editSetting(t *testing.T, a *application, player *ui.Tester, menu, draft, a
 	if draft != "" {
 		editor.Type(draft)
 	}
+	// The scrollable settings page can exceed the viewport, especially
+	// with a wrapped source error and larger fallback fonts.
+	if item, ok := editor.Access(action); ok && item.Offscreen {
+		tabToControl(t, editor, action)
+	}
 	click(t, editor, action)
 	dismissSettings(t, a, player, editor)
 }
