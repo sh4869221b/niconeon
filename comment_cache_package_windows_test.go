@@ -150,6 +150,10 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 		t.Fatal("requires an isolated GitHub-hosted Windows runner")
 	}
 	t.Run("LocalHistory", testPackagedCommentHistory)
+	t.Run("Ordinary", testPackagedOrdinaryComments)
+}
+
+func testPackagedOrdinaryComments(t *testing.T) {
 	store := commentCache(t.TempDir())
 	config := t.TempDir()
 	run := func(mode, id, threads, notice, cue string) {

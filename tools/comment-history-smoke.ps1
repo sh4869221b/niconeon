@@ -52,12 +52,13 @@ try {
     Measure-HistoryPlayback 15000
     $path = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo/comments/sm9.history.json'
     $before = (Get-FileHash -LiteralPath $path).Hash
-    $clock = Get-PlayerRange '再生位置'
+    $mediaRange = Get-PlayerRange '再生位置'
     Use-CommentWindow {
         Invoke-PlayerButton '差分更新'
         Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.pending") { $true } } 'pending refresh' 6 | Out-Null
-        $at = $clock.Current.Value
-        Wait-ForControl { if ($clock.Current.Value -gt $at + 0.25) { $true } } 'playback during refresh' 3 | Out-Null
+        $at = $mediaRange.Current.Value
+        Wait-ForControl { if ($mediaRange.Current.Value -gt $at + 0.25) { $true } } 'playback during refresh' 3 | Out-Null
+        Write-Host "HISTORY pending refresh, media $at -> $($mediaRange.Current.Value)"
         Invoke-PlayerButton '更新をキャンセル'
         Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.canceled") { $true } } 'request cancellation' 5 | Out-Null
         Wait-ForControl { Find-NamedElement $window '履歴の操作をキャンセルしました' } 'cancel feedback' | Out-Null
