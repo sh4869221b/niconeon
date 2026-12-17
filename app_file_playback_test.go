@@ -61,12 +61,15 @@ func TestListedPlaybackExplicitOnly(t *testing.T) {
 	v.Key(0, ui.KeyEnter)
 	for _, label := range []string{"フォルダー項目 フォルダー.mp4", "ファイル メモ.txt"} {
 		click(t, v, label)
+		click(t, v, label)
 		v.Key(0, ui.KeyEnter)
 		fileMenu(t, v, label, false)
 		v.Key(0, ui.KeyEscape)
 	}
 	click(t, v, "ファイル A.mp4")
-	click(t, v, "ファイル A.mp4")
+	if err := v.ClickWith(ui.Shift, "ファイル A.mp4"); err != nil {
+		t.Fatal(err)
+	}
 	v.Key(0, ui.KeyDown)
 	v.KeyRepeat(0, ui.KeyEnter)
 	v.Key(ui.Shift, ui.KeyEnter)
@@ -97,6 +100,27 @@ func TestListedPlaybackExplicitOnly(t *testing.T) {
 	if a.current != old || len(updates) != 0 || a.candidate != nil || a.message != "" ||
 		!old.stream.Playing() || !old.stream.Muted() || old.stream.Position() != 2*time.Second || old.danmaku.last != 2000 {
 		t.Fatal("browsing, multi-selection or menu dismissal affected playback")
+	}
+}
+
+func TestListedPlaybackDoubleClick(t *testing.T) {
+	a, v, updates := listedPlayer(t, "A.mp4", "B.MOV")
+	click(t, v, "弾幕")
+	for _, name := range []string{"A.mp4", "B.MOV"} {
+		label := "ファイル " + name
+		click(t, v, label)
+		if len(updates) != 0 {
+			t.Fatal("single click started playback")
+		}
+		click(t, v, label)
+		v.Key(0, ui.KeyHome)
+		waitFor(t, updates)()
+		v.Frame()
+		p := a.current
+		if p.file != name || !p.stream.Playing() || p.stream.Rate() != 2 ||
+			p.stream.Volume() != 0.37 || !p.stream.Muted() || p.visible || len(updates) != 0 {
+			t.Fatalf("wrong double-click switch to %s, got %s", name, p.file)
+		}
 	}
 }
 
@@ -145,7 +169,7 @@ func TestListedPlaybackSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	click(t, v, "ファイル 削除済み.mov")
-	v.Key(0, ui.KeyEnter)
+	click(t, v, "ファイル 削除済み.mov")
 	waitFor(t, updates)()
 	v.Advance(time.Second)
 	check(second, true)
