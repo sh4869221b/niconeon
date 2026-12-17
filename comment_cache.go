@@ -21,6 +21,7 @@ import (
 const (
 	commentCacheVersion = 1
 	posterCacheVersion  = 2
+	historyCacheVersion = 3
 	// Allow room for the schema and normalized commands in addition to
 	// the text from the bounded guest response.
 	maxCommentCacheSize = 2 * streamResponseLimit
@@ -48,10 +49,11 @@ type cacheDocument struct {
 type cacheRows []cacheRow
 
 type cacheRow struct {
-	Body     string      `json:"body"`
-	VposMs   int64       `json:"vposMs"`
-	Commands [3]string   `json:"commands"`
-	Poster   posterToken `json:"poster,omitzero"`
+	Body     string         `json:"body"`
+	VposMs   int64          `json:"vposMs"`
+	Commands [3]string      `json:"commands"`
+	Poster   posterToken    `json:"poster,omitzero"`
+	Origin   *commentOrigin `json:"origin,omitzero"`
 }
 
 // Bound the row count during decoding, including for a file full of tiny
@@ -95,6 +97,10 @@ func (s commentSnapshot) hasPosters() bool {
 }
 
 func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
+	return s.encodeFor(key, false)
+}
+
+func (s commentSnapshot) encodeFor(key posterKey, history bool) ([]byte, error) {
 	if !validID.MatchString(s.id) || s.fetchedAt.Unix() <= 0 || s.fetchedAt.After(time.Now()) ||
 		s.rows == nil || len(s.rows) > nativeCommentLimit {
 		return nil, errInvalidCommentCache
@@ -102,6 +108,14 @@ func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
 	doc := cacheDocument{
 		Version: commentCacheVersion, VideoID: s.id, FetchedAt: s.fetchedAt.UTC(),
 		Comments: make(cacheRows, len(s.rows)),
+	}
+	var seen map[string]bool
+	if history {
+		if key == (posterKey{}) || len(s.rows) == 0 {
+			return nil, errInvalidCommentCache
+		}
+		doc.Version = historyCacheVersion
+		seen = make(map[string]bool, len(s.rows))
 	}
 	var previous int64
 	var size int
@@ -117,7 +131,17 @@ func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
 			if key == (posterKey{}) || !validPosterToken.MatchString(string(row.poster)) {
 				return nil, errInvalidCommentCache
 			}
-			doc.Version, c.Poster = posterCacheVersion, row.poster
+			if !history {
+				doc.Version = posterCacheVersion
+			}
+			c.Poster = row.poster
+		}
+		if history {
+			if !row.origin.valid() || seen[row.origin.Key] {
+				return nil, errInvalidCommentCache
+			}
+			seen[row.origin.Key] = true
+			c.Origin = row.origin
 		}
 		c.Body, c.VposMs, c.Commands = row.Body, row.VposMs, cacheCommands(row.Commands)
 	}
@@ -125,7 +149,9 @@ func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
 	if err != nil {
 		return nil, errInvalidCommentCache
 	}
-	if doc.Version == posterCacheVersion {
+	if history {
+		doc.PosterMAC = key.mac("comments/history/v3", data)
+	} else if doc.Version == posterCacheVersion {
 		// Bind both the tokens and their rows to this profile. A missing
 		// or different key must never reinterpret or replace a v2 file.
 		doc.PosterMAC = key.mac("comments/v2", data)
@@ -140,18 +166,22 @@ func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
 }
 
 func decodeCommentCache(id string, data []byte, key posterKey) (commentSnapshot, error) {
+	return decodeCacheFor(id, data, key, false)
+}
+
+func decodeCacheFor(id string, data []byte, key posterKey, history bool) (commentSnapshot, error) {
 	var doc cacheDocument
 	if len(data) > maxCommentCacheSize || json.Unmarshal(data, &doc, json.RejectUnknownMembers(true)) != nil ||
-		(doc.Version != commentCacheVersion && doc.Version != posterCacheVersion) || doc.VideoID != id || doc.Comments == nil {
+		doc.VideoID != id || doc.Comments == nil {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
 	s := commentSnapshot{id, doc.FetchedAt, make([]timedComment, len(doc.Comments))}
 	for i, c := range doc.Comments {
-		s.rows[i] = timedComment{Body: c.Body, VposMs: c.VposMs, Commands: c.Commands[:], poster: c.Poster}
+		s.rows[i] = timedComment{Body: c.Body, VposMs: c.VposMs, Commands: c.Commands[:], poster: c.Poster, origin: c.Origin}
 	}
-	// Recreate the exact v1 or v2 encoding. This checks the digest and catches
+	// Recreate the exact encoding for this store. This checks the digest and catches
 	// missing or null scalar fields that would otherwise decode as zero.
-	want, err := s.encode(key)
+	want, err := s.encodeFor(key, history)
 	if err != nil || !bytes.Equal(data, want) {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
@@ -162,9 +192,11 @@ func decodeCommentCache(id string, data []byte, key posterKey) (commentSnapshot,
 type commentCache string
 
 type cacheAccess struct {
-	key     posterKey
-	allowed func(*os.File) bool
-	prepare func(bool) error // verify profile and persist its key before publishing
+	history  bool
+	previous time.Time // history revision used for this merge, zero for a new file
+	key      posterKey
+	allowed  func(*os.File) bool
+	prepare  func(bool) error // verify profile and persist its key before publishing
 }
 
 func (base commentCache) open(id string, create bool) (*os.Root, error) {
@@ -222,8 +254,15 @@ func (base commentCache) loadChecked(id string, access cacheAccess) (commentSnap
 	return readCommentCache(root, id, access)
 }
 
+func (a cacheAccess) filename(id string) string {
+	if a.history {
+		return id + ".history.json"
+	}
+	return id + ".json"
+}
+
 func readCommentCache(root *os.Root, id string, access cacheAccess) (commentSnapshot, error) {
-	name := id + ".json"
+	name := access.filename(id)
 	info, err := root.Lstat(name)
 	if err != nil {
 		return commentSnapshot{}, err
@@ -249,7 +288,7 @@ func readCommentCache(root *os.Root, id string, access cacheAccess) (commentSnap
 	if err != nil || int64(len(data)) != info.Size() {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
-	return decodeCommentCache(id, data, access.key)
+	return decodeCacheFor(id, data, access.key, access.history)
 }
 
 func openCommentCacheLock(root *os.Root, name string) (*os.File, error) {
@@ -289,7 +328,7 @@ func (base commentCache) write(s commentSnapshot, session *commentWrites) error 
 }
 
 func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites, access cacheAccess) error {
-	data, err := s.encode(access.key)
+	data, err := s.encodeFor(access.key, access.history)
 	if err != nil {
 		return err
 	}
@@ -302,7 +341,7 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 	}
 	defer root.Close()
 
-	name := s.id + ".json"
+	name := access.filename(s.id)
 	tmp, err := stageProfileFile(root, data)
 	if err != nil {
 		return err
@@ -340,8 +379,13 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 			return errors.New("newer or equal comment cache already present")
 		}
 	}
+	// A concurrent merge or deletion invalidates the input even if our
+	// fetch is newer. Never discard another instance's additions.
+	if access.history && !access.previous.Equal(old.fetchedAt) {
+		return errHistoryChanged
+	}
 	if access.prepare != nil {
-		if err := access.prepare(s.hasPosters()); err != nil {
+		if err := access.prepare(access.history || s.hasPosters()); err != nil {
 			return err
 		}
 	}

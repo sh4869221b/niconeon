@@ -76,6 +76,9 @@ func (a *application) drawCommentWindow(c *ui.Context) {
 			ui.Text(c, p.file).FillWidth().Padding(0, 12, 6, 12).Bold().SingleLine().TruncateMiddle().Tooltip(p.file)
 			if p.failure == "" {
 				a.drawCommentStatus(c, p)
+				if !w.registered {
+					a.drawCommentHistory(c, p)
+				}
 			}
 		}
 		ui.Divider(c)

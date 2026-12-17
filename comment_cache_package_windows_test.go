@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-// A two-response loopback fixture for the unmodified ZIP. It has no
+// A watch + thread loopback fixture for the unmodified ZIP. It has no
 // forwarding path. Only the test process tree sees the public certificate,
 // via Go 1.27's SSL_CERT_FILE. Do not change the Windows trust store.
 type guestFixture struct {
@@ -86,9 +86,9 @@ func (f *guestFixture) start(t *testing.T, store commentCache, configDir, id, th
 		}
 		status, body := "200 OK", threads
 		switch {
-		case n == 1 && req.Host == watch && req.Method == "GET" && req.URL.Path == "/api/watch/v3_guest/"+id:
+		case (n == 1 || f.hold == 4 && n == 3) && req.Host == watch && req.Method == "GET" && req.URL.Path == "/api/watch/v3_guest/"+id:
 			body = strings.Replace(testWatch, "sm9", id, 1)
-		case n == 2 && req.Host == comments && req.Method == "POST" && req.URL.Path == "/v1/threads":
+		case (n == 2 || f.hold == 4 && n == 4) && req.Host == comments && req.Method == "POST" && req.URL.Path == "/v1/threads":
 			request, err := io.ReadAll(io.LimitReader(req.Body, 4096))
 			if err != nil || !bytes.Contains(request, []byte(`"threadKey":"synthetic"`)) {
 				t.Error("unexpected request body")
@@ -149,6 +149,11 @@ func TestWindowsPackagedCommentCache(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Fatal("requires an isolated GitHub-hosted Windows runner")
 	}
+	t.Run("LocalHistory", testPackagedCommentHistory)
+	t.Run("Ordinary", testPackagedOrdinaryComments)
+}
+
+func testPackagedOrdinaryComments(t *testing.T) {
 	store := commentCache(t.TempDir())
 	config := t.TempDir()
 	run := func(mode, id, threads, notice, cue string) {
