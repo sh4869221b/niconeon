@@ -22,8 +22,13 @@ const (
 	refreshHistory
 )
 
+func (p *playback) canUseHistory(a *application) bool {
+	return !a.closed && a.current == p && a.cache.history != nil && p.ready() && p.id != "" &&
+		!p.demo && !p.usingCommentFile() && p.sidecar == "" && !p.autoFetch
+}
+
 func (a *application) drawCommentHistory(c *ui.Context, p *playback) {
-	if a.cache.history == nil || p.id == "" || !p.ready() || p.demo || p.usingCommentFile() || p.sidecar != "" || p.autoFetch || p.pending != nil && !p.pending.history {
+	if !p.canUseHistory(a) || p.pending != nil && !p.pending.history {
 		return
 	}
 	ui.Row(c).FillWidth().Padding(0, 12, 6, 12).Gap(6).Wrap().Children(func() {
@@ -63,7 +68,7 @@ func (a *application) drawCommentHistory(c *ui.Context, p *playback) {
 // Keep the previous cues, text filters and movie clock active until the
 // complete result has been checked and (for an update) published to disk.
 func (p *playback) startHistory(a *application, action historyAction) {
-	if a.closed || a.current != p || p.pending != nil || p.autoFetch || p.id == "" || p.usingCommentFile() || p.sidecar != "" || a.cache.history == nil || action != showHistory && a.settings.values.Offline {
+	if !p.canUseHistory(a) || p.pending != nil || action != showHistory && a.settings.values.Offline {
 		return
 	}
 	var seed []timedComment

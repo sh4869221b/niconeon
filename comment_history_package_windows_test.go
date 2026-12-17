@@ -26,7 +26,7 @@ func testPackagedCommentHistory(t *testing.T) {
 	if err := base.writeChecked(commentSnapshot{"sm9", time.Now().UTC(), rows}, &commentWrites{}, access); err != nil {
 		t.Fatal(err)
 	}
-	var fixture guestFixture
+	fixture := guestFixture{hold: 4} // hold the explicit refresh, not the initial pair
 	cmd := exec.CommandContext(t.Context(), "pwsh", "-NoProfile", "-File", "tools/comment-history-smoke.ps1")
 	cmd.Env = fixture.start(t, base, t.TempDir(), "sm9", historyReply(historyFirst, ""))
 	log, err := cmd.CombinedOutput()
@@ -34,7 +34,7 @@ func testPackagedCommentHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.check(t, 2)
+	fixture.check(t, 4)
 	saved, err := base.loadChecked("sm9", access)
 	if err != nil || len(saved.rows) != nativeCommentLimit {
 		t.Fatalf("history after exit: %d %v", len(saved.rows), err)

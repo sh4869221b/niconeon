@@ -117,6 +117,9 @@ func (s historyStore) lookup(ctx context.Context, id string, seed []timedComment
 	if (seed == nil && fetch == nil) || err != nil && !errors.Is(err, os.ErrNotExist) {
 		return old.rows, 0, err
 	}
+	if ctx.Err() != nil {
+		return nil, 0, ctx.Err()
+	}
 	if fetch != nil {
 		online, stop := context.WithTimeout(ctx, 25*time.Second)
 		result, err := fetch(online, id)

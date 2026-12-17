@@ -50,6 +50,20 @@ try {
     }
     if ((Get-PlayerRange '再生位置').Current.Value -ne 0) { throw 'History moved the paused movie' }
     Measure-HistoryPlayback 15000
+    $path = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo/comments/sm9.history.json'
+    $before = (Get-FileHash -LiteralPath $path).Hash
+    $clock = Get-PlayerRange '再生位置'
+    Use-CommentWindow {
+        Invoke-PlayerButton '差分更新'
+        Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.pending") { $true } } 'pending refresh' 6 | Out-Null
+        $at = $clock.Current.Value
+        Wait-ForControl { if ($clock.Current.Value -gt $at + 0.25) { $true } } 'playback during refresh' 3 | Out-Null
+        Invoke-PlayerButton '更新をキャンセル'
+        Wait-ForControl { if (Test-Path -LiteralPath "$env:SSL_CERT_FILE.canceled") { $true } } 'request cancellation' 5 | Out-Null
+        Wait-ForControl { Find-NamedElement $window '履歴の操作をキャンセルしました' } 'cancel feedback' | Out-Null
+    }
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $before) { throw 'Cancellation changed history' }
+    Write-Host 'HISTORY refresh canceled during 2x playback, connection closed, file unchanged'
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Player failed to exit' }
 } finally {
     $watch.Dispose()
