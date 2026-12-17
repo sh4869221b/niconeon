@@ -9,7 +9,7 @@ def go(*args):
 go('mod','download')
 go('mod','verify')
 src=pathlib.Path(go('list','-mod=readonly','-m','-f','{{.Dir}}','github.com/egoist/mygo'))
-assert src.name.endswith('4a491beca97f')
+assert src.name.endswith('1cd7568aff24')
 dst=work/'trace-mygo'
 shutil.copytree(src,dst,copy_function=shutil.copyfile)
 for ext in ['mod','sum']:
@@ -45,6 +45,13 @@ replace('if !mfStartMatches(s.target, clock, pts) || !transfer() {','''s.lastClo
     if !mfStartMatches(s.target, clock, pts) {return false}
     s.transfers++
     if !transfer() {''')
+replace('s.phase = startReady', '''if s.reseeked && s.rejectedPTS > 0 {
+        if out,err:=os.OpenFile(os.Getenv("STARTUP_OUTPUT"),os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);err==nil{
+            fmt.Fprintf(out,"MF recovered after reseek rejected=%d accepted=%d clock=%.6f steps=%t\\n",s.rejectedPTS,pts,clock,s.stepped)
+            out.Close()
+        }
+    }
+    s.phase = startReady''')
 path.write_text(s)
 with open(os.environ['GITHUB_ENV'],'a') as f:
     print('GOFLAGS='+mod,file=f)
