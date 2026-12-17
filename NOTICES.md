@@ -18,7 +18,7 @@
 
 ## MyGo とビルド依存関係
 
-`github.com/egoist/mygo` [v0.11.1](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) の指定を、上記アプリの [dependencies/mygo](https://github.com/sh4869221b/niconico-desktop-mygo/tree/4a491beca97f3e2786b1ead1ea36210c37f03670/dependencies/mygo)（Git tree `fe092b3e7ccaacb41f988add71c026b75ba0c33d`）で置き換えています。Go がこのサブモジュールを直接取得し、`go.sum` で照合します。上流そのままの版とは異なり、`ui/video/mf_windows.go` と `mf_start_windows.go`、`ui/engine_video.go`、`ui/slider_scrub.go`、`ui/text_label.go`、`internal/text`、`internal/gpu/d3d11` 等の改修を含みます。
+`github.com/egoist/mygo` [v0.11.1](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) の指定を、上記アプリの [dependencies/mygo](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo)（Git tree `af9b08c80cb5e5f33319166aaf3b56739bba7386`）で置き換えています。Go がこのサブモジュールを直接取得し、`go.sum` で照合します。上流そのままの版とは異なり、`ui/video/mf_windows.go` と `mf_start_windows.go`、`ui/engine_video.go`、`ui/slider_scrub.go`、`ui/text_label.go`、`internal/text`、`internal/gpu/d3d11` 等の改修を含みます。
 
 ライセンス本文と付随する特許許諾は同梱の `third_party/` にあります。プレーヤーの **右クリック → バージョン情報 → 依存ライセンス** でも、ビルド時に同じファイルから取り込んだ本文を読めます。
 
