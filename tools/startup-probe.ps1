@@ -24,6 +24,17 @@ public static class StartupWindow {
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr hwnd);
 
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+
+    public static void DismissWelcome(IntPtr hwnd, uint pid) {
+        if (GetForegroundWindow() != hwnd || GetWindowThreadProcessId(hwnd, out uint owner) == 0 ||
+            pid != owner || !PostMessageW(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero))
+            throw new InvalidOperationException("Hosted welcome changed");
+    }
+
     public static void Raise(IntPtr hwnd, uint pid) {
         if (GetWindowThreadProcessId(hwnd, out uint owner) == 0 || pid != owner ||
             !SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 3))
@@ -170,6 +181,19 @@ function Test-Startup([string]$Route, [string]$Kind, [int]$Pass) {
 
 Test-DisplayScales {
     param($dpi)
+    # As in the previous comparison, dismiss only the optional hosted
+    # runner welcome if it covers this disposable desktop before launch.
+    $front = [TrialPlayerWindow]::GetForegroundWindow()
+    if ($front -ne [IntPtr]::Zero) {
+        $info = [Windows.Automation.AutomationElement]::FromHandle($front).Current
+        $owner = Get-Process -Id $info.ProcessId -ErrorAction SilentlyContinue
+        if ($owner.ProcessName -eq 'WWAHost' -and $info.Name -eq 'Microsoft account' -and
+            $info.ClassName -eq 'Windows.UI.Core.CoreWindow') {
+            [StartupWindow]::DismissWelcome($front, $owner.Id)
+            Start-Sleep -Milliseconds 2000
+            Write-Host "Hosted welcome dismissed: $([TrialPlayerWindow]::GetForegroundWindow() -ne $front)"
+        }
+    }
     foreach ($pass in 1..$Passes) {
         $routes = if ($pass % 2) { 'argument','dialog' } else { 'dialog','argument' }
         foreach ($kind in 'ASCII','JP') {
