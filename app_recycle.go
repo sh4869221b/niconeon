@@ -19,12 +19,14 @@ type recyclePlayer struct {
 type recycleOperation func(context.Context, folderEntry, *recyclePlayer) recycleResult
 
 type recycleResult struct {
-	moved, cancelled bool
-	reason           string
+	moved, deleted, cancelled bool
+	reason                    string
 }
 
 func (r recycleResult) label() string {
 	switch {
+	case r.deleted:
+		return "完全に削除しました"
 	case r.moved:
 		return "移動しました"
 	case r.cancelled:
@@ -35,12 +37,13 @@ func (r recycleResult) label() string {
 }
 
 type recycleBatch struct {
-	targets []folderEntry
-	anchor  int
-	list    ui.ListState
-	cancel  context.CancelFunc
-	results []recycleResult
-	summary string
+	permanent bool
+	targets   []folderEntry
+	anchor    int
+	list      ui.ListState
+	cancel    context.CancelFunc
+	results   []recycleResult
+	summary   string
 }
 
 func (e folderEntry) kind() string {
@@ -59,11 +62,58 @@ func (b *recycleBatch) label(i int) string {
 	return label
 }
 
+func (a *application) canRemoveFiles() bool {
+	b := &a.panel
+	return !a.closed && !a.picking && a.candidate == nil && b.pending == nil && b.recycle == nil
+}
+
+// Capture the exact selection, even if Ctrl+arrow parked the cursor on
+// another row. Never narrow a mixed selection to just its files.
+func (b *filePanel) selectedBatch(filesOnly bool) *recycleBatch {
+	l := b.list
+	batch := &recycleBatch{}
+	for i, row := range b.rows {
+		if !l.selected.Has(row.path) {
+			continue
+		}
+		if filesOnly && (row.dir || row.info == nil || !row.info.Mode().IsRegular()) {
+			return nil
+		}
+		if len(batch.targets) == 0 || i == l.cursor {
+			batch.anchor = i
+		}
+		batch.targets = append(batch.targets, row)
+	}
+	if len(batch.targets) == 0 || len(batch.targets) != l.selected.Len() {
+		return nil
+	}
+	return batch
+}
+
+func (a *application) fileDeleteShortcut(c *ui.Context, list ui.Element) {
+	b := &a.panel
+	if !list.Focused() || !c.WindowActive() || c.FocusTakesText() || !a.canRemoveFiles() {
+		return
+	}
+	permanent := list.Shortcut(ui.Shift, ui.KeyDelete)
+	if !permanent && !list.Shortcut(0, ui.KeyDelete) || c.ShortcutRepeated() {
+		return
+	}
+	if permanent && b.deleteFile == nil || !permanent && b.moveToBin == nil {
+		return
+	}
+	if batch := b.selectedBatch(true); batch != nil {
+		batch.permanent = permanent
+		b.recycle = batch
+		c.Invalidate()
+	}
+}
+
 func (a *application) recycleMenu(c *ui.Context, m *ui.Menu, index int) {
 	b := &a.panel
 	l, entry := b.list, b.rows[index]
 	n := l.selected.Len()
-	enabled := b.moveToBin != nil && !a.picking && a.candidate == nil && b.pending == nil && b.recycle == nil
+	enabled := b.moveToBin != nil && a.canRemoveFiles()
 	detail := fmt.Sprintf("選択した %d 件", n)
 	if n <= 1 {
 		detail = entry.kind() + " 1 件　" + entry.name
@@ -84,16 +134,9 @@ func (a *application) recycleMenu(c *ui.Context, m *ui.Menu, index int) {
 	if n <= 1 {
 		batch.targets = []folderEntry{entry}
 	} else {
-		for _, row := range b.rows {
-			if l.selected.Has(row.path) {
-				batch.targets = append(batch.targets, row)
-			}
-		}
-		if len(batch.targets) != n {
+		batch = b.selectedBatch(false)
+		if batch == nil {
 			return
-		}
-		if l.cursor >= 0 && l.selected.Has(b.rows[l.cursor].path) {
-			batch.anchor = l.cursor
 		}
 	}
 	b.recycle = batch
@@ -109,15 +152,21 @@ func (a *application) drawRecycle(c *ui.Context) {
 	done := batch.results != nil
 	title := fmt.Sprintf("%d 件をごみ箱に移しますか？", n)
 	hint := "フォルダーは中身も移します。対象に含まれる動画は停止します。"
+	action, result, items := fmt.Sprintf("%d 件をごみ箱に移す", n), "ごみ箱への移動結果", "移動する項目"
+	if batch.permanent {
+		title = fmt.Sprintf("%d 件を完全に削除しますか？", n)
+		hint = "ごみ箱を経由せず、元に戻せません。対象に含まれる動画は停止します。"
+		action, result, items = fmt.Sprintf("%d 件を完全に削除", n), "完全削除の結果", "完全に削除するファイル"
+	}
 	if running {
 		title = fmt.Sprintf("%d 件を処理中…", n)
 	} else if done {
-		title = "ごみ箱への移動結果"
+		title = result
 		hint = batch.summary
 	}
 	w, h := c.Size()
 	width := min(620, w-100)
-	ui.Modal(c.Key(batch), &open, func() {
+	dialog := ui.Modal(c.Key(batch), &open, func() {
 		ui.Text(c, title).Bold().FontSize(18)
 		path := ui.Text(c, b.dir).Width(width).SingleLine().TruncateMiddle()
 		showFullName(c, path, b.dir)
@@ -131,7 +180,7 @@ func (a *application) drawRecycle(c *ui.Context) {
 					ui.Text(c, batch.results[i].label()).FillWidth().Wrap().Role(ui.RoleStatus)
 				}
 			})
-		}).Width(width).Height(min(320, h-240)).Label("移動する項目")
+		}).Width(width).Height(min(320, h-240)).Label(items)
 		ui.Row(c).Width(width).Gap(12).Justify(ui.End).Children(func() {
 			switch {
 			case running:
@@ -144,10 +193,14 @@ func (a *application) drawRecycle(c *ui.Context) {
 				if ui.Button(c, "キャンセル").AutoFocus().Clicked() {
 					open = false
 				}
-				confirm = ui.Button(c, fmt.Sprintf("%d 件をごみ箱に移す", n)).Clicked()
+				confirm = ui.Button(c, action).Clicked()
 			}
 		})
 	}).Label(title)
+	// Consume both keys even on the frame that cancels the dialog.
+	// MyGo retries unclaimed shortcuts when focus returns to the list.
+	dialog.OverlayShortcut(0, ui.KeyDelete)
+	dialog.OverlayShortcut(ui.Shift, ui.KeyDelete)
 	if running {
 		return
 	}
@@ -172,6 +225,9 @@ func (a *application) runRecycle(batch *recycleBatch) {
 	ctx, cancel := context.WithCancel(context.Background())
 	batch.cancel = cancel
 	post, move, dir, open, order := a.post, b.moveToBin, b.dir, b.openDir, b.order
+	if batch.permanent {
+		move = b.deleteFile
+	}
 	old := b.rows
 	selected := make(map[string]bool, b.list.selected.Len())
 	for path := range b.list.selected.All() {
@@ -215,7 +271,7 @@ func (a *application) runRecycle(batch *recycleBatch) {
 			} else {
 				results[i] = move(ctx, entry, player)
 			}
-			if results[i].moved {
+			if results[i].moved || results[i].deleted {
 				moved++
 			}
 			if results[i].cancelled {
