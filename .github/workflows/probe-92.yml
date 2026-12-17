@@ -1,0 +1,28 @@
+name: Measure initial playback on isolated Windows desktops
+on:
+  push:
+    branches: [verify/92-startup]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository_id == '1496335049' && !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: windows-11-arm, batch: 1, passes: 8}
+          - {image: windows-11-arm, batch: 2, passes: 8}
+          - {image: windows-latest, batch: 3, passes: 4}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: ./tools/package.ps1
+      - run: ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }}
