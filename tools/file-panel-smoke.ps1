@@ -289,3 +289,53 @@ function Test-PackagedFilePanel {
 }
 
 Test-PackagedFilePanel
+
+function Test-AutomaticDisplay([bool]$Full) {
+    $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir "automatic-display-$Full"
+    $config = Join-Path $env:APPDATA 'NiconeonMyGo'
+    [IO.Directory]::CreateDirectory($config) | Out-Null
+    $settings = if ($Full) { '{"version":1,"playbackRatePercent":200,"autoFullScreen":true}' } else {
+        '{"version":1,"playbackRatePercent":200,"closePanelOnStart":true,"openPanelOnEnd":true}'
+    }
+    [IO.File]::WriteAllText((Join-Path $config 'settings.json'), $settings)
+    $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+    $watch = [TrialPicker]::Watch($app)
+    try {
+        $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'automatic display player'
+        $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+        Wait-ForControl { Find-NamedElement $window '動画を開く' } 'empty player' | Out-Null
+        Invoke-PlayerMenuItem 'ファイルパネル'
+        $before = Get-FilePanel '動画を開く'
+        $bounds = $window.Current.BoundingRectangle
+        Send-LocalDrop $clip
+        Wait-ForSwitch $clip
+        Wait-ForControl { if (!(Find-NamedElement $window 'ファイル一覧')) { $true } } 'hidden panel on start' 5 | Out-Null
+        if ($Full) { Wait-PanelFullScreen | Out-Null }
+        Invoke-PlayerButton '一時停止'
+        Wait-ForControl { if ($app.MainWindowTitle.Contains('一時停止')) { $true } } 'pause' | Out-Null
+        if ($Full) { Wait-PanelFullScreen | Out-Null }
+        if (Find-NamedElement $window 'ファイル一覧') { throw 'Pause restored the panel' }
+        # UIA SetValue advances one keyboard step, not directly to the target.
+        # Let the entire 16-second fixture run at its saved 2x speed.
+        Invoke-PlayerButton '再生'
+        Wait-ForControl { if ($app.MainWindowTitle.Contains('再生終了')) { $true } } 'natural finish' 20 | Out-Null
+        Wait-ForControl { if ($bounds.Equals($window.Current.BoundingRectangle)) { $true } } 'original window' 5 | Out-Null
+        if ($before.Width -ne (Get-FilePanel).Width) { throw 'Panel width changed' }
+        if ($Full) {
+            Send-LocalDrop $clip
+            Wait-PanelFullScreen | Out-Null
+            Invoke-PlayerMenuItem '再生を停止'
+            Get-FilePanel '動画を開く' | Out-Null
+            if (!$bounds.Equals($window.Current.BoundingRectangle)) { throw 'Stop did not restore window' }
+        }
+        Write-Host "Automatic full screen=$Full, pause and restore at EOF verified"
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Player failed to exit' }
+    } finally {
+        $watch.Dispose()
+        if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+        $app.Dispose()
+    }
+}
+
+Test-AutomaticDisplay $false
+Test-AutomaticDisplay $true
