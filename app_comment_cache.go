@@ -97,6 +97,7 @@ func (s *commentWrites) active() bool {
 // Only the UI may enqueue a completed, still-current guest request. Slow
 // storage must not hold up playback, or retain unbounded response data.
 type appCommentCache struct {
+	history *historyStore
 	load    func(string) (commentSnapshot, error)
 	save    func(commentSnapshot, *commentWrites) error
 	session *commentWrites

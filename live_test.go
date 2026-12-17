@@ -18,5 +18,11 @@ func TestGuestLive(t *testing.T) {
 	if len(cues) == 0 {
 		t.Fatal("no visible public comments")
 	}
-	t.Logf("guest watch + threads: %d cues", len(cues))
+	eligible := 0
+	for _, row := range result.rows {
+		if row.origin != nil {
+			eligible++
+		}
+	}
+	t.Logf("guest watch + threads: %d cues, %d with history metadata, complete=%t", len(cues), eligible, result.cacheable)
 }

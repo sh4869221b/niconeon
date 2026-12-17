@@ -249,6 +249,7 @@ func (a *application) configureComments(cache commentCache, current func() bool)
 	} else {
 		access.key, access.prepare = store.key, store.prepare
 		a.posters.entries, a.posters.save = users, store.save
+		a.cache.history = &historyStore{cache, access, current}
 	}
 	a.fetch = (commentSource{key: access.key}).fetch
 	a.files = commentFileSource{open: openCommentFile, key: access.key}
