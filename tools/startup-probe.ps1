@@ -11,6 +11,28 @@ $rows = [Collections.Generic.List[object]]::new()
 $movies = @{JP=$clip; ASCII=(Join-Path $folder 'Episode 01.mp4')}
 Copy-Item -LiteralPath $clip -Destination $movies.ASCII
 
+# The hosted desktop may have an unrelated topmost welcome window.
+# Raise only our own test process, after the initial observation.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class StartupWindow {
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    public static void Raise(IntPtr hwnd, uint pid) {
+        if (GetWindowThreadProcessId(hwnd, out uint owner) == 0 || pid != owner ||
+            !SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 3))
+            throw new InvalidOperationException("Cannot raise this test player");
+        SetForegroundWindow(hwnd);
+    }
+}
+'@
+
 # Don't move, activate, resize or attach UIA to the startup window until
 # the title reports an outcome. Sample focus separately from readiness.
 function Wait-Startup {
@@ -106,12 +128,17 @@ function Test-Startup([string]$Route, [string]$Kind, [int]$Pass) {
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         if ([PlayerDisplay]::GetDpiForWindow($handle) -ne $dpi) { throw 'Incorrect window DPI' }
         [TrialWindow]::Resize($app.Id, $handle, 40, 40, 1040*$dpi/96, 620*$dpi/96)
+        [StartupWindow]::Raise($handle, $app.Id)
         Start-Sleep -Milliseconds 350
         if ([TrialPlayerWindow]::GetForegroundWindow() -ne $handle) {
             $b = $window.Current.BoundingRectangle
-            $x = $b.Left + $b.Width/2
             $y = $b.Top + 54*$dpi/96
-            [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+            foreach ($fraction in 0.5,0.25,0.74) {
+                $x = $b.Left + $b.Width*$fraction
+                try { [TrialDrop]::Move($app.Id, $x, $y) } catch { continue }
+                [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+                break
+            }
             Wait-ForControl { if ([TrialPlayerWindow]::GetForegroundWindow() -eq $handle) { $true } } 'foreground' 5 | Out-Null
         }
         if ($row.initial -eq 'error') {
