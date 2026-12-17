@@ -1,4 +1,4 @@
-name: Measure initial playback on isolated Windows desktops
+name: Observe Media Foundation state during slow preparation
 on:
   push:
     branches: [verify/92-startup]
@@ -11,9 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {image: windows-11-arm, batch: 1, passes: 8}
-          - {image: windows-11-arm, batch: 2, passes: 8}
-          - {image: windows-latest, batch: 3, passes: 4}
+          - {image: windows-11-arm, batch: 1, passes: 16}
+          - {image: windows-11-arm, batch: 2, passes: 16}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 20
     steps:
@@ -24,5 +23,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - run: python tools/observe-start.py
       - run: ./tools/package.ps1
       - run: ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }}
