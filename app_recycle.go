@@ -166,7 +166,7 @@ func (a *application) drawRecycle(c *ui.Context) {
 	}
 	w, h := c.Size()
 	width := min(620, w-100)
-	ui.Modal(c.Key(batch), &open, func() {
+	dialog := ui.Modal(c.Key(batch), &open, func() {
 		ui.Text(c, title).Bold().FontSize(18)
 		path := ui.Text(c, b.dir).Width(width).SingleLine().TruncateMiddle()
 		showFullName(c, path, b.dir)
@@ -197,6 +197,10 @@ func (a *application) drawRecycle(c *ui.Context) {
 			}
 		})
 	}).Label(title)
+	// Consume both keys even on the frame that cancels the dialog.
+	// MyGo retries unclaimed shortcuts when focus returns to the list.
+	dialog.OverlayShortcut(0, ui.KeyDelete)
+	dialog.OverlayShortcut(ui.Shift, ui.KeyDelete)
 	if running {
 		return
 	}

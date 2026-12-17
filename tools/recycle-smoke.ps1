@@ -122,6 +122,8 @@ function Test-PermanentKey {
         if (!(Find-NamedElement $window $root) -or !(Find-NamedElement $list $details[1])) { throw 'Unexpected target' }
         if ($cancel) {
             Send-PresetKey Delete
+            Wait-PresetFocus 'キャンセル'
+            if (!(Find-NamedElement $window '1 件を完全に削除しますか？')) { throw 'Delete changed the dialog' }
             Send-PresetKey Enter
             Wait-FileSelection 1 1
             Test-Fixture 1 $playing
