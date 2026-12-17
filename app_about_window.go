@@ -22,7 +22,7 @@ var licenses = []struct {
 	label, prefix string
 	patents       bool
 }{
-	{"MyGo 改修版 4a491beca97f ・ MIT", "mygo", false},
+	{"MyGo 改修版 e1c7fcf0a470 ・ MIT", "mygo", false},
 	{"Go 1.27.5 ・ BSD-3-Clause", "go", true},
 	{"purego v0.11.3 ・ Apache-2.0", "purego", false},
 	{"go-text/typesetting v0.3.5 ・ Unlicense OR BSD-3-Clause", "go-text-typesetting", false},
