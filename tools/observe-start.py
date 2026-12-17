@@ -53,31 +53,28 @@ replace('s.phase = startReady', '''if s.reseeked && s.rejectedPTS > 0 {
     }
     s.phase = startReady''')
 if os.environ['BATCH']=='1':
-    replace('if s.phase == startPreroll {','''if s.phase == startPreroll {
-        if s.reseeked && s.rejectedPTS>0 && fresh && pts==s.rejectedPTS {
-            return media.Picture{},false,false
-        }''')
+    engine=dst/'ui/video/mf_windows.go'
+    m=engine.read_text()
+    assert m.count('type mfEngine struct {')==1 and m.count('src = s.path')==1
+    m=m.replace('type mfEngine struct {','type mfEngine struct {\n local string')
+    m=m.replace('src = s.path','src = s.path; e.local=s.path')
+    engine.write_text(m)
     replace('s.reseeked = true','''s.reseeked = true
-        if !s.stepped {
-            if !e.playPreroll(s) { return e.startError("second preroll failed") }
+        if !s.stepped && e.local!="" {
+            src:=bstr(e.local)
+            hr:=call(e.engine,engineSetSource,src)
+            procSysFreeString.Call(src)
+            if failed(hr) { return e.startError("reload failed") }
+            s.phase=startLoad
+            s.prerolled=false
+            e.SetMuted(e.userMuted)
+            call(e.engine,engineSetPreload,4)
             return media.Picture{}, false, false
         }''')
 else:
-    replace('type mfStart struct {','''type mfStart struct {
-        bounce bool''')
-    replace('s.reseeked = true','''s.reseeked = true
-        if !s.stepped {
-            s.bounce=true
-        }''')
     replace('return !failed(callSetDouble(e.engine, engineSetCurrentTime, s.target.Seconds()))','''at:=s.target.Seconds()
-        if s.bounce {at=0.25}
+        if s.reseeked && s.rejectedPTS>0 {at=0.001}
         return !failed(callSetDouble(e.engine, engineSetCurrentTime, at))''')
-    replace('if seeked && !seeking {','''if seeked && !seeking {
-            if s.bounce {
-                s.bounce=false
-                if !e.seekStart(s) { return e.startError("failed to restore zero") }
-                return media.Picture{},false,false
-            }''')
 path.write_text(s)
 with open(os.environ['GITHUB_ENV'],'a') as f:
     print('GOFLAGS='+mod,file=f)
