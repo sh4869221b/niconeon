@@ -21,4 +21,4 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: ./tools/package.ps1
-      - run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedCommentCache$/^LocalHistory$' .
+      - run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=3 -v -run '^TestWindowsPackagedCommentCache$/^LocalHistory$' .
