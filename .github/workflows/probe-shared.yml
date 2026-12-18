@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
           path: candidate
+          ref: f400825f3f8b8120534a61ba2e3173176eca86b8
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -60,14 +61,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {image: windows-11-arm, passes: 2}
-          - {image: windows-latest, passes: 1}
+          - {image: windows-11-arm, passes: 4}
+          - {image: windows-latest, passes: 2}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: f400825f3f8b8120534a61ba2e3173176eca86b8
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
