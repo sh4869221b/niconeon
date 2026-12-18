@@ -149,13 +149,13 @@ func drawPackageInfo(c *ui.Context) {
 	ui.Scroll(c.Key(aboutOverview)).FillWidth().Grow(1).MinHeight(0).Padding(16).Gap(8).Focusable().Label("パッケージ情報").Children(func() {
 		ui.Text(c, "Niconeon MyGo "+version).Bold().FontSize(22)
 		ui.Text(c, "github.com/sh4869221b/niconeon-mygo").Wrap()
-		ui.Text(c, "コミット　"+commit).FillWidth().Wrap()
-		ui.Text(c, "梱包時の EXE 署名　"+signature).Wrap()
+		ui.Text(c, "コミット\u3000"+commit).FillWidth().Wrap()
+		ui.Text(c, "梱包時の EXE 署名\u3000"+signature).Wrap()
 		ui.Text(c, "ZIP の SHA-256 と同梱の SOURCE.txt を配布元と照合してください。").Wrap().TextColor(c.Theme().TextMuted)
 		ui.Divider(c)
 		ui.Text(c, "ローカル再生").Bold().FontSize(18)
 		ui.Text(c, playbackBackend).Wrap()
-		ui.Text(c, "選択できる形式　"+strings.ToUpper(strings.Join(videoExtensions, " / "))).Wrap()
+		ui.Text(c, "選択できる形式\u3000"+strings.ToUpper(strings.Join(videoExtensions, " / "))).Wrap()
 		ui.Text(c, "基準は H.264 / AAC の MP4 です。再生可否は Windows のデコーダーに依存します。").Wrap()
 	})
 }
