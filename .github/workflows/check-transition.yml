@@ -1,0 +1,55 @@
+name: Measure the silent marker lag in v0.1.14 and v0.1.15
+on:
+  push:
+    branches: [verify/compare-rates-v0.1.15]
+permissions:
+  contents: read
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '0'
+  GOARCH: amd64
+jobs:
+  video:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [silent]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: candidate
+          ref: 91fa1f012c0180fa377c050d02bf7033d8638f27
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: published
+          ref: c23cb5e74773a91b413b6c7db150f64566a16062
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: candidate/go.mod
+          cache: false
+      - name: Log start and end media markers for the existing 800 ms test
+        shell: pwsh
+        run: |
+          foreach ($source in 'published','candidate') {
+            Push-Location $source
+            $s = Get-Content playback_windows_test.go -Raw
+            $s.Replace('if measured < rate-0.2', 't.Logf("MARKER %s lag start=%v end=%v picture=%v..%v media=%v..%v", label,start.media-pictureStart.media,end.media-pictureEnd.media,pictureStart.media,pictureEnd.media,start.media,end.media); if measured < rate-0.2') | Set-Content playback_windows_test.go
+            $tags = 'mygo_noinspector,mygo_danmaku_render'
+            if ($source -eq 'published') { $tags = 'mygo_nowebview,' + $tags }
+            go test -mod=readonly -tags $tags -c -o video.test.exe .
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Pop-Location
+          }
+          $errors = 0
+          foreach ($source in 'published','candidate','candidate','published','candidate','published','published','candidate') {
+            Write-Host "PROBE $source"
+            Push-Location $source
+            ./video.test.exe '-test.v' '-test.run' '^TestWindowsPlayback$/^${{ matrix.fixture }}\.mp4$'
+            if ($LASTEXITCODE) { $errors++ }
+            Pop-Location
+          }
+          if ($errors) { throw "Playback failures: $errors" }
