@@ -30,15 +30,20 @@ jobs:
         run: |
           (Get-Content -Raw candidate/danmaku_frames_windows_test.go).Replace('github.com/sh4869221b/niconico-mygo-shared/mygo/', 'github.com/egoist/mygo/') | Set-Content published/danmaku_frames_windows_test.go
           $runs = @{}
-          foreach ($source in 'published','candidate') {
+          # First use may populate Windows font and renderer caches. Keep that
+          # measurement separate from fresh processes on the same warm host.
+          foreach ($source in 'published','published','candidate','candidate','published') {
+            Write-Host "MEASURE $source"
             Push-Location $source
             go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^Test(WindowsDanmakuFrames|GuestDanmakuCommandsAndOrder|DanmakuFrameSequence)$' . | Tee-Object -Variable log
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $runs[$source] = @($log | Select-String 'PARITY .*|scale=.* image=.*' | ForEach-Object { $_.Matches[0].Value })
-            if ($runs[$source].Count -ne 24) { throw 'Missing parity frames' }
+            $hashes = @($log | Select-String 'PARITY .*|scale=.* image=.*' | ForEach-Object { $_.Matches[0].Value })
+            if ($hashes.Count -ne 24) { throw 'Missing parity frames' }
+            if ($warmed) { $runs[$runs.Count] = $hashes -join "`n" }
+            $warmed = $true
             Pop-Location
           }
-          if (($runs.published -join "`n") -cne ($runs.candidate -join "`n")) { throw 'Rendering changed' }
+          if (@($runs.Values | Sort-Object -Unique).Count -ne 1) { throw 'Rendering changed' }
   startup:
     if: false
     strategy:
