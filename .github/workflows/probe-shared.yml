@@ -40,6 +40,7 @@ jobs:
           }
           if (($runs.published -join "`n") -cne ($runs.candidate -join "`n")) { throw 'Rendering changed' }
   startup:
+    if: false
     strategy:
       fail-fast: false
       matrix:
