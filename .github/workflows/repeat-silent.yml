@@ -1,0 +1,27 @@
+name: Repeat silent MP4 playback and live rate changes on v0.1.15
+on:
+  push:
+    branches: ['verify/niconeon-0.1.15-rate-50218017694']
+permissions:
+  contents: read
+jobs:
+  playback:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      GOWORK: 'off'
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 91fa1f012c0180fa377c050d02bf7033d8638f27
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Verify original test three times without tolerance changes
+        run: |
+          if ((git rev-parse HEAD) -cne '91fa1f012c0180fa377c050d02bf7033d8638f27') { throw 'Wrong source' }
+          go test -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' -count=3 -v -run '^TestWindowsPlayback$/^silent[.]mp4$' .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
