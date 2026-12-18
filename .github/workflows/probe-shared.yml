@@ -45,10 +45,17 @@ jobs:
           }
           if (@($runs.Values | Sort-Object -Unique).Count -ne 1) { throw 'Rendering changed' }
       - name: Measure actual video clocks, presentation and overlay
-        working-directory: candidate
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^TestWindowsPlayback$' .
+        run: |
+          $errors = 0
+          foreach ($source in 'candidate','published') {
+            Write-Host "PLAYBACK $source"
+            Push-Location $source
+            go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^TestWindowsPlayback$' .
+            if ($LASTEXITCODE) { $errors++ }
+            Pop-Location
+          }
+          if ($errors) { throw 'Playback regression probe failed' }
   startup:
-    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -66,6 +73,9 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: ./tools/package.ps1
+      - name: Confirm the engine in the extracted EXE
+        if: matrix.image == 'windows-latest'
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedDiagnostics$' .
       - run: |
           ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }} 6>&1 | Tee-Object -Variable log
           if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }

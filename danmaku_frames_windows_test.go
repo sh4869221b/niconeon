@@ -14,7 +14,7 @@ import (
 )
 
 // Compare exact placement at equal media times. Compare BGRA hashes across
-// revisions at the same cadence, since glyph caches depend on frame history.
+// revisions at the same cadence, since the reference version can vary by cadence.
 // Use the same runner for cross-revision comparisons (fonts and GPU vary).
 // TestWindowsPlayback independently measures real playback and movie frames.
 func TestWindowsDanmakuFrames(t *testing.T) {
@@ -110,7 +110,8 @@ func TestWindowsDanmakuFrames(t *testing.T) {
 					sequence.Write(hash[:])
 				}
 				slices.Sort(samples)
-				t.Logf("%s %dx D3D11 draw + readback: first=%v median=%v p95=%v", tc.name, rate, first, samples[len(samples)/2], samples[(95*len(samples)-1)/100])
+				t.Logf("%s %dx D3D11 draw + readback: first=%v median=%v p95=%v initial=%x",
+					tc.name, rate, first, samples[len(samples)/2], samples[(95*len(samples)-1)/100], initial)
 				t.Logf("PARITY %s %dx 31 samples %x", tc.name, rate, sequence.Sum(nil))
 			}
 		})

@@ -18,10 +18,10 @@ New-Item -ItemType Directory -Path dist -Force | Out-Null
 $tags = 'mygo_nowebview,mygo_noinspector'
 $shared = 'github.com/sh4869221b/niconico-mygo-shared'
 $engine = "$shared/mygo"
-$module = go mod edit -json | ConvertFrom-Json
-if ($LASTEXITCODE -or $module.Replace -or
-    ($module.Require | Where-Object Path -CEQ $shared).Version -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
-    throw 'Expected a tagged shared module without replacements'
+$modules = go list -mod=readonly -m all
+if ($LASTEXITCODE -or ($modules -match ' => |^github\.com/(egoist/mygo|sh4869221b/niconico-desktop-mygo)(/| )') -or
+    !($modules -cmatch ('^' + [regex]::Escape($shared) + ' v0\.0\.0-20261218003953-bb36a09b9019$'))) {
+    throw 'Expected the pinned pre-release verification module without replacements'
 }
 $dependencies = go list -mod=readonly -deps -tags $tags .
 if ($LASTEXITCODE -or ($dependencies -match '/webview2(/|$)')) {

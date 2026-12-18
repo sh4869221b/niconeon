@@ -16,8 +16,8 @@ if ($LASTEXITCODE -or $build.Path -cne 'github.com/sh4869221b/niconeon-mygo') { 
 $modules = @{}
 foreach ($dep in $build.Deps) { $modules[$dep.Path] = $dep.Version }
 $revision = $modules['github.com/sh4869221b/niconico-mygo-shared']
-if ($modules.Count -ne 6 -or $build.Deps.Replace -or
-    $revision -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Recheck dependency notices' }
+if ($modules.Count -ne 6 -or ($build.Deps | Where-Object Replace) -or
+    $revision -cnotmatch '^v0\.0\.0-20261218003953-bb36a09b9019$') { throw 'Recheck dependency notices' }
 $system = [Environment]::OSVersion.Version.ToString(3)
 $sample = Join-Path $folder 'PII-TEST-film [sm9876543210].mp4'
 Copy-Item -LiteralPath $clip -Destination $sample

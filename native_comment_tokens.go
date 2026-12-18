@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 
 	"github.com/sh4869221b/niconico-mygo-shared/comment"
 )
@@ -51,10 +52,11 @@ type boundedThreadRows struct {
 
 // Preserve Niconeon's local file errors and callback errors.
 func commentArray(d *jsontext.Decoder, seen *bool, read func() error) error {
-	if *seen || d.PeekKind() != '[' {
+	err := comment.ReadArray(d, seen, comment.Strict, read)
+	if errors.Is(err, comment.ErrInvalid) || errors.Is(err, comment.ErrRepeatedArray) {
 		return errInvalidStreamJSON
 	}
-	return comment.ReadArray(d, seen, comment.Strict, read)
+	return err
 }
 
 func (threads *commentThreads) UnmarshalJSONFrom(d *jsontext.Decoder) error {
