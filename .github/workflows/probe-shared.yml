@@ -1,4 +1,4 @@
-name: Verify the merged Niconeon 0.1.14 EXE and diagnostic copy
+name: Compare diagnostic copy requests on 0.1.13 and 0.1.14
 on:
   push:
     branches: [verify/shared-niconeon]
@@ -10,31 +10,65 @@ env:
   GOARCH: amd64
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {image: windows-latest, passes: 2}
-          - {image: windows-11-arm, passes: 4}
-    runs-on: ${{ matrix.image }}
-    timeout-minutes: 15
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          path: current
           ref: c23cb5e74773a91b413b6c7db150f64566a16062
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: previous
+          ref: 3d405f4c1cf9226c0233454af3f46c87087225c5
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version-file: go.mod
+          go-version-file: current/go.mod
           cache: false
-      - run: |
-          ./tools/package.ps1
-          Expand-Archive -Path dist/NiconeonMyGo-win-x64.zip -DestinationPath dist/check
-          Write-Host "PLAYER-SHA $((Get-FileHash dist/check/NiconeonMyGo.exe).Hash)"
-      - name: Repeat the complete diagnostic checks with clean profiles
-        if: matrix.image == 'windows-latest'
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=3 -v -run '^TestWindowsPackagedDiagnostics$' .
-      - name: Verify video and clock progress on first launch
+      - name: Package both versions from clean trees and record the EXE hashes
         run: |
-          ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }} 6>&1 | Tee-Object -Variable log
+          foreach ($dir in 'current','previous') {
+            Push-Location $dir
+            ./tools/package.ps1
+            Expand-Archive -Path dist/NiconeonMyGo-win-x64.zip -DestinationPath dist/check
+            Write-Host "PLAYER-SHA $dir $((Get-FileHash dist/check/NiconeonMyGo.exe).Hash)"
+            Pop-Location
+          }
+      - name: Verify video and clock progress on first launch
+        working-directory: current
+        run: |
+          ./tools/startup-probe.ps1 -Passes 2 6>&1 | Tee-Object -Variable log
           if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
+      - name: Run alternating diagnostic checks and log only boolean indicators on timeout
+        run: |
+          $timeout = @'
+              try {
+                  Wait-ForControl { Find-NamedElement $window '診断情報をコピーしました。' } 'explicit copy' 5 | Out-Null
+              } catch {
+                  $notice = $null -ne (Find-NamedElement $window 'コピーできませんでした。もう一度お試しください。')
+                  $matched = [Windows.Forms.Clipboard]::GetText().ReplaceLineEndings([char]10) -ceq ($expected -join [char]10)
+                  Write-Host "COPY-TIMEOUT failureNotice=$notice clipboardEqualsPreview=$matched"
+                  throw
+              }
+          '@
+          foreach ($dir in 'current','previous') {
+            $file = "$dir/tools/about-smoke.ps1"
+            $script = Get-Content -Raw $file
+            $line = ($script -split "`n" | Where-Object { $_ -like "*'explicit copy'*" })
+            if (!$line) { throw 'No timeout line' }
+            $script.Replace($line,$timeout) | Set-Content -LiteralPath $file
+          }
+          $failures = 0
+          foreach ($round in 1..4) {
+            foreach ($dir in 'previous','current') {
+              Push-Location $dir
+              Write-Host "BEGIN-COPY $dir $round"
+              go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedDiagnostics$' .
+              if ($LASTEXITCODE) { $failures++ }
+              Write-Host "END-COPY $dir $round $LASTEXITCODE"
+              Pop-Location
+            }
+          }
+          if ($failures) { throw "$failures failed checks" }
