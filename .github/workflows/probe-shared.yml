@@ -1,0 +1,62 @@
+name: Compare Niconeon rendering and startup
+on:
+  push:
+    branches: [verify/shared-niconeon]
+permissions:
+  contents: read
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '0'
+  GOARCH: amd64
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: published
+          ref: 3d405f4c1cf9226c0233454af3f46c87087225c5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: candidate/go.mod
+          cache: false
+      - name: Compare published and candidate on the same desktop
+        run: |
+          (Get-Content -Raw candidate/danmaku_frames_windows_test.go).Replace('github.com/sh4869221b/niconico-mygo-shared/mygo/', 'github.com/egoist/mygo/') | Set-Content published/danmaku_frames_windows_test.go
+          $runs = @{}
+          foreach ($source in 'published','candidate') {
+            Push-Location $source
+            go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^Test(WindowsDanmakuFrames|GuestDanmakuCommandsAndOrder|DanmakuFrameSequence)$' . | Tee-Object -Variable log
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $runs[$source] = @($log | Select-String 'PARITY .*|scale=.* image=.*' | ForEach-Object { $_.Matches[0].Value })
+            if ($runs[$source].Count -ne 24) { throw 'Missing parity frames' }
+            Pop-Location
+          }
+          if (($runs.published -join "`n") -cne ($runs.candidate -join "`n")) { throw 'Rendering changed' }
+  startup:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: windows-11-arm, passes: 2}
+          - {image: windows-latest, passes: 1}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: ./tools/package.ps1
+      - run: |
+          ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }} 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }

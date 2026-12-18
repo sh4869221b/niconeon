@@ -16,11 +16,19 @@ New-Item -ItemType Directory -Path $staging | Out-Null
 New-Item -ItemType Directory -Path dist -Force | Out-Null
 
 $tags = 'mygo_nowebview,mygo_noinspector'
-$dependencies = go list -mod=readonly -deps -tags $tags .
-if ($LASTEXITCODE -or $dependencies -contains 'github.com/egoist/mygo/internal/webview2') {
+$dependencies = go list -mod=readonly -deps -tags $tags -f '{{.Name}} {{.ImportPath}}' .
+if ($LASTEXITCODE -or ($dependencies -match '/webview2(/|$)')) {
     throw 'Expected a native-only Windows build'
 }
-$flags = "-s -w -H windowsgui -X github.com/egoist/mygo.production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
+# Use the import path, not the module download location, for -X.
+$engines = @($dependencies -cmatch '^mygo ' -creplace '^mygo ', '')
+if ($engines.Count -ne 1 -or $dependencies -cnotcontains "ui $($engines[0])/ui" -or
+    $dependencies -cnotcontains "video $($engines[0])/ui/video") {
+    throw 'Expected one MyGo engine for the app, UI and video'
+}
+$flags = "-s -w -H windowsgui -X $($engines[0]).production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
+go test -mod=readonly -trimpath -buildvcs=false -tags "$tags,niconeon_production_test" -ldflags $flags -count=1 -run '^TestWindowsProduction$' .
+if ($LASTEXITCODE) { throw 'MyGo production check failed' }
 go build -mod=readonly -trimpath -buildvcs=false -tags $tags -ldflags $flags -o "$staging/NiconeonMyGo.exe" .
 if ($LASTEXITCODE) { throw "Windows build failed" }
 if ((Get-AuthenticodeSignature -LiteralPath "$staging/NiconeonMyGo.exe").Status -ne 'NotSigned') {
