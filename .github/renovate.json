@@ -58,9 +58,14 @@
       "groupName": "GitHub Actions patches and digests"
     },
     {
-      "description": "Review compatibility, including pre-1.0 module changes, before opening a PR.",
-      "matchUpdateTypes": ["minor", "major"],
+      "description": "Keep major upgrades subject to dashboard approval.",
+      "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Open minor-update pull requests without dashboard approval.",
+      "matchUpdateTypes": ["minor"],
+      "dependencyDashboardApproval": false
     }
   ]
 }
