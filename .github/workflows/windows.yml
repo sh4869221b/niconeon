@@ -31,7 +31,7 @@ jobs:
       # from the normal test build when both populate a new cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache-dependency-path: |
             go.mod
             go.sum
@@ -79,7 +79,7 @@ jobs:
       - *checkout
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
       - *verify
       - name: Exercise private login and one-page fetch with synthetic responses
         run: node --test tools/past_page.test.mjs
@@ -177,7 +177,7 @@ jobs:
       # about-smoke.ps1 checks the shipped EXE using go version -m.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache: false
       - run: ./tools/test-package.ps1 -Tests Diagnostics
       - name: Save package information and license views
