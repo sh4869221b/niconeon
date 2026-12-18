@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sh4869221b/niconico-mygo-shared/mygo"
@@ -60,18 +62,55 @@ func (a *application) loginChanged() {
 	}
 }
 
+type pastGoalEditor struct {
+	draft   string
+	field   ui.Handle
+	invalid bool
+}
+
 func (a *application) drawPastSettings(c *ui.Context) {
 	ui.Divider(c)
 	ui.Text(c, "過去コメントの自動取得").Bold().Wrap()
+	e := &a.preferences.past
+	apply := func(n int) {
+		a.setPastGoal(n)
+		e.draft, e.invalid = strconv.Itoa(n), false
+		c.Invalidate()
+	}
 	labels := []string{"オフ", "100 件", "300 件", "500 件"}
-	label := labels[slices.Index(pastGoals, a.settings.values.PastCommentGoal)]
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+	goal := a.settings.values.PastCommentGoal
+	index := slices.Index(pastGoals, goal)
+	if index < 0 {
+		index = len(labels)
+		labels = append(labels, strconv.Itoa(goal)+" 件")
+	}
+	label := labels[index]
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 		if ui.Select(c, &label, labels).Width(116).Label(pastGoalLabel).Changed() {
-			if i := slices.Index(labels, label); i >= 0 {
-				a.setPastGoal(pastGoals[i])
-				c.Invalidate()
+			if i := slices.Index(labels, label); i >= 0 && i < len(pastGoals) {
+				apply(pastGoals[i])
 			}
 		}
+		input := ui.TextInput(c, &e.draft).Bind(&e.field).Width(92).Label("過去コメントの目標件数")
+		if input.Changed() {
+			e.invalid = false
+		}
+		if ui.Button(c, "件数を適用").Clicked() || input.Submitted() {
+			n, err := strconv.ParseUint(strings.TrimSpace(e.draft), 10, 16)
+			if err != nil || !validPastGoal(int(n)) {
+				e.invalid = true
+				e.field.SelectAll(c)
+				c.Invalidate()
+			} else {
+				apply(int(n))
+			}
+		}
+	})
+	if e.invalid {
+		ui.Text(c, "0～1200 の半角整数を入力してください。設定は変更していません。").Role(ui.RoleStatus).FillWidth().Wrap()
+	}
+	ui.Text(c, "1～1,200 件を直接入力できます（0 はオフ）。保存済みの過去分を含む目標です。").FillWidth().Wrap().TextColor(c.Theme().TextMuted)
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 		if a.settings.values.Offline || a.cache.history == nil {
 			return
 		}
@@ -90,7 +129,7 @@ func (a *application) drawPastSettings(c *ui.Context) {
 			c.Invalidate()
 		}
 	})
-	ui.Text(c, "目標を選び、ログイン後に開く動画が対象です。通常分より前の投稿を最大 1 ページ取得し、履歴に保存します。進捗と中止はコメント一覧から操作できます。").FillWidth().Wrap().TextColor(c.Theme().TextMuted)
+	ui.Text(c, "ログイン後に開く動画で、1 分以上の間隔を空けて最大 3 ページ取得します。進捗の確認と中止はコメント一覧から行えます。").FillWidth().Wrap().TextColor(c.Theme().TextMuted)
 	state := a.past.status
 	switch {
 	case a.settings.values.Offline:
@@ -114,7 +153,7 @@ func (a *application) cancelPast() {
 }
 
 func (a *application) setPastGoal(n int) {
-	if a.closed || !slices.Contains(pastGoals, n) || a.settings.values.PastCommentGoal == n {
+	if a.closed || !validPastGoal(n) || a.settings.values.PastCommentGoal == n {
 		return
 	}
 	a.cancelPast()

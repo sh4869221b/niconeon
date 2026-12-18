@@ -92,7 +92,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 		}
 		seed = p.history.seed
 		past.guard, past.fetch = &a.past.guard, login.fetch
-		p.history.message = fmt.Sprintf("過去コメントを確認中（目標 %d 件・最大 1 ページ）…", past.goal)
+		p.history.message = fmt.Sprintf("過去コメントを確認中（目標 %d 件・最大 3 ページ）…", past.goal)
 	case importHistory:
 		seed = p.history.seed
 		if seed == nil {
@@ -122,6 +122,13 @@ func (p *playback) startHistory(a *application, action historyAction) {
 		var added int
 		var err error
 		if action == automaticHistory {
+			past.progress = func(message string) {
+				post(func() {
+					if !a.closed && a.current == p && p.pending == job && p.id == id {
+						p.history.message = message
+					}
+				})
+			}
 			rows, err = past.collect(ctx, store, id, seed, session)
 		} else {
 			rows, added, err = store.lookup(ctx, id, seed, fetch, session)
@@ -180,7 +187,7 @@ func historyError(err error) string {
 		return "この動画の履歴はありません"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "差分更新がタイムアウトしました"
-	case errors.Is(err, errHistoryIncomplete), errors.Is(err, errHistoryLimit), errors.Is(err, errHistoryChanged):
+	case errors.Is(err, errHistoryIncomplete), errors.Is(err, errHistoryLimit), errors.Is(err, errHistoryBytes), errors.Is(err, errHistoryChanged):
 		return err.Error()
 	default:
 		return "履歴を読み込み・更新できませんでした。通信と保存先を確認してください"
