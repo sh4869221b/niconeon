@@ -15,6 +15,7 @@ import (
 type commentOrigin struct {
 	Key      string    `json:"key"`
 	PostedAt time.Time `json:"postedAt"`
+	main     bool      // Transient. Only a live main fork can supply a cutoff.
 }
 
 var (
@@ -33,6 +34,7 @@ func (o *commentOrigin) bind(key posterKey, video string, target threadTarget) {
 	}
 	data, _ := json.Marshal([4]string{video, target.ID, target.Fork, o.Key})
 	o.Key = key.mac("history/identity", data)
+	o.main = target.Fork == "main"
 }
 
 func (o *commentOrigin) valid() bool {
@@ -101,19 +103,22 @@ type historyStore struct {
 	current func() bool
 }
 
-// Run entirely off the UI thread. A read never fetches or writes. An
-// explicit refresh uses at most one normal guest fetch, with no pagination.
-func (s historyStore) lookup(ctx context.Context, id string, seed []timedComment, fetch fetchComments, session *commentWrites) ([]timedComment, int, error) {
+func (s historyStore) read(id string) (commentSnapshot, error) {
 	if !s.current() {
-		return nil, 0, errInvalidCommentCache
+		return commentSnapshot{}, errInvalidCommentCache
 	}
 	s.access.history = true
 	old, err := s.base.loadChecked(id, s.access)
-	if err == nil && s.access.prepare != nil {
-		if err := s.access.prepare(false); err != nil {
-			return nil, 0, errInvalidCommentCache
-		}
+	if err == nil && s.access.prepare != nil && s.access.prepare(false) != nil {
+		return commentSnapshot{}, errInvalidCommentCache
 	}
+	return old, err
+}
+
+// Run entirely off the UI thread. A read never fetches or writes. An
+// explicit refresh uses at most one normal guest fetch, with no pagination.
+func (s historyStore) lookup(ctx context.Context, id string, seed []timedComment, fetch fetchComments, session *commentWrites) ([]timedComment, int, error) {
+	old, err := s.read(id)
 	if (seed == nil && fetch == nil) || err != nil && !errors.Is(err, os.ErrNotExist) {
 		return old.rows, 0, err
 	}
@@ -142,6 +147,10 @@ func (s historyStore) lookup(ctx context.Context, id string, seed []timedComment
 	if err != nil {
 		return nil, 0, err
 	}
+	return s.publish(id, old, rows, session)
+}
+
+func (s historyStore) publish(id string, old commentSnapshot, rows []timedComment, session *commentWrites) ([]timedComment, int, error) {
 	added := len(rows) - len(old.rows)
 	if added == 0 {
 		if len(rows) == 0 {
@@ -152,6 +161,7 @@ func (s historyStore) lookup(ctx context.Context, id string, seed []timedComment
 	if !s.current() {
 		return nil, 0, errInvalidCommentCache
 	}
+	s.access.history = true
 	s.access.previous = old.fetchedAt
 	snapshot := commentSnapshot{id, time.Now().UTC(), rows}
 	if err := s.base.writeChecked(snapshot, session, s.access); err != nil {

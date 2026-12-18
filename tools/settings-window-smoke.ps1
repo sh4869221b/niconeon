@@ -14,6 +14,10 @@ function Test-SettingsWindow {
             $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player HWND'
             $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
             Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'demo' | Out-Null
+            $loginState = Wait-ForControl { Find-NamedElement $window '未ログイン' } 'passive login state'
+            if ($loginState.Current.IsKeyboardFocusable -or (Find-NamedElement $window 'ニコニコ公式ログイン')) {
+                throw 'Login must not be actionable in the player'
+            }
             $playerBounds = $window.Current.BoundingRectangle
             if (!$restart) {
                 # Use the actual pointer on the video and on the menu item.
@@ -25,6 +29,7 @@ function Test-SettingsWindow {
                 $first = Wait-PlayerWindow '設定'
                 $editor = [Windows.Automation.AutomationElement]::FromHandle($first)
                 Wait-ForControl { if ((Find-NamedElement $editor '弾幕を表示').Current.HasKeyboardFocus) { $true } } 'initial focus' | Out-Null
+                Wait-ForControl { Find-NamedElement $editor 'ニコニコ公式ログイン' } 'login action in settings only' | Out-Null
                 [PresetKeys]::Press($app.Id, $first, 'M')
                 [PresetKeys]::Press($app.Id, $first, 'F11')
                 $field = (Find-NamedElement $editor '標準文字サイズ').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
@@ -98,6 +103,16 @@ function Test-SettingsWindow {
                 if ((Get-OfflineState) -ne 'On') { throw 'Settings did not turn on offline mode' }
                 Invoke-PlayerMenuItem '設定'
                 $again = Wait-PlayerWindow '設定'
+                $editor = [Windows.Automation.AutomationElement]::FromHandle($again)
+                $goal = Wait-ForControl { Find-NamedElement $editor '過去コメントを指定件数まで自動取得' } 'past comment goal'
+                $value = $goal.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                if ($value.Current.Value -ne 'オフ') { throw 'Past comments must be off by default' }
+                $goal.SetFocus()
+                $goal.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                $choice = Wait-ForControl { Find-NamedElement $editor '300 件' } 'bounded past comment choice'
+                $choice.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                Wait-ForControl { if ($value.Current.Value -eq '300 件') { $true } } 'selected past comment goal' | Out-Null
+                if (Find-NamedElement $editor 'ニコニコ公式ログイン') { throw 'Login offered while offline' }
                 [TrialPlayerWindow]::Command($app.Id, $handle, '設定', $false)
                 Wait-PlayerWindowClosed '設定'
                 Write-Output "Two-way visibility, offline and size 39 applied while paused. Close button and Windows close command on HWND $again returned to menu."
@@ -107,7 +122,9 @@ function Test-SettingsWindow {
                 $editor = [Windows.Automation.AutomationElement]::FromHandle($again)
                 $size = Wait-ForControl { Find-NamedElement $editor '標準文字サイズ' } 'restored size'
                 $offline = (Find-NamedElement $editor 'オフラインモード').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                if ($size.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '39' -or
+                $goal = Wait-ForControl { Find-NamedElement $editor '過去コメントを指定件数まで自動取得' } 'restored past comment goal'
+                if ($goal.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne '300 件' -or
+                    $size.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '39' -or
                     $offline.Current.ToggleState -ne 'On' -or (Get-PlayerRange '音量').Current.Value -ne 37) {
                     throw 'Reopened settings lost preferences'
                 }
@@ -124,7 +141,7 @@ function Test-SettingsWindow {
         }
         $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json
         if ($saved.version -ne 1 -or $saved.volumePercent -ne 37 -or !$saved.offline -or $saved.danmakuHidden -or
-            $saved.danmakuFontSize -ne 39 -or $saved.playbackRatePercent -ne 200 -or
+            $saved.pastCommentGoal -ne 300 -or $saved.danmakuFontSize -ne 39 -or $saved.playbackRatePercent -ne 200 -or
             ($saved.playbackRatePresetsPercent -join ',') -cne '75,100,115,200') { throw 'Unexpected saved profile' }
     }
 }

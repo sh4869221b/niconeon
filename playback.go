@@ -19,6 +19,7 @@ type commentJob struct {
 	cancel     context.CancelFunc
 	manualFile bool
 	history    bool
+	past       bool
 }
 
 // One owner per open file. Every field is UI-thread only. The worker
@@ -150,6 +151,8 @@ func (p *playback) loadComments(a *application) {
 // A mode change invalidates the job even on an offline → online round trip
 // for the same ID. Workers never consult mutable player or settings state.
 func (p *playback) lookupID(a *application, localFallback bool) {
+	login, goal := a.past.login, a.settings.values.PastCommentGoal
+	automatic := p.autoFetch && (login == nil || login.fetch != nil && login.checking == nil)
 	p.clearComments()
 	p.autoFetch = false
 	id, offline := p.id, a.settings.values.Offline
@@ -220,6 +223,9 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 			if result.snapshot != nil {
 				p.history.seed = seed
 				a.cache.enqueue(*result.snapshot, p, job, post)
+			}
+			if automatic && login == a.past.login && goal == a.settings.values.PastCommentGoal {
+				p.startHistory(a, automaticHistory)
 			}
 		})
 	}()

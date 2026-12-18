@@ -15,7 +15,7 @@ $staging = Join-Path ([IO.Path]::GetTempPath()) ("Niconeon-package-" + [guid]::N
 New-Item -ItemType Directory -Path $staging | Out-Null
 New-Item -ItemType Directory -Path dist -Force | Out-Null
 
-$tags = 'mygo_nowebview,mygo_noinspector'
+$tags = 'mygo_noinspector'
 $shared = 'github.com/sh4869221b/niconico-mygo-shared'
 $engine = "$shared/mygo"
 $modules = go list -mod=readonly -m all
@@ -24,8 +24,8 @@ if ($LASTEXITCODE -or ($modules -match ' => |^github\.com/(egoist/mygo|sh4869221
     throw 'Expected a tagged shared module without replacements'
 }
 $dependencies = go list -mod=readonly -deps -tags $tags .
-if ($LASTEXITCODE -or ($dependencies -match '/webview2(/|$)')) {
-    throw 'Expected a native-only Windows build'
+if ($LASTEXITCODE -or $dependencies -cnotcontains "$engine/internal/webview2") {
+    throw 'Expected the shared MyGo loader for optional WebView2 login'
 }
 if ($dependencies -cnotcontains $engine -or $dependencies -cnotcontains "$engine/ui" -or
     $dependencies -cnotcontains "$engine/ui/video" -or

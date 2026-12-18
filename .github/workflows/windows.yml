@@ -56,7 +56,7 @@ jobs:
       - name: Compile the Go tests for the extracted EXE once
         id: driver
         run: |
-          go test -c -mod=readonly -trimpath -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -o dist/package.test.exe .
+          go test -c -mod=readonly -trimpath -tags 'mygo_noinspector,niconeon_package_test' -o dist/package.test.exe .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $hash = (Get-FileHash dist/package.test.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" >> $env:GITHUB_OUTPUT
@@ -81,10 +81,12 @@ jobs:
         with:
           go-version-file: go.mod
       - *verify
+      - name: Exercise private login and one-page fetch with synthetic responses
+        run: node --test tools/past_page.test.mjs
       - name: Test player, Media Foundation and Direct3D 11
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
+        run: go test -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
       - name: Vet
-        run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
+        run: go vet -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' ./...
 
   playback:
     needs: package
