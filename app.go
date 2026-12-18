@@ -25,6 +25,7 @@ type application struct {
 	message, title     string
 	settings           appSettings
 	cache              appCommentCache
+	past               pastComments
 	files              commentFileSource
 	posters            appPosters
 	filters            appTextFilters
@@ -109,6 +110,7 @@ func (a *application) close() {
 	}
 	a.finishPanelSave()
 	a.closed = true
+	a.endPastLogin("")
 	a.panel.cancel()
 	if b := a.panel.recycle; b != nil && b.cancel != nil {
 		b.cancel()
@@ -303,6 +305,7 @@ func (a *application) setOffline(offline bool) {
 	}
 	if offline {
 		a.cache.stopWrites()
+		a.endPastLogin("")
 	}
 	a.settings.values.Offline = offline
 	a.invalidateCommentWindow()

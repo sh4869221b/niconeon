@@ -131,6 +131,7 @@ func (a *application) drawSettingsWindow(c *ui.Context) {
 			option(&v.OpenPanelOnEnd, "再生終了時にファイルパネルを開く", v.AutoFullScreen)
 			option(&v.AutoFullScreen, "再生中だけ自動で全画面にする", v.ClosePanelOnStart || v.OpenPanelOnEnd)
 			ui.Text(c, "全画面を解除すると元のパネル表示に戻るため、自動全画面とパネルの自動開閉は併用できません。").FillWidth().Wrap().TextColor(t.TextMuted)
+			a.drawPastSettings(c)
 		})
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Shrink(0).Padding(12, 20).Gap(12).AlignItems(ui.Center).Children(func() {

@@ -28,6 +28,7 @@ type playerSettings struct {
 	ClosePanelOnStart    bool            `json:"closePanelOnStart,omitempty"`
 	OpenPanelOnEnd       bool            `json:"openPanelOnEnd,omitempty"`
 	AutoFullScreen       bool            `json:"autoFullScreen,omitempty"`
+	PastCommentGoal      int             `json:"pastCommentGoal,omitempty"`
 	Offline              bool            `json:"offline,omitempty"`
 }
 
@@ -48,7 +49,7 @@ func (s playerSettings) valid() bool {
 			return false
 		}
 	}
-	return !(s.AutoFullScreen && (s.ClosePanelOnStart || s.OpenPanelOnEnd)) &&
+	return slices.Contains(pastGoals, s.PastCommentGoal) && !(s.AutoFullScreen && (s.ClosePanelOnStart || s.OpenPanelOnEnd)) &&
 		s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
 		slices.Contains(s.RatePresets, s.PlaybackRatePercent) && s.DanmakuFontSize.valid()
 }
@@ -134,7 +135,7 @@ func decodeSettings(data []byte) (playerSettings, error) {
 		return s, errInvalidSettings
 	}
 	s = defaultSettings()
-	var haveVersion, haveVolume, haveRate, haveFontSize bool
+	var haveVersion, haveVolume, haveRate, haveFontSize, haveGoal bool
 	var presets []int
 	flags := map[string]*bool{
 		"offline": &s.Offline, "danmakuHidden": &s.DanmakuHidden, "commentDensityHidden": &s.CommentDensityHidden,
@@ -169,6 +170,8 @@ func decodeSettings(data []byte) (playerSettings, error) {
 			s.VolumePercent, haveVolume = *n, true
 		case key == "playbackRatePercent" && !haveRate:
 			s.PlaybackRatePercent, haveRate = *n, true
+		case key == "pastCommentGoal" && !haveGoal:
+			s.PastCommentGoal, haveGoal = *n, true
 		case key == "danmakuFontSize" && !haveFontSize:
 			s.DanmakuFontSize, haveFontSize = danmakuFontSize(*n), true
 		default:

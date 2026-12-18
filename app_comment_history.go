@@ -20,6 +20,7 @@ const (
 	showHistory historyAction = iota
 	importHistory
 	refreshHistory
+	automaticHistory
 )
 
 func (p *playback) canUseHistory(a *application) bool {
@@ -73,7 +74,25 @@ func (p *playback) startHistory(a *application, action historyAction) {
 	}
 	var seed []timedComment
 	var fetch fetchComments
+	var past pastRequest
 	switch action {
+	case automaticHistory:
+		past.goal = a.settings.values.PastCommentGoal
+		if past.goal == 0 {
+			return
+		}
+		if a.past.guard.isStopped() {
+			p.history.message = past.message(errPastStopped)
+			return
+		}
+		login := a.past.login
+		if login == nil || login.fetch == nil {
+			p.history.message = past.message(errPastLogin)
+			return
+		}
+		seed = p.history.seed
+		past.guard, past.fetch = &a.past.guard, login.fetch
+		p.history.message = fmt.Sprintf("過去コメントを確認中（目標 %d 件・最大 1 ページ）…", past.goal)
 	case importHistory:
 		seed = p.history.seed
 		if seed == nil {
@@ -89,7 +108,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 	id, store, post := p.id, *a.cache.history, a.post
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &commentWrites{}
-	job := &commentJob{history: true, cancel: func() {
+	job := &commentJob{history: true, past: action == automaticHistory, cancel: func() {
 		cancel()
 		// Synchronize only with the final link or rename, like offline mode.
 		session.mu.Lock()
@@ -99,7 +118,14 @@ func (p *playback) startHistory(a *application, action historyAction) {
 	p.pending = job
 	go func() {
 		defer cancel()
-		rows, added, err := store.lookup(ctx, id, seed, fetch, session)
+		var rows []timedComment
+		var added int
+		var err error
+		if action == automaticHistory {
+			rows, err = past.collect(ctx, store, id, seed, session)
+		} else {
+			rows, added, err = store.lookup(ctx, id, seed, fetch, session)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -116,12 +142,21 @@ func (p *playback) startHistory(a *application, action historyAction) {
 			}
 			p.pending = nil
 			if err != nil {
-				p.history.message = historyError(err)
+				if action == automaticHistory {
+					if a.past.guard.isStopped() {
+						a.endPastLogin(errPastStopped.Error())
+					}
+					p.history.message = past.message(err)
+				} else {
+					p.history.message = historyError(err)
+				}
 				return
 			}
 			p.clearComments()
 			p.history.period = period
-			if action != showHistory {
+			if action == automaticHistory {
+				p.history.message = past.message(nil)
+			} else if action != showHistory {
 				p.history.message = fmt.Sprintf("新規 %d 件を追加", added)
 			}
 			p.notice = fmt.Sprintf("コメント履歴 %d 件", len(rows))
