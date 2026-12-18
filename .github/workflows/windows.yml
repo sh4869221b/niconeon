@@ -8,23 +8,35 @@ on:
 permissions:
   contents: read
 
+env:
+  GOWORK: "off"
+  CGO_ENABLED: "0"
+  GOARCH: amd64
+
 jobs:
-  windows:
+  package:
     runs-on: windows-latest
     timeout-minutes: 20
-    env:
-      GOWORK: "off"
-      CGO_ENABLED: "0"
-      GOARCH: amd64
+    outputs:
+      id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+      driver: ${{ steps.driver.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      # The distribution uses -trimpath. Keep its build cache separate
+      # from the normal test build when both populate a new cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Verify dependencies
+          cache-dependency-path: |
+            go.mod
+            go.sum
+      - &verify
+        name: Verify dependencies
         run: |
           go mod download
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -33,28 +45,77 @@ jobs:
           go mod tidy -diff
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git diff --exit-code -- go.mod go.sum
+      - name: Build portable ZIP and SHA-256
+        id: build
+        run: |
+          ./tools/package.ps1
+          $hash = (Get-FileHash dist/NiconeonMyGo-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      # Reuse the trimmed build cache. Only the test driver needs the
+      # extra tag. It must never become part of the portable ZIP.
+      - name: Compile the Go tests for the extracted EXE once
+        id: driver
+        run: |
+          go test -c -mod=readonly -trimpath -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -o dist/package.test.exe .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash dist/package.test.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - name: Share this build with the isolated desktops
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-ci-inputs-${{ github.run_attempt }}
+          path: |
+            dist/NiconeonMyGo-win-x64.zip
+            dist/SHA256SUMS.txt
+            dist/package.test.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  player:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - *verify
       - name: Test player, Media Foundation and Direct3D 11
         run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
       - name: Vet
         run: go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
-      - name: Build portable ZIP and SHA-256
-        run: ./tools/package.ps1
-      - name: Check package identity, licenses and local diagnostics in the extracted EXE
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedDiagnostics$' .
-      - name: Save package information and license views
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+
+  playback:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Package-information
-          path: dist/about/*.png
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Test Recycle Bin and restore with the extracted EXE
-        run: ./tools/recycle-smoke.ps1
-      - name: Test playback rate across extracted EXE restarts
-        run: ./tools/rate-smoke.ps1
-      - name: Test the extracted EXE
-        run: ./tools/smoke.ps1
+          artifact-ids: ${{ needs.package.outputs.id || 'missing' }}
+          digest-mismatch: error
+          path: dist
+      - &checksum
+        name: Match the builder's ZIP and checksum file
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.package.outputs.sha256 }}
+          DRIVER: ${{ needs.package.outputs.driver }}
+        run: |
+          $name = 'NiconeonMyGo-win-x64.zip'
+          $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = Get-Content -Raw dist/SHA256SUMS.txt
+          if ($hash -cne $env:EXPECTED -or $manifest.TrimEnd("`r", "`n") -cne "$hash  $name") {
+              throw 'Expected the exact ZIP and SHA256SUMS.txt from the package job'
+          }
+          if ((Get-FileHash dist/package.test.exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DRIVER) {
+              throw 'Unexpected packaged test driver'
+          }
+          Write-Host "$hash  $name"
+      - run: ./tools/smoke.ps1 -Suite Playback
       - name: Save synthetic file panel restart snapshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -62,22 +123,38 @@ jobs:
           path: dist/panel-restore/
           if-no-files-found: error
           retention-days: 7
-      - name: Test isolated settings in the extracted EXE
-        run: ./tools/settings-smoke.ps1
-      - name: Test regex filters, failed writes and cached playback in the extracted EXE
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedTextFilters$' .
-      - name: Test public comment storage across extracted EXE restarts
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedCommentCache$' .
-      - name: Test offline playback and guest cancellation in the extracted EXE
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedOffline$' .
-      - name: Test trial profiles and rejected startup paths in the extracted EXE
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedProfile$' .
-      - name: Test local poster blocking, profiles and legacy comments in the extracted EXE
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedPosters$' .
-      # Keep the original desktop and Shell state for all of the checks
-      # above. The last UI test temporarily changes resolution and scale.
-      - name: Check player controls in the extracted EXE at 100% and 150%
-        run: ./tools/player-icons-smoke.ps1
+
+  files:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      - run: ./tools/smoke.ps1 -Suite Files
+
+  rate:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      - run: ./tools/rate-smoke.ps1
+
+  controls:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      - run: ./tools/recycle-smoke.ps1
+      # This last test temporarily changes resolution and scale.
+      - run: ./tools/player-icons-smoke.ps1
       - name: Save synthetic player views
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -86,6 +163,86 @@ jobs:
           path: dist/player-controls/*.png
           if-no-files-found: warn
           retention-days: 14
+
+  diagnostics:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      # about-smoke.ps1 checks the shipped EXE using go version -m.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: ./tools/test-package.ps1 -Tests Diagnostics
+      - name: Save package information and license views
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Package-information
+          path: dist/about/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - run: ./tools/test-package.ps1 -Tests TextFilters,Profile
+
+  comments:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      - run: ./tools/test-package.ps1 -Tests CommentCache
+
+  posters:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      - run: ./tools/test-package.ps1 -Tests Posters
+
+  offline:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      - run: ./tools/test-package.ps1 -Tests Offline
+      - run: ./tools/settings-smoke.ps1
+
+  local-comments:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *download
+      - *checksum
+      - run: ./tools/test-package.ps1 -Tests CommentFiles
+
+  # Keep the original check and only publish the tested bytes after every
+  # required job succeeded. A skipped dependency must fail this check.
+  windows:
+    if: always()
+    needs: [package, player, playback, files, rate, controls, diagnostics, comments, posters, offline, local-comments]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all Windows checks
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length == 11 and all(. == "success")' <<< "$RESULTS"
+      - *download
+      - *checksum
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NiconeonMyGo-win-x64

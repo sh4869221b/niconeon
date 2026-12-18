@@ -12,7 +12,10 @@ import (
 
 // Exercise the unmodified EXE through the native dialog. A differently
 // colored cached row makes accidental fallback and any write observable.
-func testPackagedCommentFiles(t *testing.T) {
+func TestWindowsPackagedCommentFiles(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatal("requires an isolated GitHub-hosted Windows runner")
+	}
 	for _, mode := range []string{"density", "densityRetry", "window", "sidecar", "retry", "playback", "limits", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			base, config := commentCache(t.TempDir()), t.TempDir()

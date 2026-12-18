@@ -178,5 +178,3 @@ function Test-PackagedFolders {
         $app.Dispose()
     }
 }
-
-Test-PackagedFolders

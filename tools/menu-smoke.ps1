@@ -155,5 +155,3 @@ function Test-PackagedMenu {
         $app.Dispose()
     }
 }
-
-Test-PackagedMenu
