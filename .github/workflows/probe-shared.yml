@@ -46,7 +46,7 @@ jobs:
           foreach ($source in 'published','candidate','candidate','published','candidate','published','published','candidate') {
             Write-Host "PROBE $source"
             Push-Location $source
-            ./video.test.exe -test.v -test.run '^TestWindowsPlayback$/^${{ matrix.fixture }}\.mp4$'
+            ./video.test.exe '-test.v' '-test.run' '^TestWindowsPlayback$/^${{ matrix.fixture }}\.mp4$'
             if ($LASTEXITCODE) { $errors++ }
             Pop-Location
           }
