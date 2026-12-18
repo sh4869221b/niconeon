@@ -3,11 +3,12 @@
 param([Parameter(Mandatory)][string[]]$Tests)
 
 $ErrorActionPreference = 'Stop'
-$tags = 'mygo_nowebview,mygo_noinspector,niconeon_package_test'
 foreach ($test in $Tests) {
     $name = "TestWindowsPackaged$test"
     $pattern = [regex]::Escape($name)
-    go test -mod=readonly -tags $tags -count=1 -v -run "^$pattern`$" . | Tee-Object -Variable log
+    # Run from the repo root in a fresh process with go test's timeout.
+    ./dist/package.test.exe '-test.count=1' '-test.v' '-test.timeout=10m' "-test.run=^$pattern`$" |
+        Tee-Object -Variable log
     if ($LASTEXITCODE -or !($log -cmatch "^--- PASS: $pattern ")) {
         throw "$name did not pass"
     }
