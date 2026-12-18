@@ -1,0 +1,44 @@
+name: Check the original v0.1.16 Windows ZIP on x64 and ARM64
+on:
+  push:
+    branches: ['verify/windows-niconeon-0.1.16-50226421300']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: windows-latest, passes: 2}
+          - {image: windows-11-arm, passes: 4}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: d9302f6f29b582fa94a5fe7047fb64d335bf190b
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50226421300
+          artifact-ids: 17196450338
+          digest-mismatch: error
+          path: dist
+      - name: Verify the main CI ZIP, EXE and source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'dist/NiconeonMyGo-win-x64.zip'
+          if ((Get-FileHash $zip).Hash -ne 'fe05b0090545b977b8d2c2146db824c95c0aa579da2a503a9f2b1706db1b42f2') { throw 'Wrong ZIP' }
+          if ((git rev-parse HEAD) -cne 'd9302f6f29b582fa94a5fe7047fb64d335bf190b' -or (Get-Content VERSION) -cne '0.1.16') { throw 'Wrong source' }
+          Expand-Archive -Path $zip -DestinationPath dist/check
+          if ((Get-Content dist/check/SOURCE.txt) -cne 'd9302f6f29b582fa94a5fe7047fb64d335bf190b') { throw 'Wrong ZIP source' }
+          $exe = (Get-FileHash dist/check/NiconeonMyGo.exe).Hash
+          if ($exe -ne '200308845ee48653c94e7c74f68621cd7820f6eef6df053235e407284372e365') { throw 'Wrong EXE' }
+          Write-Host "PLAYER-SHA $exe"
+      - name: Verify video and clock progress on first launch
+        run: |
+          ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }} 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
