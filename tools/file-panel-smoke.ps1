@@ -288,8 +288,6 @@ function Test-PackagedFilePanel {
     }
 }
 
-Test-PackagedFilePanel
-
 function Test-AutomaticDisplay([bool]$Full) {
     $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir "automatic-display-$Full"
     $config = Join-Path $env:APPDATA 'NiconeonMyGo'
@@ -336,6 +334,3 @@ function Test-AutomaticDisplay([bool]$Full) {
         $app.Dispose()
     }
 }
-
-Test-AutomaticDisplay $false
-Test-AutomaticDisplay $true

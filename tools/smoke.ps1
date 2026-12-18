@@ -1,5 +1,8 @@
 # This test runs only on an isolated GitHub-hosted Windows runner.
-param([switch]$PrepareOnly)
+param(
+    [switch]$PrepareOnly,
+    [ValidateSet('All', 'Playback', 'Files')][string]$Suite = 'All'
+)
 
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -717,7 +720,12 @@ if ($PrepareOnly) { return } # rate-smoke.ps1 reuses this EXE, the fixtures and 
 $profileDir = Join-Path $folder 'profile'
 $panelClip = Join-Path $folder 'sync.mp4'
 
-foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
+# The restored session needs the demo profile. The file panel and list
+# playback need the audio endpoint decision made by the bundled session.
+$modes = @()
+if ($Suite -in 'All', 'Playback') { $modes += 'picker', 'local', 'demo', 'restored' }
+if ($Suite -in 'All', 'Files') { $modes += 'bundled' }
+foreach ($mode in $modes) {
     # Reopen only the demo's isolated profile after the previous EXE exits.
     $profileName = if ($mode -eq 'restored') { 'demo' } else { $mode }
     $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir $profileName
@@ -854,11 +862,24 @@ foreach ($mode in @('picker', 'local', 'demo', 'restored', 'bundled')) {
     }
 }
 if (Test-Path "$profileDir/*/NiconicoDesktopMyGo") { throw 'Unexpected legacy profile' }
-if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequested save in local playback' }
 
+# Both suites use the menu, panel and folder helpers. With no -Suite
+# argument run the original sequence on a single desktop.
 . "$PSScriptRoot/menu-smoke.ps1"
 . "$PSScriptRoot/file-panel-smoke.ps1"
 . "$PSScriptRoot/folder-smoke.ps1"
-. "$PSScriptRoot/file-playback-smoke.ps1"
-. "$PSScriptRoot/panel-restore-smoke.ps1"
-. "$PSScriptRoot/font-size-smoke.ps1"
+if ($Suite -in 'All', 'Playback') {
+    if (Test-Path "$profileDir/local/NiconeonMyGo/settings.json") { throw 'Unrequested save in local playback' }
+    Test-PackagedMenu
+}
+if ($Suite -in 'All', 'Files') { Test-PackagedFilePanel }
+if ($Suite -in 'All', 'Playback') {
+    Test-AutomaticDisplay $false
+    Test-AutomaticDisplay $true
+    Test-PackagedFolders
+}
+if ($Suite -in 'All', 'Files') { . "$PSScriptRoot/file-playback-smoke.ps1" }
+if ($Suite -in 'All', 'Playback') {
+    . "$PSScriptRoot/panel-restore-smoke.ps1"
+    . "$PSScriptRoot/font-size-smoke.ps1"
+}

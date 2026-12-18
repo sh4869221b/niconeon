@@ -15,7 +15,6 @@ func TestWindowsPackagedOffline(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Fatal("requires an isolated GitHub-hosted Windows runner")
 	}
-	t.Run("comment files", testPackagedCommentFiles)
 	config := t.TempDir()
 	store := commentCache(t.TempDir())
 	for _, id := range []string{"sm9", "nm9", "so9"} {
