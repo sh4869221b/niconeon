@@ -86,7 +86,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 			return
 		}
 		login := a.past.login
-		if login == nil || login.fetch == nil {
+		if login == nil || login.fetch == nil || login.checking != nil {
 			p.history.message = past.message(errPastLogin)
 			return
 		}
@@ -144,7 +144,11 @@ func (p *playback) startHistory(a *application, action historyAction) {
 			if err != nil {
 				if action == automaticHistory {
 					if a.past.guard.isStopped() {
-						a.endPastLogin(errPastStopped.Error())
+						if err == errPastLogin {
+							a.endPastLogin(errPastLogin)
+						} else {
+							a.endPastLogin(errPastStopped)
+						}
 					}
 					p.history.message = past.message(err)
 				} else {
@@ -156,6 +160,10 @@ func (p *playback) startHistory(a *application, action historyAction) {
 			p.history.period = period
 			if action == automaticHistory {
 				p.history.message = past.message(nil)
+				if past.added > 0 {
+					a.past.status = "ログイン済み。過去コメントの取得時に確認しました。"
+					a.loginChanged()
+				}
 			} else if action != showHistory {
 				p.history.message = fmt.Sprintf("新規 %d 件を追加", added)
 			}

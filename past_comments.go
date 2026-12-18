@@ -14,12 +14,6 @@ var pastGoals = []int{0, 100, 300, 500}
 
 type pastFetch func(context.Context, string, int64) (fetchedComments, error)
 
-type pastComments struct {
-	login  *pastLogin
-	status string
-	guard  pastGuard
-}
-
 var (
 	errPastLogin   = errors.New("ログインを確認できません。設定で状態を確認してください")
 	errPastLimit   = errors.New("通信制限（429）のため自動取得を停止しました")

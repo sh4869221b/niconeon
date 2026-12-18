@@ -14,6 +14,10 @@ function Test-SettingsWindow {
             $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player HWND'
             $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
             Wait-ForControl { Find-NamedElement $window '同期デモ（合成コメント・通信なし）' } 'demo' | Out-Null
+            $loginState = Wait-ForControl { Find-NamedElement $window '未ログイン' } 'passive login state'
+            if ($loginState.Current.IsKeyboardFocusable -or (Find-NamedElement $window 'ニコニコ公式ログイン')) {
+                throw 'Login must not be actionable in the player'
+            }
             $playerBounds = $window.Current.BoundingRectangle
             if (!$restart) {
                 # Use the actual pointer on the video and on the menu item.
@@ -25,6 +29,7 @@ function Test-SettingsWindow {
                 $first = Wait-PlayerWindow '設定'
                 $editor = [Windows.Automation.AutomationElement]::FromHandle($first)
                 Wait-ForControl { if ((Find-NamedElement $editor '弾幕を表示').Current.HasKeyboardFocus) { $true } } 'initial focus' | Out-Null
+                Wait-ForControl { Find-NamedElement $editor 'ニコニコ公式ログイン' } 'login action in settings only' | Out-Null
                 [PresetKeys]::Press($app.Id, $first, 'M')
                 [PresetKeys]::Press($app.Id, $first, 'F11')
                 $field = (Find-NamedElement $editor '標準文字サイズ').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)

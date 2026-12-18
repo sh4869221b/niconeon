@@ -174,7 +174,7 @@ func TestPastCancel(t *testing.T) {
 			case "off":
 				a.setPastGoal(0)
 			case "logout":
-				a.endPastLogin("")
+				a.endPastLogin(nil)
 			case "close":
 				a.close()
 			}
@@ -346,5 +346,84 @@ func TestPastBrowserBoundary(t *testing.T) {
 	})
 	if _, err := eval.request(ctx, "sm9", 100, posterKey{}); !errors.Is(err, context.Canceled) || calls != 2 {
 		t.Fatal("cancel")
+	}
+}
+
+func TestPastLoginEventsNoPolling(t *testing.T) {
+	a, updates, _ := pastPlayer(t)
+	a.setPastGoal(300) // saved setting alone cannot prove login
+	p := a.replace(testStream(t), "sm9.mp4", false)
+	player := ui.NewTester(a.draw, 800, 500)
+	waitFor(t, updates)()
+	assertLabel := func(label string) {
+		t.Helper()
+		player.Frame()
+		id, ok := player.Access("sm9")
+		status, found := player.AccessByRole(ui.RoleStatus, label)
+		if !ok || !found || status.Focusable || status.Bounds.X <= id.Bounds.X || status.Bounds.Y >= id.Bounds.Y+id.Bounds.H ||
+			player.HasText("ニコニコ公式ログイン") || player.HasText("ログイン状態を再確認") {
+			t.Fatalf("missing passive status next to ID: %q / %+v", player.Texts(), status)
+		}
+	}
+	assertLabel("未ログイン")
+	calls := 0
+	next := "ready"
+	s := &pastLogin{eval: func(_ context.Context, code string) (any, error) {
+		calls++
+		if !strings.Contains(code, `("",0,"niconeon_`) {
+			t.Error("unexpected media request")
+		}
+		return next, nil
+	}}
+	a.past.login = s
+	assertLabel("ログイン操作中")
+	a.checkPastLogin(s)
+	assertLabel("ログイン確認中…")
+	waitFor(t, updates)()
+	assertLabel("ログイン済み")
+	chooseMenu(t, player, "設定")
+	editor := ui.NewTester(a.drawSettingsWindow, 640, 1000)
+	for range 8 {
+		player.Advance(10 * time.Minute)
+		player.Frame()
+		editor.Frame()
+	}
+	if calls != 1 || p.pending != nil {
+		t.Fatal("redraw or elapsed time polled login")
+	}
+	next = "network"
+	click(t, editor, "ログイン状態を再確認")
+	assertLabel("ログイン確認中…")
+	waitFor(t, updates)()
+	assertLabel("ログイン状態不明")
+	if a.past.login != nil || calls != 2 {
+		t.Fatal("automatically reopened or polled login")
+	}
+	a.endPastLogin(nil)
+	assertLabel("未ログイン")
+}
+
+func TestPastStaleLoginAndExpiredWatch(t *testing.T) {
+	a, updates, _ := pastPlayer(t)
+	s := &pastLogin{eval: func(context.Context, string) (any, error) { return "ready", nil }}
+	a.past.login = s
+	a.checkPastLogin(s)
+	stale := waitFor(t, updates)
+	a.endPastLogin(nil)
+	stale()
+	if a.past.login != nil || a.loginLabel() != "未ログイン" {
+		t.Fatal("late login restored a closed session")
+	}
+	a.setPastGoal(100)
+	a.past.login = &pastLogin{fetch: func(context.Context, string, int64) (fetchedComments, error) {
+		return fetchedComments{}, errPastLogin
+	}}
+	p := a.replace(testStream(t), "sm9.mp4", false)
+	player := ui.NewTester(a.draw, 800, 500)
+	waitFor(t, updates)()
+	waitFor(t, updates)()
+	player.Frame()
+	if !player.HasText("未ログイン") || a.past.login != nil || !a.past.guard.isStopped() || len(p.cues) != 1 || !p.stream.Playing() {
+		t.Fatal("expired signed watch retained login, reopened the prompt or interrupted playback")
 	}
 }

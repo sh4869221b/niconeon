@@ -54,6 +54,7 @@ func newApplication() *application {
 		settings: appSettings{values: values}, volume: values.volume(),
 		openVideo: video.Open, fetch: commentSource{}.fetch,
 		panel: filePanel{width: defaultPanelWidth},
+		past:  pastComments{loadLogin: (*mygo.Page).LoadURL},
 	}
 }
 
@@ -110,7 +111,7 @@ func (a *application) close() {
 	}
 	a.finishPanelSave()
 	a.closed = true
-	a.endPastLogin("")
+	a.endPastLogin(nil)
 	a.panel.cancel()
 	if b := a.panel.recycle; b != nil && b.cancel != nil {
 		b.cancel()
@@ -305,7 +306,7 @@ func (a *application) setOffline(offline bool) {
 	}
 	if offline {
 		a.cache.stopWrites()
-		a.endPastLogin("")
+		a.endPastLogin(nil)
 	}
 	a.settings.values.Offline = offline
 	a.invalidateCommentWindow()
@@ -622,6 +623,7 @@ func (a *application) drawCommentStatus(c *ui.Context, p *playback) {
 		if p.id != "" {
 			ui.Text(c, p.id).Bold()
 		}
+		ui.Text(c, a.loginLabel()).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted)
 		if p.savedNotice != "" {
 			ui.Text(c, p.savedNotice).Role(ui.RoleStatus).Bold()
 		}

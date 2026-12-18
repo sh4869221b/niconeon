@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"slices"
@@ -13,12 +14,50 @@ import (
 
 const pastGoalLabel = "過去コメントを指定件数まで自動取得"
 
+type pastComments struct {
+	loadLogin func(*mygo.Page, string) error
+	unknown   bool
+	login     *pastLogin
+	status    string
+	guard     pastGuard
+}
+
 type pastLogin struct {
 	win          *mygo.Window
 	view         *mygo.WebView
 	host, status string
 	checking     context.CancelFunc
 	fetch        pastFetch
+	eval         pastEval
+}
+
+// The row renders the last event, never a request. Only a checked private
+// page can be signed in. A persisted goal carries no account state.
+func (a *application) loginLabel() string {
+	s := a.past.login
+	switch {
+	case s == nil && a.past.unknown:
+		return "ログイン状態不明"
+	case s == nil:
+		return "未ログイン"
+	case s.checking != nil:
+		return "ログイン確認中…"
+	case s.fetch == nil:
+		return "ログイン操作中"
+	default:
+		return "ログイン済み"
+	}
+}
+
+func (a *application) loginChanged() {
+	if a.closed {
+		return
+	}
+	a.invalidateSettingsWindow()
+	a.invalidateCommentWindow()
+	if a.win != nil {
+		a.win.Invalidate()
+	}
 }
 
 func (a *application) drawPastSettings(c *ui.Context) {
@@ -33,33 +72,37 @@ func (a *application) drawPastSettings(c *ui.Context) {
 				c.Invalidate()
 			}
 		}
-		if a.settings.values.PastCommentGoal == 0 || a.settings.values.Offline || a.cache.history == nil {
+		if a.settings.values.Offline || a.cache.history == nil {
 			return
 		}
 		if a.past.login == nil {
 			if !a.past.guard.isStopped() && ui.Button(c, "ニコニコ公式ログイン").Clicked() && a.win != nil {
 				a.win.Update(a.openPastLogin)
 			}
-		} else if ui.Button(c, "一時ログインを終了").Clicked() {
-			a.endPastLogin("")
+			return
+		}
+		s := a.past.login
+		if s.fetch != nil && s.checking == nil && ui.Button(c, "ログイン状態を再確認").Clicked() {
+			a.checkPastLogin(s)
+		}
+		if ui.Button(c, "一時ログインを終了").Clicked() {
+			a.endPastLogin(nil)
 			c.Invalidate()
 		}
 	})
-	ui.Text(c, "ログイン後に開く動画が対象です。通常分より前の投稿を最大 1 ページ取得し、履歴に保存します。進捗と中止はコメント一覧から操作できます。").FillWidth().Wrap().TextColor(c.Theme().TextMuted)
-	if a.settings.values.PastCommentGoal != 0 {
-		state := a.past.status
-		switch {
-		case a.settings.values.Offline:
-			state = "オフライン中はログインも自動取得も行いません。"
-		case a.cache.history == nil:
-			state = "このプロファイルでは履歴を保存できません。"
-		case a.past.guard.isStopped():
-			state = errPastStopped.Error()
-		case state == "":
-			state = "未ログイン。公式サイトを WebView2 の一時セッションで開きます。"
-		}
-		ui.Text(c, state).Role(ui.RoleStatus).FillWidth().Wrap()
+	ui.Text(c, "目標を選び、ログイン後に開く動画が対象です。通常分より前の投稿を最大 1 ページ取得し、履歴に保存します。進捗と中止はコメント一覧から操作できます。").FillWidth().Wrap().TextColor(c.Theme().TextMuted)
+	state := a.past.status
+	switch {
+	case a.settings.values.Offline:
+		state = "オフライン中はログインも自動取得も行いません。"
+	case a.cache.history == nil:
+		state = "このプロファイルでは履歴を保存できません。"
+	case a.past.guard.isStopped():
+		state = errPastStopped.Error()
+	case state == "":
+		state = "未ログイン。公式サイトを WebView2 の一時セッションで開きます。"
 	}
+	ui.Text(c, state).Role(ui.RoleStatus).FillWidth().Wrap()
 }
 
 func (a *application) cancelPast() {
@@ -77,14 +120,19 @@ func (a *application) setPastGoal(n int) {
 	a.cancelPast()
 	a.settings.values.PastCommentGoal = n
 	if n == 0 {
-		a.endPastLogin("")
+		a.endPastLogin(nil)
 	}
 	a.saveSettings(a.settings.values)
 }
 
-func (a *application) endPastLogin(message string) {
+func (a *application) endPastLogin(reason error) {
+	var message string
+	if reason != nil {
+		message = reason.Error()
+	}
 	s := a.past.login
 	a.past.login, a.past.status = nil, message
+	a.past.unknown = reason != nil && reason != errPastLogin
 	a.cancelPast()
 	if s != nil {
 		if s.checking != nil {
@@ -94,7 +142,7 @@ func (a *application) endPastLogin(message string) {
 			s.win.Update(s.win.Destroy)
 		}
 	}
-	a.invalidateSettingsWindow()
+	a.loginChanged()
 }
 
 // Allow the first-party account flow and the official top page only.
@@ -111,37 +159,38 @@ func pastLoginHost(raw string) string {
 }
 
 func (a *application) openPastLogin() {
-	if a.closed || a.win == nil || a.settings.values.Offline || a.settings.values.PastCommentGoal == 0 ||
+	if a.closed || a.win == nil || a.settings.values.Offline ||
 		a.past.login != nil || a.past.guard.isStopped() || a.cache.history == nil {
 		return
 	}
 	for _, name := range []string{"WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"} {
 		if os.Getenv(name) != "" {
-			a.endPastLogin("WebView2 の外部設定があるため一時ログインを開始できません。")
+			a.endPastLogin(errors.New("WebView2 の外部設定があるため一時ログインを開始できません。"))
 			return
 		}
 	}
 	s := &pastLogin{status: "公式ページを開いています…"}
 	a.past.login, a.past.status = s, "公式ログイン画面でログインを完了してください。"
-	a.invalidateSettingsWindow()
+	a.loginChanged()
 	s.win = mygo.NewWindow(mygo.WindowOptions{
 		Title: "ニコニコ公式ログイン | " + appName, Parent: a.win, Width: 960, Height: 740, MinWidth: 580, MinHeight: 400,
 		Content: ui.View(func(c *ui.Context) { a.drawPastLogin(c, s) }),
 	})
 	s.win.OnClosed(func() {
 		if a.past.login == s {
-			a.endPastLogin("")
+			a.endPastLogin(nil)
 		}
 	})
 	v, err := s.win.NewWebView(mygo.WebViewOptions{Page: mygo.PageOptions{
 		Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, ZoomControl: true,
 	}})
 	if err != nil {
-		a.endPastLogin("一時ログインを開始できません。WebView2 Runtime を確認してください。")
+		a.endPastLogin(errors.New("一時ログインを開始できません。WebView2 Runtime を確認してください。"))
 		return
 	}
 	s.view = v
 	page := v.Page()
+	s.eval = page.EvalContext
 	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	page.OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
@@ -167,11 +216,11 @@ func (a *application) openPastLogin() {
 	})
 	page.OnRenderProcessGone(func(string) {
 		if a.past.login == s {
-			a.endPastLogin("WebView2 が終了しました。")
+			a.endPastLogin(errors.New("WebView2 が終了しました。"))
 		}
 	})
-	if page.LoadURL("https://account.nicovideo.jp/login") != nil {
-		a.endPastLogin("公式ログイン画面を開けませんでした。")
+	if a.past.loadLogin(page, "https://account.nicovideo.jp/login") != nil {
+		a.endPastLogin(errors.New("公式ログイン画面を開けませんでした。"))
 	}
 }
 
@@ -190,11 +239,11 @@ func (a *application) drawPastLogin(c *ui.Context, s *pastLogin) {
 				s.host = ""
 				s.win.Update(func() {
 					if a.past.login == s && s.view.Page().LoadURL(watchHome) != nil {
-						a.endPastLogin("公式トップを開けませんでした。")
+						a.endPastLogin(errors.New("公式トップを開けませんでした。"))
 					}
 				})
 			}
-			if s.host == "www.nicovideo.jp" && ui.Button(c, "ログインを確認して自動取得を有効にする").Clicked() {
+			if s.host == "www.nicovideo.jp" && ui.Button(c, "ログインを確認して閉じる").Clicked() {
 				a.checkPastLogin(s)
 			}
 		})
@@ -205,10 +254,24 @@ func (a *application) drawPastLogin(c *ui.Context, s *pastLogin) {
 }
 
 func (a *application) checkPastLogin(s *pastLogin) {
+	if a.closed || a.settings.values.Offline || s != a.past.login || s.checking != nil || s.eval == nil || a.past.guard.isStopped() {
+		return
+	}
+	// Do not race a signed watch with an explicit recheck. The watch
+	// itself provides fresher evidence and can close this very session.
+	if p := a.current; p != nil && p.pending != nil && p.pending.past {
+		a.past.status = "過去コメントの取得中です。完了後に再確認できます。"
+		a.invalidateSettingsWindow()
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
 	s.checking, s.status = cancel, "ログイン状態を確認中…"
-	s.win.Invalidate()
-	eval := pastEval(s.view.Page().EvalContext)
+	a.past.status = s.status
+	a.loginChanged()
+	if s.win != nil {
+		s.win.Invalidate()
+	}
+	eval := s.eval
 	key, post := a.cache.history.access.key, a.post
 	go func() {
 		defer cancel()
@@ -222,15 +285,21 @@ func (a *application) checkPastLogin(s *pastLogin) {
 				if err == errPastLimit {
 					a.past.guard.stop()
 				}
-				a.endPastLogin(errPastLogin.Error())
+				if err == errPastLogin {
+					a.endPastLogin(errPastLogin)
+				} else {
+					a.endPastLogin(errors.New("ログイン状態を確認できなかったため、一時セッションを閉じました。"))
+				}
 				return
 			}
 			s.fetch = func(ctx context.Context, id string, before int64) (fetchedComments, error) {
 				return eval.request(ctx, id, before, key)
 			}
-			a.past.status = "ログイン済み。次の動画から自動取得します。"
-			s.win.Hide()
-			a.invalidateSettingsWindow()
+			a.past.status = "ログイン済み。状態は確認時と取得時に更新します。"
+			if s.win != nil {
+				s.win.Hide()
+			}
+			a.loginChanged()
 		})
 	}()
 }

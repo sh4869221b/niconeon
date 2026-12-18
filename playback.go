@@ -151,8 +151,8 @@ func (p *playback) loadComments(a *application) {
 // A mode change invalidates the job even on an offline → online round trip
 // for the same ID. Workers never consult mutable player or settings state.
 func (p *playback) lookupID(a *application, localFallback bool) {
-	automatic := p.autoFetch
 	login, goal := a.past.login, a.settings.values.PastCommentGoal
+	automatic := p.autoFetch && (login == nil || login.fetch != nil && login.checking == nil)
 	p.clearComments()
 	p.autoFetch = false
 	id, offline := p.id, a.settings.values.Offline
