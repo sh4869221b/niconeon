@@ -1,6 +1,6 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import "github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 
 // Original 24-unit symbols. Parse once, and let MyGo rasterize at the
 // window's DPI using the control's foreground (including dark themes).

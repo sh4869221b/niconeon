@@ -286,10 +286,14 @@ Go 標準の正規表現を 32 件まで、1 件につき 128 文字まで登録
 
 配布用ビルドは `mygo_nowebview` と `mygo_noinspector` を指定して WebView2 ローダーと UI インスペクターを除外します。Go 1.27.5、Windows x64、PowerShell 7 を使用します。MyGo の固定先と流用範囲、第三者ライセンスは [NOTICES.md](NOTICES.md) に記載しています。
 
+MyGo の更新は [niconico-mygo-shared](https://github.com/sh4869221b/niconico-mygo-shared) で行います。このリポジトリでは `go.mod` の共有モジュールのタグを更新し、`go mod tidy` 後に Windows で確認します。配布時は `replace` を使いません。弾幕の配置、投稿者の照合、コメント履歴の保存条件は Niconeon が管理します。
+
 配布用 ZIP はクリーンなチェックアウトから作ります。公開する版は先に `VERSION` を更新して確定し、`tools/package.ps1` で版と Git HEAD を EXE に埋め込みます。同じ HEAD が `SOURCE.txt` に入ります。公開時はそのコミットの CI 成果物を使い、タグと ZIP 名の版を `VERSION` に合わせます。通常の `go build` は「開発ビルド」と表示します。
 
 ```powershell
 $env:CGO_ENABLED = '0'
+$env:GOWORK = 'off'
+go mod verify
 go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
 go vet -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' ./...
 ./tools/package.ps1

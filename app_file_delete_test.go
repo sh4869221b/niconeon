@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 func TestFileDeleteScopeAndCancel(t *testing.T) {

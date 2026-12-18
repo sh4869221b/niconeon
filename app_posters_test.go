@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 const posterRows = `{"body":"FIRST","vposMs":0,"commands":["ue","yellow","big"],"userId":"` + testAccount + `"},

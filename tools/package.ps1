@@ -16,17 +16,23 @@ New-Item -ItemType Directory -Path $staging | Out-Null
 New-Item -ItemType Directory -Path dist -Force | Out-Null
 
 $tags = 'mygo_nowebview,mygo_noinspector'
-$dependencies = go list -mod=readonly -deps -tags $tags -f '{{.Name}} {{.ImportPath}}' .
+$shared = 'github.com/sh4869221b/niconico-mygo-shared'
+$engine = "$shared/mygo"
+$module = go mod edit -json | ConvertFrom-Json
+if ($LASTEXITCODE -or $module.Replace -or
+    ($module.Require | Where-Object Path -CEQ $shared).Version -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+    throw 'Expected a tagged shared module without replacements'
+}
+$dependencies = go list -mod=readonly -deps -tags $tags .
 if ($LASTEXITCODE -or ($dependencies -match '/webview2(/|$)')) {
     throw 'Expected a native-only Windows build'
 }
-# Use the import path, not the module download location, for -X.
-$engines = @($dependencies -cmatch '^mygo ' -creplace '^mygo ', '')
-if ($engines.Count -ne 1 -or $dependencies -cnotcontains "ui $($engines[0])/ui" -or
-    $dependencies -cnotcontains "video $($engines[0])/ui/video") {
-    throw 'Expected one MyGo engine for the app, UI and video'
+if ($dependencies -cnotcontains $engine -or $dependencies -cnotcontains "$engine/ui" -or
+    $dependencies -cnotcontains "$engine/ui/video" -or
+    ($dependencies | Where-Object { $_ -cmatch '/mygo(/|$)' -and $_ -cne $engine -and $_ -cnotlike "$engine/*" })) {
+    throw 'Expected one shared MyGo engine for the app, UI and video'
 }
-$flags = "-s -w -H windowsgui -X $($engines[0]).production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
+$flags = "-s -w -H windowsgui -X ${engine}.production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
 go test -mod=readonly -trimpath -buildvcs=false -tags "$tags,niconeon_production_test" -ldflags $flags -count=1 -run '^TestWindowsProduction$' .
 if ($LASTEXITCODE) { throw 'MyGo production check failed' }
 go build -mod=readonly -trimpath -buildvcs=false -tags $tags -ldflags $flags -o "$staging/NiconeonMyGo.exe" .

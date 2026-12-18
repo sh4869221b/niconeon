@@ -5,7 +5,7 @@ package main
 import (
 	"testing"
 
-	"github.com/egoist/mygo"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo"
 )
 
 // A stale -X path is silently ignored by the Go linker. Exercise the

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 // The worker can ask the UI thread to close this specific player, once.
