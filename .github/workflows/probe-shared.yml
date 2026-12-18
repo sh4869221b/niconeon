@@ -1,4 +1,4 @@
-name: Diagnose the live rate transition in both players
+name: Verify the merged Niconeon 0.1.14 EXE and diagnostic copy
 on:
   push:
     branches: [verify/shared-niconeon]
@@ -9,45 +9,32 @@ env:
   CGO_ENABLED: '0'
   GOARCH: amd64
 jobs:
-  video:
+  verify:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [silent, sync]
-    runs-on: windows-latest
-    timeout-minutes: 12
+        include:
+          - {image: windows-latest, passes: 2}
+          - {image: windows-11-arm, passes: 4}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          path: candidate
-          ref: 9ffff41484f5ba91916287e64b1d6e3aab87fe2b
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          path: published
-          ref: 3d405f4c1cf9226c0233454af3f46c87087225c5
+          ref: c23cb5e74773a91b413b6c7db150f64566a16062
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version-file: candidate/go.mod
+          go-version-file: go.mod
           cache: false
-      - name: Log start and end media markers for the existing 800 ms test
-        shell: pwsh
+      - run: |
+          ./tools/package.ps1
+          Expand-Archive -Path dist/NiconeonMyGo-win-x64.zip -DestinationPath dist/check
+          Write-Host "PLAYER-SHA $((Get-FileHash dist/check/NiconeonMyGo.exe).Hash)"
+      - name: Repeat the complete diagnostic checks with clean profiles
+        if: matrix.image == 'windows-latest'
+        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=3 -v -run '^TestWindowsPackagedDiagnostics$' .
+      - name: Verify video and clock progress on first launch
         run: |
-          foreach ($source in 'published','candidate') {
-            Push-Location $source
-            $s = Get-Content playback_windows_test.go -Raw
-            $s.Replace('if measured < rate-0.2', 't.Logf("MARKER %s lag start=%v end=%v picture=%v..%v media=%v..%v", label,start.media-pictureStart.media,end.media-pictureEnd.media,pictureStart.media,pictureEnd.media,start.media,end.media); if measured < rate-0.2') | Set-Content playback_windows_test.go
-            go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -c -o video.test.exe .
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            Pop-Location
-          }
-          $errors = 0
-          foreach ($source in 'published','candidate','candidate','published','candidate','published','published','candidate') {
-            Write-Host "PROBE $source"
-            Push-Location $source
-            ./video.test.exe '-test.v' '-test.run' '^TestWindowsPlayback$/^${{ matrix.fixture }}\.mp4$'
-            if ($LASTEXITCODE) { $errors++ }
-            Pop-Location
-          }
-          if ($errors) { throw "Playback failures: $errors" }
+          ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }} 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
