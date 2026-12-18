@@ -15,7 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sh4869221b/niconeon-mygo/internal/commenttext"
+	"github.com/sh4869221b/niconico-mygo-shared/bounded"
+	"github.com/sh4869221b/niconico-mygo-shared/commenttext"
 )
 
 const (
@@ -284,7 +285,7 @@ func readCommentCache(root *os.Root, id string, access cacheAccess) (commentSnap
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCommentCacheSize {
 		return commentSnapshot{}, errInvalidCommentCache
 	}
-	data, err := readBounded(f, info.Size(), maxCommentCacheSize)
+	data, err := bounded.Read(f, info.Size(), maxCommentCacheSize)
 	if err != nil || int64(len(data)) != info.Size() {
 		return commentSnapshot{}, errInvalidCommentCache
 	}

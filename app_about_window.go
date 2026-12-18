@@ -2,12 +2,13 @@ package main
 
 import (
 	"embed"
+	"runtime/debug"
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/transfer"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 const aboutTitle = "バージョン情報"
@@ -18,11 +19,22 @@ const aboutTitle = "バージョン情報"
 //go:embed third_party/*-LICENSE third_party/*-PATENTS
 var credits embed.FS
 
+func sharedVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/sh4869221b/niconico-mygo-shared" && dep.Replace == nil {
+				return dep.Version
+			}
+		}
+	}
+	return "開発版"
+}
+
 var licenses = []struct {
 	label, prefix string
 	patents       bool
 }{
-	{"MyGo 改修版 e1c7fcf0a470 ・ MIT", "mygo", false},
+	{"MyGo 改修版 (shared " + sharedVersion() + ") ・ MIT", "mygo", false},
 	{"Go 1.27.5 ・ BSD-3-Clause", "go", true},
 	{"purego v0.11.3 ・ Apache-2.0", "purego", false},
 	{"go-text/typesetting v0.3.5 ・ Unlicense OR BSD-3-Clause", "go-text-typesetting", false},

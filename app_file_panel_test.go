@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 func fileDivider(t *testing.T, v *ui.Tester) ui.AccessInfo {

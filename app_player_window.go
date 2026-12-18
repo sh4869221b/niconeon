@@ -1,6 +1,6 @@
 package main
 
-import "github.com/egoist/mygo"
+import "github.com/sh4869221b/niconico-mygo-shared/mygo"
 
 // Finish dismissing the player menu before showing a native window: showing
 // or activating it can run another frame. Each tool keeps one slot until

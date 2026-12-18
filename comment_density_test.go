@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 func TestCommentDensityRecordedTimes(t *testing.T) {
@@ -26,7 +26,7 @@ func TestCommentDensityRecordedTimes(t *testing.T) {
 	var d commentDensity
 	const duration = 5250 * time.Millisecond
 	d.update(cues, duration, 400)
-	if d.step != time.Second || d.peak != 3 || !slices.Equal(d.counts, []int{1, 0, 0, 1, 3, 1}) ||
+	if d.Step != time.Second || d.Peak != 3 || !slices.Equal(d.Counts, []int{1, 0, 0, 1, 3, 1}) ||
 		!slices.Equal(original, cues) {
 		t.Fatalf("unexpected counts or reordered cues: %+v", d)
 	}
@@ -41,7 +41,7 @@ func TestCommentDensityRecordedTimes(t *testing.T) {
 		}
 	}
 	d.update(cues, 400*time.Millisecond, 400)
-	if !slices.Equal(d.counts, []int{1}) || !strings.HasPrefix(d.hint(0), "0:00～0:00.400") {
+	if !slices.Equal(d.Counts, []int{1}) || !strings.HasPrefix(d.hint(0), "0:00～0:00.400") {
 		t.Fatalf("shorter movie retained previous bins: %+v", d)
 	}
 }
@@ -54,12 +54,12 @@ func TestCommentDensityBoundedAndReused(t *testing.T) {
 	var d commentDensity
 	for _, width := range []float32{30, 340, 4096} {
 		d.update(cues, 24*time.Hour, width)
-		if len(d.counts) > 320 || d.peak != nativeCommentLimit || d.counts[len(d.counts)-1] != d.peak {
+		if len(d.Counts) > 320 || d.Peak != nativeCommentLimit || d.Counts[len(d.Counts)-1] != d.Peak {
 			t.Fatalf("width %g: %+v", width, d)
 		}
-		before := &d.counts[0]
+		before := &d.Counts[0]
 		d.update(cues, 24*time.Hour, width)
-		if &d.counts[0] != before {
+		if &d.Counts[0] != before {
 			t.Fatal("rebuilt unchanged counts")
 		}
 	}
@@ -232,7 +232,7 @@ func TestCommentDensitySourcesAndLateReplies(t *testing.T) {
 	waitFor(t, updates)()
 	late()
 	check("コメント 0 件（読み込み分）")
-	if a.current.density.peak != 0 || !a.current.stream.Playing() || a.current.visible {
+	if a.current.density.Peak != 0 || !a.current.stream.Playing() || a.current.visible {
 		t.Fatal("late response displaced empty result or interrupted the movie")
 	}
 }

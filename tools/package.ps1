@@ -16,11 +16,25 @@ New-Item -ItemType Directory -Path $staging | Out-Null
 New-Item -ItemType Directory -Path dist -Force | Out-Null
 
 $tags = 'mygo_nowebview,mygo_noinspector'
+$shared = 'github.com/sh4869221b/niconico-mygo-shared'
+$engine = "$shared/mygo"
+$modules = go list -mod=readonly -m all
+if ($LASTEXITCODE -or ($modules -match ' => |^github\.com/(egoist/mygo|sh4869221b/niconico-desktop-mygo)(/| )') -or
+    !($modules -cmatch ('^' + [regex]::Escape($shared) + ' v[0-9]+\.[0-9]+\.[0-9]+$'))) {
+    throw 'Expected a tagged shared module without replacements'
+}
 $dependencies = go list -mod=readonly -deps -tags $tags .
-if ($LASTEXITCODE -or $dependencies -contains 'github.com/egoist/mygo/internal/webview2') {
+if ($LASTEXITCODE -or ($dependencies -match '/webview2(/|$)')) {
     throw 'Expected a native-only Windows build'
 }
-$flags = "-s -w -H windowsgui -X github.com/egoist/mygo.production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
+if ($dependencies -cnotcontains $engine -or $dependencies -cnotcontains "$engine/ui" -or
+    $dependencies -cnotcontains "$engine/ui/video" -or
+    ($dependencies | Where-Object { $_ -cmatch '/mygo(/|$)' -and $_ -cne $engine -and $_ -cnotlike "$engine/*" })) {
+    throw 'Expected one shared MyGo engine for the app, UI and video'
+}
+$flags = "-s -w -H windowsgui -X ${engine}.production=1 -X main.packageVersion=$version -X main.packageCommit=$source"
+go test -mod=readonly -trimpath -buildvcs=false -tags "$tags,niconeon_production_test" -ldflags $flags -count=1 -run '^TestWindowsProduction$' .
+if ($LASTEXITCODE) { throw 'MyGo production check failed' }
 go build -mod=readonly -trimpath -buildvcs=false -tags $tags -ldflags $flags -o "$staging/NiconeonMyGo.exe" .
 if ($LASTEXITCODE) { throw "Windows build failed" }
 if ((Get-AuthenticodeSignature -LiteralPath "$staging/NiconeonMyGo.exe").Status -ne 'NotSigned') {

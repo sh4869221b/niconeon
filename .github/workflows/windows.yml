@@ -13,6 +13,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
+      GOWORK: "off"
       CGO_ENABLED: "0"
       GOARCH: amd64
     steps:
@@ -28,6 +29,8 @@ jobs:
           go mod download
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod tidy -diff
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git diff --exit-code -- go.mod go.sum
       - name: Test player, Media Foundation and Direct3D 11

@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/egoist/mygo"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo"
 )
 
 func main() {
