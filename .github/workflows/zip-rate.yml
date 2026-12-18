@@ -1,0 +1,72 @@
+name: Compare v0.1.14 and v0.1.15 ZIP playback on the same silent clip
+on:
+  push:
+    branches: ['verify/niconeon-0.1.15-zip-rate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  transition:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: previous
+          persist-credentials: false
+          ref: c23cb5e74773a91b413b6c7db150f64566a16062
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: candidate
+          persist-credentials: false
+          ref: 91fa1f012c0180fa377c050d02bf7033d8638f27
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50218017694
+          artifact-ids: 17192321781
+          digest-mismatch: error
+          path: candidate/dist
+      - name: Compare the released and candidate binaries using the actual selector and on-screen marker
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixed = 'NiconeonMyGo-win-x64.zip'
+          $hash = '1b637700faee1c380f4f948dfe7005c9d9a00909ea7d9e6179b2d13368bc3a71'
+          New-Item -ItemType Directory previous/dist | Out-Null
+          Invoke-WebRequest "https://github.com/sh4869221b/niconeon/releases/download/v0.1.14/$fixed" -OutFile "previous/dist/$fixed"
+          if ((Get-FileHash "previous/dist/$fixed").Hash -ne $hash) { throw 'Wrong 0.1.14 ZIP' }
+          "$hash  $fixed" | Set-Content previous/dist/SHA256SUMS.txt -Encoding ascii
+          if ((Get-FileHash "candidate/dist/$fixed").Hash -ne 'adec2393252ac265f43ab6e71106eb10222b9a75c10188b412a789932f5f4ed9') { throw 'Wrong 0.1.15 ZIP' }
+          if ((Get-FileHash previous/testdata/silent.mp4).Hash -ne (Get-FileHash candidate/testdata/silent.mp4).Hash) { throw 'Fixture differs' }
+          @'
+          $ErrorActionPreference = 'Stop'
+          . ./tools/smoke.ps1 -PrepareOnly
+          . ./tools/playing-rate-smoke.ps1
+          $env:APPDATA = $env:LOCALAPPDATA = Join-Path $folder 'profile'
+          New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
+          $app = Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList ('"{0}"' -f $clip) -PassThru
+          $watch = [TrialPicker]::Watch($app)
+          try {
+              $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'player'
+              $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+              Wait-ForSwitch $clip
+              [TrialWindow]::Maximize($app.Id, $handle, $true)
+              Wait-ForControl { if ([TrialWindow]::IsZoomed($handle)) { $true } } 'maximized' 5 | Out-Null
+              Select-Speed '2×'
+              Test-PlayingRateChange
+              if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Exit failed' }
+          } finally {
+              $watch.Dispose()
+              if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
+              $app.Dispose()
+          }
+          '@ | Set-Content compare.ps1
+          $errors = 0
+          foreach ($source in 'previous','candidate','candidate','previous','candidate','previous','previous','candidate') {
+            Push-Location $source
+            Write-Host "ZIP CHECK $source"
+            pwsh -NoProfile -File ../compare.ps1
+            if ($LASTEXITCODE) { $errors++ }
+            Pop-Location
+          }
+          if ($errors) { throw "Checks failed: $errors" }
