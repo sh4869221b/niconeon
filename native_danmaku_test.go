@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	media "github.com/sh4869221b/niconico-mygo-shared/playback"
 )
 
 func TestDanmakuCommands(t *testing.T) {
@@ -107,17 +109,17 @@ func TestDanmakuFixedDuringCrossing(t *testing.T) {
 
 func TestDanmakuCrossesPillarbox(t *testing.T) {
 	view := ui.Rect{X: 10, Y: 15, W: 700, H: 360}
-	picture := videoBounds(view, 320, 240)
-	got := danmakuBounds(view, picture)
+	picture := media.VideoBounds(view, 320, 240)
+	got := danmaku.Bounds(view, picture)
 	if got.X != 40 || got.Y != 15 || got.W != 640 || got.H != 360 {
 		t.Fatalf("4:3 canvas: %+v", got)
 	}
-	hd := videoBounds(view, 1920, 1080)
-	if got := danmakuBounds(view, hd); got != hd {
+	hd := media.VideoBounds(view, 1920, 1080)
+	if got := danmaku.Bounds(view, hd); got != hd {
 		t.Fatalf("16:9 canvas: %+v, want %+v", got, hd)
 	}
 	narrow := ui.Rect{X: 0, Y: 0, W: 420, H: 360}
-	if got := danmakuBounds(narrow, videoBounds(narrow, 320, 240)); got.X != 0 || got.W != 420 {
+	if got := danmaku.Bounds(narrow, media.VideoBounds(narrow, 320, 240)); got.X != 0 || got.W != 420 {
 		t.Fatalf("overflowed viewport: %+v", got)
 	}
 }

@@ -5,7 +5,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 // A window-local drag. Keep the token from pointer-down even if playback
@@ -30,7 +31,7 @@ func (item *drawnComment) hit(box ui.Rect, x, y float32) bool {
 		if item.style.position != scrollComment {
 			shape.Width, shape.Align = box.W, ui.Center
 		}
-		layout := ui.ShapeRichTextWith([]ui.Span{{Text: item.body}}, danmakuFont(item.fontSize), shape)
+		layout := ui.ShapeRichTextWith([]ui.Span{{Text: item.body}}, danmaku.Font(item.fontSize), shape)
 		var runs []ui.TextInputRange
 		start, end := 0, 0
 		for _, ch := range item.body {

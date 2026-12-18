@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 // A missing symbol or a color-only difference cannot pass this check.

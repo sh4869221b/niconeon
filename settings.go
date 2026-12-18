@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 )
 
 const (
@@ -110,7 +112,7 @@ func readSettingsFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := readBounded(f, info.Size(), maxSettingsSize)
+	data, err := bounded.Read(f, info.Size(), maxSettingsSize)
 	if err != nil {
 		return nil, err
 	}

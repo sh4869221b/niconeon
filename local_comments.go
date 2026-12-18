@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 )
 
 const (
@@ -68,7 +70,7 @@ func (s commentFileSource) read(ctx context.Context, path, videoID string) ([]ti
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	data, err := readBounded(f, info.Size(), maxCommentFileBytes)
+	data, err := bounded.Read(f, info.Size(), maxCommentFileBytes)
 	if len(data) > maxCommentFileBytes {
 		return nil, false, errCommentFileSize
 	}

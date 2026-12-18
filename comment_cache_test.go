@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sh4869221b/niconeon-mygo/internal/commenttext"
+	"github.com/sh4869221b/niconico-mygo-shared/commenttext"
 )
 
 func (base commentCache) save(s commentSnapshot) error {

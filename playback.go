@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	media "github.com/sh4869221b/niconico-mygo-shared/playback"
 )
 
 type fetchComments func(context.Context, string) (fetchedComments, error)
@@ -354,7 +355,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 			return
 		}
 		view.HitTest(func(x, y float32, r ui.Rect) bool {
-			picture := videoBounds(r, vw, vh)
+			picture := media.VideoBounds(r, vw, vh)
 			return x >= picture.X && x < picture.X+picture.W && y >= picture.Y && y < picture.Y+picture.H
 		}).Cursor(ui.CursorPointer)
 		if view.Clicked() {
@@ -370,8 +371,8 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		}
 		ms := current.Milliseconds()
 		r := p.viewport
-		picture := videoBounds(r, vw, vh)
-		canvas := danmakuBounds(r, picture)
+		picture := media.VideoBounds(r, vw, vh)
+		canvas := danmaku.Bounds(r, picture)
 		p.danmaku.draw(c, canvas, p.cues, ms)
 		if p.allCues != nil && p.danmaku.dragSource(c, canvas, picture) {
 			p.toggle()
@@ -385,7 +386,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 				c.Invalidate()
 			}
 			if canPrepare && p.stream == s && p.visible && s.Playing() && !s.Preparing() && !s.Buffering() {
-				p.danmaku.prepareFrame(danmakuBounds(r, videoBounds(r, vw, vh)), painter.Scale(), p.cues, ms, frame, revision)
+				p.danmaku.prepareFrame(danmaku.Bounds(r, media.VideoBounds(r, vw, vh)), painter.Scale(), p.cues, ms, frame, revision)
 			}
 		})
 	})
@@ -401,7 +402,7 @@ func (p *playback) drawSeekSlider(c *ui.Context, current, duration time.Duration
 	}
 	seconds := current.Seconds()
 	slider := ui.ScrubSlider(c, &seconds, 0, duration.Seconds(), &p.scrub).Grow(1).MinWidth(minWidth).
-		Label("再生位置").Value(formatPlaybackTime(current)).Disabled(preparing).KeyboardStep(5, 30)
+		Label("再生位置").Value(media.FormatTime(current)).Disabled(preparing).KeyboardStep(5, 30)
 	const keys = "矢印: 5秒移動 / Page Up・Down: 30秒移動 / Home・End: 先頭・末尾"
 	if showDensity {
 		hint := p.drawCommentDensity(c, slider, current, duration)
@@ -428,56 +429,16 @@ func playerToggleButton(c *ui.Context, button ui.Element) bool {
 	return button.Clicked() || space || enter
 }
 
-func formatPlaybackDuration(d time.Duration) string {
-	if d <= 0 {
-		return "—"
-	}
-	return formatPlaybackTime(d)
-}
-
 // The list and seek bar use the original video time. A scrolling cue
 // enters a second before that time, even for a comment recorded at zero.
 func (cue danmakuCue) commentTime() time.Duration {
-	ms := cue.start
-	if cue.style.position == scrollComment {
-		ms += scrollLeadMS
-	}
-	return time.Duration(ms) * time.Millisecond
+	return (danmaku.Cue{Start: cue.start, Style: danmaku.Style{Position: cue.style.position}}).CommentTime()
 }
 
 func formatCommentTime(at time.Duration) string {
-	stamp := formatPlaybackTime(at)
+	stamp := media.FormatTime(at)
 	if ms := at.Milliseconds() % 1000; ms != 0 {
 		stamp += fmt.Sprintf(".%03d", ms)
 	}
 	return stamp
-}
-
-func formatPlaybackTime(d time.Duration) string {
-	s := int(max(0, d) / time.Second)
-	if s >= 3600 {
-		var buf [24]byte
-		text := strconv.AppendInt(buf[:0], int64(s/3600), 10)
-		text = appendClockField(text, s/60%60)
-		return string(appendClockField(text, s%60))
-	}
-	return formatMinutes(s)
-}
-
-func formatMinutes(s int) string {
-	var buf [24]byte
-	return string(appendClockField(strconv.AppendInt(buf[:0], int64(s/60), 10), s%60))
-}
-
-func appendClockField(dst []byte, n int) []byte {
-	return append(dst, ':', '0'+byte(n/10), '0'+byte(n%10))
-}
-
-func videoBounds(r ui.Rect, w, h int) ui.Rect {
-	if w <= 0 || h <= 0 || r.W <= 0 || r.H <= 0 {
-		return r
-	}
-	scale := min(r.W/float32(w), r.H/float32(h))
-	width, height := float32(w)*scale, float32(h)*scale
-	return ui.Rect{X: r.X + (r.W-width)/2, Y: r.Y + (r.H-height)/2, W: width, H: height}
 }

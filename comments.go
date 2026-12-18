@@ -13,13 +13,16 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/sh4869221b/niconico-mygo-shared/bounded"
+	"github.com/sh4869221b/niconico-mygo-shared/comment"
 )
 
 // Adapted from Niconico Desktop MyGo's guest watch and comment requests.
 // This client has no cookie jar, media session or redirect path.
 const (
 	watchHome           = "https://www.nicovideo.jp/"
-	streamResponseLimit = 8 << 20
+	streamResponseLimit = comment.ResponseLimit
 )
 
 var (
@@ -123,7 +126,7 @@ func (s commentSource) watch(ctx context.Context, id string) (watchData, error) 
 		return watchData{}, err
 	}
 	defer res.Body.Close()
-	data, err := readBounded(res.Body, res.ContentLength, streamResponseLimit)
+	data, err := bounded.Read(res.Body, res.ContentLength, streamResponseLimit)
 	if ctx.Err() != nil {
 		return watchData{}, ctx.Err()
 	}

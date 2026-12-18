@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 const emptyThreads = `{"meta":{"status":200},"data":{"threads":[{"id":"1","fork":"main","comments":[],"commentCount":0},{"id":"1","fork":"owner","comments":[]}]}}`

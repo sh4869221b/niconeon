@@ -15,10 +15,9 @@ $build = go version -m -json $exe | ConvertFrom-Json
 if ($LASTEXITCODE -or $build.Path -cne 'github.com/sh4869221b/niconeon-mygo') { throw 'Wrong module' }
 $modules = @{}
 foreach ($dep in $build.Deps) { $modules[$dep.Path] = $dep.Version }
-$mygo = ($build.Deps | Where-Object Path -eq 'github.com/egoist/mygo').Replace
-if ($modules.Count -ne 6 -or $mygo.Path -cne 'github.com/sh4869221b/niconico-desktop-mygo/dependencies/mygo' -or
-    $mygo.Version -cnotmatch '-([0-9a-f]{12})$') { throw 'Recheck dependency notices' }
-$revision = ($mygo.Version -split '-')[-1]
+$revision = $modules['github.com/sh4869221b/niconico-mygo-shared']
+if ($modules.Count -ne 6 -or ($build.Deps | Where-Object Replace) -or
+    $revision -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Recheck dependency notices' }
 $system = [Environment]::OSVersion.Version.ToString(3)
 $sample = Join-Path $folder 'PII-TEST-film [sm9876543210].mp4'
 Copy-Item -LiteralPath $clip -Destination $sample
@@ -93,7 +92,7 @@ function Test-Licenses {
     Invoke-PlayerButton '依存ライセンス'
     # Obtain the displayed versions independently from the ZIP's executable.
     $labels = @(
-        "MyGo 改修版 $revision ・ MIT",
+        "MyGo 改修版 (shared $revision) ・ MIT",
         "Go $($build.GoVersion.Substring(2)) ・ BSD-3-Clause",
         "purego $($modules['github.com/ebitengine/purego']) ・ Apache-2.0",
         "go-text/typesetting $($modules['github.com/go-text/typesetting']) ・ Unlicense OR BSD-3-Clause",
@@ -128,7 +127,7 @@ function Test-Licenses {
         }
     }
     if ($checked -ne 13) { throw 'Missing license or patent text' }
-    Write-Host "Confirmed all $checked bundled texts, $($build.GoVersion), six dependencies and MyGo replacement $revision"
+    Write-Host "Confirmed all $checked bundled texts, $($build.GoVersion), six dependencies and shared MyGo $revision"
 }
 
 $launchArgs = '--profile-dir "{0}" "{1}"' -f $Trial, $sample

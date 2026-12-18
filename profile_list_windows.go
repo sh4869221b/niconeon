@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"syscall"
+
+	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 )
 
 // Both local lists use the same profile checks and atomic file publication.
@@ -56,7 +58,7 @@ func (s *profileListFile) read(root *os.Root) ([]byte, error) {
 	if !singleProfileFile(f) {
 		return nil, errProfileDir
 	}
-	data, err := readBounded(f, info.Size(), s.limit)
+	data, err := bounded.Read(f, info.Size(), s.limit)
 	if err != nil || int64(len(data)) != info.Size() {
 		return nil, errProfileDir
 	}

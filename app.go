@@ -10,9 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/video"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui/video"
+	media "github.com/sh4869221b/niconico-mygo-shared/playback"
 )
 
 const appName = "NiconeonMyGo"
@@ -536,9 +537,9 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		}
 		// Reserve the full clock width so crossing 10:00 or 1:00:00
 		// during a drag cannot move the seek target under the pointer.
-		end := formatPlaybackDuration(duration)
+		end := media.FormatDuration(duration)
 		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
-		ui.Text(c, formatPlaybackTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
+		ui.Text(c, media.FormatTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
 		drawRateAndAudio := func() {
 			playerHint(c, play, a.drawRate(c, "再生速度"), "再生速度")
 			if playerToggleButton(c, a.muteButton(c, play)) {

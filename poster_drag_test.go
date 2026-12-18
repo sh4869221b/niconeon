@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 // At 5 s the two LAYER lines coincide. Make the moving box taller than
@@ -227,7 +228,7 @@ func TestPosterHitThroughBlankSpace(t *testing.T) {
 	first, _ := newPosterKey().identify("sm9", testAccount, nil)
 	second, _ := newPosterKey().identify("sm9", testAnonymous, nil)
 	top := drawnComment{body: "A　　　B\n\nMMMMM", poster: second, fontSize: 26, style: commentStyle{position: topComment}}
-	top.width, top.height = ui.MeasureTextExtent(top.body, danmakuFont(top.fontSize), 0, false)
+	top.width, top.height = ui.MeasureTextExtent(top.body, danmaku.Font(top.fontSize), 0, false)
 	d := danmakuOverlay{width: 640, height: 360, active: []drawnComment{
 		{commentBox: top.commentBox, body: "MMMMM", style: top.style, poster: first},
 		top,

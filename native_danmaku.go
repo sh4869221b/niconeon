@@ -1,43 +1,36 @@
 package main
 
 import (
-	"cmp"
 	"slices"
-	"strconv"
-	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/sh4869221b/niconeon-mygo/internal/commenttext"
+	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 // Font sizes are logical pixels at a video height of 360 logical pixels.
 const (
-	minDanmakuFontSize     = 12
-	defaultDanmakuFontSize = 26
-	maxDanmakuFontSize     = 72
+	minDanmakuFontSize     = danmaku.MinFontSize
+	defaultDanmakuFontSize = danmaku.DefaultFontSize
+	maxDanmakuFontSize     = danmaku.MaxFontSize
 )
 
 type danmakuFontSize int
 
-func (s danmakuFontSize) valid() bool { return s >= minDanmakuFontSize && s <= maxDanmakuFontSize }
-
+func (s danmakuFontSize) valid() bool { return danmaku.ValidFontSize(int(s)) }
 func (s danmakuFontSize) effective() danmakuFontSize {
-	if !s.valid() {
-		return defaultDanmakuFontSize
-	}
-	return s
+	return danmakuFontSize(danmaku.EffectiveFontSize(int(s)))
 }
 
-type commentPosition uint8
+type commentPosition = danmaku.Position
 
 const (
-	scrollComment commentPosition = iota
-	topComment
-	bottomComment
-	scrollLeadMS   int64 = 1000
-	scrollLifetime int64 = 4000
-	fixedLifetime  int64 = 3000
+	scrollComment  = danmaku.Scroll
+	topComment     = danmaku.Top
+	bottomComment  = danmaku.Bottom
+	scrollLeadMS   = danmaku.ScrollLeadMS
+	scrollLifetime = danmaku.ScrollLifetime
+	fixedLifetime  = danmaku.FixedLifetime
 )
 
 type commentStyle struct {
@@ -46,53 +39,12 @@ type commentStyle struct {
 	rgb      uint32
 }
 
-var commentColors = map[string]uint32{
-	"white": 0xffffff, "red": 0xff0000, "pink": 0xff8080, "orange": 0xffcc00,
-	"yellow": 0xffff00, "green": 0x00ff00, "cyan": 0x00ffff, "blue": 0x0000ff,
-	"purple": 0xc000ff, "black": 0x000000,
-	"white2": 0xcccc99, "niconicowhite": 0xcccc99, "red2": 0xcc0033, "truered": 0xcc0033,
-	"pink2": 0xff33cc, "orange2": 0xff6600, "passionorange": 0xff6600,
-	"yellow2": 0x999900, "madyellow": 0x999900, "green2": 0x00cc66, "elementalgreen": 0x00cc66,
-	"cyan2": 0x00cccc, "blue2": 0x3399ff, "marineblue": 0x3399ff,
-	"purple2": 0x6633cc, "nobleviolet": 0x6633cc, "black2": 0x666666,
+func localStyle(s danmaku.Style) commentStyle {
+	return commentStyle{s.Position, s.Size, s.RGB}
 }
 
 func parseCommentStyle(commands []string) commentStyle {
-	s := commentStyle{size: defaultDanmakuFontSize, rgb: 0xffffff}
-	var position, size, color bool
-	for _, raw := range commands {
-		cmd := strings.ToLower(strings.TrimSpace(raw))
-		if !position {
-			switch cmd {
-			case "ue":
-				s.position, position = topComment, true
-			case "shita":
-				s.position, position = bottomComment, true
-			case "naka":
-				position = true
-			}
-		}
-		if !size {
-			switch cmd {
-			case "big":
-				s.size, size = 38, true
-			case "small":
-				s.size, size = 15, true
-			case "medium":
-				size = true
-			}
-		}
-		if !color {
-			if c, ok := commentColors[cmd]; ok {
-				s.rgb, color = c, true
-			} else if len(cmd) == 7 && cmd[0] == '#' {
-				if c, err := strconv.ParseUint(cmd[1:], 16, 24); err == nil {
-					s.rgb, color = uint32(c), true
-				}
-			}
-		}
-	}
-	return s
+	return localStyle(danmaku.ParseStyle(commands))
 }
 
 type danmakuCue struct {
@@ -103,64 +55,15 @@ type danmakuCue struct {
 	poster     posterToken
 }
 
-// makeDanmakuCues consumes rows normalized by nativeComments.
+// Row is the original index, even when scrolling cues enter early.
 func makeDanmakuCues(comments []timedComment) []danmakuCue {
-	cues := make([]danmakuCue, 0, len(comments))
-	ordered, byTime := true, true
-	fixed := 0
-	var previous []string
-	style := parseCommentStyle(nil)
-	for i := range comments {
-		c := &comments[i]
-		if i > 0 && c.VposMs < comments[i-1].VposMs {
-			byTime = false
-		}
-		body := commenttext.OverlayForList(c.Body)
-		if strings.TrimSpace(body) == "" {
-			continue
-		}
-		if !slices.Equal(c.Commands, previous) {
-			style = parseCommentStyle(c.Commands)
-			previous = c.Commands
-		}
-		start, lifetime := c.VposMs, fixedLifetime
-		if style.position == scrollComment {
-			// The official overlay starts the entrance before the marked comment time.
-			start -= scrollLeadMS
-			lifetime = scrollLifetime
-		} else {
-			fixed++
-		}
-		if len(cues) > 0 && cues[len(cues)-1].start > start {
-			ordered = false
-		}
-		cues = append(cues, danmakuCue{body, start, start + lifetime, style, uint16(i), c.poster})
-	}
-	if ordered {
-		return cues
-	}
-	if byTime {
-		// Each kind has a constant time offset. Merge the two ordered
-		// streams, delaying fixed cues until the moving ones catch up.
-		// At equal starts the fixed cue came first in the original list.
-		pending := make([]danmakuCue, 0, fixed)
-		out := cues[:0]
-		for _, cue := range cues {
-			if cue.style.position != scrollComment {
-				pending = append(pending, cue)
-				continue
-			}
-			for len(pending) > 0 && pending[0].start <= cue.start {
-				out = append(out, pending[0])
-				pending = pending[1:]
-			}
-			out = append(out, cue)
-		}
-		return append(out, pending...)
-	}
-	slices.SortStableFunc(cues, func(a, b danmakuCue) int {
-		return cmp.Compare(a.start, b.start)
+	shared := danmaku.Cues(comments, func(r *timedComment) (string, int64, []string) {
+		return r.Body, r.VposMs, r.Commands
 	})
+	cues := make([]danmakuCue, len(shared))
+	for i, c := range shared {
+		cues[i] = danmakuCue{c.Body, c.Start, c.End, localStyle(c.Style), c.Row, comments[c.Row].poster}
+	}
 	return cues
 }
 
@@ -183,7 +86,7 @@ func (c commentBox) left(at int64, width float32, pos commentPosition) float32 {
 }
 
 // The text layout and its painted rectangle share this width allowance.
-const labelWidthAllowance = 0.5
+const labelWidthAllowance = danmaku.LabelWidthAllowance
 
 type drawnComment struct {
 	commentBox
@@ -258,14 +161,6 @@ func (d *danmakuOverlay) setFontSize(size danmakuFontSize) {
 	d.invalidateLayout()
 }
 
-// The official player lets comments cross the letterbox bars of a narrow
-// picture. Expand up to its standard 16:9 canvas without changing video fit.
-func danmakuBounds(view, picture ui.Rect) ui.Rect {
-	w := min(view.W, max(picture.W, picture.H*16/9))
-	picture.X += (picture.W - w) / 2
-	picture.W = w
-	return picture
-}
 func (d *danmakuOverlay) draw(ctx *ui.Context, r ui.Rect, comments []danmakuCue, ms int64) {
 	if r.W < 10 || r.H < 30 {
 		return
@@ -407,16 +302,12 @@ func (d *danmakuOverlay) paint(p *ui.Painter, bounds ui.Rect) {
 	p.Clip(bounds, 0, func() { d.paintLabels(p, bounds) })
 }
 
-func danmakuFont(size float32) ui.Font {
-	return ui.Font{Family: "Arial", Size: size, Weight: 700, Lang: "ja", LineHeight: 1.15}
-}
-
 func (d *danmakuOverlay) paintLabels(p *ui.Painter, r ui.Rect) {
 	labels := d.labels.Painter(p)
 	labels.ReserveGlyphs(d.glyphEstimate)
 	stroke := 2 * max(1, r.H/280)
 	dark, light := ui.NewTextStroke(stroke, ui.RGB(0, 0, 0)), ui.NewTextStroke(stroke, ui.RGB(255, 255, 255))
-	font := danmakuFont(0)
+	font := danmaku.Font(0)
 	for i := range d.active {
 		item := &d.active[i]
 		box := item.bounds(r, d.last)
@@ -481,22 +372,8 @@ func (d *danmakuOverlay) measureUncached(key commentMeasureKey) commentMeasure {
 type danmakuExtent func(string, ui.Font, float32, bool) (float32, float32)
 
 func measureDanmaku(key commentMeasureKey, viewWidth, viewHeight float32, fontSize danmakuFontSize, extent danmakuExtent) commentMeasure {
-	sizeAt360 := key.size * float32(fontSize.effective()) / defaultDanmakuFontSize
-	size := max(6, sizeAt360*viewHeight/360)
-	font := danmakuFont(size)
-	width, height := extent(key.body, font, 0, false)
-	if key.fixed {
-		// Fixed comments should remain readable even when a line is wider than the picture.
-		if width > viewWidth-4 || height > viewHeight-4 {
-			font.Size *= max(0.15, min((viewWidth-4)/width, (viewHeight-4)/height))
-			width, height = extent(key.body, font, 0, false)
-		}
-		if strings.Contains(key.body, "\n") {
-			width, height = extent(key.body, font, width+labelWidthAllowance, true)
-		}
-	}
-
-	return commentMeasure{width, height, font.Size, viewWidth}
+	m := danmaku.Measure(danmaku.MeasureKey{Body: key.body, Size: key.size, Fixed: key.fixed}, viewWidth, viewHeight, int(fontSize), extent)
+	return commentMeasure{m.Width, m.Height, m.FontSize, m.FitWidth}
 }
 
 func sharedDanmakuExtent(body string, font ui.Font, width float32, centered bool) (float32, float32) {
