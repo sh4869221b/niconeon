@@ -1,0 +1,66 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:daily"],
+  "timezone": "Asia/Tokyo",
+  "enabledManagers": ["gomod", "github-actions", "custom.regex"],
+  "automerge": false,
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "separateMinorPatch": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^(?:\\.go-version|README\\.md|NOTICES\\.md|app_about_window\\.go)$/"],
+      "matchStrings": [
+        "^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$",
+        "Go (?<currentValue>\\d+\\.\\d+\\.\\d+)(?:、Windows x64|（BSD-3-Clause）| ・ BSD-3-Clause)"
+      ],
+      "datasourceTemplate": "golang-version",
+      "depNameTemplate": "go",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^(?:NOTICES\\.md|app_about_window\\.go)$/"],
+      "matchStrings": [
+        "(?:\\| |\\{\")(?<module>github\\.com/ebitengine/purego|github\\.com/go-text/typesetting|golang\\.org/x/(?:image|net|text)|purego|go-text/typesetting) (?<currentValue>v\\d+\\.\\d+\\.\\d+)(?:（| ・ )"
+      ],
+      "depNameTemplate": "{{#if (equals module 'purego')}}github.com/ebitengine/{{else if (equals module 'go-text/typesetting')}}github.com/{{/if}}{{{module}}}",
+      "datasourceTemplate": "go",
+      "versioningTemplate": "gomod"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The go directive is the compatibility floor. Windows uses .go-version.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["golang"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require", "indirect"],
+      "enabled": true,
+      "postUpdateOptions": ["gomodTidy"]
+    },
+    {
+      "matchDatasources": ["golang-version"],
+      "groupName": "Go toolchain and license labels"
+    },
+    {
+      "matchDatasources": ["go"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "Go module patches and license labels"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["patch", "digest", "pinDigest"],
+      "groupName": "GitHub Actions patches and digests"
+    },
+    {
+      "description": "Review compatibility, including pre-1.0 module changes, before opening a PR.",
+      "matchUpdateTypes": ["minor", "major"],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}
