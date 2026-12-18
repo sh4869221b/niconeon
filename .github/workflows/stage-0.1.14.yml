@@ -1,0 +1,52 @@
+name: Stage verified Windows ZIPs for v0.1.14
+on:
+  push:
+    branches: ['release/verify-0.1.14-50199321620']
+permissions: {}
+jobs:
+  stage:
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/release/verify-0.1.14-50199321620' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach the original CI ZIP and checksums to draft 487270213 only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: sh4869221b/niconeon
+          source: c23cb5e74773a91b413b6c7db150f64566a16062
+          outer: aeceb5d1ed10f40661a1e4b3bc4de7363859400d9306a741bd27bdafca0466e5
+          inner: 1b637700faee1c380f4f948dfe7005c9d9a00909ea7d9e6179b2d13368bc3a71
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/branches/main" --jq .commit.sha)" = "$source"
+          gh api "$api/actions/runs/50199321620" | jq -e --arg sha "$source" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push" and
+            .conclusion == "success" and .run_attempt == 2 and .path == ".github/workflows/windows.yml"'
+          gh api "$api/actions/artifacts/17185062069" | jq -e --arg sha "$source" --arg digest "sha256:$outer" '
+            .workflow_run.id == 50199321620 and .workflow_run.head_sha == $sha and
+            .name == "NiconeonMyGo-win-x64" and .digest == $digest and .expired == false'
+          gh api "$api/actions/artifacts/17185062069/zip" > ci.zip
+          echo "$outer  ci.zip" | sha256sum --check --strict -
+          fixed=NiconeonMyGo-win-x64.zip
+          named=NiconeonMyGo-0.1.14-win-x64.zip
+          unzip -p ci.zip "$fixed" > "$fixed"
+          echo "$inner  $fixed" | sha256sum --check --strict -
+          test "$(unzip -p ci.zip SHA256SUMS.txt | tr -d '\r')" = "$inner  $fixed"
+          test "$(unzip -p "$fixed" SOURCE.txt | tr -d '\r')" = "$source"
+          cp "$fixed" "$named"
+          sha256sum "$named" "$fixed" > SHA256SUMS.txt
+          echo 'b1165f8bd1ff8cdcc6f7b30fb58bc7ea61efc317e8dcf0fb05c9fe4555936912  SHA256SUMS.txt' | sha256sum --check --strict -
+          gh api "$api/releases/487270213" | jq -e --arg sha "$source" '
+            .draft and .prerelease == false and .tag_name == "v0.1.14" and
+            .target_commitish == $sha and .assets == []'
+          test "$(gh release view v0.1.14 --json apiUrl --jq .apiUrl)" = "https://api.github.com/$api/releases/487270213"
+          gh release upload v0.1.14 "$named" "$fixed" SHA256SUMS.txt
+          gh api "$api/releases/487270213" | jq -e '.draft and (.assets|length) == 3'
+          gh release download v0.1.14 --dir check
+          for file in "$named" "$fixed" SHA256SUMS.txt; do cmp "$file" "check/$file"; done
