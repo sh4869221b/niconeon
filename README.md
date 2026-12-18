@@ -7,15 +7,22 @@ Windows x64 のローカル動画に、ニコニコ動画の公開コメント�
 - **公開版** は [Releases](https://github.com/sh4869221b/niconeon-mygo/releases) で同じ版の ZIP と `SHA256SUMS.txt` を入手します。例えば [v0.1.11](https://github.com/sh4869221b/niconeon-mygo/releases/tag/v0.1.11) の ZIP は `NiconeonMyGo-0.1.11-win-x64.zip`、コミットは `a77ef5454b817385d71323b1987f60d13b1d27b7` です。
 - **試用版** は [Windows x64 prototype の成功した実行](https://github.com/sh4869221b/niconeon-mygo/actions/workflows/windows.yml) で対象コミットを確認し、Artifacts の **NiconeonMyGo-win-x64** をダウンロードします。GitHub へのサインインが必要で、保存期間は 14 日です。外側の ZIP を展開し、中の `NiconeonMyGo-win-x64.zip` と `SHA256SUMS.txt` を使います。
 
-ZIP と照合ファイルだけを同じ場所に置き、そこで PowerShell を開きます。以下の操作で照合し、未使用のフォルダーに展開します。
+確認する ZIP を 1 つと照合ファイルだけを同じ場所に置き、そこで PowerShell を開きます。以下の操作で照合し、未使用のフォルダーに展開します。
 
 ```powershell
-$line = (Get-Content .\SHA256SUMS.txt -Raw).Trim()
-if ($line -cnotmatch '^([0-9a-fA-F]{64})  (NiconeonMyGo(?:-[0-9]+\.[0-9]+\.[0-9]+)?-win-x64\.zip)$') { throw 'Invalid checksum file' }
-$zip = Join-Path . $Matches[2]
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'SHA-256 mismatch' }
-Expand-Archive -LiteralPath $zip -DestinationPath .\NiconeonTrial
-Get-Content .\NiconeonTrial\SOURCE.txt
+& {
+    $ErrorActionPreference = 'Stop'
+    $name = '^NiconeonMyGo(?:-[0-9]+\.[0-9]+\.[0-9]+)?-win-x64\.zip$'
+    $files = @(Get-ChildItem -File | Where-Object { $_.Name -cmatch $name })
+    if ($files.Count -ne 1) { throw 'Expected one Niconeon ZIP' }
+    $zip = $files[0]
+    $pattern = '^[0-9a-fA-F]{64}  ' + [regex]::Escape($zip.Name) + '$'
+    $lines = @(Get-Content .\SHA256SUMS.txt | Where-Object { $_ -cmatch $pattern })
+    if ($lines.Count -ne 1) { throw 'Missing or duplicate checksum' }
+    if ((Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash -ne $lines[0].Substring(0, 64)) { throw 'SHA-256 mismatch' }
+    Expand-Archive -LiteralPath $zip.FullName -DestinationPath .\NiconeonTrial
+    Get-Content .\NiconeonTrial\SOURCE.txt
+}
 ```
 
 `SOURCE.txt` が実行対象のコミットと一致することを確認してください。EXE は未署名です。照合はファイルの整合性を確認するためのものです。発行元や配布経路が確認できない場合、Windows が起動をブロックした場合は起動を中止してください。
