@@ -1,0 +1,40 @@
+name: Start the public v0.1.16 ZIP and verify the 1200 comment goal on Windows
+on:
+  push:
+    branches: ['verify/public-niconeon-0.1.16-50226421300']
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: d9302f6f29b582fa94a5fe7047fb64d335bf190b
+      - name: Download the public ZIPs and verify the release manifest and executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne 'd9302f6f29b582fa94a5fe7047fb64d335bf190b' -or (Get-Content VERSION) -cne '0.1.16') { throw 'Wrong source' }
+          $base = 'https://github.com/sh4869221b/niconeon/releases/download/v0.1.16'
+          New-Item -ItemType Directory dist | Out-Null
+          $fixed = 'NiconeonMyGo-win-x64.zip'
+          $named = 'NiconeonMyGo-0.1.16-win-x64.zip'
+          foreach ($name in $fixed,$named,'SHA256SUMS.txt') {
+            curl.exe -q --fail --silent --show-error --location --retry 3 --retry-all-errors --proto '=https' --max-time 60 -o "dist/$name" "$base/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ((Get-FileHash dist/SHA256SUMS.txt).Hash -ne 'a1f4fcef81a275f1e8a04cd2a73225fe4de77c70ea58d58ec274a9a7dd16e5a3') { throw 'Wrong manifest' }
+          foreach ($name in $fixed,$named) {
+            if ((Get-FileHash "dist/$name").Hash -ne 'fe05b0090545b977b8d2c2146db824c95c0aa579da2a503a9f2b1706db1b42f2') { throw 'Unexpected release ZIP' }
+          }
+          Expand-Archive -Path "dist/$named" -DestinationPath dist/check
+          if ((Get-Content dist/check/SOURCE.txt) -cne 'd9302f6f29b582fa94a5fe7047fb64d335bf190b') { throw 'Unexpected source' }
+          if ((Get-FileHash dist/check/NiconeonMyGo.exe).Hash -ne '200308845ee48653c94e7c74f68621cd7820f6eef6df053235e407284372e365') { throw 'Wrong EXE' }
+      - name: Launch downloaded player and check settings persistence after restart
+        run: ./tools/settings-smoke.ps1
+      - name: Test first playback through command line and file dialog
+        run: |
+          ./tools/startup-probe.ps1 -Passes 1 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
