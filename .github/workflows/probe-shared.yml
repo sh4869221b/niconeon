@@ -1,4 +1,4 @@
-name: Compare Niconeon rendering and startup
+name: Diagnose the live rate transition in both players
 on:
   push:
     branches: [verify/shared-niconeon]
@@ -9,9 +9,13 @@ env:
   CGO_ENABLED: '0'
   GOARCH: amd64
 jobs:
-  compare:
+  video:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [silent, sync]
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,57 +31,23 @@ jobs:
         with:
           go-version-file: candidate/go.mod
           cache: false
-      - name: Compare published and candidate on the same desktop
+      - name: Log start and end media markers for the existing 800 ms test
+        shell: pwsh
         run: |
-          (Get-Content -Raw candidate/danmaku_frames_windows_test.go).Replace('github.com/sh4869221b/niconico-mygo-shared/mygo/', 'github.com/egoist/mygo/') | Set-Content published/danmaku_frames_windows_test.go
-          $runs = @{}
-          # First use may populate Windows font and renderer caches. Keep that
-          # measurement separate from fresh processes on the same warm host.
-          foreach ($source in 'candidate','published','candidate','candidate','published') {
-            Write-Host "MEASURE $source"
+          foreach ($source in 'published','candidate') {
             Push-Location $source
-            go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^Test(WindowsDanmakuFrames|GuestDanmakuCommandsAndOrder|DanmakuFrameSequence)$' . | Tee-Object -Variable log
+            $s = Get-Content playback_windows_test.go -Raw
+            $s.Replace('if measured < rate-0.2', 't.Logf("MARKER %s lag start=%v end=%v picture=%v..%v media=%v..%v", label,start.media-pictureStart.media,end.media-pictureEnd.media,pictureStart.media,pictureEnd.media,start.media,end.media); if measured < rate-0.2') | Set-Content playback_windows_test.go
+            go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -c -o video.test.exe .
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $hashes = @($log | Select-String 'PARITY .*|scale=.* image=.*' | ForEach-Object { $_.Matches[0].Value })
-            if ($hashes.Count -ne 24) { throw 'Missing parity frames' }
-            if ($warmed) { $runs[$runs.Count] = $hashes -join "`n" }
-            $warmed = $true
             Pop-Location
           }
-          if (@($runs.Values | Sort-Object -Unique).Count -ne 1) { throw 'Rendering changed' }
-      - name: Measure actual video clocks, presentation and overlay
-        run: |
           $errors = 0
-          foreach ($source in 'candidate','published') {
-            Write-Host "PLAYBACK $source"
+          foreach ($source in 'published','candidate','candidate','published','candidate','published','published','candidate') {
+            Write-Host "PROBE $source"
             Push-Location $source
-            go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,mygo_danmaku_render' -count=1 -v -run '^TestWindowsPlayback$' .
+            ./video.test.exe -test.v -test.run '^TestWindowsPlayback$/^${{ matrix.fixture }}\.mp4$'
             if ($LASTEXITCODE) { $errors++ }
             Pop-Location
           }
-          if ($errors) { throw 'Playback regression probe failed' }
-  startup:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {image: windows-11-arm, passes: 4}
-          - {image: windows-latest, passes: 2}
-    runs-on: ${{ matrix.image }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: 9ffff41484f5ba91916287e64b1d6e3aab87fe2b
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: ./tools/package.ps1
-      - name: Confirm the engine in the extracted EXE
-        if: matrix.image == 'windows-latest'
-        run: go test -mod=readonly -tags 'mygo_nowebview,mygo_noinspector,niconeon_package_test' -count=1 -v -run '^TestWindowsPackagedDiagnostics$' .
-      - run: |
-          ./tools/startup-probe.ps1 -Passes ${{ matrix.passes }} 6>&1 | Tee-Object -Variable log
-          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
+          if ($errors) { throw "Playback failures: $errors" }
