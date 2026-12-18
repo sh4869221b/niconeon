@@ -21,6 +21,7 @@ type settingsWindow struct {
 	win     *mygo.Window
 	visible ui.Handle
 	font    fontSizeEditor
+	past    pastGoalEditor
 	rates   rateEditor
 	// Last player state sent to this window. A zero speed means unavailable.
 	speed      float64
@@ -35,6 +36,7 @@ func (a *application) openSettingsWindow(target settingsTarget) {
 	if e == nil {
 		e = &settingsWindow{}
 		e.font.draft = strconv.Itoa(int(a.settings.values.DanmakuFontSize))
+		e.past.draft = strconv.Itoa(a.settings.values.PastCommentGoal)
 		e.rates.remove = rateLabel(a.settings.values.rate())
 		// Request just one initial target. AutoFocus on the checkbox
 		// would take focus back on the first frame's second layout pass.

@@ -112,6 +112,15 @@ function Test-SettingsWindow {
                 $choice = Wait-ForControl { Find-NamedElement $editor '300 件' } 'bounded past comment choice'
                 $choice.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
                 Wait-ForControl { if ($value.Current.Value -eq '300 件') { $true } } 'selected past comment goal' | Out-Null
+                $field = Wait-ForControl { Find-NamedElement $editor '過去コメントの目標件数' } 'editable goal'
+                $field.SetFocus()
+                $entry = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                Wait-ForControl { if ($entry.Current.Value -eq '300') { $true } } 'preset to editable goal' | Out-Null
+                $entry.SetValue('1200')
+                Wait-ForControl { if ($entry.Current.Value -eq '1200') { $true } } 'entered past comment goal' | Out-Null
+                $apply = Wait-ForControl { Find-NamedElement $editor '件数を適用' } 'apply entered goal'
+                $apply.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Wait-ForControl { if ($value.Current.Value -eq '1200 件') { $true } } 'applied custom goal' | Out-Null
                 if (Find-NamedElement $editor 'ニコニコ公式ログイン') { throw 'Login offered while offline' }
                 [TrialPlayerWindow]::Command($app.Id, $handle, '設定', $false)
                 Wait-PlayerWindowClosed '設定'
@@ -123,7 +132,7 @@ function Test-SettingsWindow {
                 $size = Wait-ForControl { Find-NamedElement $editor '標準文字サイズ' } 'restored size'
                 $offline = (Find-NamedElement $editor 'オフラインモード').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
                 $goal = Wait-ForControl { Find-NamedElement $editor '過去コメントを指定件数まで自動取得' } 'restored past comment goal'
-                if ($goal.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne '300 件' -or
+                if ($goal.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne '1200 件' -or
                     $size.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '39' -or
                     $offline.Current.ToggleState -ne 'On' -or (Get-PlayerRange '音量').Current.Value -ne 37) {
                     throw 'Reopened settings lost preferences'
@@ -141,7 +150,7 @@ function Test-SettingsWindow {
         }
         $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json
         if ($saved.version -ne 1 -or $saved.volumePercent -ne 37 -or !$saved.offline -or $saved.danmakuHidden -or
-            $saved.pastCommentGoal -ne 300 -or $saved.danmakuFontSize -ne 39 -or $saved.playbackRatePercent -ne 200 -or
+            $saved.pastCommentGoal -ne 1200 -or $saved.danmakuFontSize -ne 39 -or $saved.playbackRatePercent -ne 200 -or
             ($saved.playbackRatePresetsPercent -join ',') -cne '75,100,115,200') { throw 'Unexpected saved profile' }
     }
 }

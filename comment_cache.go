@@ -28,6 +28,8 @@ const (
 	maxCommentCacheSize = 2 * streamResponseLimit
 )
 
+var errHistoryBytes = errors.New("履歴の上限（16 MiB）を超えるため、更新しませんでした")
+
 var errInvalidCommentCache = errors.New("invalid or unsupported comment cache")
 
 // This is the entire handoff to disk. No video path, headers, watch data,
@@ -122,6 +124,9 @@ func (s commentSnapshot) encodeFor(key posterKey, history bool) ([]byte, error) 
 	var size int
 	for i, row := range s.rows {
 		size += len(row.Body)
+		if history && size > maxCommentCacheSize {
+			return nil, errHistoryBytes
+		}
 		if size > maxCommentCacheSize || row.Body == "" || commenttext.List(row.Body) != row.Body ||
 			row.VposMs < previous || row.VposMs > 86_400_000 {
 			return nil, errInvalidCommentCache
@@ -160,6 +165,9 @@ func (s commentSnapshot) encodeFor(key posterKey, history bool) ([]byte, error) 
 		doc.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
 	}
 	data, err = json.Marshal(doc)
+	if history && len(data) > maxCommentCacheSize {
+		return nil, errHistoryBytes
+	}
 	if err != nil || len(data) > maxCommentCacheSize {
 		return nil, errInvalidCommentCache
 	}

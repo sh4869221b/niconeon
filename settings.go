@@ -49,7 +49,7 @@ func (s playerSettings) valid() bool {
 			return false
 		}
 	}
-	return slices.Contains(pastGoals, s.PastCommentGoal) && !(s.AutoFullScreen && (s.ClosePanelOnStart || s.OpenPanelOnEnd)) &&
+	return validPastGoal(s.PastCommentGoal) && !(s.AutoFullScreen && (s.ClosePanelOnStart || s.OpenPanelOnEnd)) &&
 		s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
 		slices.Contains(s.RatePresets, s.PlaybackRatePercent) && s.DanmakuFontSize.valid()
 }

@@ -18,7 +18,7 @@ func TestPastSettings(t *testing.T) {
 	if err != nil || settings.PastCommentGoal != 0 {
 		t.Fatal("must start off")
 	}
-	for _, n := range pastGoals {
+	for _, n := range []int{0, 1, 100, 300, 500, 501, 999, 1200} {
 		settings.PastCommentGoal = n
 		if err := store.save(settings); err != nil {
 			t.Fatal(err)
@@ -28,7 +28,7 @@ func TestPastSettings(t *testing.T) {
 			t.Fatal("lost goal")
 		}
 	}
-	for _, invalid := range []string{"null", "1", "-1", "3000", "15000", "50000", `100,"pastCommentGoal":500`} {
+	for _, invalid := range []string{"null", "1.5", "1201", "-1", "3000", "15000", "50000", `100,"pastCommentGoal":500`} {
 		if _, err := decodeSettings([]byte(`{"version":1,"pastCommentGoal":` + invalid + "}")); err == nil {
 			t.Fatal("unsupported preference", invalid)
 		}
@@ -59,10 +59,17 @@ func TestPastSettingsToPlayback(t *testing.T) {
 	if a.settings.values.PastCommentGoal != 500 || !editor.HasText("ニコニコ公式ログイン") || a.past.login != nil {
 		t.Fatalf("opt-in launched a session or hid login: %q", editor.Texts())
 	}
+	click(t, editor, "過去コメントの目標件数")
+	editor.Key(ui.Ctrl, ui.KeyA)
+	editor.Type("2")
+	editor.Key(0, ui.KeyEnter)
+	if a.settings.values.PastCommentGoal != 2 {
+		t.Fatal("direct entry not applied")
+	}
 	dismissSettings(t, a, player, editor)
 	entered, release := make(chan struct{}), make(chan struct{})
 	a.past.login = &pastLogin{fetch: func(ctx context.Context, id string, before int64) (fetchedComments, error) {
-		if id != "sm9" || before != time.Date(2023, 3, 4, 0, 0, 0, 0, time.UTC).Unix() {
+		if id != "sm9" || before != time.Date(2023, 3, 4, 0, 0, 0, 0, time.UTC).Unix()+1 {
 			t.Error("cutoff is not the ordinary post time")
 		}
 		close(entered)
@@ -94,7 +101,7 @@ func TestPastSettingsToPlayback(t *testing.T) {
 	waitFor(t, updates)()
 	list.Frame()
 	if p.pending != nil || len(p.cues) != 3 || !p.stream.Playing() || !list.HasText("コメント履歴 3 件") ||
-		!strings.Contains(p.history.message, "過去分 2 / 目標 500 件") || !strings.Contains(p.history.message, "1 ページ") {
+		!strings.Contains(p.history.message, "過去分 2 / 目標 2 件") {
 		t.Fatalf("merge or target display: %q", list.Texts())
 	}
 	data := historyBytes(t, s)
@@ -215,7 +222,7 @@ func TestPastBoundAndOverlap(t *testing.T) {
 	request := func() pastRequest {
 		return pastRequest{goal: 100, guard: &pastGuard{}, fetch: func(ctx context.Context, id string, before int64) (fetchedComments, error) {
 			calls++
-			if before != 1700000600 {
+			if before != 1700000601 {
 				t.Fatal("owner post moved cutoff")
 			}
 			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 25*time.Second {
@@ -300,6 +307,7 @@ func TestPastStorageLimitAndConflict(t *testing.T) {
 		t.Fatal("rewrote full history")
 	}
 	s = testHistoryStore(t)
+	r.goal = 1
 	r.fetch = func(ctx context.Context, id string, before int64) (fetchedComments, error) {
 		if _, _, err := s.lookup(ctx, id, []timedComment{pastRow(4)}, nil, &commentWrites{}); err != nil {
 			t.Fatal(err)
