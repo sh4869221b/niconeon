@@ -80,18 +80,82 @@ func (f fileFields) ordered() [5]panelColumn {
 	}
 }
 
-// Proportions are independent of content so header and data stay aligned.
-// The complete filename remains available on the row and to accessibility.
-func (cols fileColumns) draw(c *ui.Context, f fileFields, header bool, titleSize float32) {
-	for _, col := range f.ordered() {
+// Relative widths in filename order. The zero value retains the original
+// proportions. Hidden columns keep their share when a divider is dragged.
+type columnWidths [5]float32
+
+func (w columnWidths) valid() bool {
+	if w == (columnWidths{}) {
+		return true
+	}
+	var sum float32
+	for _, n := range w {
+		if !(n > 0 && n < 17) {
+			return false
+		}
+		sum += n
+	}
+	return sum > 16.49 && sum < 16.51
+}
+
+// Work in logical pixels while dragging. On a narrow panel bring the
+// smallest column up to a usable minimum without changing the saved split.
+func (w columnWidths) layout(cols fileColumns, space float32) (widths columnWidths, minimum, scale float32) {
+	n := float32(bits.OnesCount8(uint8(cols)))
+	space -= 4 * (n - 1)
+	if w == (columnWidths{}) {
+		for i, col := range fieldHeaders.ordered() {
+			w[i] = col.weight
+		}
+	}
+	var total float32
+	for i, col := range fieldHeaders.ordered() {
+		if cols&col.bit != 0 {
+			widths[i] = w[i]
+			total += w[i]
+		}
+	}
+	if space <= 0 || n == 0 {
+		return widths, 0, 0
+	}
+	scale = space / total
+	average := space / n
+	minimum = min(24, average*0.65)
+	smallest := average
+	for i, width := range widths {
+		if width > 0 {
+			widths[i] *= scale
+			smallest = min(smallest, widths[i])
+		}
+	}
+	if smallest < minimum {
+		factor := (average - minimum) / (average - smallest)
+		for i, width := range widths {
+			if width > 0 {
+				widths[i] = average + (width-average)*factor
+			}
+		}
+	}
+	return widths, minimum, scale
+}
+
+func (b *filePanel) drawColumns(c *ui.Context, f fileFields, header bool, titleSize, space float32) {
+	cols := defaultColumns ^ b.columnToggles
+	widths, minimum, scale := b.columnWidths.layout(cols, space)
+	previous := -1
+	for i, col := range f.ordered() {
 		if cols&col.bit == 0 {
 			continue
 		}
+		if header && previous >= 0 {
+			b.drawColumnDivider(c, previous, i, widths, minimum, scale)
+		}
+		previous = i
 		if col.bit == titleColumn && !header {
-			fileTitle(c, col.text, titleSize).Basis(0).Grow(col.weight).MinWidth(0)
+			fileTitle(c, col.text, titleSize).Basis(0).Grow(widths[i]).MinWidth(0)
 			continue
 		}
-		value := ui.Text(c, col.text).Basis(0).Grow(col.weight).MinWidth(0).SingleLine()
+		value := ui.Text(c, col.text).Basis(0).Grow(widths[i]).MinWidth(0).SingleLine()
 		if header {
 			value.Bold()
 		} else {
@@ -100,14 +164,48 @@ func (cols fileColumns) draw(c *ui.Context, f fileFields, header bool, titleSize
 	}
 }
 
+func (b *filePanel) drawColumnDivider(c *ui.Context, left, right int, widths columnWidths, minimum, scale float32) {
+	// A wider hit target in the existing four-DIP gap. Only the header
+	// accepts drags, so the list keeps its normal selection behaviour.
+	ui.Box(c.Key(left)).Width(4).Shrink(0).AlignSelf(ui.Stretch).Children(func() {
+		grip := ui.Box(c).Absolute().Left(-3).Width(10).Top(0).Bottom(0).
+			Cursor(ui.CursorResizeColumn).Role(ui.RoleSeparator).Label(fieldHeaders.ordered()[left].text + "の列幅")
+		dx, _, held := grip.Dragged()
+		color := c.Theme().TextMuted
+		if grip.Hovered() || held {
+			color = c.Theme().Accent
+		}
+		grip.DrawOver(func(p *ui.Painter, box ui.Rect) {
+			p.Fill(ui.Rect{X: box.X + 4.5, Y: box.Y + 1, W: 1, H: box.H - 2}, color, 0)
+		})
+		if !held || dx == 0 || scale <= 0 {
+			return
+		}
+		dx = max(minimum-widths[left], min(dx, widths[right]-minimum))
+		if dx == 0 {
+			return
+		}
+		widths[left] += dx
+		widths[right] -= dx
+		for i, col := range fieldHeaders.ordered() {
+			if widths[i] > 0 {
+				b.columnWidths[i] = widths[i] / scale
+			} else if b.columnWidths[i] == 0 {
+				b.columnWidths[i] = col.weight
+			}
+		}
+		c.Invalidate()
+	})
+}
+
 func (b *filePanel) drawColumnHeader(c *ui.Context) {
 	cols := defaultColumns ^ b.columnToggles
-	header := ui.Row(c).FillWidth().Padding(1, 10, 1, 4).FontSize(12).Gap(4).Role(ui.RoleGroup).Label("ファイル一覧の列").Tooltip("右クリックで列・サムネイル・表示サイズを選択")
+	header := ui.Row(c).FillWidth().Padding(1, 10, 1, 4).FontSize(12).Role(ui.RoleGroup).Label("ファイル一覧の列").Tooltip("境界をドラッグで列幅を調整、右クリックで表示設定")
 	header.Children(func() {
 		space := header.Bounds().W - 14
 		if b.thumbnails.enabled {
 			w := fileSizes[b.displaySize].thumbnailWidth(header.Bounds().W, cols)
-			ui.Box(c).Width(w)
+			ui.Box(c).Width(w).MarginEnd(4)
 			space -= w + 4
 		}
 		if cols == 0 {
@@ -120,7 +218,7 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 					labels = fileFields{"題", "作", "長", "日", "ID"}
 				}
 			}
-			cols.draw(c, labels, true, 0)
+			b.drawColumns(c, labels, true, 0, space)
 		}
 	})
 	header.PopoverMenu(func(m *ui.Menu) {
@@ -145,6 +243,10 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 				}
 			}
 		})
+		if m.Item("列幅を初期値に戻す").Disabled(b.columnWidths == (columnWidths{})).Chosen() {
+			b.columnWidths = columnWidths{}
+			c.Invalidate()
+		}
 		m.Separator()
 		for _, col := range fieldHeaders.ordered() {
 			if m.Item(col.text).Checked(cols&col.bit != 0).Chosen() {
