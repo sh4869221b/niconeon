@@ -24,28 +24,37 @@ const (
 
 type fileFields struct{ title, author, duration, date, id string }
 
-// yt-dlp uses a full-width colon for Windows-safe names. Do not
-// interpret arbitrary punctuation or a second separator inside a value.
-var fileDuration = regexp.MustCompile(`^(?:[0-9]+:)?[0-5]?[0-9]:[0-5][0-9]$`)
+// yt-dlp may emit just seconds, or replace colons with a Windows-safe
+// character. Keep the original spelling for display.
+var fileDuration = regexp.MustCompile(`^(?:[0-5]?[0-9]|(?:[0-9]+:)?[0-5]?[0-9]:[0-5][0-9]|(?:[0-9]+-)?[0-5]?[0-9]-[0-5][0-9])$`)
 
 func splitFileName(name string) (fileFields, bool) {
-	const sep = "üb"
-	if !strings.Contains(name, sep) || !videoExtension(name) {
-		return fileFields{}, false
-	}
+	const dateLayout = "20060102"
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	if strings.Count(stem, sep) != 4 {
+	if len(stem) <= len(dateLayout) || !videoExtension(name) {
 		return fileFields{}, false
 	}
-	date, tail, _ := strings.Cut(stem, sep)
-	id, tail, _ := strings.Cut(tail, sep)
-	author, tail, _ := strings.Cut(tail, sep)
-	title, duration, _ := strings.Cut(tail, sep)
-	if !validID.MatchString(id) || strings.TrimSpace(author) == "" || strings.TrimSpace(title) == "" ||
-		!fileDuration.MatchString(strings.ReplaceAll(duration, "：", ":")) {
+	// Select one literal delimiter after the date. Normalizing every
+	// vertical line would also split unrelated punctuation inside a title.
+	var fields []string
+	rest := strings.TrimSpace(stem[len(dateLayout):])
+	for _, sep := range [...]string{"｜", "|", "üb", "│", "∣", "￨", "¦"} {
+		if strings.HasPrefix(rest, sep) {
+			fields = strings.SplitN(stem, sep, 6)
+			break
+		}
+	}
+	if len(fields) != 5 {
 		return fileFields{}, false
 	}
-	if day, err := time.Parse("20060102", date); err != nil || day.Year() == 0 {
+	for i, s := range fields {
+		fields[i] = strings.TrimSpace(s)
+	}
+	date, id, author, title, duration := fields[0], fields[1], fields[2], fields[3], fields[4]
+	if !validID.MatchString(id) || author == "" || title == "" || !fileDuration.MatchString(strings.ReplaceAll(duration, "：", ":")) {
+		return fileFields{}, false
+	}
+	if day, err := time.Parse(dateLayout, date); err != nil || day.Year() == 0 {
 		return fileFields{}, false
 	}
 	return fileFields{title, author, duration, date, id}, true
@@ -53,53 +62,65 @@ func splitFileName(name string) (fileFields, bool) {
 
 var fieldHeaders = fileFields{"動画名", "投稿者名", "動画時間", "投稿日", "動画ID"}
 
+type panelColumn struct {
+	bit    fileColumns
+	text   string
+	weight float32
+}
+
+// Headers, values and menu items follow the filename. The saved bit
+// positions predate this order and must stay independent of it.
+func (f fileFields) ordered() [5]panelColumn {
+	return [5]panelColumn{
+		{dateColumn, f.date, 3},
+		{videoIDColumn, f.id, 3},
+		{authorColumn, f.author, 3},
+		{titleColumn, f.title, 5},
+		{durationColumn, f.duration, 2.5},
+	}
+}
+
 // Proportions are independent of content so header and data stay aligned.
 // The complete filename remains available on the row and to accessibility.
-func (cols fileColumns) draw(c *ui.Context, f fileFields, header bool) {
-	cell := func(column fileColumns, text string, weight float32) {
-		if cols&column == 0 {
-			return
+func (cols fileColumns) draw(c *ui.Context, f fileFields, header bool, titleSize float32) {
+	for _, col := range f.ordered() {
+		if cols&col.bit == 0 {
+			continue
 		}
-		if column == titleColumn && !header {
-			fileTitle(c, text).Basis(0).Grow(weight).MinWidth(0)
-			return
+		if col.bit == titleColumn && !header {
+			fileTitle(c, col.text, titleSize).Basis(0).Grow(col.weight).MinWidth(0)
+			continue
 		}
-		value := ui.Text(c, text).Basis(0).Grow(weight).MinWidth(0).SingleLine()
+		value := ui.Text(c, col.text).Basis(0).Grow(col.weight).MinWidth(0).SingleLine()
 		if header {
 			value.Bold()
 		} else {
 			value.AccessHidden(true)
 		}
 	}
-	cell(titleColumn, f.title, 5)
-	cell(authorColumn, f.author, 3)
-	cell(durationColumn, f.duration, 2.5)
-	cell(dateColumn, f.date, 3)
-	cell(videoIDColumn, f.id, 3)
 }
 
 func (b *filePanel) drawColumnHeader(c *ui.Context) {
 	cols := defaultColumns ^ b.columnToggles
-	header := ui.Row(c).FillWidth().Padding(1, 10, 1, 4).FontSize(12).Gap(4).Role(ui.RoleGroup).Label("ファイル一覧の列").Tooltip("右クリックで列とサムネイルを選択")
+	header := ui.Row(c).FillWidth().Padding(1, 10, 1, 4).FontSize(12).Gap(4).Role(ui.RoleGroup).Label("ファイル一覧の列").Tooltip("右クリックで列・サムネイル・表示サイズを選択")
 	header.Children(func() {
+		space := header.Bounds().W - 14
 		if b.thumbnails.enabled {
-			ui.Box(c).Width(thumbnailWidth(header.Bounds().W))
+			w := fileSizes[b.displaySize].thumbnailWidth(header.Bounds().W, cols)
+			ui.Box(c).Width(w)
+			space -= w + 4
 		}
 		if cols == 0 {
 			ui.Text(c, "ファイル名").Bold()
 		} else {
 			labels := fieldHeaders
-			space := header.Bounds().W - 14
-			if b.thumbnails.enabled {
-				space -= thumbnailWidth(header.Bounds().W) + 4
-			}
 			if n := float32(bits.OnesCount8(uint8(cols))); space > 0 && space < 74*n {
 				labels = fileFields{"動画名", "作者", "時間", "日付", "ID"}
 				if space < 42*n {
 					labels = fileFields{"題", "作", "長", "日", "ID"}
 				}
 			}
-			cols.draw(c, labels, true)
+			cols.draw(c, labels, true, 0)
 		}
 	})
 	header.PopoverMenu(func(m *ui.Menu) {
@@ -115,11 +136,19 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 			b.thumbnails.stop()
 			c.Invalidate()
 		}
+		m.Submenu("サムネイルとファイル名のサイズ", func(m *ui.Menu) {
+			for i, preset := range fileSizes {
+				size := fileDisplaySize(i)
+				if m.Item(preset.label).Radio(b.displaySize == size).Chosen() {
+					b.chooseDisplaySize(size)
+					c.Invalidate()
+				}
+			}
+		})
 		m.Separator()
-		for i, label := range [...]string{fieldHeaders.title, fieldHeaders.author, fieldHeaders.duration, fieldHeaders.date, fieldHeaders.id} {
-			bit := fileColumns(1 << i)
-			if m.Item(label).Checked(cols&bit != 0).Chosen() {
-				b.columnToggles ^= bit
+		for _, col := range fieldHeaders.ordered() {
+			if m.Item(col.text).Checked(cols&col.bit != 0).Chosen() {
+				b.columnToggles ^= col.bit
 				c.Invalidate()
 			}
 		}
@@ -130,18 +159,22 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 // with a readable beginning. Irregular names keep normal middle ellipsis.
 var episodeEnding = regexp.MustCompile(`(?:[ 　](?:Part|part|PART)[ 　]?[0-9]{1,6}|[ 　]?第[0-9０-９]{1,6}話)(?:\.(?i:mp4|m4v|mov))?$`)
 
-func fileTitle(c *ui.Context, name string) ui.Element {
+func fileTitle(c *ui.Context, name string, fontSize float32) ui.Element {
 	if strings.Contains(name, "第") || strings.Contains(name, "art") || strings.Contains(name, "ART") {
 		if tail := episodeEnding.FindString(name); tail != "" && len(tail) < len(name) {
-			cell := ui.Row(c).MinWidth(0).AccessHidden(true)
+			cell := ui.Row(c).FontSize(fontSize).MinWidth(0).AccessHidden(true)
 			type widths struct{ full, ending float32 }
-			w := ui.Local(cell, name, func() widths {
-				full, _ := c.MeasureText(0, ui.Span{Text: name})
-				ending, _ := c.MeasureText(0, ui.Span{Text: tail})
+			key := struct {
+				name string
+				size float32
+			}{name, fontSize}
+			w := ui.Local(cell, key, func() widths {
+				full, _ := c.MeasureText(0, ui.Span{Text: name, Size: fontSize})
+				ending, _ := c.MeasureText(0, ui.Span{Text: tail, Size: fontSize})
 				return widths{full, ending}
 			})
 			cell.Children(func() {
-				if width := cell.Bounds().W; width < w.full && width >= w.ending+30 {
+				if width := cell.Bounds().W; width < w.full && width >= w.ending+2*fontSize+2 {
 					ui.Text(c, strings.TrimSuffix(name, tail)).MinWidth(0).Grow(1).SingleLine()
 					ui.Text(c, tail).Shrink(0).SingleLine()
 				} else {
@@ -151,5 +184,5 @@ func fileTitle(c *ui.Context, name string) ui.Element {
 			return cell
 		}
 	}
-	return ui.Text(c, name).SingleLine().TruncateMiddle().AccessHidden(true)
+	return ui.Text(c, name).FontSize(fontSize).SingleLine().TruncateMiddle().AccessHidden(true)
 }

@@ -78,8 +78,8 @@ func TestThumbnailCache(t *testing.T) {
 	if img == nil || calls != 2 {
 		t.Fatal(calls)
 	}
-	if w, _ := img.Size(); w != 112 {
-		t.Fatal(w)
+	if w, h := img.Size(); w != 160 || h != 25 {
+		t.Fatal(w, h)
 	}
 	restart := thumbnailSource{base: s.base, transport: s.transport}
 	if restart.load(t.Context(), "sm9", true) == nil || restart.load(t.Context(), "sm9", false) == nil || calls != 2 {
@@ -170,6 +170,15 @@ func TestFilePanelThumbnails(t *testing.T) {
 		}
 	}
 	check()
+	loaded := thumbs.byID["sm9"].bitmap
+	for _, label := range []string{"中", "大", "小（標準）"} {
+		selectFileSize(t, v, label)
+		drain()
+		check()
+		if thumbs.byID["sm9"].bitmap != loaded {
+			t.Fatalf("%s decoded an already loaded image", label)
+		}
+	}
 	click(t, v, "昇順")
 	waitFor(t, updates)()
 	drain()
