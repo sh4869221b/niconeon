@@ -419,6 +419,12 @@ func TestPanelRejectDamagedState(t *testing.T) {
 		prefix + `"folder":null}`, prefix + `"folder":"","selected":null}`, prefix + `"folder":"","top":{}}`,
 		prefix + `"folder":"","displaySize":null}`, prefix + `"folder":"","displaySize":3}`,
 		prefix + `"folder":"","displaySize":-1}`,
+		prefix + `"folder":"","columnWidths":null}`,
+		prefix + `"folder":"","columnWidths":[3,3]}`,
+		prefix + `"folder":"","columnWidths":[3,3,3,5,null]}`,
+		prefix + `"folder":"","columnWidths":[3,3,3,5,-1]}`,
+		prefix + `"folder":"","columnWidths":[3,3,3,5,999]}`,
+		prefix + `"folder":"","columnWidths":[3,3,3,5,2.5,1]}`,
 		strings.TrimSuffix(prefix, ",") + "}",
 	} {
 		base := t.TempDir()
@@ -515,6 +521,11 @@ func TestPanelColumnRestart(t *testing.T) {
 	a, _ := panelSession(t, base)
 	a.panel.open = true
 	v := ui.NewTester(a.draw, 1060, 720)
+	dragFileColumn(t, v, "投稿者名", 20)
+	widths := a.panel.columnWidths
+	if !widths.valid() || widths == (columnWidths{}) {
+		t.Fatal("drag did not produce valid widths")
+	}
 	selectFileSize(t, v, "中")
 	toggleFileColumn(t, v, "サムネイル", false)
 	for _, name := range []string{"動画名", "投稿者名", "動画時間"} {
@@ -522,7 +533,7 @@ func TestPanelColumnRestart(t *testing.T) {
 	}
 	closePanelSession(t, a)
 	b, _ := panelSession(t, base)
-	if !b.panel.thumbnails.enabled || b.panel.columnToggles != defaultColumns || b.panel.displaySize != fileMedium {
+	if b.panel.columnWidths != widths || !b.panel.thumbnails.enabled || b.panel.columnToggles != defaultColumns || b.panel.displaySize != fileMedium {
 		t.Fatal("all-off preference lost")
 	}
 	v = ui.NewTester(b.draw, 1060, 720)
@@ -531,6 +542,10 @@ func TestPanelColumnRestart(t *testing.T) {
 	toggleFileColumn(t, v, "動画ID", false)
 	closePanelSession(t, b)
 	next, _ := panelSession(t, base)
+	other, _ := panelSession(t, t.TempDir())
+	if next.panel.columnWidths != widths || other.panel.columnWidths != (columnWidths{}) {
+		t.Fatal("widths did not persist within the selected profile only")
+	}
 	if defaultColumns^next.panel.columnToggles != videoIDColumn || next.panel.displaySize != fileLarge || next.panel.thumbnails.enabled {
 		t.Fatal("single visible column lost")
 	}

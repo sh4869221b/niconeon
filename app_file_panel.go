@@ -17,6 +17,7 @@ type filePanel struct {
 	region        ui.Handle
 	menuOpen      bool
 	columnToggles fileColumns
+	columnWidths  columnWidths
 	displaySize   fileDisplaySize
 	thumbnails    panelThumbnails
 	memory        panelMemory
@@ -465,7 +466,8 @@ func (b *filePanel) drawFolderEntry(r ui.ListRow, entry *folderEntry, current bo
 				return f
 			})
 			if fields.id != "" && !entry.dir && cols != 0 {
-				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() { cols.draw(c, *fields, false, titleSize) })
+				cells := ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center)
+				cells.Children(func() { b.drawColumns(c, *fields, false, titleSize, cells.Bounds().W) })
 			} else {
 				// The list item already exposes the complete name.
 				if entry.dir {
