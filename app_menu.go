@@ -88,8 +88,7 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	if p == nil && a.demoPath != "" && m.Item("同期デモ").Disabled(a.picking).Chosen() {
 		a.open(a.demoPath, routeDemo)
 	}
-	if ready && (a.settings.values.AutoFullScreen || a.autoFullScreen) &&
-		m.Item("再生を停止").ID("stop").Disabled(a.candidate != nil || a.picking).Chosen() {
+	if ready && m.Item("再生終了").ID("stop").Tooltip("動画を閉じて初期画面に戻ります").Disabled(a.candidate != nil || a.picking).Chosen() {
 		a.post(func() {
 			if a.panel.recycle == nil {
 				a.stopPlayback(p)
@@ -144,12 +143,12 @@ func (a *application) playerMenu(c *ui.Context, m *ui.Menu) {
 	if m.Item(aboutTitle).ID("about").Tooltip("出典・依存ライセンス・診断情報を確認").Chosen() {
 		a.openAboutWindow()
 	}
-	if m.Item("設定").ID("settings").Tooltip("設定を別のウィンドウで開く").Chosen() {
-		a.openSettingsWindow(settingsHome)
-	}
 	offline := a.settings.values.Offline
 	if m.Item("オフラインモード").ID("offline").Checked(offline).Tooltip("通信せず、コメントファイルや保存分を使います").Chosen() {
 		a.setOffline(!offline)
+	}
+	if m.Item("設定").ID("settings").Tooltip("設定を別のウィンドウで開く").Chosen() {
+		a.openSettingsWindow(settingsHome)
 	}
 	if p != nil {
 		value := strconv.Itoa(int(a.settings.values.DanmakuFontSize))

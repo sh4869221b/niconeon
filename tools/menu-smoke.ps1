@@ -24,7 +24,7 @@ function Get-MenuLabels {
         [Windows.Automation.ControlType]::MenuItem)
     $items = $panel.FindAll([Windows.Automation.TreeScope]::Descendants, $type)
     $names = $items | ForEach-Object { $_.Current.Name }
-    foreach ($name in '動画を開く','コメントを開く','動画IDを指定','コメント一覧・NGユーザー','本文フィルター','設定','オフラインモード','文字サイズ 26','速度を編集','全画面','バージョン情報','ショートカットキー') {
+    foreach ($name in '動画を開く','再生終了','コメントを開く','動画IDを指定','コメント一覧・NGユーザー','本文フィルター','設定','オフラインモード','文字サイズ 26','速度を編集','全画面','バージョン情報','ショートカットキー') {
         if ($name -notin $names) { throw "Missing $name in $names" }
     }
     return $names -join ' / '
@@ -63,6 +63,8 @@ function Test-PackagedMenu {
         Wait-PresetFocus '動画を開く'
         if ((Get-MenuLabels) -cne $labels) { throw 'Different keyboard menu' }
         Write-Output "Right click and Menu key from the seek slider: $labels"
+        Send-PresetKey Down
+        Wait-PresetFocus '再生終了'
         Send-PresetKey Down
         Wait-PresetFocus 'コメントを開く'
         Send-PresetKey Down
@@ -148,6 +150,26 @@ function Test-PackagedMenu {
         Send-LocalDrop $replacement
         Wait-ForSwitch $replacement
         Test-PlaybackSpeed 'Drop after full-screen restore' 1
+        foreach ($manual in $false,$true) {
+            if ($manual) {
+                Send-LocalDrop $replacement
+                Wait-ForSwitch $replacement
+                Invoke-PlayerButton '一時停止'
+                Invoke-PlayerMenuItem '全画面'
+                Wait-ForControl { if ($screen.Equals($window.Current.BoundingRectangle)) { $true } } 'manual full screen' | Out-Null
+            }
+            $frame = $window.Current.BoundingRectangle
+            [TrialDrop]::RightClick($app.Id, $frame.X + $frame.Width/2, $frame.Y + $frame.Height/2)
+            Invoke-PlayerButton '再生終了'
+            Wait-PlayerMenuClosed
+            Wait-ForControl { if ($app.MainWindowTitle -eq 'NiconeonMyGo' -and (Find-NamedElement $window '動画を開く')) { $true } } 'idle after explicit stop' | Out-Null
+            if (!$frame.Equals($window.Current.BoundingRectangle) -or (Find-NamedElement $window '再生位置') -or
+                !(Test-Path -LiteralPath $replacement)) { throw 'Stop changed window, kept playback or deleted media' }
+            Open-PlayerMenu
+            if (Find-NamedElement $window '再生終了') { throw 'Stop available while idle' }
+            Close-PlayerMenu
+            Write-Output "Right-click stop, manual full screen and paused=$manual, retained $frame"
+        }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Menu player failed to exit' }
     } finally {
         $watch.Dispose()
