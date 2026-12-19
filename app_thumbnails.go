@@ -1,0 +1,136 @@
+package main
+
+import (
+	"context"
+	"time"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+)
+
+const thumbnailWorkers = 3
+
+type panelThumbnails struct {
+	enabled     bool
+	source      thumbnailSource
+	active      int
+	first, last *folderEntry
+	byRow       map[*folderEntry]*thumbnail
+	byID        map[string]*thumbnail
+}
+
+type thumbnail struct {
+	bitmap *ui.Bitmap
+	cancel context.CancelFunc
+	done   bool // keep misses quiet for as long as the row remains visible
+}
+
+func (t *panelThumbnails) pause() {
+	for id, item := range t.byID {
+		if item.cancel != nil {
+			item.cancel()
+			delete(t.byID, id)
+		}
+	}
+	t.first, t.last, t.byRow = nil, nil, nil
+}
+
+func (t *panelThumbnails) stop() {
+	t.pause()
+	t.byID = nil
+	// Even a cancelled worker occupies a slot until its callback runs.
+}
+
+func thumbnailID(name string) string {
+	id, conflict := fileVideoID(name)
+	if conflict {
+		return ""
+	}
+	// The template's separator ends with an ASCII letter. Only use
+	// the embedded ID for an unambiguous, fully validated template.
+	if fields, ok := splitFileName(name); ok {
+		if id != "" && fields.id != id {
+			return ""
+		}
+		return fields.id
+	}
+	return id
+}
+
+// ListState.Visible excludes virtual rows built only for measurement or
+// overscan. Folder snapshots are immutable, including across a reorder.
+func (t *panelThumbnails) show(rows []folderEntry, offline bool, post func(func())) {
+	if !t.enabled || len(rows) == 0 {
+		t.stop()
+		return
+	}
+	first, last := &rows[0], &rows[len(rows)-1]
+	if t.first != first || t.last != last {
+		previous := t.byID
+		t.first, t.last = first, last
+		t.byID = make(map[string]*thumbnail)
+		t.byRow = make(map[*folderEntry]*thumbnail)
+		for i := range rows {
+			entry := &rows[i]
+			if !entry.video() {
+				continue
+			}
+			id := thumbnailID(entry.name)
+			if id == "" {
+				continue
+			}
+			item := t.byID[id]
+			if item == nil {
+				item = previous[id]
+				if item == nil {
+					item = &thumbnail{}
+				}
+				t.byID[id] = item
+			}
+			t.byRow[entry] = item
+		}
+		for id, item := range previous {
+			if t.byID[id] == nil && item.cancel != nil {
+				item.cancel()
+			}
+		}
+	}
+	for id, item := range t.byID {
+		if t.active >= thumbnailWorkers {
+			break
+		}
+		if item.done || item.cancel != nil {
+			continue
+		}
+		t.active++
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		item.cancel = cancel
+		source := t.source
+		go func() {
+			img := source.load(ctx, id, offline)
+			cancel()
+			post(func() {
+				t.active--
+				if t.byID[id] == item {
+					item.bitmap, item.done, item.cancel = img, true, nil
+				}
+			})
+		}()
+	}
+}
+
+func thumbnailWidth(width float32) float32 {
+	if width < 190 {
+		return 22
+	}
+	return 40
+}
+
+func (t *panelThumbnails) draw(c *ui.Context, entry *folderEntry, width float32) {
+	if item := t.byRow[entry]; item != nil && item.bitmap != nil {
+		ui.Image(c, item.bitmap).Size(width, 30).Fit(ui.Contain).AccessHidden(true)
+	} else {
+		ui.Box(c).Size(width, 30).Center().AccessHidden(true).Children(func() {
+			ui.Icon(c, playSymbol).Size(18, 18)
+		})
+	}
+}

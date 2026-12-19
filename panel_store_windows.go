@@ -99,9 +99,12 @@ func decodePanelState(data []byte) (panelState, bool) {
 			return panelState{}, false
 		}
 	}
-	if v := fields["columnToggles"]; v != nil && v.Kind() == 'n' {
-		return panelState{}, false
+	for _, name := range []string{"columnToggles", "thumbnails"} {
+		if v := fields[name]; v != nil && v.Kind() == 'n' {
+			return panelState{}, false
+		}
 	}
+
 	if _, present := fields["top"]; present && s.Top.Name == "" {
 		return panelState{}, false
 	}
@@ -130,6 +133,7 @@ func (b *filePanel) loadState(base commentCache) {
 		saved = state
 		b.place, b.open, b.width = state.folderPlace, state.Visible, state.Width
 		b.columnToggles = state.ColumnToggles
+		b.thumbnails.enabled = state.Thumbnails
 		b.order = folderOrder{column: state.Column, descending: state.Descending}
 	}
 	m.observed, m.identify = saved, panelItemID

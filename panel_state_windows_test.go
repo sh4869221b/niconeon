@@ -512,12 +512,13 @@ func TestPanelColumnRestart(t *testing.T) {
 	a, _ := panelSession(t, base)
 	a.panel.open = true
 	v := ui.NewTester(a.draw, 1060, 720)
+	toggleFileColumn(t, v, "サムネイル", false)
 	for _, name := range []string{"動画名", "投稿者名", "動画時間"} {
 		toggleFileColumn(t, v, name, true)
 	}
 	closePanelSession(t, a)
 	b, _ := panelSession(t, base)
-	if b.panel.columnToggles != defaultColumns {
+	if !b.panel.thumbnails.enabled || b.panel.columnToggles != defaultColumns {
 		t.Fatal("all-off preference lost")
 	}
 	v = ui.NewTester(b.draw, 1060, 720)

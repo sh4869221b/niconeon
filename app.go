@@ -308,6 +308,7 @@ func (a *application) setOffline(offline bool) {
 		a.cache.stopWrites()
 		a.endPastLogin(nil)
 	}
+	a.panel.thumbnails.stop()
 	a.settings.values.Offline = offline
 	a.invalidateCommentWindow()
 	a.saveSettings(a.settings.values)
