@@ -406,9 +406,7 @@ func (a *application) draw(c *ui.Context) {
 						ui.Text(c, status).FillWidth().SingleLine().FontSize(12).Role(ui.RoleStatus).Tooltip(status)
 					}
 				})
-				if full {
-					a.clock.draw(c)
-				}
+				a.clock.draw(c, full)
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
 			a.drawPlayer(c, p, menuOpen, showPanel)
@@ -420,9 +418,7 @@ func (a *application) draw(c *ui.Context) {
 				}
 			}
 		} else {
-			if full {
-				a.clock.draw(c).Absolute().Top(8).Right(12)
-			}
+			a.clock.draw(c, full).Absolute().Top(8).Right(12)
 			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
 			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "Niconeon").Bold().FontSize(32)

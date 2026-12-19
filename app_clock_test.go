@@ -33,7 +33,7 @@ func TestClockWhilePaused(t *testing.T) {
 	var tick time.Time
 	v := ui.NewTester(func(c *ui.Context) {
 		tick = c.Now()
-		clock.draw(c)
+		clock.draw(c, true)
 	}, 640, 400)
 	v.Frame()
 	initial := tick
@@ -51,5 +51,34 @@ func TestClockWhilePaused(t *testing.T) {
 	v.Advance(delay)
 	if tick.Equal(initial) || !v.HasText(v.Now().Local().Format("2006/01/02 15:04")) {
 		t.Fatal(tick, v.Texts())
+	}
+}
+
+func TestClockKeepsMenuFocus(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "架空.mp4", false)
+	full := false
+	v := ui.NewTester(func(c *ui.Context) {
+		row := ui.Row(c).FillWidth()
+		row.Children(func() {
+			a.clock.draw(c, full)
+			a.drawPlayerMenu(c, row)
+		})
+	}, 640, 400)
+	tabToControl(t, v, "メニュー")
+	for _, full = range []bool{true, false} {
+		v.Frame()
+		if !controlFocused(v, "メニュー") {
+			t.Fatal("lost focus", full)
+		}
+		if _, ok := v.Access(a.clock.text); ok != full {
+			t.Fatal("clock visibility", full)
+		}
+		v.Key(0, ui.KeyContextMenu)
+		if !controlFocused(v, "動画を開く") {
+			t.Fatal("keyboard menu not focused", full)
+		}
+		v.Key(0, ui.KeyEscape)
 	}
 }

@@ -22,11 +22,16 @@ func (clock *localClock) read(now time.Time) (string, time.Duration) {
 	return clock.text, minute.Add(time.Minute).Sub(now)
 }
 
-func (clock *localClock) draw(c *ui.Context) ui.Element {
+func (clock *localClock) draw(c *ui.Context, full bool) ui.Element {
+	// Keep the next sibling (the menu button) at the same index so
+	// switching modes from the menu never drops keyboard focus.
+	if !full {
+		return ui.Text(c, "").Hidden(true)
+	}
 	text, delay := clock.read(c.Now().Local())
 	c.After(delay)
 	theme := c.Theme()
 	// Keep a fixed slot on the opaque header, outside the video canvas.
-	return ui.Text(c.Key("local-clock"), text).SingleLine().FontSize(14).Width(150).TextAlign(ui.Center).
+	return ui.Text(c, text).SingleLine().FontSize(14).Width(150).TextAlign(ui.Center).
 		Padding(4, 6).Radius(theme.Radius).Background(theme.Text).TextColor(theme.Background).IgnoreInput(true)
 }
