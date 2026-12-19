@@ -1,0 +1,136 @@
+name: Start the public v0.1.18 ZIP and verify startup and settings on Windows
+on:
+  push:
+    branches: ['verify/public-niconeon-0.1.18-50430030724']
+permissions:
+  contents: read
+jobs:
+  public:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [startup, playback, controls, files]
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 3b2c7033efc9ded456752c9950ae4dea8fc71b9a
+      - name: Download the public ZIPs and verify the release manifest and executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne '3b2c7033efc9ded456752c9950ae4dea8fc71b9a' -or (Get-Content VERSION) -cne '0.1.18') { throw 'Wrong source' }
+          $base = 'https://github.com/sh4869221b/niconeon/releases/download/v0.1.18'
+          New-Item -ItemType Directory dist | Out-Null
+          $fixed = 'NiconeonMyGo-win-x64.zip'
+          $named = 'NiconeonMyGo-0.1.18-win-x64.zip'
+          foreach ($name in $fixed,$named,'SHA256SUMS.txt') {
+            curl.exe -q --fail --silent --show-error --location --retry 3 --retry-all-errors --proto '=https' --max-time 60 -o "dist/$name" "$base/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ((Get-FileHash dist/SHA256SUMS.txt).Hash -ne '938cb0638b81fd6aa13b15705cf4ded363160e30fa1335d840043e2def188460') { throw 'Wrong manifest' }
+          foreach ($name in $fixed,$named) {
+            if ((Get-FileHash "dist/$name").Hash -ne '1a8834dde12a34f350a59df111307dfa700f344460ce37785e53ae5533af3b7f') { throw 'Unexpected release ZIP' }
+          }
+          Expand-Archive -Path "dist/$named" -DestinationPath dist/check
+          if ((Get-Content dist/check/SOURCE.txt) -cne '3b2c7033efc9ded456752c9950ae4dea8fc71b9a') { throw 'Unexpected source' }
+          if ((Get-FileHash dist/check/NiconeonMyGo.exe).Hash -ne '889c71aca14fa74edbd9336f56b7e1d46b0124d0ba165375b5bb41bd0a5afd3f') { throw 'Wrong EXE' }
+      - if: matrix.suite == 'startup'
+        name: Launch downloaded player and check settings persistence after restart
+        run: ./tools/settings-smoke.ps1
+      - if: matrix.suite == 'startup'
+        name: Test first playback through command line and file dialog
+        run: |
+          ./tools/startup-probe.ps1 -Passes 1 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
+      - if: matrix.suite == 'controls'
+        run: ./tools/player-icons-smoke.ps1
+      - if: matrix.suite == 'files'
+        run: ./tools/smoke.ps1 -Suite Files
+      - if: matrix.suite == 'playback'
+        name: Test right-click stop, automatic full screen and offline panel restart
+        run: |
+          # Append only the synthetic panel exercise from bb41e2e5ecaa3ad2fd59d1cefdff9ad6c04d974d.
+          Add-Content -LiteralPath tools/panel-restore-smoke.ps1 -Encoding utf8 -Value @'
+
+          # Real header menu and EXE restart. All names and pictures are synthetic.
+          function Switch-PanelColumn([string]$Name) {
+              $header = Wait-ForControl { Find-NamedElement $window 'ファイル一覧の列' } 'file header'
+              $r = $header.Current.BoundingRectangle
+              [TrialDrop]::RightClick($app.Id, $r.Left + 12, $r.Top + $r.Height/2)
+              $menu = Wait-ForControl { Find-NamedElement $window '表示する列' } 'column menu'
+              $item = Wait-ForControl { Find-NamedElement $menu $Name } $Name
+              $r = $item.Current.BoundingRectangle
+              $x = $r.Left + $r.Width/2
+              $y = $r.Top + $r.Height/2
+              [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+              Wait-ForControl { if (!(Find-NamedElement $window '表示する列')) { $true } } 'closed column menu' | Out-Null
+          }
+
+          function Test-PackagedPanelColumns {
+              $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir 'panel columns'
+              $base = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo'
+              $dir = Join-Path $folder '架空の動画'
+              $snapshots = Join-Path (Get-Location) 'dist/panel-restore'
+              foreach ($p in $dir,"$base/thumbnails",$snapshots) { [IO.Directory]::CreateDirectory($p) | Out-Null }
+              $names = @('20240229übsm987654321üb星空制作部übシリーズ名 とても長いサブタイトル Part 12üb1：07：25.mp4',
+                  '20250210übso56789üb青い旅人üb空と雲のとても長い旅の記録 第23話üb12：45.mov',
+                  '20250101übsm45üb名前üb区切りübあいまいüb1：30.mp4',
+                  '別名の動画 [sm987654321].mp4', 'シリーズ名 とても長いサブタイトル Part 12.mp4', '資料.txt')
+              foreach ($name in $names) { [IO.File]::WriteAllText((Join-Path $dir $name), 'sample') }
+              [IO.File]::WriteAllText("$base/settings.json", '{"version":1,"offline":true}')
+              $path = "$base/file-panel.json"
+              $state = @{version=1; visible=$true; width=510; column=0; descending=$false; folder=$dir}
+              [IO.File]::WriteAllText($path, ($state | ConvertTo-Json -Compress))
+              $image = [Drawing.Bitmap]::new(80,60)
+              $g = [Drawing.Graphics]::FromImage($image)
+              try {
+                  $g.Clear([Drawing.Color]::DarkCyan)
+                  $g.FillEllipse([Drawing.Brushes]::Gold, 25, 15, 30, 30)
+                  $image.Save("$base/thumbnails/sm987654321.img", [Drawing.Imaging.ImageFormat]::Png)
+              } finally {
+                  $g.Dispose()
+                  $image.Dispose()
+              }
+              Invoke-PanelSession 'toggle columns' {
+                  Wait-ForControl { Find-NamedElement $window '6 件' } 'mixed folder' | Out-Null
+                  if ((Get-OfflineState) -ne 'On') { throw 'Expected offline profile' }
+                  Save-PanelPicture 'columns-default' (Get-FilePanel '動画を開く')
+                  Switch-PanelColumn '投稿日'
+                  Switch-PanelColumn '動画ID'
+                  Switch-PanelColumn 'サムネイル'
+              }
+              $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+              if (!$saved.thumbnails -or $saved.columnToggles -ne 24) { throw 'Lost column preferences' }
+              Invoke-PanelSession 'offline thumbnails' {
+                  Wait-ForControl { Find-NamedElement $window '6 件' } 'restored mixed folder' | Out-Null
+                  if ((Get-OfflineState) -ne 'On') { throw 'Lost offline profile' }
+                  Start-Sleep -Milliseconds 300
+                  Save-PanelPicture 'columns-offline' (Get-FilePanel '動画を開く')
+                  Switch-PanelColumn '投稿日'
+                  Switch-PanelColumn '動画ID'
+                  $panel = Get-FilePanel '動画を開く'
+                  [TrialDrop]::Pointer($app.Id, $panel.Right, $panel.Top + 120, $panel.Right - 250, $panel.Top + 120)
+                  $narrow = Wait-ForControl {
+                      $r = (Find-NamedElement $window 'ファイル一覧').Current.BoundingRectangle
+                      if ($r.Width -gt 150 -and $r.Width -lt $panel.Width - 100) { $r }
+                  } 'narrow panel'
+                  Save-PanelPicture 'columns-narrow' $narrow
+                  Switch-PanelColumn 'サムネイル'
+              }
+              if (([IO.File]::ReadAllText($path) | ConvertFrom-Json).thumbnails) { throw 'Thumbnail switch did not turn off' }
+          }
+
+          Test-PackagedPanelColumns
+          '@
+          ./tools/smoke.ps1 -Suite Playback
+      - if: matrix.suite == 'controls' || matrix.suite == 'playback'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Public-v0.1.18-${{ matrix.suite }}
+          path: |
+            dist/panel-restore/columns-*.png
+            dist/player-controls/icons-*.png
+          if-no-files-found: error
+          retention-days: 14
