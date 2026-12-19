@@ -38,7 +38,7 @@ var licenses = []struct {
 	{"Go 1.27.5 ・ BSD-3-Clause", "go", true},
 	{"purego v0.11.3 ・ Apache-2.0", "purego", false},
 	{"go-text/typesetting v0.3.5 ・ Unlicense OR BSD-3-Clause", "go-text-typesetting", false},
-	{"golang.org/x/image v0.48.0 ・ BSD-3-Clause", "golang-x-image", true},
+	{"golang.org/x/image v0.49.0 ・ BSD-3-Clause", "golang-x-image", true},
 	{"golang.org/x/net v0.65.0 ・ BSD-3-Clause", "golang-x-net", true},
 	{"golang.org/x/text v0.45.0 ・ BSD-3-Clause", "golang-x-text", true},
 	{"Unicode データ ・ Unicode License v3", "Unicode", false},
