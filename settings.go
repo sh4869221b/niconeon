@@ -30,6 +30,7 @@ type playerSettings struct {
 	AutoFullScreen       bool            `json:"autoFullScreen,omitempty"`
 	PastCommentGoal      int             `json:"pastCommentGoal,omitempty"`
 	RestorePastLogin     bool            `json:"restorePastLogin,omitempty"`
+	ClearPastLogin       bool            `json:"clearPastLogin,omitempty"`
 	Offline              bool            `json:"offline,omitempty"`
 }
 
@@ -139,7 +140,8 @@ func decodeSettings(data []byte) (playerSettings, error) {
 	var haveVersion, haveVolume, haveRate, haveFontSize, haveGoal bool
 	var presets []int
 	flags := map[string]*bool{
-		"restorePastLogin": &s.RestorePastLogin, "offline": &s.Offline, "danmakuHidden": &s.DanmakuHidden, "commentDensityHidden": &s.CommentDensityHidden,
+		"restorePastLogin": &s.RestorePastLogin, "clearPastLogin": &s.ClearPastLogin,
+		"offline": &s.Offline, "danmakuHidden": &s.DanmakuHidden, "commentDensityHidden": &s.CommentDensityHidden,
 		"closePanelOnStart": &s.ClosePanelOnStart, "openPanelOnEnd": &s.OpenPanelOnEnd, "autoFullScreen": &s.AutoFullScreen,
 	}
 	for d.More() {

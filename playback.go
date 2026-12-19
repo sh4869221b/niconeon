@@ -152,7 +152,7 @@ func (p *playback) loadComments(a *application) {
 // for the same ID. Workers never consult mutable player or settings state.
 func (p *playback) lookupID(a *application, localFallback bool) {
 	login, goal := a.past.login, a.settings.values.PastCommentGoal
-	automatic := p.autoFetch && (login == nil || login.fetch != nil && login.checking == nil)
+	automatic := p.autoFetch && (login == nil || login.startup || login.fetch != nil && login.checking == nil)
 	p.clearComments()
 	p.autoFetch = false
 	id, offline := p.id, a.settings.values.Offline
@@ -225,7 +225,20 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 				a.cache.enqueue(*result.snapshot, p, job, post)
 			}
 			if automatic && login == a.past.login && goal == a.settings.values.PastCommentGoal {
-				p.startHistory(a, automaticHistory)
+				if login != nil && login.startup && login.fetch == nil && goal > 0 {
+					// The regular comments are already displayed. Wait only for the
+					// startup verification, not for another guest request or poll.
+					p.history.restore = job
+					login.afterRestore = func() {
+						if !a.closed && a.current == p && p.id == id &&
+							p.history.restore == job && goal == a.settings.values.PastCommentGoal {
+							p.history.restore = nil
+							p.startHistory(a, automaticHistory)
+						}
+					}
+				} else {
+					p.startHistory(a, automaticHistory)
+				}
 			}
 		})
 	}()

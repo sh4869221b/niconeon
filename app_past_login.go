@@ -17,14 +17,13 @@ import (
 const pastGoalLabel = "過去コメントを指定件数まで自動取得"
 
 type pastComments struct {
-	loadLogin    func(*mygo.Page, string) error
-	sessionName  string // empty uses only Niconeon's standard login profile
-	clearing     bool
-	logoutFailed bool
-	unknown      bool
-	login        *pastLogin
-	status       string
-	guard        pastGuard
+	loadLogin   func(*mygo.Page, string) error
+	sessionName string // empty uses only Niconeon's standard login profile
+	clearing    bool
+	unknown     bool
+	login       *pastLogin
+	status      string
+	guard       pastGuard
 }
 
 type pastLogin struct {
@@ -34,6 +33,8 @@ type pastLogin struct {
 	checking     context.CancelFunc
 	opening      *time.Timer
 	resume       bool
+	startup      bool
+	afterRestore func()
 	fetch        pastFetch
 	eval         pastEval
 }
@@ -119,7 +120,7 @@ func (a *application) drawPastSettings(c *ui.Context) {
 			return
 		}
 		if a.past.login == nil {
-			if !a.past.clearing && !a.past.logoutFailed && !a.past.guard.isStopped() && ui.Button(c, "ニコニコ公式ログイン").Clicked() && a.win != nil {
+			if !a.past.clearing && !a.settings.values.ClearPastLogin && !a.past.guard.isStopped() && ui.Button(c, "ニコニコ公式ログイン").Clicked() && a.win != nil {
 				a.win.Update(a.openPastLogin)
 			}
 			if a.win != nil && !a.past.clearing && ui.Button(c, "ニコニコからログアウト").Clicked() {
@@ -145,6 +146,8 @@ func (a *application) drawPastSettings(c *ui.Context) {
 		state = "このプロファイルでは履歴を保存できません。"
 	case a.past.guard.isStopped():
 		state = errPastStopped.Error()
+	case a.settings.values.ClearPastLogin && state == "":
+		state = "前回のログアウトが完了していません。ニコニコからログアウトを押して削除を再試行できます。"
 	case state == "":
 		state = "未ログイン。公式サイトを Niconeon 専用の WebView2 プロファイルで開きます。"
 	}
@@ -164,6 +167,9 @@ func (a *application) setPastGoal(n int) {
 		return
 	}
 	a.cancelPast()
+	if p := a.current; p != nil {
+		p.history.restore = nil
+	}
 	a.settings.values.PastCommentGoal = n
 	if n == 0 {
 		a.settings.values.RestorePastLogin = false
@@ -232,7 +238,7 @@ func (a *application) restorePastLogin() {
 func (a *application) openPastLogin() { a.startPastLogin(false) }
 
 func (a *application) startPastLogin(restore bool) {
-	if a.closed || a.win == nil || a.settings.values.Offline || a.past.clearing || a.past.logoutFailed ||
+	if a.closed || a.win == nil || a.settings.values.Offline || a.past.clearing || a.settings.values.ClearPastLogin ||
 		a.past.login != nil || a.past.guard.isStopped() || a.cache.history == nil ||
 		!a.cache.history.current() {
 		return
@@ -257,10 +263,13 @@ func (a *application) logoutPastLogin() {
 	if a.past.clearing || a.closed || a.settings.values.Offline || a.cache.history == nil || !a.cache.history.current() {
 		return
 	}
-	a.setPastLoginRestore(false)
+	// Persist the cleanup intent before closing the page. If cleanup fails
+	// or the player exits first, later launches must not reopen that profile.
+	a.settings.values.RestorePastLogin, a.settings.values.ClearPastLogin = false, true
+	a.saveSettings(a.settings.values)
 	a.endPastLogin(nil)
 	if unsafeWebViewEnvironment() {
-		a.past.logoutFailed, a.past.unknown = true, true
+		a.past.unknown = true
 		a.past.status = "WebView2 の外部設定があるため、保存済みのログイン情報を削除できませんでした。"
 		a.loginChanged()
 		return
@@ -275,11 +284,13 @@ func (a *application) logoutPastLogin() {
 			if a.closed {
 				return
 			}
-			a.past.clearing, a.past.logoutFailed = false, err != nil
+			a.past.clearing = false
 			if err != nil {
 				a.past.unknown = true
 				a.past.status = "保存済みのログイン情報を削除できませんでした。"
 			} else {
+				a.settings.values.ClearPastLogin = false
+				a.saveSettings(a.settings.values)
 				a.past.status = "ログアウトしました。"
 			}
 			a.loginChanged()
@@ -288,7 +299,7 @@ func (a *application) logoutPastLogin() {
 }
 
 func (a *application) createPastLogin(restore bool) {
-	s := &pastLogin{status: "公式ページを開いています…", resume: restore}
+	s := &pastLogin{status: "公式ページを開いています…", resume: restore, startup: restore}
 	a.past.login, a.past.status = s, "公式ログイン画面でログインを完了してください。"
 	if restore {
 		a.past.status = "保存済みのログイン状態を確認中…"
@@ -472,6 +483,10 @@ func (a *application) checkPastLogin(s *pastLogin) {
 				s.win.Hide()
 			}
 			a.loginChanged()
+			if resume := s.afterRestore; resume != nil {
+				s.afterRestore = nil
+				resume()
+			}
 		})
 	}()
 }

@@ -23,7 +23,13 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	mygo.App.SetPath(mygo.PathUserData, dir)
+	profile := dir
+	if len(os.Args) == 2 && os.Args[1] == "-test.run=^TestWindowsPastLoginFixtureProcess$" {
+		if override := os.Getenv("NICONEON_TEST_WEBVIEW_PROFILE"); filepath.IsAbs(override) {
+			profile = override // parent test owns and cleans up its directory
+		}
+	}
+	mygo.App.SetPath(mygo.PathUserData, profile)
 	mygo.App.OnWindowAllClosed(func() {})
 	result := make(chan int, 1)
 	mygo.App.WhenReady(func() {
