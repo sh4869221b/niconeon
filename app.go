@@ -39,6 +39,7 @@ type application struct {
 	menuButton         ui.Handle
 	fullScreenButton   ui.Handle
 	autoFullScreen     bool
+	clock              localClock
 	demoPath           string
 	volume             float64
 	muted              bool
@@ -378,7 +379,8 @@ func (a *application) draw(c *ui.Context) {
 	menuOpen := false
 	// Full screen temporarily hides the split. Keep the user's choice and
 	// preferred width even when the window was maximized or width-limited.
-	showPanel := a.panel.open && !a.fullScreen()
+	full := a.fullScreen()
+	showPanel := a.panel.open && !full
 	fullScreenFocused := a.fullScreenButton.Focused(c)
 	a.drawPanes(c, showPanel, func(root ui.Element) {
 		// Keep the controls' identities and keyboard focus when an
@@ -404,6 +406,9 @@ func (a *application) draw(c *ui.Context) {
 						ui.Text(c, status).FillWidth().SingleLine().FontSize(12).Role(ui.RoleStatus).Tooltip(status)
 					}
 				})
+				if full {
+					a.clock.draw(c)
+				}
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
 			a.drawPlayer(c, p, menuOpen, showPanel)
@@ -415,6 +420,9 @@ func (a *application) draw(c *ui.Context) {
 				}
 			}
 		} else {
+			if full {
+				a.clock.draw(c).Absolute().Top(8).Right(12)
+			}
 			ui.Text(c, a.message).Padding(6, 12).Role(ui.RoleStatus).Wrap().Hidden(a.message == "")
 			ui.Column(c).Fill().Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "Niconeon").Bold().FontSize(32)

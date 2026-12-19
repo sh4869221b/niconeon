@@ -1,0 +1,55 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+)
+
+func TestLocalClock(t *testing.T) {
+	var clock localClock
+	last := time.Date(2026, 12, 31, 23, 59, 59, 999000000, time.FixedZone("JST", 9*3600))
+	for _, test := range []struct {
+		at    time.Time
+		text  string
+		delay time.Duration
+	}{
+		{last, "2026/12/31 23:59", time.Millisecond},
+		{last.Add(time.Millisecond), "2027/01/01 00:00", time.Minute},
+		{last.Add(3 * time.Hour), "2027/01/01 02:59", time.Millisecond},
+		{last, "2026/12/31 23:59", time.Millisecond},
+		{last.UTC(), "2026/12/31 14:59", time.Millisecond},
+	} {
+		text, delay := clock.read(test.at)
+		if text != test.text || delay != test.delay {
+			t.Fatalf("%v: %s in %s", test.at, text, delay)
+		}
+	}
+}
+
+func TestClockWhilePaused(t *testing.T) {
+	var clock localClock
+	var tick time.Time
+	v := ui.NewTester(func(c *ui.Context) {
+		tick = c.Now()
+		clock.draw(c)
+	}, 640, 400)
+	v.Frame()
+	initial := tick
+	if _, ok := v.Access(clock.text); !ok {
+		t.Fatal("missing accessible time")
+	}
+	delay := initial.Truncate(time.Minute).Add(time.Minute).Sub(initial)
+	if delay > time.Millisecond {
+		v.Advance(delay - time.Millisecond)
+		if !tick.Equal(initial) {
+			t.Fatal("woke before the next minute")
+		}
+		delay = time.Millisecond
+	}
+	v.Advance(delay)
+	if tick.Equal(initial) || !v.HasText(v.Now().Local().Format("2006/01/02 15:04")) {
+		t.Fatal(tick, v.Texts())
+	}
+}
