@@ -12,7 +12,7 @@ import (
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
-// Exercise the actual settings action, child window and private WebView2.
+// Exercise the actual settings action, child window and dedicated WebView2 profile.
 // Replace just the first navigation with inert HTML. No external login.
 func TestWindowsPastLoginFromSettings(t *testing.T) {
 	if !mygo.WebViewAvailable() {

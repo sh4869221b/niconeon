@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+)
 
 func TestPastLoginRestoreSettingRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -36,5 +42,58 @@ func TestPastLoginUsesSeparatePersistentProfiles(t *testing.T) {
 	if standard.IsEphemeral() || alternate.IsEphemeral() || standard == alternate ||
 		standard == b.pastSession() || alternate != b.pastSession() {
 		t.Fatal("expected a stable WebView profile for each isolated Niconeon profile")
+	}
+}
+
+func TestStartupLoginDoesNotBlockOrDuplicateAutomaticHistory(t *testing.T) {
+	for _, superseded := range []bool{false, true} {
+		name := "pending guest result resumes"
+		if superseded {
+			name = "manual reload invalidates earlier automatic lookup"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, updates, _ := pastPlayer(t)
+			a.setPastGoal(1)
+			release := make(chan struct{})
+			pastCalls := make(chan struct{}, 2)
+			s := &pastLogin{resume: true, startup: true, eval: func(ctx context.Context, code string) (any, error) {
+				if strings.Contains(code, `("",0,"niconeon_`) {
+					select {
+					case <-release:
+						return "ready", nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				pastCalls <- struct{}{}
+				return map[string]any{"targets": `[{"id":"1","fork":"main"},{"id":"1","fork":"owner"}]`, "page": historyReply(historyFirst, "")}, nil
+			}}
+			a.past.login = s
+			a.checkPastLogin(s)
+			p := a.replace(testStream(t), "movie [sm9].mp4", false)
+			player := ui.NewTester(a.draw, 800, 500)
+			player.Frame()
+			waitFor(t, updates)()
+			if p.pending != nil || p.history.restore == nil || len(p.cues) != 1 || len(pastCalls) != 0 {
+				t.Fatal("guest comments did not appear without waiting for sign-in")
+			}
+			if superseded {
+				p.request("sm9", a)
+				waitFor(t, updates)()
+			}
+			close(release)
+			waitFor(t, updates)()
+			if superseded {
+				if p.pending != nil || len(pastCalls) != 0 {
+					t.Fatal("stale automatic history started after a manual reload")
+				}
+				return
+			}
+			waitFor(t, pastCalls)
+			waitFor(t, updates)()
+			if p.pending != nil || p.history.restore != nil || len(pastCalls) != 0 {
+				t.Fatal("automatic history did not finish in a single request")
+			}
+		})
 	}
 }
