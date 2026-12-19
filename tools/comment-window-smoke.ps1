@@ -45,7 +45,7 @@ Wait-ListText 'CACHE'
 Wait-ForControl { if ([TrialPlayerWindow]::IsIconic($listHandle)) { $true } } 'minimized list' 6 | Out-Null
 Send-PresetKey Apps
 Wait-PresetFocus '動画を開く'
-foreach ($name in 'コメントを開く','動画IDを指定','再読み込み',$action) {
+foreach ($name in '再生終了','コメントを開く','動画IDを指定','再読み込み',$action) {
     Send-PresetKey Down
     Wait-PresetFocus $name
 }

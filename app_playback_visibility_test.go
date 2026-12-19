@@ -112,7 +112,7 @@ func TestAutoFullScreenSession(t *testing.T) {
 	}
 	a.replace(testStream(t), "C.mp4", false)
 	v.Frame()
-	chooseMenu(t, v, "再生を停止")
+	chooseMenu(t, v, "再生終了")
 	waitFor(t, updates)()
 	v.Frame()
 	if a.autoFullScreen || a.current != nil || a.panel.open {
@@ -170,5 +170,45 @@ func TestPlaybackVisibilitySettings(t *testing.T) {
 		if _, err := decodeSettings([]byte(`{"version":1,` + flags + `}`)); err == nil {
 			t.Fatal(flags)
 		}
+	}
+}
+
+func TestExplicitStopFromVideo(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		a := newApplication()
+		defer a.close()
+		a.settings.values.OpenPanelOnEnd = true
+		updates := make(chan func(), 2)
+		a.post = func(fn func()) { updates <- fn }
+		a.replace(testStream(t), "架空の動画.mp4", false)
+		v := ui.NewTester(a.draw, 640, 400)
+		if paused {
+			click(t, v, "一時停止")
+		}
+		v.RightClickAt(320, 185)
+		if err := v.ChooseMenuItem("再生終了"); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, updates)()
+		v.Frame()
+		if a.current != nil || a.panel.open || a.closed || hasMenuItem(t, v, "再生終了") {
+			t.Fatalf("paused=%v, unexpected state", paused)
+		}
+	}
+}
+
+func TestLateStopKeepsNextMovie(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	updates := make(chan func(), 2)
+	a.post = func(fn func()) { updates <- fn }
+	a.replace(testStream(t), "前.mp4", true)
+	v := ui.NewTester(a.draw, 1060, 720)
+	chooseMenu(t, v, "再生終了")
+	a.replace(testStream(t), "次.mp4", true)
+	waitFor(t, updates)()
+	v.Frame()
+	if a.current == nil || a.current.file != "次.mp4" {
+		t.Fatal("stopped the replacement")
 	}
 }

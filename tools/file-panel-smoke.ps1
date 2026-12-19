@@ -42,7 +42,7 @@ function Move-FileDivider([int]$Delta) {
 function Switch-FilePanelByKey {
     Send-PresetKey Apps
     Wait-PresetFocus '動画を開く'
-    foreach ($label in 'コメント一覧・NGユーザー','本文フィルター','ファイルパネル') {
+    foreach ($label in '再生終了','コメント一覧・NGユーザー','本文フィルター','ファイルパネル') {
         Send-PresetKey Down
         Wait-PresetFocus $label
     }
@@ -327,7 +327,7 @@ function Test-AutomaticDisplay([bool]$Full) {
         if ($Full) {
             Send-LocalDrop $clip
             Wait-PanelFullScreen | Out-Null
-            Invoke-PlayerMenuItem '再生を停止'
+            Invoke-PlayerMenuItem '再生終了'
             Get-FilePanel '動画を開く' | Out-Null
             if (!$bounds.Equals($window.Current.BoundingRectangle)) { throw 'Stop did not restore window' }
         }

@@ -82,3 +82,33 @@ func TestClockKeepsMenuFocus(t *testing.T) {
 		v.Key(0, ui.KeyEscape)
 	}
 }
+
+func TestClockPreservesPausedOverlay(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "架空.mp4", false)
+	p := a.current
+	p.cues = seekCues(5000)
+	p.stream.Pause()
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ui.Row(c).FillWidth().Height(44).Children(func() {
+				ui.Text(c, p.file).Grow(1)
+				a.clock.draw(c, true)
+				ui.Box(c).Size(38, 34)
+			})
+			p.drawVideo(c)
+		})
+	}, 640, 400)
+	v.Frame()
+	view, stamp := p.viewport, a.clock.text
+	if len(p.danmaku.Layouts) == 0 || view.H == 0 {
+		t.Fatal("missing paused video or comment")
+	}
+	layout := p.danmaku.Layouts[0]
+	v.Advance(time.Minute)
+	if stamp == a.clock.text || view != p.viewport || p.stream.Position() != 0 ||
+		len(p.danmaku.Layouts) == 0 || p.danmaku.Layouts[0] != layout {
+		t.Fatal("minute tick moved media or rebuilt the paused comment")
+	}
+}
