@@ -335,10 +335,36 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 				checkMarker(0)
 			}
+			// Drive the actual button handlers on this native stream. The
+			// existing Recorder still measures just the video and overlay.
+			controls := ui.NewTester(func(c *ui.Context) {
+				ui.Row(c).Children(func() { p.drawSeekButtons(c, playButton(c, s.Playing()), s.Duration()) })
+			}, 400, 60)
 			for _, rate := range []float64{1, 2} {
 				if !p.setRate(rate) {
 					t.Fatal(p.rateNotice)
 				}
+				const offset = 2_094_400 * time.Nanosecond
+				land(5*time.Second + offset)
+				click(t, controls, "5秒戻る")
+				poll("five seconds back into frame zero", func() bool {
+					pos, ok := s.ConfirmedPosition()
+					return ok && pos == offset && at == offset
+				})
+				checkMarker(offset, 0)
+				click(t, controls, "先頭へ戻る")
+				poll("button rewind", func() bool {
+					pos, ok := s.ConfirmedPosition()
+					return ok && pos == 0 && at == 0
+				})
+				if !s.Paused() || s.Rate() != rate {
+					t.Fatal("rewind button changed pause or rate")
+				}
+				checkMarker(0)
+				resume()
+				checkMarker(at, 0)
+				t.Logf("button rewind 2.0944 ms to zero and one marker after resume at %g×", rate)
+				p.toggle()
 				// The ZIP failures left these sub-frame offsets after a 5 s step.
 				for _, from := range []time.Duration{5 * time.Second, 2_094_400, 5_296_700, 11_555_300, 16 * time.Millisecond} {
 					land(5*time.Second + from)

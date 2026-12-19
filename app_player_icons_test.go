@@ -15,6 +15,7 @@ func TestPlayerSymbolShapes(t *testing.T) {
 		seen := map[string]string{}
 		for name, symbol := range map[string]*ui.SVG{
 			"open": openSymbol, "menu": menuSymbol, "show": hiddenCommentsSymbol, "hide": commentsSymbol,
+			"start": startSymbol, "back": backFiveSymbol, "forward": forwardFiveSymbol,
 			"play": playSymbol, "pause": pauseSymbol, "fullscreen": fullScreenSymbol, "restore": restoreSymbol,
 			"zero": volumeZeroSymbol, "low": volumeLowSymbol, "high": volumeSymbol, "mute": mutedSymbol,
 		} {
@@ -56,6 +57,9 @@ func TestPlayerIconControls(t *testing.T) {
 			{"弾幕", "弾幕を非表示にする", ui.RoleCheckBox},
 			{"メニュー", "メニュー（右クリック / Shift+F10）", ui.RoleMenuButton},
 			{"一時停止", "一時停止（Space）", ui.RoleButton},
+			{"先頭へ戻る", "先頭へ戻る（0:00）", ui.RoleButton},
+			{"5秒戻る", "5秒戻る", ui.RoleButton},
+			{"5秒進む", "5秒進む", ui.RoleButton},
 			{"消音", "消音（M）", ui.RoleButton},
 			{"全画面にする", "全画面にする（F11）", ui.RoleButton},
 		} {

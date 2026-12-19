@@ -406,7 +406,7 @@ func (a *application) draw(c *ui.Context) {
 				})
 				menuOpen = a.drawPlayerMenu(c, root)
 			})
-			a.drawPlayer(c, p, menuOpen, showPanel)
+			a.drawPlayer(c, p, menuOpen)
 			// Hiding or restoring the split replaces the button. Keep it
 			// focused unless the file list already took focus back.
 			if fullScreenFocused && root.Focused() {
@@ -471,7 +471,7 @@ func (a *application) setFullScreen(on bool) {
 	a.win.Update(func() { a.win.SetFullScreen(on) })
 }
 
-func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel bool) {
+func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen bool) {
 	s := p.stream
 	if p.failure == "" {
 		p.failure = a.startFailure(c, p)
@@ -529,10 +529,8 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 			c.Invalidate()
 		}
 		showDensity := !previewing && !a.settings.values.CommentDensityHidden
-		minSeek := float32(50)
-		if showPanel {
-			minSeek = 96
-		}
+		// Keep enough track for the density graph even without a split.
+		const minSeek = 96
 		if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity, minSeek); changed {
 			p.seek(target)
 			c.Invalidate()
@@ -545,7 +543,8 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		end := media.FormatDuration(duration)
 		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
 		ui.Text(c, media.FormatTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
-		drawRateAndAudio := func() {
+		drawControls := func() {
+			p.drawSeekButtons(c, play, duration)
 			playerHint(c, play, a.drawRate(c, "再生速度"), "再生速度")
 			if playerToggleButton(c, a.muteButton(c, play)) {
 				a.toggleMute(s)
@@ -560,7 +559,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 			a.drawFullScreenButton(c, play)
 		}
 		// Wrap the whole group below the seek bar and clock in a narrow pane.
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawRateAndAudio)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawControls)
 	})
 	if p.rateNotice != "" {
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()

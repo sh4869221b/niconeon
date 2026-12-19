@@ -1,12 +1,18 @@
 package main
 
-import "github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+import (
+	"time"
+
+	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+)
 
 // Original 24-unit symbols. Parse once, and let MyGo rasterize at the
 // window's DPI using the control's foreground (including dark themes).
 func playerSymbol(shapes string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
 }
+
+const five = `<path d="M14.5 9H10l-.5 4h3a2.5 2.5 0 1 1 0 5H10" stroke-width="1.7"/>`
 
 const speaker = `<path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>`
 
@@ -15,6 +21,9 @@ var (
 	commentsSymbol       = playerSymbol(`<path d="M5 4h14q2 0 2 2v9q0 2-2 2h-8l-5 4v-4H5q-2 0-2-2V6q0-2 2-2ZM7 9h10M7 13h6"/>`)
 	hiddenCommentsSymbol = playerSymbol(`<path d="M8 4h11q2 0 2 2v10m-5 1h-5l-5 4v-4H5q-2 0-2-2V7m10 2h4M3 3l18 18"/>`)
 	menuSymbol           = playerSymbol(`<path d="M5 12h.1M12 12h.1M19 12h.1" stroke-width="4"/>`)
+	startSymbol          = playerSymbol(`<path d="M5 5v14"/><path d="M19 5 8 12l11 7Z" fill="currentColor"/>`)
+	backFiveSymbol       = playerSymbol(five + `<path d="M12 2 8 5l4 3M8 5h5a8 8 0 1 1-8 8"/>`)
+	forwardFiveSymbol    = playerSymbol(five + `<path d="M12 2l4 3-4 3M16 5h-5a8 8 0 1 0 8 8"/>`)
 	playSymbol           = playerSymbol(`<path d="M7 5l12 7-12 7Z" fill="currentColor"/>`)
 	pauseSymbol          = playerSymbol(`<path d="M8 6v12M16 6v12" stroke-width="4"/>`)
 	volumeZeroSymbol     = playerSymbol(speaker)
@@ -108,5 +117,26 @@ func (a *application) drawFullScreenButton(c *ui.Context, play ui.Element) {
 	button := ui.ButtonBase(c).KeyShortcuts(0, ui.KeyF11).Bind(&a.fullScreenButton)
 	if playerToggleButton(c, playerHint(c, play, playerIcon(c, button, icon, name), name+"（F11）")) {
 		a.setFullScreen(!full)
+	}
+}
+
+// Use the same seek path as the slider, including the native first-frame
+// correction, cancellation of a pending scrub and the end-of-file guard.
+func (p *playback) drawSeekButtons(c *ui.Context, play ui.Element, duration time.Duration) {
+	button := func(icon *ui.SVG, name, hint string) bool {
+		control := playerIcon(c, ui.ButtonBase(c).Disabled(duration <= 0), icon, name)
+		return playerToggleButton(c, playerHint(c, play, control, hint))
+	}
+	if button(startSymbol, "先頭へ戻る", "先頭へ戻る（0:00）") {
+		p.seek(0)
+		c.Invalidate()
+	}
+	if button(backFiveSymbol, "5秒戻る", "5秒戻る") {
+		p.seek(p.stream.Position() - 5*time.Second)
+		c.Invalidate()
+	}
+	if button(forwardFiveSymbol, "5秒進む", "5秒進む") {
+		p.seek(p.stream.Position() + 5*time.Second)
+		c.Invalidate()
 	}
 }
