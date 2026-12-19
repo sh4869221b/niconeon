@@ -408,6 +408,8 @@ func TestPastLoginEventsNoPolling(t *testing.T) {
 		t.Fatal("automatically reopened or polled login")
 	}
 	a.endPastLogin(nil)
+	assertLabel("ログイン未確認")
+	a.setPastGoal(0)
 	assertLabel("未ログイン")
 }
 

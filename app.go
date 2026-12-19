@@ -79,8 +79,10 @@ func (a *application) start(args []string) {
 			a.invalidateCommentWindow()
 		})
 	}
+	a.guardLogout()
 	a.win.OnClosed(a.close)
 	a.win.OnFileDrop(a.fileDropped)
+	a.restorePastLogin()
 	switch {
 	case len(args) == 0:
 	case len(args) == 1 && args[0] == "--demo":
@@ -312,6 +314,9 @@ func (a *application) setOffline(offline bool) {
 	}
 	a.panel.thumbnails.stop()
 	a.settings.values.Offline = offline
+	if !offline {
+		a.restorePastLogin()
+	}
 	a.invalidateCommentWindow()
 	a.saveSettings(a.settings.values)
 }

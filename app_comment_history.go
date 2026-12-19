@@ -10,6 +10,7 @@ import (
 )
 
 type commentHistory struct {
+	restore         *commentJob    // completed guest lookup waiting for startup sign-in
 	seed            []timedComment // normalized rows from this video's last complete guest response
 	period, message string
 }
@@ -72,6 +73,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 	if !p.canUseHistory(a) || p.pending != nil || action != showHistory && a.settings.values.Offline {
 		return
 	}
+	p.history.restore = nil
 	var seed []timedComment
 	var fetch fetchComments
 	var past pastRequest
@@ -152,6 +154,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 				if action == automaticHistory {
 					if a.past.guard.isStopped() {
 						if err == errPastLogin {
+							a.setPastLoginRestore(false)
 							a.endPastLogin(errPastLogin)
 						} else {
 							a.endPastLogin(errPastStopped)

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
-// Exercise the actual settings action, child window and private WebView2.
+// Exercise the actual settings action, child window and dedicated WebView2 profile.
 // Replace just the first navigation with inert HTML. No external login.
 func TestWindowsPastLoginFromSettings(t *testing.T) {
 	if !mygo.WebViewAvailable() {
@@ -41,9 +42,12 @@ func TestWindowsPastLoginFromSettings(t *testing.T) {
 		return nil
 	}
 	mygo.RunOnMain(func() {
-		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Login fixture", Width: 800, Height: 600, Content: ui.View(a.draw)})
-		a.win.OnClosed(a.close)
-		a.post = a.win.Update
+		a.settings.values.RestorePastLogin = true
+		a.start(nil)
+		if a.past.login != nil || a.loginLabel() != "ログイン未確認" {
+			t.Error("startup with automatic history off must not start WebView2")
+		}
+		a.setPastGoal(0)
 		editor := ui.NewTester(a.drawSettingsWindow, 640, 1000)
 		if a.past.login != nil {
 			t.Error("settings created a login session")
@@ -62,13 +66,42 @@ func TestWindowsPastLoginFromSettings(t *testing.T) {
 		if err != nil || value != "Local fixture" {
 			t.Fatal("inert WebView2 document did not load")
 		}
+		var checks atomic.Int32
 		mygo.RunOnMain(func() {
 			if a.loginLabel() != "ログイン操作中" {
 				t.Error("unverified page marked logged in")
 			}
+			s := a.past.login
+			// Mock only the official URL and result. Close the real child through its
+			// native lifecycle; verification and hiding happen in product code.
+			s.host = "www.nicovideo.jp"
+			s.eval = func(context.Context, string) (any, error) {
+				checks.Add(1)
+				return "ready", nil
+			}
+			s.win.Close()
+		})
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var signedIn bool
+			mygo.RunOnMain(func() {
+				signedIn = a.loginLabel() == "ログイン済み"
+			})
+			if signedIn {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("closing the official window dropped the verified session")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		mygo.RunOnMain(func() {
+			if checks.Load() != 1 || !a.settings.values.RestorePastLogin {
+				t.Error("closing must verify exactly once and save a restore preference")
+			}
 			a.setOffline(true)
-			if a.past.login != nil || a.loginLabel() != "未ログイン" {
-				t.Error("offline did not end login")
+			if a.past.login != nil || a.loginLabel() != "未ログイン" || !a.settings.values.RestorePastLogin {
+				t.Error("offline must close WebView2 but keep the preference")
 			}
 		})
 	case <-time.After(20 * time.Second):

@@ -3,7 +3,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -229,6 +231,22 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 	if err != nil {
 		return nil, errProfileSettings
 	}
+	// An alternate profile never shares the standard WebView2 session.
+	// Include directory identity so reusing a path (or a removable drive
+	// letter) cannot sign a new profile into the previous one's account.
+	folder, err := os.OpenFile(dir, os.O_RDONLY|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, errProfileDir
+	}
+	defer folder.Close()
+	var info syscall.ByHandleFileInformation
+	if now, statErr := folder.Stat(); statErr != nil || !os.SameFile(now, selected) ||
+		syscall.GetFileInformationByHandle(syscall.Handle(folder.Fd()), &info) != nil {
+		return nil, errProfileDir
+	}
+	identity := fmt.Sprintf("%s:%08x:%08x%08x:%08x%08x", strings.ToLower(dir), info.VolumeSerialNumber,
+		info.FileIndexHigh, info.FileIndexLow, info.CreationTime.HighDateTime, info.CreationTime.LowDateTime)
+	a.past.sessionName = fmt.Sprintf("niconeon-official-account-v1-alt-%x", sha256.Sum256([]byte(identity)))
 	a.applySettings(func(values playerSettings) error {
 		if !current() {
 			return errProfileDir
