@@ -58,9 +58,12 @@ function Wait-PanelFullScreen {
     Wait-ForControl {
         $r = $window.Current.BoundingRectangle
         if (![TrialWindow]::CoversScreen($r.Width, $r.Height)) { return }
+        $stamp = '現在日時 ' + [DateTime]::Now.ToString('yyyy/MM/dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        $localTime = (Find-NamedElement $window $stamp).Current.BoundingRectangle
         $open = (Find-NamedElement $window '開く').Current.BoundingRectangle
         $menu = (Find-NamedElement $window 'メニュー').Current.BoundingRectangle
-        if ($open -and $menu -and $r.Contains($open) -and $r.Contains($menu) -and
+        if ($localTime -and $localTime.Left -gt $r.Left + $r.Width/2 -and $localTime.Right -le $menu.Left -and
+            $localTime.Top -lt $r.Top + 50 -and $open -and $menu -and $r.Contains($open) -and $r.Contains($menu) -and
             $open.Left - $r.Left -lt 32 -and $r.Right - $menu.Right -lt 32 -and
             !(Find-NamedElement $window 'ファイル一覧') -and
             !$window.FindFirst([Windows.Automation.TreeScope]::Descendants, $divider)) { $r }
@@ -319,6 +322,9 @@ function Test-AutomaticDisplay([bool]$Full) {
         Wait-ForControl { if ($app.MainWindowTitle.Contains('再生終了')) { $true } } 'natural finish' 20 | Out-Null
         Wait-ForControl { if ($bounds.Equals($window.Current.BoundingRectangle)) { $true } } 'original window' 5 | Out-Null
         if ($before.Width -ne (Get-FilePanel).Width) { throw 'Panel width changed' }
+        # The restored file list can contain this same minute as a modification date.
+        $stamp = '現在日時 ' + [DateTime]::Now.ToString('yyyy/MM/dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        if (Find-NamedElement $window $stamp) { throw 'Full-screen clock still present after exit' }
         if ($Full) {
             Send-LocalDrop $clip
             Wait-PanelFullScreen | Out-Null
