@@ -25,7 +25,10 @@ function Test-DensityBars([string]$Expected, [int]$Peak = -1) {
     $samples = Wait-ForControl {
         $r = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
         $thumb = (Find-NamedElement $window '音量').Current.BoundingRectangle.Height
-        $row = (Find-NamedElement $window '消音').Current.BoundingRectangle
+        # Play stays alongside the timeline even when audio wraps below it.
+        $play = Find-NamedElement $window '再生'
+        if (!$play) { $play = Find-NamedElement $window '一時停止' }
+        $row = $play.Current.BoundingRectangle
         if ($r.Width -le $thumb -or $row.Height -lt 20) { return }
         $image = [Drawing.Bitmap]::new([int]$r.Width, [int]$row.Height)
         $graphics = [Drawing.Graphics]::FromImage($image)

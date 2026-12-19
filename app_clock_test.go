@@ -37,7 +37,7 @@ func TestClockWhilePaused(t *testing.T) {
 	}, 640, 400)
 	v.Frame()
 	initial := tick
-	if _, ok := v.Access(clock.text); !ok {
+	if _, ok := v.Access("現在日時 " + clock.text); !ok {
 		t.Fatal("missing accessible time")
 	}
 	delay := initial.Truncate(time.Minute).Add(time.Minute).Sub(initial)
@@ -72,7 +72,7 @@ func TestClockKeepsMenuFocus(t *testing.T) {
 		if !controlFocused(v, "メニュー") {
 			t.Fatal("lost focus", full)
 		}
-		if _, ok := v.Access(a.clock.text); ok != full {
+		if _, ok := v.Access("現在日時 " + a.clock.text); ok != full {
 			t.Fatal("clock visibility", full)
 		}
 		v.Key(0, ui.KeyContextMenu)

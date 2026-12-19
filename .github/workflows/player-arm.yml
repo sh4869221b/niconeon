@@ -21,4 +21,4 @@ jobs:
           cache: false
       - run: |
           go version
-          go test -mod=readonly -count=1 -v -run 'Test(Clock|LocalClock|SeekButtons|ShortMovieSeek|PlayerIcon|PlayerSymbol|PlayerMenu|FilePanelNarrow|AutoFullScreen|ExplicitStop|LateStop|PanelPlayback|OfflineCacheOnly)' .
+          go test -mod=readonly -count=1 -v -run 'Test(Clock|LocalClock|SeekButtons|ShortMovieSeek|PlayerIcon|PlayerTimeline|PlayerSymbol|PlayerMenu|FilePanelNarrow|AutoFullScreen|ExplicitStop|LateStop|PanelPlayback|OfflineCacheOnly)' .
