@@ -70,6 +70,9 @@ func TestStartupLoginDoesNotBlockOrDuplicateAutomaticHistory(t *testing.T) {
 						return nil, ctx.Err()
 					}
 				}
+				// An unrelated UI post (e.g. a cache write notice) can arrive
+				// before history finishes. Exercise that ordering explicitly.
+				a.post(func() {})
 				pastCalls <- struct{}{}
 				return map[string]any{"targets": `[{"id":"1","fork":"main"},{"id":"1","fork":"owner"}]`, "page": historyReply(historyFirst, "")}, nil
 			}}
@@ -84,10 +87,17 @@ func TestStartupLoginDoesNotBlockOrDuplicateAutomaticHistory(t *testing.T) {
 			}
 			if superseded {
 				p.request("sm9", a)
-				waitFor(t, updates)()
+				for p.pending != nil {
+					waitFor(t, updates)()
+				}
 			}
 			close(release)
-			waitFor(t, updates)()
+			for s.checking != nil {
+				waitFor(t, updates)()
+			}
+			if s.fetch == nil {
+				t.Fatal("startup login did not finish successfully")
+			}
 			if superseded {
 				if p.pending != nil || len(pastCalls) != 0 {
 					t.Fatal("stale automatic history started after a manual reload")
@@ -95,9 +105,11 @@ func TestStartupLoginDoesNotBlockOrDuplicateAutomaticHistory(t *testing.T) {
 				return
 			}
 			waitFor(t, pastCalls)
-			waitFor(t, updates)()
-			if p.pending != nil || p.history.restore != nil || len(pastCalls) != 0 {
-				t.Fatal("automatic history did not finish in a single request")
+			for p.pending != nil {
+				waitFor(t, updates)()
+			}
+			if p.history.restore != nil || len(pastCalls) != 0 || len(p.cues) != 2 || p.history.period == "" {
+				t.Fatalf("expected one history request and two merged comments: extra calls=%d, cues=%d, status=%q", len(pastCalls), len(p.cues), p.history.message)
 			}
 		})
 	}
