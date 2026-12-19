@@ -29,7 +29,9 @@ func decodeThumbnail(data []byte) *ui.Bitmap {
 		cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 2048 || cfg.Height > 2048 || cfg.Width*cfg.Height > 2<<20 {
 		return nil
 	}
-	img, _ := ui.DecodeBitmapScaled(data, 112)
+	// One bitmap covers every preset through 200% scaling. Changing
+	// the layout reuses it without fetching or decoding the image again.
+	img, _ := ui.DecodeBitmapScaled(data, 2*int(fileSizes[fileLarge].width))
 	return img
 }
 

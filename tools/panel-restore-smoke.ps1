@@ -277,3 +277,5 @@ function Test-PackagedPanelRestore {
 }
 
 Test-PackagedPanelRestore
+
+. "$PSScriptRoot/panel-display-smoke.ps1"

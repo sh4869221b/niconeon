@@ -417,6 +417,8 @@ func TestPanelRejectDamagedState(t *testing.T) {
 		`{"version":1,"width":300,"column":1,"folder":"","descending":true}`,
 		`{"version":1,"width":300,"column":1,"folder":"","visible":true}`,
 		prefix + `"folder":null}`, prefix + `"folder":"","selected":null}`, prefix + `"folder":"","top":{}}`,
+		prefix + `"folder":"","displaySize":null}`, prefix + `"folder":"","displaySize":3}`,
+		prefix + `"folder":"","displaySize":-1}`,
 		strings.TrimSuffix(prefix, ",") + "}",
 	} {
 		base := t.TempDir()
@@ -513,20 +515,23 @@ func TestPanelColumnRestart(t *testing.T) {
 	a, _ := panelSession(t, base)
 	a.panel.open = true
 	v := ui.NewTester(a.draw, 1060, 720)
+	selectFileSize(t, v, "中")
 	toggleFileColumn(t, v, "サムネイル", false)
 	for _, name := range []string{"動画名", "投稿者名", "動画時間"} {
 		toggleFileColumn(t, v, name, true)
 	}
 	closePanelSession(t, a)
 	b, _ := panelSession(t, base)
-	if !b.panel.thumbnails.enabled || b.panel.columnToggles != defaultColumns {
+	if !b.panel.thumbnails.enabled || b.panel.columnToggles != defaultColumns || b.panel.displaySize != fileMedium {
 		t.Fatal("all-off preference lost")
 	}
 	v = ui.NewTester(b.draw, 1060, 720)
+	toggleFileColumn(t, v, "サムネイル", true)
+	selectFileSize(t, v, "大")
 	toggleFileColumn(t, v, "動画ID", false)
 	closePanelSession(t, b)
 	next, _ := panelSession(t, base)
-	if defaultColumns^next.panel.columnToggles != videoIDColumn {
+	if defaultColumns^next.panel.columnToggles != videoIDColumn || next.panel.displaySize != fileLarge || next.panel.thumbnails.enabled {
 		t.Fatal("single visible column lost")
 	}
 }

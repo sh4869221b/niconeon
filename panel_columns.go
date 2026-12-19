@@ -82,13 +82,13 @@ func (f fileFields) ordered() [5]panelColumn {
 
 // Proportions are independent of content so header and data stay aligned.
 // The complete filename remains available on the row and to accessibility.
-func (cols fileColumns) draw(c *ui.Context, f fileFields, header bool) {
+func (cols fileColumns) draw(c *ui.Context, f fileFields, header bool, titleSize float32) {
 	for _, col := range f.ordered() {
 		if cols&col.bit == 0 {
 			continue
 		}
 		if col.bit == titleColumn && !header {
-			fileTitle(c, col.text).Basis(0).Grow(col.weight).MinWidth(0)
+			fileTitle(c, col.text, titleSize).Basis(0).Grow(col.weight).MinWidth(0)
 			continue
 		}
 		value := ui.Text(c, col.text).Basis(0).Grow(col.weight).MinWidth(0).SingleLine()
@@ -102,26 +102,25 @@ func (cols fileColumns) draw(c *ui.Context, f fileFields, header bool) {
 
 func (b *filePanel) drawColumnHeader(c *ui.Context) {
 	cols := defaultColumns ^ b.columnToggles
-	header := ui.Row(c).FillWidth().Padding(1, 10, 1, 4).FontSize(12).Gap(4).Role(ui.RoleGroup).Label("ファイル一覧の列").Tooltip("右クリックで列とサムネイルを選択")
+	header := ui.Row(c).FillWidth().Padding(1, 10, 1, 4).FontSize(12).Gap(4).Role(ui.RoleGroup).Label("ファイル一覧の列").Tooltip("右クリックで列・サムネイル・表示サイズを選択")
 	header.Children(func() {
+		space := header.Bounds().W - 14
 		if b.thumbnails.enabled {
-			ui.Box(c).Width(thumbnailWidth(header.Bounds().W))
+			w := fileSizes[b.displaySize].thumbnailWidth(header.Bounds().W)
+			ui.Box(c).Width(w)
+			space -= w + 4
 		}
 		if cols == 0 {
 			ui.Text(c, "ファイル名").Bold()
 		} else {
 			labels := fieldHeaders
-			space := header.Bounds().W - 14
-			if b.thumbnails.enabled {
-				space -= thumbnailWidth(header.Bounds().W) + 4
-			}
 			if n := float32(bits.OnesCount8(uint8(cols))); space > 0 && space < 74*n {
 				labels = fileFields{"動画名", "作者", "時間", "日付", "ID"}
 				if space < 42*n {
 					labels = fileFields{"題", "作", "長", "日", "ID"}
 				}
 			}
-			cols.draw(c, labels, true)
+			cols.draw(c, labels, true, 0)
 		}
 	})
 	header.PopoverMenu(func(m *ui.Menu) {
@@ -137,6 +136,15 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 			b.thumbnails.stop()
 			c.Invalidate()
 		}
+		m.Submenu("サムネイルとファイル名のサイズ", func(m *ui.Menu) {
+			for i, preset := range fileSizes {
+				size := fileDisplaySize(i)
+				if m.Item(preset.label).Radio(b.displaySize == size).Chosen() {
+					b.chooseDisplaySize(size)
+					c.Invalidate()
+				}
+			}
+		})
 		m.Separator()
 		for _, col := range fieldHeaders.ordered() {
 			if m.Item(col.text).Checked(cols&col.bit != 0).Chosen() {
@@ -151,18 +159,22 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 // with a readable beginning. Irregular names keep normal middle ellipsis.
 var episodeEnding = regexp.MustCompile(`(?:[ 　](?:Part|part|PART)[ 　]?[0-9]{1,6}|[ 　]?第[0-9０-９]{1,6}話)(?:\.(?i:mp4|m4v|mov))?$`)
 
-func fileTitle(c *ui.Context, name string) ui.Element {
+func fileTitle(c *ui.Context, name string, fontSize float32) ui.Element {
 	if strings.Contains(name, "第") || strings.Contains(name, "art") || strings.Contains(name, "ART") {
 		if tail := episodeEnding.FindString(name); tail != "" && len(tail) < len(name) {
-			cell := ui.Row(c).MinWidth(0).AccessHidden(true)
+			cell := ui.Row(c).FontSize(fontSize).MinWidth(0).AccessHidden(true)
 			type widths struct{ full, ending float32 }
-			w := ui.Local(cell, name, func() widths {
-				full, _ := c.MeasureText(0, ui.Span{Text: name})
-				ending, _ := c.MeasureText(0, ui.Span{Text: tail})
+			key := struct {
+				name string
+				size float32
+			}{name, fontSize}
+			w := ui.Local(cell, key, func() widths {
+				full, _ := c.MeasureText(0, ui.Span{Text: name, Size: fontSize})
+				ending, _ := c.MeasureText(0, ui.Span{Text: tail, Size: fontSize})
 				return widths{full, ending}
 			})
 			cell.Children(func() {
-				if width := cell.Bounds().W; width < w.full && width >= w.ending+30 {
+				if width := cell.Bounds().W; width < w.full && width >= w.ending+2*fontSize+2 {
 					ui.Text(c, strings.TrimSuffix(name, tail)).MinWidth(0).Grow(1).SingleLine()
 					ui.Text(c, tail).Shrink(0).SingleLine()
 				} else {
@@ -172,5 +184,5 @@ func fileTitle(c *ui.Context, name string) ui.Element {
 			return cell
 		}
 	}
-	return ui.Text(c, name).SingleLine().TruncateMiddle().AccessHidden(true)
+	return ui.Text(c, name).FontSize(fontSize).SingleLine().TruncateMiddle().AccessHidden(true)
 }

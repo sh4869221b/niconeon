@@ -118,19 +118,13 @@ func (t *panelThumbnails) show(rows []folderEntry, offline bool, post func(func(
 	}
 }
 
-func thumbnailWidth(width float32) float32 {
-	if width < 190 {
-		return 22
-	}
-	return 40
-}
-
-func (t *panelThumbnails) draw(c *ui.Context, entry *folderEntry, width float32) {
+func (t *panelThumbnails) draw(c *ui.Context, entry *folderEntry, width, height float32) {
 	if item := t.byRow[entry]; item != nil && item.bitmap != nil {
-		ui.Image(c, item.bitmap).Size(width, 30).Fit(ui.Contain).AccessHidden(true)
+		ui.Image(c, item.bitmap).Size(width, height).Fit(ui.Contain).AccessHidden(true)
 	} else {
-		ui.Box(c).Size(width, 30).Center().AccessHidden(true).Children(func() {
-			ui.Icon(c, playSymbol).Size(18, 18)
+		ui.Box(c).Size(width, height).Center().AccessHidden(true).Children(func() {
+			icon := min(width, height*0.6)
+			ui.Icon(c, playSymbol).Size(icon, icon)
 		})
 	}
 }

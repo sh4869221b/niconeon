@@ -17,6 +17,7 @@ type filePanel struct {
 	region        ui.Handle
 	menuOpen      bool
 	columnToggles fileColumns
+	displaySize   fileDisplaySize
 	thumbnails    panelThumbnails
 	memory        panelMemory
 	place         folderPlace // last published folder, even during a new read
@@ -355,7 +356,7 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	}
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
-		row, open := drawFolderEntry(r, entry, r.Index == l.cursor, defaultColumns^a.panel.columnToggles, thumbs)
+		row, open := a.panel.drawFolderEntry(r, entry, r.Index == l.cursor)
 		// A double click is reported on the second press. Use the
 		// actual row, never the cursor left by a previous selection.
 		if row.RowDoubleClicked() && c.Modifiers() == 0 && !a.picking && entry.video() &&
@@ -431,15 +432,18 @@ func (a *application) playListed(path string) {
 	a.post(func() { a.open(path, routePanel) })
 }
 
-func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileColumns, thumbs *panelThumbnails) (ui.Element, bool) {
+func (b *filePanel) drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) (ui.Element, bool) {
 	c := r.Context
 	t := c.Theme()
+	size := fileSizes[b.displaySize]
+	titleSize := t.FontSize + size.fontStep
+	cols := defaultColumns ^ b.columnToggles
 	detail := t.TextMuted
 	if r.Emphasized() {
 		detail = t.AccentText
 	}
 	open := false
-	row := ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Padding(5, 10, 5, 4)
+	row := ui.Row(c).FillWidth().MinHeight(size.height()+10).Gap(4).AlignItems(ui.Center).Padding(5, 10, 5, 4)
 	if current && r.ListFocused() {
 		// Several adjacent selections share one background. Mark the row
 		// the next key will move, even after Ctrl+click removed it.
@@ -452,8 +456,8 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileCo
 		})
 	}
 	row.Children(func() {
-		if thumbs.enabled && entry.video() {
-			thumbs.draw(c, entry, thumbnailWidth(row.Bounds().W))
+		if b.thumbnails.enabled && entry.video() {
+			b.thumbnails.draw(c, entry, size.thumbnailWidth(row.Bounds().W), size.height())
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			fields := ui.Local(row, entry.name, func() fileFields {
@@ -461,13 +465,13 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileCo
 				return f
 			})
 			if fields.id != "" && !entry.dir && cols != 0 {
-				ui.Row(c).FillWidth().Gap(4).Children(func() { cols.draw(c, *fields, false) })
+				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() { cols.draw(c, *fields, false, titleSize) })
 			} else {
 				// The list item already exposes the complete name.
 				if entry.dir {
-					ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle().AccessHidden(true).Bold()
+					ui.Text(c, entry.name).FontSize(titleSize).FillWidth().SingleLine().TruncateMiddle().AccessHidden(true).Bold()
 				} else {
-					fileTitle(c, entry.name).FillWidth()
+					fileTitle(c, entry.name, titleSize).FillWidth()
 				}
 			}
 			ui.Row(c).FillWidth().Gap(4).FontSize(11).TextColor(detail).Children(func() {
