@@ -80,7 +80,7 @@ func TestWindowsPackagedProfile(t *testing.T) {
 		}
 		store := commentCache(dir)
 		s, err := store.load("sm9")
-		if err != nil || len(s.rows) != 1 || s.rows[0].Body != body || parseCommentStyle(s.rows[0].Commands).rgb != color {
+		if err != nil || len(s.rows) != 1 || s.rows[0].Body != body || parseCommentStyle(s.rows[0].Commands).RGB != color {
 			t.Fatalf("unexpected saved comments for %s (%v)", body, err)
 		}
 		remember(settingsPath(dir), cacheFile(store, "sm9"))
