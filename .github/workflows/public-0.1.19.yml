@@ -1,0 +1,63 @@
+name: Start the public v0.1.19 ZIP and verify the file panel and startup on Windows
+on:
+  push:
+    branches: ['verify/public-niconeon-0.1.19-50472139311']
+permissions:
+  contents: read
+jobs:
+  public:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [startup, playback, controls, files]
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 52ba4959de10a16c8ff3e2bb54bfe57e9aee9c12
+      - name: Download the public ZIPs and verify the release manifest and executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne '52ba4959de10a16c8ff3e2bb54bfe57e9aee9c12' -or (Get-Content VERSION) -cne '0.1.19') { throw 'Wrong source' }
+          $base = 'https://github.com/sh4869221b/niconeon/releases/download/v0.1.19'
+          New-Item -ItemType Directory dist | Out-Null
+          $fixed = 'NiconeonMyGo-win-x64.zip'
+          $named = 'NiconeonMyGo-0.1.19-win-x64.zip'
+          foreach ($name in $fixed,$named,'SHA256SUMS.txt') {
+            curl.exe -q --fail --silent --show-error --location --retry 3 --retry-all-errors --proto '=https' --max-time 60 -o "dist/$name" "$base/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ((Get-FileHash dist/SHA256SUMS.txt).Hash -ne '0174056699ae5b7624e7348bd520b1207d54db289f93f7eb39ae01a9aeb2525a') { throw 'Wrong manifest' }
+          foreach ($name in $fixed,$named) {
+            if ((Get-FileHash "dist/$name").Hash -ne '7ff194122550673cc8da6f230f282b1c6acde4cae3a2b5c2d0b48f0d62142815') { throw 'Unexpected release ZIP' }
+          }
+          Expand-Archive -Path "dist/$named" -DestinationPath dist/check
+          if ((Get-Content dist/check/SOURCE.txt) -cne '52ba4959de10a16c8ff3e2bb54bfe57e9aee9c12') { throw 'Unexpected source' }
+          if ((Get-FileHash dist/check/NiconeonMyGo.exe).Hash -ne '95ff1b16b1f7be1e4953d489c8394426bc57092cce65894ad34f8a37d692b503') { throw 'Wrong EXE' }
+      - if: matrix.suite == 'startup'
+        name: Launch downloaded player and check settings persistence after restart
+        run: ./tools/settings-smoke.ps1
+      - if: matrix.suite == 'startup'
+        name: Test first playback through command line and file dialog
+        run: |
+          ./tools/startup-probe.ps1 -Passes 1 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
+      - if: matrix.suite == 'controls'
+        run: ./tools/player-icons-smoke.ps1
+      - if: matrix.suite == 'files'
+        run: ./tools/smoke.ps1 -Suite Files
+      - if: matrix.suite == 'playback'
+        name: Verify columns, thumbnail and filename sizes and restart on the published EXE
+        run: |
+          ./tools/smoke.ps1 -Suite Playback
+      - if: matrix.suite == 'controls' || matrix.suite == 'playback'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Public-v0.1.19-${{ matrix.suite }}
+          path: |
+            dist/panel-restore/columns-*.png
+            dist/player-controls/icons-*.png
+          if-no-files-found: error
+          retention-days: 14
