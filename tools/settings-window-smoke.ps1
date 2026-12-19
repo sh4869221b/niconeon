@@ -47,10 +47,12 @@ function Test-SettingsWindow {
                 Wait-PresetFocus '動画を開く'
                 Send-PresetKey End
                 Wait-PresetFocus '全画面'
-                foreach ($name in '速度を編集','文字サイズ 26','オフラインモード','設定') {
+                foreach ($name in '速度を編集','文字サイズ 26','設定','オフラインモード') {
                     Send-PresetKey Up
                     Wait-PresetFocus $name
                 }
+                Send-PresetKey Down
+                Wait-PresetFocus '設定'
                 Send-PresetKey Enter
                 if ((Wait-PlayerWindow '設定') -ne $first -or $field.Current.Value -cne '39') {
                     throw 'Reopening settings duplicated the window or reset an uncommitted edit'
