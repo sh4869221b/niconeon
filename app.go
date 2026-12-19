@@ -70,6 +70,7 @@ func (a *application) start(args []string) {
 		Title: appName, Width: 1060, Height: 720, MinWidth: 640, MinHeight: 400,
 		Content: ui.View(a.draw),
 	})
+	setAppIcon(a.win)
 	// Publish worker results on the player thread. A separate window
 	// showing the same comments needs a frame even while paused.
 	a.post = func(update func()) {

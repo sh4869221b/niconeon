@@ -4,6 +4,57 @@ param([switch]$CompareRelease)
 . "$PSScriptRoot/preset-smoke.ps1" -KeysOnly
 . "$PSScriptRoot/player-display.ps1"
 
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class TrialAppIcon {
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
+    public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, UIntPtr kind,
+        IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+}
+'@
+
+function Assert-NiconeonAppIcon([Drawing.Icon]$Icon, [string]$Source) {
+    if (!$Icon) { throw "$Source has no icon" }
+    $bitmap = $Icon.ToBitmap()
+    try {
+        $orange = 0
+        $white = 0
+        for ($y = 0; $y -lt $bitmap.Height; $y++) {
+            for ($x = 0; $x -lt $bitmap.Width; $x++) {
+                $p = $bitmap.GetPixel($x, $y)
+                if ($p.A -gt 224 -and $p.R -gt 215 -and $p.G -gt 65 -and $p.G -lt 155 -and $p.B -lt 80) { $orange++ }
+                if ($p.A -gt 224 -and $p.R -gt 225 -and $p.G -gt 225 -and $p.B -gt 225) { $white++ }
+            }
+        }
+        if ($orange -lt $bitmap.Width*$bitmap.Height/4 -or $white -lt 4) { throw "$Source did not have the Niconeon artwork" }
+    } finally {
+        $bitmap.Dispose()
+    }
+}
+
+function Test-AppIcons([string]$Path, [IntPtr]$Window) {
+    $extracted = [Drawing.Icon]::ExtractAssociatedIcon($Path)
+    try {
+        Assert-NiconeonAppIcon $extracted 'Packaged EXE'
+    } finally {
+        if ($extracted) { $extracted.Dispose() }
+    }
+    # WM_GETICON: 0 = small (title bar), 1 = large (taskbar/Alt+Tab).
+    foreach ($kind in 0,1) {
+        $native = [UIntPtr]::Zero
+        if ([TrialAppIcon]::SendMessageTimeout($Window, 0x007F, [UIntPtr]::new([uint32]$kind),
+                [IntPtr]::Zero, 2, 5000, [ref]$native) -eq [IntPtr]::Zero -or $native -eq [UIntPtr]::Zero) {
+            throw "Player did not expose window icon $kind"
+        }
+        # Windows owns this HICON; Icon.FromHandle does not take ownership.
+        $icon = [Drawing.Icon]::FromHandle([IntPtr]::new([long]$native.ToUInt64()))
+        try { Assert-NiconeonAppIcon $icon "Player window ($kind)" } finally { $icon.Dispose() }
+    }
+    Write-Host 'Verified EXE artwork and both live Windows icon sizes'
+}
+
 # Only synthetic files should appear in either version's panel.
 $demoDir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP '合成映像')
 foreach ($movie in '動作確認 01.mp4','動作確認 02.mp4','動作確認 03.mp4') {
@@ -277,6 +328,7 @@ function Test-PlayerPackage([string]$Path, [string]$Mode, [switch]$Baseline) {
     $watch = [TrialPicker]::Watch($app)
     try {
         $handle = Wait-ForControl { if ($app.MainWindowHandle -ne 0) { $app.MainWindowHandle } } 'demo player'
+        if (!$Baseline) { Test-AppIcons (Resolve-Path -LiteralPath $Path).Path $handle }
         $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
         $actual = [PlayerDisplay]::GetDpiForWindow($handle)
         if ($actual -ne $dpi) { throw "Expected $dpi DPI, window got $actual" }
