@@ -457,7 +457,7 @@ func (b *filePanel) drawFolderEntry(r ui.ListRow, entry *folderEntry, current bo
 	}
 	row.Children(func() {
 		if b.thumbnails.enabled && entry.video() {
-			b.thumbnails.draw(c, entry, size.thumbnailWidth(row.Bounds().W), size.height())
+			b.thumbnails.draw(c, entry, size.thumbnailWidth(row.Bounds().W, cols), size.height())
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			fields := ui.Local(row, entry.name, func() fileFields {

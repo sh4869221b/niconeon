@@ -26,7 +26,9 @@ function Read-DisplayPanel {
     if ([PlayerDisplay]::GetDpiForWindow($handle) -ne $dpi -or (Get-OfflineState) -ne 'On') {
         throw 'Expected requested window DPI and offline profile'
     }
-    return Get-FilePanel '動画を開く'
+    $box = Get-FilePanel '動画を開く'
+    [TrialDrop]::Move($app.Id, $box.Left + 6, $box.Top + 6)
+    return $box
 }
 
 Test-DisplayScales {
@@ -98,11 +100,14 @@ Test-DisplayScales {
             if ($r.Width -gt 150 -and $r.Width -lt $panel.Width - 100) { $r }
         } 'narrow panel' 5
         Save-PanelPicture "columns-$dpi-narrow" $narrow
+        Select-PanelDisplay '投稿日'
+        Select-PanelDisplay '動画ID'
+        Save-PanelPicture "columns-$dpi-three" $narrow
         Select-PanelDisplay 'サムネイル'
         Save-PanelPicture "columns-$dpi-text" $narrow
     }
     $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json
-    if ($saved.thumbnails -or $saved.columnToggles -ne 24 -or $saved.displaySize -ne 2) {
-        throw 'Turning off thumbnails must preserve large filenames and all five columns'
+    if ($saved.thumbnails -or $saved.columnToggles -or $saved.displaySize -ne 2) {
+        throw 'Turning off thumbnails must preserve large filenames and the default columns'
     }
 }

@@ -153,3 +153,26 @@ func TestFileSizeMenu(t *testing.T) {
 		}
 	}
 }
+
+func TestFileSizesWithFiveColumns(t *testing.T) {
+	a, v, updates := listedPlayer(t, "20240301｜sm123｜星空制作部｜雲の旅｜14-58.mp4")
+	a.setOffline(true)
+	toggleFileColumn(t, v, "投稿日", false)
+	toggleFileColumn(t, v, "動画ID", false)
+	toggleFileColumn(t, v, "サムネイル", false)
+	for a.panel.thumbnails.active > 0 {
+		waitFor(t, updates)()
+		v.Frame()
+	}
+	var previous float32
+	for _, label := range []string{"小（標準）", "中", "大"} {
+		selectFileSize(t, v, label)
+		author, ok := v.Find("星空制作部")
+		date, _ := v.Find("20240301")
+		if !ok || author.W < 28 || date.X <= previous {
+			t.Fatalf("%s: author %v and date %v, previous date x=%g", label, author, date, previous)
+		}
+		t.Logf("%s: author %v date %v", label, author, date)
+		previous = date.X
+	}
+}

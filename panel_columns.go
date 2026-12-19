@@ -106,7 +106,7 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 	header.Children(func() {
 		space := header.Bounds().W - 14
 		if b.thumbnails.enabled {
-			w := fileSizes[b.displaySize].thumbnailWidth(header.Bounds().W)
+			w := fileSizes[b.displaySize].thumbnailWidth(header.Bounds().W, cols)
 			ui.Box(c).Width(w)
 			space -= w + 4
 		}
