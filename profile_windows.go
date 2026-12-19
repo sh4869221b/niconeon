@@ -3,7 +3,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -235,6 +237,8 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 		}
 		return store.save(values)
 	}, values)
+	// The alternate profile must never open the standard WebView2 profile.
+	a.past.sessionName = fmt.Sprintf("niconeon-official-account-v1-alt-%x", sha256.Sum256([]byte(strings.ToLower(dir))))
 	a.configureComments(commentCache(dir), current)
 	return rest, nil
 }

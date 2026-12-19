@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,13 +63,42 @@ func TestWindowsPastLoginFromSettings(t *testing.T) {
 		if err != nil || value != "Local fixture" {
 			t.Fatal("inert WebView2 document did not load")
 		}
+		var checks atomic.Int32
 		mygo.RunOnMain(func() {
 			if a.loginLabel() != "ログイン操作中" {
 				t.Error("unverified page marked logged in")
 			}
+			s := a.past.login
+			// Mock only the official URL and result. Close the real child through its
+			// native lifecycle; verification and hiding happen in product code.
+			s.host = "www.nicovideo.jp"
+			s.eval = func(context.Context, string) (any, error) {
+				checks.Add(1)
+				return "ready", nil
+			}
+			s.win.Close()
+		})
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var signedIn bool
+			mygo.RunOnMain(func() {
+				signedIn = a.loginLabel() == "ログイン済み"
+			})
+			if signedIn {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("closing the official window dropped the verified session")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		mygo.RunOnMain(func() {
+			if checks.Load() != 1 || !a.settings.values.RestorePastLogin {
+				t.Error("closing must verify exactly once and save a restore preference")
+			}
 			a.setOffline(true)
-			if a.past.login != nil || a.loginLabel() != "未ログイン" {
-				t.Error("offline did not end login")
+			if a.past.login != nil || a.loginLabel() != "未ログイン" || !a.settings.values.RestorePastLogin {
+				t.Error("offline must close WebView2 but keep the preference")
 			}
 		})
 	case <-time.After(20 * time.Second):

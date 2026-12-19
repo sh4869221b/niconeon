@@ -152,6 +152,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 				if action == automaticHistory {
 					if a.past.guard.isStopped() {
 						if err == errPastLogin {
+							a.setPastLoginRestore(false)
 							a.endPastLogin(errPastLogin)
 						} else {
 							a.endPastLogin(errPastStopped)

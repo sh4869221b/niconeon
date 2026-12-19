@@ -17,11 +17,14 @@ import (
 const pastGoalLabel = "過去コメントを指定件数まで自動取得"
 
 type pastComments struct {
-	loadLogin func(*mygo.Page, string) error
-	unknown   bool
-	login     *pastLogin
-	status    string
-	guard     pastGuard
+	loadLogin    func(*mygo.Page, string) error
+	sessionName  string // empty uses only Niconeon's standard login profile
+	clearing     bool
+	logoutFailed bool
+	unknown      bool
+	login        *pastLogin
+	status       string
+	guard        pastGuard
 }
 
 type pastLogin struct {
@@ -29,12 +32,13 @@ type pastLogin struct {
 	view         *mygo.WebView
 	host, status string
 	checking     context.CancelFunc
+	opening      *time.Timer
+	resume       bool
 	fetch        pastFetch
 	eval         pastEval
 }
 
-// The row renders the last event, never a request. Only a checked private
-// page can be signed in. A persisted goal carries no account state.
+// The row renders verified account state, not the saved restore preference.
 func (a *application) loginLabel() string {
 	s := a.past.login
 	switch {
@@ -42,7 +46,7 @@ func (a *application) loginLabel() string {
 		return "ログイン状態不明"
 	case s == nil:
 		return "未ログイン"
-	case s.checking != nil:
+	case s.checking != nil || s.resume:
 		return "ログイン確認中…"
 	case s.fetch == nil:
 		return "ログイン操作中"
@@ -115,8 +119,11 @@ func (a *application) drawPastSettings(c *ui.Context) {
 			return
 		}
 		if a.past.login == nil {
-			if !a.past.guard.isStopped() && ui.Button(c, "ニコニコ公式ログイン").Clicked() && a.win != nil {
+			if !a.past.clearing && !a.past.logoutFailed && !a.past.guard.isStopped() && ui.Button(c, "ニコニコ公式ログイン").Clicked() && a.win != nil {
 				a.win.Update(a.openPastLogin)
+			}
+			if a.win != nil && !a.past.clearing && ui.Button(c, "ニコニコからログアウト").Clicked() {
+				a.win.Update(a.logoutPastLogin)
 			}
 			return
 		}
@@ -124,8 +131,8 @@ func (a *application) drawPastSettings(c *ui.Context) {
 		if s.fetch != nil && s.checking == nil && ui.Button(c, "ログイン状態を再確認").Clicked() {
 			a.checkPastLogin(s)
 		}
-		if ui.Button(c, "一時ログインを終了").Clicked() {
-			a.endPastLogin(nil)
+		if ui.Button(c, "ニコニコからログアウト").Clicked() && a.win != nil {
+			a.win.Update(a.logoutPastLogin)
 			c.Invalidate()
 		}
 	})
@@ -139,7 +146,7 @@ func (a *application) drawPastSettings(c *ui.Context) {
 	case a.past.guard.isStopped():
 		state = errPastStopped.Error()
 	case state == "":
-		state = "未ログイン。公式サイトを WebView2 の一時セッションで開きます。"
+		state = "未ログイン。公式サイトを Niconeon 専用の WebView2 プロファイルで開きます。"
 	}
 	ui.Text(c, state).Role(ui.RoleStatus).FillWidth().Wrap()
 }
@@ -159,6 +166,7 @@ func (a *application) setPastGoal(n int) {
 	a.cancelPast()
 	a.settings.values.PastCommentGoal = n
 	if n == 0 {
+		a.settings.values.RestorePastLogin = false
 		a.endPastLogin(nil)
 	}
 	a.saveSettings(a.settings.values)
@@ -174,6 +182,9 @@ func (a *application) endPastLogin(reason error) {
 	a.past.unknown = reason != nil && reason != errPastLogin
 	a.cancelPast()
 	if s != nil {
+		if s.opening != nil {
+			s.opening.Stop()
+		}
 		if s.checking != nil {
 			s.checking()
 		}
@@ -197,23 +208,119 @@ func pastLoginHost(raw string) string {
 	return ""
 }
 
-func (a *application) openPastLogin() {
-	if a.closed || a.win == nil || a.settings.values.Offline ||
-		a.past.login != nil || a.past.guard.isStopped() || a.cache.history == nil {
+func (a *application) pastSession() *mygo.Session {
+	name := a.past.sessionName
+	if name == "" {
+		name = "niconeon-official-account-v1"
+	}
+	return mygo.NewSession(name)
+}
+
+func (a *application) setPastLoginRestore(restore bool) {
+	if a.settings.values.RestorePastLogin != restore {
+		a.settings.values.RestorePastLogin = restore
+		a.saveSettings(a.settings.values)
+	}
+}
+
+func (a *application) restorePastLogin() {
+	if a.settings.values.RestorePastLogin {
+		a.startPastLogin(true)
+	}
+}
+
+func (a *application) openPastLogin() { a.startPastLogin(false) }
+
+func (a *application) startPastLogin(restore bool) {
+	if a.closed || a.win == nil || a.settings.values.Offline || a.past.clearing || a.past.logoutFailed ||
+		a.past.login != nil || a.past.guard.isStopped() || a.cache.history == nil ||
+		!a.cache.history.current() {
 		return
 	}
+	if unsafeWebViewEnvironment() {
+		a.endPastLogin(errors.New("WebView2 の外部設定があるためログインを開始できません。"))
+		return
+	}
+	a.createPastLogin(restore)
+}
+
+func unsafeWebViewEnvironment() bool {
 	for _, name := range []string{"WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"} {
 		if os.Getenv(name) != "" {
-			a.endPastLogin(errors.New("WebView2 の外部設定があるため一時ログインを開始できません。"))
-			return
+			return true
 		}
 	}
-	s := &pastLogin{status: "公式ページを開いています…"}
+	return false
+}
+
+func (a *application) logoutPastLogin() {
+	if a.past.clearing || a.closed || a.settings.values.Offline || a.cache.history == nil || !a.cache.history.current() {
+		return
+	}
+	a.setPastLoginRestore(false)
+	a.endPastLogin(nil)
+	if unsafeWebViewEnvironment() {
+		a.past.logoutFailed, a.past.unknown = true, true
+		a.past.status = "WebView2 の外部設定があるため、保存済みのログイン情報を削除できませんでした。"
+		a.loginChanged()
+		return
+	}
+	a.past.clearing = true
+	a.past.status = "ログアウト処理中…"
+	a.loginChanged()
+	session, post := a.pastSession(), a.post
+	go func() {
+		err := session.ClearData(mygo.SiteDataAll)
+		post(func() {
+			if a.closed {
+				return
+			}
+			a.past.clearing, a.past.logoutFailed = false, err != nil
+			if err != nil {
+				a.past.unknown = true
+				a.past.status = "保存済みのログイン情報を削除できませんでした。"
+			} else {
+				a.past.status = "ログアウトしました。"
+			}
+			a.loginChanged()
+		})
+	}()
+}
+
+func (a *application) createPastLogin(restore bool) {
+	s := &pastLogin{status: "公式ページを開いています…", resume: restore}
 	a.past.login, a.past.status = s, "公式ログイン画面でログインを完了してください。"
+	if restore {
+		a.past.status = "保存済みのログイン状態を確認中…"
+	}
 	a.loginChanged()
 	s.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: "ニコニコ公式ログイン | " + appName, Parent: a.win, Width: 960, Height: 740, MinWidth: 580, MinHeight: 400,
+		Title: "ニコニコ公式ログイン | " + appName, Parent: a.win, Width: 960, Height: 740, MinWidth: 580, MinHeight: 400, Hidden: restore,
 		Content: ui.View(func(c *ui.Context) { a.drawPastLogin(c, s) }),
+	})
+	s.win.OnClose(func(e *mygo.CloseEvent) {
+		if a.closed || a.past.login != s || s.view == nil || s.host == "" && s.checking == nil {
+			return
+		}
+		e.PreventDefault()
+		s.win.Update(func() {
+			if a.past.login != s || a.closed {
+				return
+			}
+			s.win.Hide()
+			if s.checking != nil || s.fetch != nil {
+				return
+			}
+			s.resume = true
+			switch s.host {
+			case "www.nicovideo.jp":
+				a.checkPastLogin(s)
+			case "account.nicovideo.jp":
+				a.loadPastLogin(s, watchHome)
+			default:
+				a.endPastLogin(nil)
+			}
+		})
 	})
 	s.win.OnClosed(func() {
 		if a.past.login == s {
@@ -221,10 +328,10 @@ func (a *application) openPastLogin() {
 		}
 	})
 	v, err := s.win.NewWebView(mygo.WebViewOptions{Page: mygo.PageOptions{
-		Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, ZoomControl: true,
+		Session: a.pastSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, ZoomControl: true,
 	}})
 	if err != nil {
-		a.endPastLogin(errors.New("一時ログインを開始できません。WebView2 Runtime を確認してください。"))
+		a.endPastLogin(errors.New("ログインを開始できません。WebView2 Runtime を確認してください。"))
 		return
 	}
 	s.view = v
@@ -247,6 +354,12 @@ func (a *application) openPastLogin() {
 		if s.host == "" {
 			s.status = "公式ページを確認できません。"
 		}
+		if a.past.login == s && s.resume && s.host == "www.nicovideo.jp" {
+			if s.opening != nil {
+				s.opening.Stop()
+			}
+			a.checkPastLogin(s)
+		}
 		s.win.Invalidate()
 	})
 	page.OnDidFailLoad(func(*mygo.LoadError) {
@@ -258,7 +371,25 @@ func (a *application) openPastLogin() {
 			a.endPastLogin(errors.New("WebView2 が終了しました。"))
 		}
 	})
-	if a.past.loadLogin(page, "https://account.nicovideo.jp/login") != nil {
+	destination := "https://account.nicovideo.jp/login"
+	if restore {
+		destination = watchHome
+	}
+	a.loadPastLogin(s, destination)
+}
+
+func (a *application) loadPastLogin(s *pastLogin, destination string) {
+	if s.resume {
+		post := a.post
+		s.opening = time.AfterFunc(16*time.Second, func() {
+			post(func() {
+				if !a.closed && a.past.login == s && s.resume && s.checking == nil {
+					a.endPastLogin(errors.New("公式トップを開けなかったため、ログイン状態を確認できませんでした。"))
+				}
+			})
+		})
+	}
+	if a.past.loadLogin(s.view.Page(), destination) != nil {
 		a.endPastLogin(errors.New("公式ログイン画面を開けませんでした。"))
 	}
 }
@@ -269,7 +400,7 @@ func (a *application) drawPastLogin(c *ui.Context, s *pastLogin) {
 	}
 	ui.Column(c).Fill().Background(c.Theme().Surface).Children(func() {
 		ui.Column(c).FillWidth().Padding(12, 16).Gap(6).Children(func() {
-			ui.Text(c, "公式サイトでログイン後、公式トップでログインを確認してください。オフ・オフライン・終了時に一時セッションを閉じます。").FillWidth().Wrap()
+			ui.Text(c, "公式サイトでログイン後、公式トップでログインを確認してください。確認済みのログインは Niconeon 専用プロファイルに残ります。").FillWidth().Wrap()
 			ui.Text(c, s.status).Role(ui.RoleStatus).FillWidth().Wrap()
 			if s.checking != nil || s.view == nil {
 				return
@@ -319,22 +450,24 @@ func (a *application) checkPastLogin(s *pastLogin) {
 			if a.past.login != s || a.closed {
 				return
 			}
-			s.checking = nil
+			s.checking, s.resume = nil, false
 			if err != nil {
 				if err == errPastLimit {
 					a.past.guard.stop()
 				}
 				if err == errPastLogin {
+					a.setPastLoginRestore(false)
 					a.endPastLogin(errPastLogin)
 				} else {
-					a.endPastLogin(errors.New("ログイン状態を確認できなかったため、一時セッションを閉じました。"))
+					a.endPastLogin(errors.New("ログイン状態を確認できなかったため、WebView2 を閉じました。"))
 				}
 				return
 			}
 			s.fetch = func(ctx context.Context, id string, before int64) (fetchedComments, error) {
 				return eval.request(ctx, id, before, key)
 			}
-			a.past.status = "ログイン済み。状態は確認時と取得時に更新します。"
+			a.setPastLoginRestore(true)
+			a.past.status = "ログイン済み。次回起動時と取得時にも状態を確認します。"
 			if s.win != nil {
 				s.win.Hide()
 			}
