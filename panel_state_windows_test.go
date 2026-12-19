@@ -506,3 +506,25 @@ func TestPanelWriteFailurePreservesOriginal(t *testing.T) {
 		t.Fatal("overwrote external changes")
 	}
 }
+
+func TestPanelColumnRestart(t *testing.T) {
+	base := t.TempDir()
+	a, _ := panelSession(t, base)
+	a.panel.open = true
+	v := ui.NewTester(a.draw, 1060, 720)
+	for _, name := range []string{"動画名", "投稿者名", "動画時間"} {
+		toggleFileColumn(t, v, name, true)
+	}
+	closePanelSession(t, a)
+	b, _ := panelSession(t, base)
+	if b.panel.columnToggles != defaultColumns {
+		t.Fatal("all-off preference lost")
+	}
+	v = ui.NewTester(b.draw, 1060, 720)
+	toggleFileColumn(t, v, "動画ID", false)
+	closePanelSession(t, b)
+	next, _ := panelSession(t, base)
+	if defaultColumns^next.panel.columnToggles != videoIDColumn {
+		t.Fatal("single visible column lost")
+	}
+}

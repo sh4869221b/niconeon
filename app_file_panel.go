@@ -12,12 +12,13 @@ import (
 )
 
 type filePanel struct {
-	open     bool
-	width    float32
-	region   ui.Handle
-	menuOpen bool
-	memory   panelMemory
-	place    folderPlace // last published folder, even during a new read
+	open          bool
+	width         float32
+	region        ui.Handle
+	menuOpen      bool
+	columnToggles fileColumns
+	memory        panelMemory
+	place         folderPlace // last published folder, even during a new read
 
 	openDir    func(string) (*os.File, error)
 	dir        string
@@ -265,6 +266,7 @@ func (a *application) drawFilePanel(c *ui.Context) {
 				c.Invalidate()
 			}
 		})
+		b.drawColumnHeader(c)
 		ui.Divider(c)
 		if b.message != "" {
 			ui.Text(c, b.message).FillWidth().Role(ui.RoleStatus).Wrap()
@@ -338,7 +340,7 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 	}
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
-		row, open := drawFolderEntry(r, entry, r.Index == l.cursor)
+		row, open := drawFolderEntry(r, entry, r.Index == l.cursor, defaultColumns^a.panel.columnToggles)
 		// A double click is reported on the second press. Use the
 		// actual row, never the cursor left by a previous selection.
 		if row.RowDoubleClicked() && c.Modifiers() == 0 && !a.picking && entry.video() &&
@@ -414,7 +416,7 @@ func (a *application) playListed(path string) {
 	a.post(func() { a.open(path, routePanel) })
 }
 
-func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) (ui.Element, bool) {
+func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileColumns) (ui.Element, bool) {
 	c := r.Context
 	t := c.Theme()
 	detail := t.TextMuted
@@ -436,10 +438,14 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool) (ui.Element
 	}
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			// The list item already exposes the complete name.
-			name := ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle().AccessHidden(true)
-			if entry.dir {
-				name.Bold()
+			if fields, ok := splitFileName(entry.name); ok && !entry.dir && cols != 0 {
+				ui.Row(c).FillWidth().Gap(4).Children(func() { cols.draw(c, fields, false) })
+			} else {
+				// The list item already exposes the complete name.
+				name := ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle().AccessHidden(true)
+				if entry.dir {
+					name.Bold()
+				}
 			}
 			ui.Row(c).FillWidth().Gap(4).FontSize(11).TextColor(detail).Children(func() {
 				format := "2006/01/02 15:04"
