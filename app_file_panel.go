@@ -453,11 +453,15 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileCo
 	}
 	row.Children(func() {
 		if thumbs.enabled && entry.video() {
-			thumbs.draw(c, entry)
+			thumbs.draw(c, entry, thumbnailWidth(row.Bounds().W))
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			if fields, ok := splitFileName(entry.name); ok && !entry.dir && cols != 0 {
-				ui.Row(c).FillWidth().Gap(4).Children(func() { cols.draw(c, fields, false) })
+			fields := ui.Local(row, entry.name, func() fileFields {
+				f, _ := splitFileName(entry.name)
+				return f
+			})
+			if fields.id != "" && !entry.dir && cols != 0 {
+				ui.Row(c).FillWidth().Gap(4).Children(func() { cols.draw(c, *fields, false) })
 			} else {
 				// The list item already exposes the complete name.
 				if entry.dir {

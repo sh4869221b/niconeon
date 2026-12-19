@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -257,5 +258,64 @@ func TestThumbnailCancellation(t *testing.T) {
 	cancel(next)
 	if len(thumbs.byRow) > 0 || len(started) > 0 {
 		t.Fatal("stale rows")
+	}
+}
+
+func TestFilePanelEpisodeNames(t *testing.T) {
+	prefix := "シリーズ名 とても長いサブタイトル とても長いサブタイトル"
+	raw := prefix + " Part 12.mp4"
+	split := strings.Replace(columnSample, "架空の空 Part 12", prefix+" 第23話", 1)
+	a, v, _ := listedPlayer(t, raw, split)
+	a.setOffline(true)
+	a.panel.width = 280
+	// Make the title column the full available width.
+	toggleFileColumn(t, v, "投稿者名", true)
+	toggleFileColumn(t, v, "動画時間", true)
+	for _, on := range []bool{false, true} {
+		if on {
+			toggleFileColumn(t, v, "サムネイル", false)
+		}
+		v.Frame()
+		v.Frame()
+		for _, suffix := range []string{" Part 12.mp4", " 第23話"} {
+			if !slices.Contains(v.Texts(), suffix) {
+				t.Fatalf("lost %q: %v", suffix, v.Texts())
+			}
+		}
+		click(t, v, "ファイル "+raw)
+		checkSelection(t, v, &a.panel, filepath.Join(a.panel.dir, raw))
+	}
+	for _, name := range []string{"Part 12 予告.mp4", "Counterpart 12.mp4", "第12回.mov", "Part 23a.mp4"} {
+		if episodeEnding.MatchString(name) {
+			t.Fatal("guessed episode in", name)
+		}
+	}
+}
+
+// Even a successful request may have posted its result just before
+// the user moved to a different folder containing the same ID.
+func TestThumbnailDelayedCallback(t *testing.T) {
+	pngData := testThumbnail(t, 64)
+	thumbs := panelThumbnails{enabled: true}
+	thumbs.source.transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == thumbAPI+"sm9" {
+			return response(200, thumbMeta("sm9", thumbCDN+"9/9")), nil
+		}
+		return response(200, pngData), nil
+	})
+	updates := make(chan func(), 2)
+	post := func(fn func()) { updates <- fn }
+	thumbs.show([]folderEntry{{name: "以前 [sm9].mp4"}}, false, post)
+	late := waitFor(t, updates)
+	thumbs.stop()
+	rows := []folderEntry{{name: "別名 [sm9].mp4"}}
+	thumbs.show(rows, true, post)
+	late()
+	if current := thumbs.byRow[&rows[0]]; current == nil || current.done || current.bitmap != nil {
+		t.Fatal("stale result crossed visits")
+	}
+	waitFor(t, updates)()
+	if current := thumbs.byRow[&rows[0]]; current == nil || !current.done || current.bitmap != nil || thumbs.active != 0 {
+		t.Fatal("offline miss lost")
 	}
 }

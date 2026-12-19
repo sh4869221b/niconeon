@@ -83,7 +83,7 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 	header := ui.Row(c).FillWidth().Padding(1, 10, 1, 4).FontSize(12).Gap(4).Role(ui.RoleGroup).Label("ファイル一覧の列").Tooltip("右クリックで列とサムネイルを選択")
 	header.Children(func() {
 		if b.thumbnails.enabled {
-			ui.Box(c).Width(thumbnailWidth)
+			ui.Box(c).Width(thumbnailWidth(header.Bounds().W))
 		}
 		if cols == 0 {
 			ui.Text(c, "ファイル名").Bold()
@@ -91,7 +91,7 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 			labels := fieldHeaders
 			space := header.Bounds().W - 14
 			if b.thumbnails.enabled {
-				space -= thumbnailWidth + 4
+				space -= thumbnailWidth(header.Bounds().W) + 4
 			}
 			if n := float32(bits.OnesCount8(uint8(cols))); space > 0 && space < 74*n {
 				labels = fileFields{"動画名", "作者", "時間", "日付", "ID"}
@@ -128,10 +128,10 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 
 // Reserve a clearly marked final episode number only if it fits together
 // with a readable beginning. Irregular names keep normal middle ellipsis.
-var episodeEnding = regexp.MustCompile(`(?i)(?:[ 　]part[ 　]?[0-9]{1,6}|[ 　]?第[0-9０-９]{1,6}話)(?:\.(?:mp4|m4v|mov))?$`)
+var episodeEnding = regexp.MustCompile(`(?:[ 　](?:Part|part|PART)[ 　]?[0-9]{1,6}|[ 　]?第[0-9０-９]{1,6}話)(?:\.(?i:mp4|m4v|mov))?$`)
 
 func fileTitle(c *ui.Context, name string) ui.Element {
-	if strings.Contains(name, "第") || strings.ContainsAny(name, "pP") {
+	if strings.Contains(name, "第") || strings.Contains(name, "art") || strings.Contains(name, "ART") {
 		if tail := episodeEnding.FindString(name); tail != "" && len(tail) < len(name) {
 			cell := ui.Row(c).MinWidth(0).AccessHidden(true)
 			type widths struct{ full, ending float32 }
@@ -141,7 +141,7 @@ func fileTitle(c *ui.Context, name string) ui.Element {
 				return widths{full, ending}
 			})
 			cell.Children(func() {
-				if width := cell.Bounds().W; width < w.full && width >= w.ending+40 {
+				if width := cell.Bounds().W; width < w.full && width >= w.ending+30 {
 					ui.Text(c, strings.TrimSuffix(name, tail)).MinWidth(0).Grow(1).SingleLine()
 					ui.Text(c, tail).Shrink(0).SingleLine()
 				} else {
