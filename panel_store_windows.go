@@ -64,7 +64,7 @@ func (item panelItem) forDisk(dir string) panelItem {
 }
 
 func (s panelState) valid() bool {
-	if s.Version != 1 || s.Column < byName || s.Column > bySize || s.Width < minPanelWidth ||
+	if s.Version != 1 || s.ColumnToggles&^allColumns != 0 || s.Column < byName || s.Column > bySize || s.Width < minPanelWidth ||
 		s.Width > 32768 || s.Folder != "" && !validFolderPath(s.Folder) {
 		return false
 	}
@@ -89,7 +89,7 @@ func decodePanelState(data []byte) (panelState, bool) {
 		return panelState{}, false
 	}
 	// Missing fields and JSON null otherwise silently become zero (e.g.
-	// sort by name). Only the two row references may be absent.
+	// sort by name). Column preferences are optional for prior profiles.
 	var fields map[string]jsontext.Value
 	if json.Unmarshal(data, &fields) != nil {
 		return panelState{}, false
@@ -98,6 +98,9 @@ func decodePanelState(data []byte) (panelState, bool) {
 		if v := fields[name]; v == nil || v.Kind() == 'n' {
 			return panelState{}, false
 		}
+	}
+	if v := fields["columnToggles"]; v != nil && v.Kind() == 'n' {
+		return panelState{}, false
 	}
 	if _, present := fields["top"]; present && s.Top.Name == "" {
 		return panelState{}, false
@@ -126,6 +129,7 @@ func (b *filePanel) loadState(base commentCache) {
 		}
 		saved = state
 		b.place, b.open, b.width = state.folderPlace, state.Visible, state.Width
+		b.columnToggles = state.ColumnToggles
 		b.order = folderOrder{column: state.Column, descending: state.Descending}
 	}
 	m.observed, m.identify = saved, panelItemID

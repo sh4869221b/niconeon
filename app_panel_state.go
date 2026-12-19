@@ -30,11 +30,13 @@ type folderPlace struct {
 }
 
 type panelState struct {
-	Version    int     `json:"version"`
-	Visible    bool    `json:"visible"`
-	Width      float32 `json:"width"`
-	Column     int     `json:"column"`
-	Descending bool    `json:"descending"`
+	// Store differences from the defaults so older profiles and all-off are distinct.
+	ColumnToggles fileColumns `json:"columnToggles,omitzero"`
+	Version       int         `json:"version"`
+	Visible       bool        `json:"visible"`
+	Width         float32     `json:"width"`
+	Column        int         `json:"column"`
+	Descending    bool        `json:"descending"`
 	folderPlace
 }
 
@@ -113,7 +115,7 @@ func (b *filePanel) snapshot() panelState {
 	// Use the preferred split width and the actual menu choice. F11 and
 	// a narrow window change only the layout, never these preferences.
 	return panelState{Version: 1, Visible: b.open, Width: b.width, Column: b.order.column,
-		Descending: b.order.descending, folderPlace: b.place}
+		Descending: b.order.descending, ColumnToggles: b.columnToggles, folderPlace: b.place}
 }
 
 // Coalesce dragging, scrolling and key repeats. Closing the window takes
