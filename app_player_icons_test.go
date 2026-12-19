@@ -111,3 +111,15 @@ func TestPlayerIconControls(t *testing.T) {
 		t.Fatalf("value lost or seek moved: %+v -> %+v, %q", seek, after, v.Texts())
 	}
 }
+
+func TestPlayerTimelineWidth(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "架空.mp4", true)
+	// Client area of the 940 px window used by the packaged file test.
+	v := ui.NewTester(a.draw, 924, 520)
+	track, ok := v.Access("再生位置")
+	if !ok || track.Bounds.W <= 500 {
+		t.Fatalf("seek track squeezed by buttons: %+v", track)
+	}
+}
