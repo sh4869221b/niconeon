@@ -527,29 +527,39 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 	}
 	duration := s.Duration()
 	ui.Row(c).FillWidth().Padding(5, 12, 3, 12).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-		play := playButton(c, s.Playing())
-		if playerToggleButton(c, play) {
-			p.toggle()
-			c.Invalidate()
-		}
-		showDensity := !previewing && !a.settings.values.CommentDensityHidden
-		minSeek := float32(50)
+		// Keep play, track and elapsed time together. Prefer a long track
+		// for pointer seeking, letting this group shrink in a split pane.
+		// When the file panel is open, share the available width with
+		// the split before sacrificing vertical space for another row.
+		timeline := float32(580)
 		if showPanel {
-			minSeek = 96
+			timeline = max(300, timeline-a.panel.width)
 		}
-		if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity, minSeek); changed {
-			p.seek(target)
-			c.Invalidate()
-		}
-		if preview, ok := p.scrub.Preview(); ok {
-			at = time.Duration(preview * float64(time.Second))
-		}
-		// Reserve the full clock width so crossing 10:00 or 1:00:00
-		// during a drag cannot move the seek target under the pointer.
-		end := media.FormatDuration(duration)
-		clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
-		ui.Text(c, media.FormatTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
-		drawRateAndAudio := func() {
+		var play ui.Element
+		ui.Row(c).Basis(timeline).MinWidth(0).Grow(1).Gap(6).AlignItems(ui.Center).Children(func() {
+			play = playButton(c, s.Playing())
+			if playerToggleButton(c, play) {
+				p.toggle()
+				c.Invalidate()
+			}
+			showDensity := !previewing && !a.settings.values.CommentDensityHidden
+			// Keep enough track for the density graph even without a split.
+			const minSeek = 96
+			if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity, minSeek); changed {
+				p.seek(target)
+				c.Invalidate()
+			}
+			if preview, ok := p.scrub.Preview(); ok {
+				at = time.Duration(preview * float64(time.Second))
+			}
+			// Reserve the full clock width so crossing 10:00 or 1:00:00
+			// during a drag cannot move the seek target under the pointer.
+			end := media.FormatDuration(duration)
+			clockWidth, _ := c.MeasureText(0, ui.Span{Text: end + " / " + end})
+			ui.Text(c, media.FormatTime(at)+" / "+end).MinWidth(clockWidth).TextAlign(ui.End)
+		})
+		drawControls := func() {
+			p.drawSeekButtons(c, play, duration)
 			playerHint(c, play, a.drawRate(c, "再生速度"), "再生速度")
 			if playerToggleButton(c, a.muteButton(c, play)) {
 				a.toggleMute(s)
@@ -564,7 +574,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 			a.drawFullScreenButton(c, play)
 		}
 		// Wrap the whole group below the seek bar and clock in a narrow pane.
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawRateAndAudio)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawControls)
 	})
 	if p.rateNotice != "" {
 		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()

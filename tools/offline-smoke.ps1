@@ -52,7 +52,7 @@ function Test-PausedState([string]$Visible, [string]$Cue) {
 # A pointer release can land between keyboard steps. Find a pixel just
 # beyond a 5 s boundary in the 16 s sample, then step back into frame 0.
 # Use the measured media position, since the track bounds round to pixels.
-function Set-FirstFramePosition {
+function Set-FirstFramePosition([switch]$Buttons) {
     $bounds = (Find-NamedElement $window '再生位置').Current.BoundingRectangle
     $frame = $window.Current.BoundingRectangle
     # At some widths (e.g. a 480 px track for 16 seconds), every 5 s
@@ -84,7 +84,7 @@ function Set-FirstFramePosition {
             if ($at -lt $base + 0.001 -or $at -ge $base + 0.0166) { continue }
             while ($at -gt 5) {
                 $at -= 5
-                $position.SetValue(0)
+                if ($Buttons) { Invoke-PlayerButton '5秒戻る' } else { $position.SetValue(0) }
                 Wait-ForControl { if ([Math]::Abs($position.Current.Value - $at) -lt 0.00001) { $true } } 'five-second step' 4 | Out-Null
             }
             Test-SeekPicture 0 'cyan'
@@ -198,6 +198,20 @@ try {
             Invoke-PlayerButton '再生'
             Test-SeekPicture 0 'cyan' -Playing
             Test-PlaybackSpeed 'Resume after Home' $speed
+            $position = Pause-AtStart -Exact
+            Set-FirstFramePosition -Buttons
+            $from = $position.Current.Value
+            if ($from -lt 0.001 -or $from -ge 0.0166) { throw "Not in frame zero at $from" }
+            Invoke-PlayerButton '先頭へ戻る'
+            Wait-ForControl {
+                if ($position.Current.Value -eq 0 -and $app.MainWindowTitle.Contains('一時停止')) { $true }
+            } 'paused button rewind to zero' 4 | Out-Null
+            Test-SeekPicture 0 'hidden'
+            if ($position.Current.Value -ne 0) { throw 'Button rewind did not stay at zero' }
+            Write-Output "Button rewind $from to exact zero, paused at ${speed}×"
+            Invoke-PlayerButton '再生'
+            Test-SeekPicture 0 'cyan' -Playing
+            Test-PlaybackSpeed 'Resume after button rewind' $speed
             $position.SetValue(10)
             Wait-ForControl { if ($position.Current.Value -gt 5) { $true } } 'past five seconds' | Out-Null
             Test-RewindHome -Playing

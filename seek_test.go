@@ -146,3 +146,72 @@ func TestPausedSeekSliderRows(t *testing.T) {
 	view.Frame()
 	check(33000, false, 6)
 }
+
+func TestSeekButtons(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "架空の動画.mp4", false)
+	p := a.current
+	p.cues = makeDanmakuCues([]timedComment{{Body: "MARK", VposMs: 1, Commands: []string{"ue", "cyan"}}})
+	v := ui.NewTester(a.draw, 1060, 720)
+	click(t, v, "一時停止")
+	for _, rate := range []float64{1, 2} {
+		click(t, v, "再生速度")
+		click(t, v, rateLabel(rate))
+		check := func(want time.Duration, paused bool, rows ...uint16) {
+			t.Helper()
+			v.Frame()
+			if p.stream.Position() != want || p.stream.Paused() != paused || p.stream.Rate() != rate || a.current != p {
+				t.Fatalf("at %v paused=%t rate=%g", p.stream.Position(), p.stream.Paused(), p.stream.Rate())
+			}
+			checkSeekRows(t, p, want, rows...)
+		}
+		const offset = 2_094_400 * time.Nanosecond
+		p.seek(5*time.Second + offset)
+		v.Frame()
+		click(t, v, "5秒戻る")
+		check(offset, true, 0)
+		click(t, v, "先頭へ戻る")
+		check(0, true)
+		click(t, v, "再生")
+		v.Advance(time.Millisecond)
+		check(time.Duration(rate)*time.Millisecond, false, 0)
+		click(t, v, "5秒進む")
+		check(5*time.Second+time.Duration(rate)*time.Millisecond, false)
+		click(t, v, "先頭へ戻る")
+		check(0, false)
+		click(t, v, "一時停止")
+		tabToControl(t, v, "5秒進む")
+		v.Key(0, ui.KeySpace)
+		v.KeyRepeat(0, ui.KeySpace)
+		check(5*time.Second, true)
+		click(t, v, "5秒戻る")
+		click(t, v, "5秒戻る")
+		check(0, true)
+	}
+}
+
+func TestShortMovieSeekButtons(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.settings.values.OpenPanelOnEnd = true
+	s, err := ui.NewVideoPlayer(&shortMovie{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.replace(s, "短編.mp4", false)
+	v := ui.NewTester(a.draw, 640, 400)
+	click(t, v, "一時停止")
+	click(t, v, "再生速度")
+	click(t, v, "2×")
+	for _, name := range []string{"5秒戻る", "先頭へ戻る"} {
+		click(t, v, "5秒進む")
+		if s.Position() != time.Second || s.Playing() || s.Rate() != 2 || a.panel.open {
+			t.Fatalf("end at %v, playing=%t", s.Position(), s.Playing())
+		}
+		click(t, v, name)
+		if s.Position() != 0 || !s.Paused() || s.Rate() != 2 || a.panel.open {
+			t.Fatalf("start at %v, paused=%t", s.Position(), s.Paused())
+		}
+	}
+}

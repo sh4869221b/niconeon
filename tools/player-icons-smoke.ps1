@@ -72,7 +72,7 @@ function Test-PlayerView([string]$Layout, [switch]$Split, [switch]$Full) {
     }
     $left = if ($Split) { $panel.Current.BoundingRectangle.Right } else { $bounds.Left }
     $names = '開く','弾幕','メニュー','再生','再生位置','0:00 / 0:16','再生速度','消音','音量'
-    if (!$Baseline) { $names += $fullAction }
+    if (!$Baseline) { $names += '先頭へ戻る','5秒戻る','5秒進む',$fullAction }
     $keys = @{ '開く'='Ctrl+O'; 'メニュー'='Shift+F10'; '再生'='Space'; '消音'='M'; $fullAction='F11' }
     $rects = @{}
     foreach ($name in $names) {
@@ -168,6 +168,23 @@ function Test-WrappedDensity {
 }
 
 function Test-IconInput([string]$Layout) {
+    if ($Layout -in 'normal','full') {
+        foreach ($speed in '1.5×','2×') {
+            Click-PlayerControl '再生速度'
+            Click-PlayerControl $speed
+            Wait-PresetValue '再生速度' $speed | Out-Null
+            if (!$app.MainWindowTitle.Contains('一時停止')) { throw 'Speed change resumed the movie' }
+        }
+    }
+    $position = Get-PlayerRange '再生位置'
+    foreach ($step in @(@('5秒進む',5),@('5秒進む',10),@('5秒戻る',5),@('先頭へ戻る',0),@('5秒戻る',0))) {
+        Click-PlayerControl $step[0]
+        Wait-ForControl {
+            if ($position.Current.Value -eq $step[1] -and $app.MainWindowTitle.Contains('一時停止')) { $true }
+        } "paused $($step[0]) to $($step[1])" 5 | Out-Null
+    }
+    Wait-PresetValue '再生速度' '2×' | Out-Null
+    Write-Host "$Layout paused seek buttons and selected rate verified"
     Click-PlayerControl 'メニュー'
     Get-PlayerControl 'プレーヤーメニュー' | Out-Null
     Send-PresetKey Escape
@@ -213,7 +230,7 @@ function Test-IconInput([string]$Layout) {
     Wait-ForControl { if ([Math]::Abs($position.Current.Value - 8) -lt 0.2) { $true } } 'seek midpoint' 5 | Out-Null
     Send-PresetKey Home
     Wait-ForControl { if ($position.Current.Value -eq 0) { $true } } 'Home' 5 | Out-Null
-    foreach ($name in '再生速度','消音','音量') {
+    foreach ($name in '先頭へ戻る','5秒戻る','5秒進む','再生速度','消音','音量') {
         Send-PresetKey Tab
         Wait-PresetFocus $name
         if ($Layout -eq 'split') {

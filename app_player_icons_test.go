@@ -15,6 +15,7 @@ func TestPlayerSymbolShapes(t *testing.T) {
 		seen := map[string]string{}
 		for name, symbol := range map[string]*ui.SVG{
 			"open": openSymbol, "menu": menuSymbol, "show": hiddenCommentsSymbol, "hide": commentsSymbol,
+			"start": startSymbol, "back": backFiveSymbol, "forward": forwardFiveSymbol,
 			"play": playSymbol, "pause": pauseSymbol, "fullscreen": fullScreenSymbol, "restore": restoreSymbol,
 			"zero": volumeZeroSymbol, "low": volumeLowSymbol, "high": volumeSymbol, "mute": mutedSymbol,
 		} {
@@ -56,6 +57,9 @@ func TestPlayerIconControls(t *testing.T) {
 			{"弾幕", "弾幕を非表示にする", ui.RoleCheckBox},
 			{"メニュー", "メニュー（右クリック / Shift+F10）", ui.RoleMenuButton},
 			{"一時停止", "一時停止（Space）", ui.RoleButton},
+			{"先頭へ戻る", "先頭へ戻る（0:00）", ui.RoleButton},
+			{"5秒戻る", "5秒戻る", ui.RoleButton},
+			{"5秒進む", "5秒進む", ui.RoleButton},
 			{"消音", "消音（M）", ui.RoleButton},
 			{"全画面にする", "全画面にする（F11）", ui.RoleButton},
 		} {
@@ -105,5 +109,17 @@ func TestPlayerIconControls(t *testing.T) {
 	after, _ := v.Access("再生位置")
 	if !v.HasText(" / 1:00") || !v.HasText("2×") || s.Rate() != 2 || !s.Playing() || after.Bounds != seek.Bounds {
 		t.Fatalf("value lost or seek moved: %+v -> %+v, %q", seek, after, v.Texts())
+	}
+}
+
+func TestPlayerTimelineWidth(t *testing.T) {
+	a := newApplication()
+	defer a.close()
+	a.replace(testStream(t), "架空.mp4", true)
+	// Client area of the 940 px window used by the packaged file test.
+	v := ui.NewTester(a.draw, 924, 520)
+	track, ok := v.Access("再生位置")
+	if !ok || track.Bounds.W <= 500 {
+		t.Fatalf("seek track squeezed by buttons: %+v", track)
 	}
 }
