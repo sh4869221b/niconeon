@@ -1,0 +1,52 @@
+name: Compare seek resume and rate transitions in v0.1.17 and v0.1.18
+on:
+  push:
+    branches: [verify/compare-playback-v0.1.18]
+permissions:
+  contents: read
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '0'
+  GOARCH: amd64
+jobs:
+  video:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [silent, sync]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: candidate
+          ref: 3b2c7033efc9ded456752c9950ae4dea8fc71b9a
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: published
+          ref: 981ce99c8ab8c7faa42954fea1ba0e8a3708895c
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: candidate/.go-version
+          cache: false
+      - name: Run the same playback test twice on each version
+        shell: pwsh
+        run: |
+          foreach ($source in 'published','candidate') {
+            Push-Location $source
+            $tags = 'mygo_noinspector,mygo_danmaku_render'
+            go test -mod=readonly -tags $tags -c -o video.test.exe .
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Pop-Location
+          }
+          $errors = 0
+          foreach ($source in 'published','candidate','candidate','published') {
+            Write-Host "PROBE $source"
+            Push-Location $source
+            ./video.test.exe '-test.v' '-test.run' '^TestWindowsPlayback$/^${{ matrix.fixture }}\.mp4$'
+            if ($LASTEXITCODE) { $errors++ }
+            Pop-Location
+          }
+          if ($errors) { throw "Playback failures: $errors" }
