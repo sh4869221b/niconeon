@@ -64,12 +64,12 @@ func TestPlayerClockAndControls(t *testing.T) {
 	check := func(ms int64, active ...string) {
 		t.Helper()
 		view.Frame()
-		if s.Position().Milliseconds() != ms || p.danmaku.last != ms || len(p.danmaku.active) != len(active) {
-			t.Fatalf("want %d ms %q, media=%v overlay=%d active=%+v, viewport=%+v", ms, active, s.Position(), p.danmaku.last, p.danmaku.active, p.viewport)
+		if s.Position().Milliseconds() != ms || p.danmaku.Last != ms || len(p.danmaku.Active) != len(active) {
+			t.Fatalf("want %d ms %q, media=%v overlay=%d active=%+v, viewport=%+v", ms, active, s.Position(), p.danmaku.Last, p.danmaku.Active, p.viewport)
 		}
 		for i, body := range active {
-			if p.danmaku.active[i].body != body {
-				t.Fatalf("%d ms: %d %q, want %q", ms, i, p.danmaku.active[i].body, body)
+			if p.danmaku.Active[i].Body != body {
+				t.Fatalf("%d ms: %d %q, want %q", ms, i, p.danmaku.Active[i].Body, body)
 			}
 		}
 	}
@@ -97,12 +97,12 @@ func TestPlayerClockAndControls(t *testing.T) {
 	view.Frame()
 	view.Advance(500 * time.Millisecond)
 	check(2500, "SHOW", "MOVE")
-	x1 := p.danmaku.active[1].x(p.danmaku.last, p.danmaku.width)
+	x1 := p.danmaku.Active[1].X(p.danmaku.Last, p.danmaku.Width)
 	p.setRate(2)
 	view.Frame()
 	view.Advance(250 * time.Millisecond)
 	check(3000, "SHOW", "MOVE")
-	x2 := p.danmaku.active[1].x(p.danmaku.last, p.danmaku.width)
+	x2 := p.danmaku.Active[1].X(p.danmaku.Last, p.danmaku.Width)
 	if x2 >= x1 || s.Rate() != 2 {
 		t.Fatal("2× did not advance the scrolling cue")
 	}
@@ -112,7 +112,7 @@ func TestPlayerClockAndControls(t *testing.T) {
 	check(1000, "SHOW")
 	view.Advance(750 * time.Millisecond)
 	check(2500, "SHOW", "MOVE")
-	if x := p.danmaku.active[1].x(p.danmaku.last, p.danmaku.width); x != x1 {
+	if x := p.danmaku.Active[1].X(p.danmaku.Last, p.danmaku.Width); x != x1 {
 		t.Fatalf("same media time at different rates: %v, %v", x1, x)
 	}
 	p.setRate(1)
@@ -121,7 +121,7 @@ func TestPlayerClockAndControls(t *testing.T) {
 	check(3000, "SHOW", "MOVE")
 	view.SetSize(640, 400)
 	view.Frame()
-	if p.danmaku.height < 120 || p.danmaku.width > 640 {
+	if p.danmaku.Height < 120 || p.danmaku.Width > 640 {
 		t.Fatalf("bad compact layout: %+v", p.viewport)
 	}
 	for _, label := range []string{"開く", "一時停止", "再生速度", "再生位置", "消音", "音量", "弾幕", "メニュー"} {
@@ -191,7 +191,7 @@ func TestManualIDAndOfflineRetry(t *testing.T) {
 	chooseMenu(t, view, "再取得")
 	waitFor(t, updates)()
 	view.Frame()
-	if !p.stream.Playing() || p.pending != nil || len(p.cues) == 0 || len(p.danmaku.active) == 0 {
+	if !p.stream.Playing() || p.pending != nil || len(p.cues) == 0 || len(p.danmaku.Active) == 0 {
 		t.Fatal("retry did not display cues")
 	}
 }
@@ -241,7 +241,7 @@ func TestVideoSwitchAndLateReplies(t *testing.T) {
 	waitFor(t, updates)()
 	stale()
 	view.Frame()
-	if len(current.cues) != 1 || current.cues[0].body != "nm2" || current.id != "nm2" {
+	if len(current.cues) != 1 || current.cues[0].Body != "nm2" || current.id != "nm2" {
 		t.Fatal("late manual lookup won")
 	}
 	app.openSelection(nil)
@@ -288,7 +288,7 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	reply()
 	view.Frame()
 	p := app.current
-	if p.visible || !app.settings.values.DanmakuHidden || len(p.danmaku.active) != 0 ||
+	if p.visible || !app.settings.values.DanmakuHidden || len(p.danmaku.Active) != 0 ||
 		p.pending != nil || !view.HasText("コメント 2 件") {
 		t.Fatal("a completed request changed visibility or lost its status")
 	}
@@ -298,7 +298,7 @@ func TestSwitchWithHiddenComments(t *testing.T) {
 	click(t, view, "弾幕")
 	view.Frame()
 	checkSeekRows(t, p, 5*time.Second, 1)
-	if p.danmaku.active[0].body != "sm42" || p.danmaku.active[0].fontSize != 39*p.danmaku.height/360 ||
+	if p.danmaku.Active[0].Body != "sm42" || p.danmaku.Active[0].FontSize != 39*p.danmaku.Height/360 ||
 		p.pending != nil || !p.stream.Paused() || p.stream.Position() != 5*time.Second {
 		t.Fatal("showing comments did not use the new file's cues and paused time")
 	}
@@ -412,8 +412,8 @@ func TestPlaybackRateAcrossVideos(t *testing.T) {
 		}
 		view.Advance(500 * time.Millisecond)
 		view.Frame()
-		if p.stream.Position() != advance || p.danmaku.last != advance.Milliseconds() {
-			t.Fatalf("%s: want %v, video=%v overlay=%d ms", p.file, advance, p.stream.Position(), p.danmaku.last)
+		if p.stream.Position() != advance || p.danmaku.Last != advance.Milliseconds() {
+			t.Fatalf("%s: want %v, video=%v overlay=%d ms", p.file, advance, p.stream.Position(), p.danmaku.Last)
 		}
 	}
 	check(1, "1×", 500*time.Millisecond)
@@ -544,8 +544,8 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	}
 	view.Release(x, y)
 	at := p.stream.Position()
-	if at < 20*time.Second || at > 35*time.Second || !p.stream.Paused() || p.danmaku.last != at.Milliseconds() {
-		t.Fatalf("paused release at %v, overlay %d", at, p.danmaku.last)
+	if at < 20*time.Second || at > 35*time.Second || !p.stream.Paused() || p.danmaku.Last != at.Milliseconds() {
+		t.Fatalf("paused release at %v, overlay %d", at, p.danmaku.Last)
 	}
 	view.Key(0, ui.KeyHome)
 	if p.stream.Position() != 0 || !p.stream.Paused() || p.stream.Rate() != 2 {
@@ -554,8 +554,8 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	view.ClickAt(400, 200) // picture
 	view.Advance(250 * time.Millisecond)
 	view.Frame()
-	if !p.stream.Playing() || p.stream.Position() != 500*time.Millisecond || p.danmaku.last != 500 {
-		t.Fatalf("picture click after paused seek: playing=%t media=%v overlay=%d", p.stream.Playing(), p.stream.Position(), p.danmaku.last)
+	if !p.stream.Playing() || p.stream.Position() != 500*time.Millisecond || p.danmaku.Last != 500 {
+		t.Fatalf("picture click after paused seek: playing=%t media=%v overlay=%d", p.stream.Playing(), p.stream.Position(), p.danmaku.Last)
 	}
 	view.Key(0, ui.KeySpace)
 	view.Advance(250 * time.Millisecond)
@@ -566,7 +566,7 @@ func TestRateControlAndPausedSlider(t *testing.T) {
 	view.Advance(250 * time.Millisecond)
 	view.Frame()
 	selector, ok = view.Access("再生速度")
-	if !ok || selector.Value != "2×" || p.stream.Position() != time.Second || p.danmaku.last != 1000 {
+	if !ok || selector.Value != "2×" || p.stream.Position() != time.Second || p.danmaku.Last != 1000 {
 		t.Fatal("Space did not resume the video and comments at the selected rate")
 	}
 }
@@ -586,7 +586,7 @@ func TestChangeIDWhilePaused(t *testing.T) {
 	p.stream.Pause()
 	p.seek(2 * time.Second)
 	view.Frame()
-	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "sm9" {
+	if len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != "sm9" {
 		t.Fatal("missing initial cue")
 	}
 	editSetting(t, app, view, "文字サイズ 26", "35", "適用")
@@ -595,13 +595,13 @@ func TestChangeIDWhilePaused(t *testing.T) {
 	view.Key(ui.Ctrl, ui.KeyA)
 	view.Type("so75")
 	view.Key(0, ui.KeyEnter)
-	if len(p.cues) != 0 || len(p.danmaku.active) != 0 || p.pending == nil {
+	if len(p.cues) != 0 || len(p.danmaku.Active) != 0 || p.pending == nil {
 		t.Fatal("old cue survived ID replacement")
 	}
 	waitFor(t, updates)()
 	view.Frame()
-	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "so75" ||
-		p.danmaku.active[0].fontSize != 35*p.danmaku.height/360 || !p.stream.Paused() || p.stream.Position() != 2*time.Second {
+	if len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != "so75" ||
+		p.danmaku.Active[0].FontSize != 35*p.danmaku.Height/360 || !p.stream.Paused() || p.stream.Position() != 2*time.Second {
 		t.Fatal("new response did not use the same paused video clock")
 	}
 }

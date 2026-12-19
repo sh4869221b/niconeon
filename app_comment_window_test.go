@@ -57,7 +57,7 @@ func TestCommentWindowPlaybackAndFocus(t *testing.T) {
 	list.Key(0, ui.KeyM)
 	player.Advance(time.Second)
 	player.Frame()
-	if a.muted || !p.stream.Playing() || p.stream.Position() != 2*time.Second || p.danmaku.last != 2000 {
+	if a.muted || !p.stream.Playing() || p.stream.Position() != 2*time.Second || p.danmaku.Last != 2000 {
 		t.Fatal("list shortcuts leaked or interrupted 2× playback and danmaku")
 	}
 	chooseMenu(t, player, "文字サイズ 26")
@@ -78,7 +78,7 @@ func TestCommentWindowPlaybackAndFocus(t *testing.T) {
 	}
 	player.Advance(time.Second)
 	player.Frame()
-	if p.stream.Position() != 4*time.Second || p.danmaku.last != 4000 || p.stream.Rate() != 2 {
+	if p.stream.Position() != 4*time.Second || p.danmaku.Last != 4000 || p.stream.Rate() != 2 {
 		t.Fatal("close interrupted the clock")
 	}
 	player.Key(ui.Shift, ui.KeyF10)

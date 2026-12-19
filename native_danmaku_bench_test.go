@@ -110,12 +110,12 @@ func checkDanmakuSequence(t *testing.T, scale float32) {
 		view.Frame()
 		want := 0
 		for _, c := range cues {
-			if c.start <= ms && ms < c.end {
+			if c.Start <= ms && ms < c.End {
 				want++
 			}
 		}
-		if len(d.active) != want {
-			t.Fatalf("at %d ms: active=%d want %d", ms, len(d.active), want)
+		if len(d.Active) != want {
+			t.Fatalf("at %d ms: active=%d want %d", ms, len(d.Active), want)
 		}
 		hash := sha256.Sum256(view.Image().Pix)
 		if f == previous && hash != lastHash {
@@ -123,24 +123,5 @@ func checkDanmakuSequence(t *testing.T, scale float32) {
 		}
 		previous, lastHash = f, hash
 		t.Logf("scale=%v %dms %.0fx%.0f active=%d image=%x", scale, ms, r.W, r.H, want, hash)
-	}
-}
-
-// A burst of simultaneous comments exercises both first-fit and overflow.
-func BenchmarkDanmakuLanes(b *testing.B) {
-	var p danmakuPlacement
-	// Repeat a bounded group, retaining the benchmark's mixed heights.
-	cues := make([]danmakuCue, 256)
-	for i := range cues {
-		start := int64(i/16) * 10
-		cues[i] = danmakuCue{start: start, end: start + 3000, style: commentStyle{position: commentPosition(i % 3)}}
-	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		j := i % len(cues)
-		if j == 0 {
-			p.restart(cues, 0, true)
-		}
-		p.place(cues, j, j, commentMeasure{width: float32(30 + i%999), height: float32(17 + i%44)}, 960, 540)
 	}
 }

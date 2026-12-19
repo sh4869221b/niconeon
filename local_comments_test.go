@@ -46,9 +46,9 @@ func TestCommentFileMatchesGuest(t *testing.T) {
 		t.Fatalf("rows differ from guest, matched=%t err=%v: %+v", matched, err, rows)
 	}
 	cues := makeDanmakuCues(rows)
-	if len(cues) != 4 || cues[0].start != 0 || cues[0].style != (commentStyle{topComment, 38, 0xffff00}) ||
-		cues[1].start != 3000 || cues[1].end != 7000 || cues[1].body != "予告12" || cues[1].poster != "" ||
-		cues[1].style != (commentStyle{scrollComment, 38, 0x00ffff}) || cues[2].start != 10000 ||
+	if len(cues) != 4 || cues[0].Start != 0 || cues[0].Style != (commentStyle{Position: topComment, Size: 38, RGB: 0xffff00}) ||
+		cues[1].Start != 3000 || cues[1].End != 7000 || cues[1].Body != "予告12" || cues[1].poster != "" ||
+		cues[1].Style != (commentStyle{Position: scrollComment, Size: 38, RGB: 0x00ffff}) || cues[2].Start != 10000 ||
 		cues[2].poster == "" || cues[3].poster == "" || cues[3].poster != cues[0].poster {
 		t.Fatalf("wrong timing, commands or identity: %+v", cues)
 	}

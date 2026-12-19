@@ -36,7 +36,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	p.setRate(1.5)
 	p.seek(0)
 	view.Frame()
-	if len(p.cues) != 4 || len(p.danmaku.active) != 1 {
+	if len(p.cues) != 4 || len(p.danmaku.Active) != 1 {
 		t.Fatal("missing starting overlay")
 	}
 	full := slices.Clone(p.cues)
@@ -57,7 +57,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	view.Frame()
 	editor.Frame()
 	if !editor.HasText("NGユーザーを登録しました。") || editor.HasText("SECOND") || !editor.HasText("NG非表示 2 件") || len(a.posters.entries) != 1 || a.posters.undo != full[0].poster ||
-		!slices.Equal(p.cues, full[2:]) || !slices.Equal(p.allCues, full) || len(p.danmaku.active) != 0 {
+		!slices.Equal(p.cues, full[2:]) || !slices.Equal(p.allCues, full) || len(p.danmaku.Active) != 0 {
 		t.Fatal("the edit did not filter exactly one poster on the paused picture")
 	}
 	if el, ok := editor.Access("コメント 4 の投稿者を登録"); !ok || !el.Disabled {
@@ -70,7 +70,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	}
 	p.seek(5 * time.Second)
 	view.Frame()
-	if len(p.danmaku.active) != 0 {
+	if len(p.danmaku.Active) != 0 {
 		t.Fatal("a second cue by the same poster survived a seek")
 	}
 	chooseMenu(t, view, commentMenu)
@@ -81,7 +81,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	view.Frame()
 	click(t, editor, "閉じる")
 	view.Frame()
-	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "SECOND" || !slices.Equal(p.cues, full) ||
+	if len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != "SECOND" || !slices.Equal(p.cues, full) ||
 		!p.stream.Paused() || p.stream.Rate() != 1.5 || p.stream.Position() != 5*time.Second ||
 		len(a.posters.entries) != 0 || a.posters.undo != "" || len(updates) != 0 || a.cache.queue != nil {
 		t.Fatal("unblocking did not immediately restore the paused frame in place")
@@ -132,7 +132,7 @@ func TestPosterEditFailureAndLateDelivery(t *testing.T) {
 	view.Frame()
 	p := a.current
 	if !p.stream.Playing() || p.stream.Position() != 500*time.Millisecond ||
-		len(p.cues) != 2 || p.cues[0].body != "OTHER" || len(p.danmaku.active) != 0 {
+		len(p.cues) != 2 || p.cues[0].Body != "OTHER" || len(p.danmaku.Active) != 0 {
 		t.Fatal("completed edit applied to the old player or stopped the clock")
 	}
 	a.changePoster("", true)

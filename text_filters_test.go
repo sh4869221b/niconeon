@@ -61,7 +61,7 @@ func TestTextFilterUsesFullBodyAndOriginalRow(t *testing.T) {
 	}
 	bodies := []string{rows[0].Body, rows[1].Body, rows[2].Body, rows[3].Body}
 	cues := makeDanmakuCues(rows)
-	if cues[3].row != 0 || strings.Contains(cues[3].body, "末尾") {
+	if cues[3].Row != 0 || strings.Contains(cues[3].Body, "末尾") {
 		t.Fatal("fixture must have reordered cues with a truncated fixed caption")
 	}
 	rules := testFilters(t, "末尾$", "(?m)^行2$", "yellow")

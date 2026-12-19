@@ -32,12 +32,12 @@ func TestLocalCommentsAtMediaTime(t *testing.T) {
 	p.selectComments(a, []string{ytComments}, nil)
 	waitFor(t, updates)()
 	view.Frame()
-	if !view.HasText("ファイル 4 件（動画ID未照合）") || p.id != "" || p.editing || len(p.danmaku.active) != 1 ||
-		p.danmaku.active[0].body != "予告12" || !p.stream.Paused() || p.stream.Position() != 5*time.Second || p.stream.Rate() != 2 {
-		t.Fatalf("wrong paused frame or source: %q, %+v", view.Texts(), p.danmaku.active)
+	if !view.HasText("ファイル 4 件（動画ID未照合）") || p.id != "" || p.editing || len(p.danmaku.Active) != 1 ||
+		p.danmaku.Active[0].Body != "予告12" || !p.stream.Paused() || p.stream.Position() != 5*time.Second || p.stream.Rate() != 2 {
+		t.Fatalf("wrong paused frame or source: %q, %+v", view.Texts(), p.danmaku.Active)
 	}
-	moving := p.danmaku.active[0]
-	x := moving.x(p.danmaku.last, p.danmaku.width)
+	moving := p.danmaku.Active[0]
+	x := moving.X(p.danmaku.Last, p.danmaku.Width)
 	click(t, view, "弾幕")
 	p.seek(0)
 	view.Frame()
@@ -46,8 +46,8 @@ func TestLocalCommentsAtMediaTime(t *testing.T) {
 	view.Frame()
 	view.Advance(2500 * time.Millisecond)
 	view.Frame()
-	if !p.stream.Playing() || p.danmaku.last != 5000 || len(p.danmaku.active) != 1 ||
-		p.danmaku.active[0].x(p.danmaku.last, p.danmaku.width) != x || p.danmaku.active[0].style != moving.style {
+	if !p.stream.Playing() || p.danmaku.Last != 5000 || len(p.danmaku.Active) != 1 ||
+		p.danmaku.Active[0].X(p.danmaku.Last, p.danmaku.Width) != x || p.danmaku.Active[0].Style != moving.Style {
 		t.Fatal("2x playback and seek disagreed at 5 seconds")
 	}
 
@@ -68,7 +68,7 @@ func TestLocalCommentsAtMediaTime(t *testing.T) {
 		view.Frame()
 		if !view.HasText(tc.want.Error()) || !view.HasText("ファイル 4 件（動画ID未照合）") ||
 			!slices.Equal(p.cues, all) || !slices.Equal(p.bodies, bodies) || !p.stream.Playing() ||
-			p.stream.Position() != 5*time.Second || p.stream.Rate() != 2 || len(p.danmaku.active) != 1 {
+			p.stream.Position() != 5*time.Second || p.stream.Rate() != 2 || len(p.danmaku.Active) != 1 {
 			t.Fatalf("lost state after %s: %q", tc.name, view.Texts())
 		}
 	}
@@ -76,7 +76,7 @@ func TestLocalCommentsAtMediaTime(t *testing.T) {
 	p.filterText(a)
 	waitFor(t, updates)()
 	view.Frame()
-	if !view.HasText("本文で非表示 1 件") || len(p.danmaku.active) != 0 || a.cache.queue != nil {
+	if !view.HasText("本文で非表示 1 件") || len(p.danmaku.Active) != 0 || a.cache.queue != nil {
 		t.Fatal("file data was not filtered in place")
 	}
 	p.selectComments(a, nil, errors.New("private details"))
@@ -111,7 +111,7 @@ func TestLocalCommentsSupersedeRequests(t *testing.T) {
 	stale()
 	guest()
 	view.Frame()
-	if !view.HasText("ファイル 1 件（動画ID一致）") || len(p.cues) != 1 || p.cues[0].body != "NEW" ||
+	if !view.HasText("ファイル 1 件（動画ID一致）") || len(p.cues) != 1 || p.cues[0].Body != "NEW" ||
 		p.pending != nil || p.autoFetch || p.saving != nil || a.cache.queue != nil {
 		t.Fatalf("accepted earlier selection or guest reply: %q", view.Texts())
 	}
@@ -125,7 +125,7 @@ func TestLocalCommentsSupersedeRequests(t *testing.T) {
 	read(writeComments(t, "[nm9].json", `[]`))()
 	view.Frame()
 	if !view.HasText(errCommentFileID.Error()) || !hasMenuItem(t, view, "保存分を表示") ||
-		len(p.cues) != 1 || p.cues[0].body != "NEW" || !p.stream.Playing() || len(updates) != 0 {
+		len(p.cues) != 1 || p.cues[0].Body != "NEW" || !p.stream.Playing() || len(updates) != 0 {
 		t.Fatalf("mode change or wrong ID replaced the file: %q", view.Texts())
 	}
 	stale = read(ytComments)
@@ -163,7 +163,7 @@ func TestLocalCommentsFilterAtDelivery(t *testing.T) {
 	a.posters.entries = []posterToken{p.allCues[0].poster}
 	matched()
 	stale()
-	if len(p.allCues) != 4 || len(p.textCues) != 3 || len(p.cues) != 1 || p.cues[0].body != "THIRD" {
+	if len(p.allCues) != 4 || len(p.textCues) != 3 || len(p.cues) != 1 || p.cues[0].Body != "THIRD" {
 		t.Fatal("an old filter result won or a more recent poster edit was lost")
 	}
 	p.selectComments(a, []string{ytComments}, nil)
@@ -213,7 +213,7 @@ func TestLocalCommentsWhileHidden(t *testing.T) {
 	}
 	click(t, view, "弾幕")
 	view.Frame()
-	if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "START" || p.pending != nil || a.cache.queue != nil {
+	if len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != "START" || p.pending != nil || a.cache.queue != nil {
 		t.Fatal("showing the overlay lost the manual source")
 	}
 }

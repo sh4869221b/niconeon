@@ -87,7 +87,7 @@ func TestWindowsPackagedOffline(t *testing.T) {
 		if tc.mode == "resume" {
 			s, err := store.load("sm9")
 			if err != nil || len(s.rows) != 1 || s.rows[0].Body != "LIVE" || s.rows[0].VposMs != 5000 ||
-				parseCommentStyle(s.rows[0].Commands).rgb != 0x00ffff {
+				parseCommentStyle(s.rows[0].Commands).RGB != 0x00ffff {
 				t.Fatalf("resumed online request did not refresh sm9: %v", err)
 			}
 			files["sm9"] = read("sm9")

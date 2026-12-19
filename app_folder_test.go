@@ -91,7 +91,7 @@ func TestFilePanelFolderNavigation(t *testing.T) {
 	}
 	v.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	if a.current != p || !p.stream.Playing() || p.stream.Position() != 2*time.Second ||
-		p.stream.Volume() != 0.37 || !p.stream.Muted() || !p.visible || p.danmaku.last != 2000 ||
+		p.stream.Volume() != 0.37 || !p.stream.Muted() || !p.visible || p.danmaku.Last != 2000 ||
 		p.stream.Rate() != 2 || a.settings.queue != nil || a.candidate != nil {
 		t.Fatal("navigation, error or file click changed player or settings")
 	}
@@ -172,8 +172,8 @@ func TestFilePanelSortDuringRead(t *testing.T) {
 	click(t, v, "昇順")
 	v.Advance(time.Second)
 	v.Frame()
-	if !v.HasText("読み込み中") || a.current.stream.Position() != 2*time.Second || a.current.danmaku.last != 2000 {
-		t.Fatalf("during folder I/O: media=%v overlay=%d visible=%q", a.current.stream.Position(), a.current.danmaku.last, v.Texts())
+	if !v.HasText("読み込み中") || a.current.stream.Position() != 2*time.Second || a.current.danmaku.Last != 2000 {
+		t.Fatalf("during folder I/O: media=%v overlay=%d visible=%q", a.current.stream.Position(), a.current.danmaku.Last, v.Texts())
 	}
 	close(resume)
 	waitFor(t, updates)()

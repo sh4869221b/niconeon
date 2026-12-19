@@ -79,15 +79,15 @@ func (rows *cacheRows) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 
 func cacheCommands(commands []string) [3]string {
 	style := parseCommentStyle(commands)
-	position := [...]string{"naka", "ue", "shita"}[style.position]
+	position := [...]string{"naka", "ue", "shita"}[style.Position]
 	size := "medium"
-	switch style.size {
+	switch style.Size {
 	case 15:
 		size = "small"
 	case 38:
 		size = "big"
 	}
-	return [3]string{position, size, fmt.Sprintf("#%06x", style.rgb)}
+	return [3]string{position, size, fmt.Sprintf("#%06x", style.RGB)}
 }
 
 func (s commentSnapshot) hasPosters() bool {

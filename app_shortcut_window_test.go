@@ -46,7 +46,7 @@ func TestShortcutWindow(t *testing.T) {
 	}
 	v.Advance(time.Second)
 	v.Frame()
-	if !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.last != 1000 || a.muted {
+	if !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.Last != 1000 || a.muted {
 		t.Fatal("help interrupted playback")
 	}
 	click(t, v, "一時停止")
@@ -57,7 +57,7 @@ func TestShortcutWindow(t *testing.T) {
 	help.Key(0, ui.KeyEscape)
 	v.Advance(time.Second)
 	v.Frame()
-	if a.shortcuts != nil || !controlFocused(v, "メニュー") || p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.last != 1000 {
+	if a.shortcuts != nil || !controlFocused(v, "メニュー") || p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.Last != 1000 {
 		t.Fatal("dismissal changed playback or focus")
 	}
 	keyboardMenu(t, v, shortcutTitle, ui.KeyEnter)

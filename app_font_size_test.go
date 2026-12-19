@@ -114,10 +114,10 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			view := ui.NewTester(func(c *ui.Context) {
 				a.draw(c)
 				ms := p.stream.Position().Milliseconds()
-				for _, item := range d.active {
-					want := max(6, item.style.size*float32(a.settings.values.DanmakuFontSize)/26*d.height/360)
-					if d.last != ms || item.start > ms || item.end <= ms || item.fontSize != want {
-						t.Fatalf("media=%d overlay=%d want size=%g, got %+v", ms, d.last, want, item)
+				for _, item := range d.Active {
+					want := max(6, item.Style.Size*float32(a.settings.values.DanmakuFontSize)/26*d.Height/360)
+					if d.Last != ms || item.Start > ms || item.End <= ms || item.FontSize != want {
+						t.Fatalf("media=%d overlay=%d want size=%g, got %+v", ms, d.Last, want, item)
 					}
 				}
 			}, 1060, 720)
@@ -129,7 +129,7 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			p.seek(5 * time.Second)
 			view.Frame()
 			checkSeekRows(t, p, 5*time.Second, 1, 2, 3, 4)
-			before := slices.Clone(d.active)
+			before := slices.Clone(d.Active)
 			pixels := movingTextBounds(view.Image())
 			chooseMenu(t, view, "文字サイズ 26")
 			editor := settingsView(t, a, view)
@@ -149,21 +149,21 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 				}
 			}
 			for i, base := range []float32{26, 38, 15, 26} {
-				old, item := before[i], d.active[i]
-				if old.fontSize != base*d.height/360 || item.style != old.style || item.width <= old.width ||
-					item.height <= old.height || item.fontSize != base*1.5*d.height/360 {
+				old, item := before[i], d.Active[i]
+				if old.FontSize != base*d.Height/360 || item.Style != old.Style || item.Width <= old.Width ||
+					item.Height <= old.Height || item.FontSize != base*1.5*d.Height/360 {
 					t.Fatalf("size or style mismatch: %+v -> %+v", old, item)
 				}
 				t.Logf("scale=%g viewport=%.1fx%.1f row=%d font=%.2f -> %.2f y=%.2f -> %.2f color=#%06x",
-					scale, d.width, d.height, item.row, old.fontSize, item.fontSize, old.y, item.y, item.style.rgb)
+					scale, d.Width, d.Height, item.Row, old.FontSize, item.FontSize, old.Y, item.Y, item.Style.RGB)
 			}
-			if d.active[0].x(5000, d.width) >= before[0].x(5000, d.width) ||
-				d.active[1].y < d.active[0].height || d.active[2].y < d.active[1].y+d.active[1].height ||
-				d.active[3].y != d.height-d.active[3].height {
+			if d.Active[0].X(5000, d.Width) >= before[0].X(5000, d.Width) ||
+				d.Active[1].Y < d.Active[0].Height || d.Active[2].Y < d.Active[1].Y+d.Active[1].Height ||
+				d.Active[3].Y != d.Height-d.Active[3].Height {
 				t.Fatal("moving or fixed labels did not reflow")
 			}
 			editSetting(t, a, view, "文字サイズ 39", "", "既定値に戻す（26）")
-			if !slices.Equal(d.active, before) || !p.stream.Paused() || movingTextBounds(view.Image()) != pixels {
+			if !slices.Equal(d.Active, before) || !p.stream.Paused() || movingTextBounds(view.Image()) != pixels {
 				t.Fatal("reset did not restore the paused geometry")
 			}
 			click(t, view, "再生")
@@ -177,7 +177,7 @@ func TestFontSizeAtMediaTime(t *testing.T) {
 			view.Advance(1999 * time.Millisecond)
 			view.Frame()
 			checkSeekRows(t, p, 7*time.Second, 4, 5)
-			if !p.stream.Playing() || p.stream.Position() != 7*time.Second || d.fontSize != 32 || !slices.Equal(p.cues, original) {
+			if !p.stream.Playing() || p.stream.Position() != 7*time.Second || d.FontSize != 32 || !slices.Equal(p.cues, original) {
 				t.Fatal("edit interrupted playback or modified the source cues")
 			}
 		})

@@ -84,7 +84,7 @@ jobs:
       - name: Exercise private login and one-page fetch with synthetic responses
         run: node --test tools/past_page.test.mjs
       - name: Test player, Media Foundation and Direct3D 11
-        run: go test -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' -count=1 -v ./...
+        run: go test -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' -count=1 -v ./... github.com/sh4869221b/niconico-mygo-shared/danmaku
       - name: Vet
         run: go vet -mod=readonly -tags 'mygo_noinspector,mygo_danmaku_render' ./...
 

@@ -18,7 +18,7 @@
 
 ## 共有モジュールと MyGo
 
-[github.com/sh4869221b/niconico-mygo-shared](https://github.com/sh4869221b/niconico-mygo-shared) の同一バージョンから MyGo、上記のコメント処理、弾幕のコマンド解釈・表示時刻・文字計測、密度集計、映像の表示範囲と時刻の書式を取得します。版は `go.mod` と EXE の依存ライセンス表示で確認できます。[共有部分の出典](https://github.com/sh4869221b/niconico-mygo-shared/blob/main/NOTICES.md) も参照してください。
+[github.com/sh4869221b/niconico-mygo-shared](https://github.com/sh4869221b/niconico-mygo-shared) の同一バージョンから MyGo、上記のコメント処理、弾幕のコマンド解釈・表示時刻・文字計測・配置・描画、密度集計、映像の表示範囲と時刻の書式を取得します。版は `go.mod` と EXE の依存ライセンス表示で確認できます。[共有部分の出典](https://github.com/sh4869221b/niconico-mygo-shared/blob/main/NOTICES.md) も参照してください。
 
 `github.com/egoist/mygo` [v0.11.1](https://github.com/egoist/mygo/tree/a6b1443931c10e6308c5fec726ec9544ee54bba5) を基に、上記アプリの [dependencies/mygo](https://github.com/sh4869221b/niconico-desktop-mygo/tree/e1c7fcf0a47072d45cbb71ab6aa7cb7101f62dac/dependencies/mygo)（Git tree `af9b08c80cb5e5f33319166aaf3b56739bba7386`）から移植した改修版です。共有モジュール全体を `go.sum` で照合します。上流そのままの版とは異なり、`ui/video/mf_windows.go` と `mf_start_windows.go`、`ui/engine_video.go`、`ui/slider_scrub.go`、`ui/text_label.go`、`internal/text`、`internal/gpu/d3d11` 等の改修を含みます。
 

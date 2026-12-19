@@ -84,8 +84,8 @@ func TestPublicComments(t *testing.T) {
 	if err != nil || !result.cacheable || requests != 2 || !watch.Body.(*observedBody).closed || !threads.Body.(*observedBody).closed {
 		t.Fatalf("got %d requests, %v", requests, err)
 	}
-	if len(cues) != 3 || cues[0].body != "早い" || cues[0].start != -500 || cues[1].body != "同時" ||
-		cues[1].style.rgb != 0xffff || cues[2].body != "遅い" || cues[2].style.position != topComment || cues[2].start != 2000 {
+	if len(cues) != 3 || cues[0].Body != "早い" || cues[0].Start != -500 || cues[1].Body != "同時" ||
+		cues[1].Style.RGB != 0xffff || cues[2].Body != "遅い" || cues[2].Style.Position != topComment || cues[2].Start != 2000 {
 		t.Fatal("wrong order, timestamps or retained styles")
 	}
 }
@@ -116,9 +116,9 @@ func TestGuestOverlayUsesCurrentPlaybackTime(t *testing.T) {
 	view.Frame()
 	deliver()
 	view.Frame()
-	if !p.stream.Paused() || p.danmaku.last != 4200 || len(p.danmaku.active) != 1 ||
-		p.danmaku.active[0].body != "遅い" || !view.HasText("コメント 3 件") {
-		t.Fatalf("late result at pause: %v %d %+v", p.notice, p.danmaku.last, p.danmaku.active)
+	if !p.stream.Paused() || p.danmaku.Last != 4200 || len(p.danmaku.Active) != 1 ||
+		p.danmaku.Active[0].Body != "遅い" || !view.HasText("コメント 3 件") {
+		t.Fatalf("late result at pause: %v %d %+v", p.notice, p.danmaku.Last, p.danmaku.Active)
 	}
 	p.seek(750 * time.Millisecond)
 	p.setRate(2)
@@ -126,8 +126,8 @@ func TestGuestOverlayUsesCurrentPlaybackTime(t *testing.T) {
 	view.Frame()
 	view.Advance(750 * time.Millisecond)
 	view.Frame()
-	if p.danmaku.last != 2250 || len(p.danmaku.active) != 3 || p.danmaku.active[1].body != "同時" {
-		t.Fatalf("2× after backward seek: %d %+v", p.danmaku.last, p.danmaku.active)
+	if p.danmaku.Last != 2250 || len(p.danmaku.Active) != 3 || p.danmaku.Active[1].Body != "同時" {
+		t.Fatalf("2× after backward seek: %d %+v", p.danmaku.Last, p.danmaku.Active)
 	}
 }
 

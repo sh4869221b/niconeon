@@ -24,14 +24,14 @@ func TestDanmakuHeldLayoutsExpireWithLabels(t *testing.T) {
 	}, ui.RecorderOptions{Width: 640, Height: 360})
 	defer rec.Close()
 	rec.Frame(0)
-	old := d.layouts
+	old := d.Layouts
 	if len(old) != 3 || slices.Contains(old, ui.LabelLayout{}) {
 		t.Fatal("missing active layouts")
 	}
 	last := old[2]
 	ms = 3000
 	rec.Frame(time.Second)
-	if len(d.layouts) != 1 || d.active[0].body != "残る" || d.layouts[0] != last ||
+	if len(d.Layouts) != 1 || d.Active[0].Body != "残る" || d.Layouts[0] != last ||
 		old[1] != (ui.LabelLayout{}) || old[2] != (ui.LabelLayout{}) {
 		t.Fatal("compaction lost a visible layout or held expired labels")
 	}
@@ -41,12 +41,12 @@ func TestDanmakuHeldLayoutsExpireWithLabels(t *testing.T) {
 	}
 	ms = 1500
 	rec.Frame(2 * time.Second)
-	if len(d.layouts) != 3 || slices.Contains(d.layouts, ui.LabelLayout{}) {
+	if len(d.Layouts) != 3 || slices.Contains(d.Layouts, ui.LabelLayout{}) {
 		t.Fatal("did not restore layouts on seek")
 	}
 	ms = 4300
 	rec.Frame(3 * time.Second)
-	if len(d.layouts) != 0 || len(d.active) != 0 {
+	if len(d.Layouts) != 0 || len(d.Active) != 0 {
 		t.Fatal("labels remained after all cues expired")
 	}
 }
@@ -54,11 +54,11 @@ func TestDanmakuHeldLayoutsExpireWithLabels(t *testing.T) {
 func TestDanmakuBurstGrowsForAdmittedLabelsOnly(t *testing.T) {
 	cues := make([]danmakuCue, 200)
 	for i := range cues {
-		cues[i] = danmakuCue{body: "123弾", start: int64(i), end: int64(i + 70)}
+		cues[i] = danmakuCue{Cue: cueData{Body: "123弾", Start: int64(i), End: int64(i + 70)}}
 	}
 	var d danmakuOverlay
 	hint := d.reserveBurst(cues, 99)
-	if hint != 70*4*2 || len(d.active) != 0 || len(d.layouts) != 0 || cap(d.active) < 70 || cap(d.layouts) < 70 {
+	if hint != 70*4*2 || len(d.Active) != 0 || len(d.Layouts) != 0 || cap(d.Active) < 70 || cap(d.Layouts) < 70 {
 		t.Fatal("expected storage for the 70 live labels")
 	}
 	if d.reserveBurst(cues, 0) != 0 || d.reserveBurst(cues, 500) != 0 {
@@ -148,16 +148,16 @@ func drawDanmakuElements(ctx *ui.Context, r ui.Rect, d *danmakuOverlay, ms int64
 	// includes both sides of the outline, so double the old outward offset.
 	stroke := 2 * max(1, r.H/280)
 	ui.Box(ctx).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Clip().IgnoreInput(true).AccessHidden(true).Children(func() {
-		for i := range d.active {
-			item := &d.active[i]
-			x := (r.W - item.width) / 2
-			if item.style.position == scrollComment {
-				x = item.x(ms, r.W)
+		for i := range d.Active {
+			item := &d.Active[i]
+			x := (r.W - item.Width) / 2
+			if item.Style.Position == scrollComment {
+				x = item.X(ms, r.W)
 			}
-			if x >= r.W || x+item.width <= 0 {
+			if x >= r.W || x+item.Width <= 0 {
 				continue
 			}
-			rgb := item.style.rgb
+			rgb := item.Style.RGB
 			color := ui.RGB(uint8(rgb>>16), uint8(rgb>>8), uint8(rgb))
 			border := ui.RGB(0, 0, 0)
 			if rgb == 0 {
@@ -165,10 +165,10 @@ func drawDanmakuElements(ctx *ui.Context, r ui.Rect, d *danmakuOverlay, ms int64
 			}
 			// Reuse the box measured for lane placement so moving the label
 			// does not ask layout for its natural height again.
-			label := ui.Text(ctx, item.body).Absolute().Left(x).Top(item.y).Size(item.width+0.5, item.height).
-				Font("Arial").FontSize(item.fontSize).FontWeight(700).Lang("ja").LineHeight(1.15).
+			label := ui.Text(ctx, item.Body).Absolute().Left(x).Top(item.Y).Size(item.Width+0.5, item.Height).
+				Font("Arial").FontSize(item.FontSize).FontWeight(700).Lang("ja").LineHeight(1.15).
 				NoWrap().TextColor(color).TextStroke(stroke, border).IgnoreInput(true)
-			if item.style.position != scrollComment {
+			if item.Style.Position != scrollComment {
 				label.TextAlign(ui.Center)
 			}
 		}

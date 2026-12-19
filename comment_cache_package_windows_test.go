@@ -181,7 +181,7 @@ func testPackagedOrdinaryComments(t *testing.T) {
 			color = 0x00ffff
 		}
 		if err != nil || len(s.rows) != 1 || s.rows[0].Body != body || s.rows[0].VposMs != 0 ||
-			parseCommentStyle(s.rows[0].Commands) != (commentStyle{topComment, 38, color}) {
+			parseCommentStyle(s.rows[0].Commands) != (commentStyle{Position: topComment, Size: 38, RGB: color}) {
 			t.Fatalf("wrong cache after process exit for %s: %v", id, err)
 		}
 		if _, err := os.Lstat(filepath.Join(string(store), appName, "comments", id+".lock")); !errors.Is(err, os.ErrNotExist) {

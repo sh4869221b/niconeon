@@ -49,7 +49,7 @@ func TestCommentDensityRecordedTimes(t *testing.T) {
 func TestCommentDensityBoundedAndReused(t *testing.T) {
 	cues := make([]danmakuCue, nativeCommentLimit)
 	for i := range cues {
-		cues[i].start = (24*time.Hour - time.Millisecond).Milliseconds() - scrollLeadMS
+		cues[i].Start = (24*time.Hour - time.Millisecond).Milliseconds() - scrollLeadMS
 	}
 	var d commentDensity
 	for _, width := range []float32{30, 340, 4096} {
