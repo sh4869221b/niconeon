@@ -241,6 +241,7 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 
 func (a *application) configureComments(cache commentCache, current func() bool) {
 	a.panel.loadState(cache)
+	a.panel.thumbnails.source = thumbnailSource{base: cache, current: current, allowed: singleProfileFile}
 	a.loadTextFilters(cache)
 	store, users, err := openPosterStore(cache)
 	access := cacheAccess{allowed: singleProfileFile}

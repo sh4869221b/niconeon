@@ -1,0 +1,39 @@
+name: Check panel gestures and offline thumbnails
+on:
+  push:
+    branches: [verify/panel-columns-images]
+permissions:
+  contents: read
+env:
+  GOWORK: "off"
+  CGO_ENABLED: "0"
+jobs:
+  panel:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: |
+          go version
+          go test -mod=readonly -count=1 -v -run 'Test(SplitFileName|FilePanel|PanelColumn|FileSelection|Thumbnail|ListedPlayback)' .
+      - if: matrix.runner == 'windows-latest'
+        run: ./tools/package.ps1
+      - if: matrix.runner == 'windows-latest'
+        run: ./tools/smoke.ps1 -Suite Playback
+      - if: always() && matrix.runner == 'windows-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: File-panel-columns
+          path: dist/panel-restore/columns-*.png
+          if-no-files-found: error
+          retention-days: 7

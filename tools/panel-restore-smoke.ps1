@@ -277,3 +277,73 @@ function Test-PackagedPanelRestore {
 }
 
 Test-PackagedPanelRestore
+
+# Real header menu and EXE restart. All names and pictures are synthetic.
+function Switch-PanelColumn([string]$Name) {
+    $header = Wait-ForControl { Find-NamedElement $window 'ファイル一覧の列' } 'file header'
+    $r = $header.Current.BoundingRectangle
+    [TrialDrop]::RightClick($app.Id, $r.Left + 12, $r.Top + $r.Height/2)
+    $menu = Wait-ForControl { Find-NamedElement $window '表示する列' } 'column menu'
+    $item = Wait-ForControl { Find-NamedElement $menu $Name } $Name
+    $r = $item.Current.BoundingRectangle
+    $x = $r.Left + $r.Width/2
+    $y = $r.Top + $r.Height/2
+    [TrialDrop]::Pointer($app.Id, $x, $y, $x, $y)
+    Wait-ForControl { if (!(Find-NamedElement $window '表示する列')) { $true } } 'closed column menu' | Out-Null
+}
+
+function Test-PackagedPanelColumns {
+    $env:APPDATA = $env:LOCALAPPDATA = Join-Path $profileDir 'panel columns'
+    $base = Join-Path $env:LOCALAPPDATA 'NiconeonMyGo'
+    $dir = Join-Path $folder '架空の動画'
+    $snapshots = Join-Path (Get-Location) 'dist/panel-restore'
+    foreach ($p in $dir,"$base/thumbnails",$snapshots) { [IO.Directory]::CreateDirectory($p) | Out-Null }
+    $names = @('20240229übsm987654321üb星空制作部übシリーズ名 とても長いサブタイトル Part 12üb1：07：25.mp4',
+        '20250210übso56789üb青い旅人üb空と雲のとても長い旅の記録 第23話üb12：45.mov',
+        '20250101übsm45üb名前üb区切りübあいまいüb1：30.mp4',
+        '別名の動画 [sm987654321].mp4', 'シリーズ名 とても長いサブタイトル Part 12.mp4', '資料.txt')
+    foreach ($name in $names) { [IO.File]::WriteAllText((Join-Path $dir $name), 'sample') }
+    [IO.File]::WriteAllText("$base/settings.json", '{"version":1,"offline":true}')
+    $path = "$base/file-panel.json"
+    $state = @{version=1; visible=$true; width=510; column=0; descending=$false; folder=$dir}
+    [IO.File]::WriteAllText($path, ($state | ConvertTo-Json -Compress))
+    $image = [Drawing.Bitmap]::new(80,60)
+    $g = [Drawing.Graphics]::FromImage($image)
+    try {
+        $g.Clear([Drawing.Color]::DarkCyan)
+        $g.FillEllipse([Drawing.Brushes]::Gold, 25, 15, 30, 30)
+        $image.Save("$base/thumbnails/sm987654321.img", [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $g.Dispose()
+        $image.Dispose()
+    }
+    Invoke-PanelSession 'toggle columns' {
+        Wait-ForControl { Find-NamedElement $window '6 件' } 'mixed folder' | Out-Null
+        if ((Get-OfflineState) -ne 'On') { throw 'Expected offline profile' }
+        Save-PanelPicture 'columns-default' (Get-FilePanel '動画を開く')
+        Switch-PanelColumn '投稿日'
+        Switch-PanelColumn '動画ID'
+        Switch-PanelColumn 'サムネイル'
+    }
+    $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+    if (!$saved.thumbnails -or $saved.columnToggles -ne 24) { throw 'Lost column preferences' }
+    Invoke-PanelSession 'offline thumbnails' {
+        Wait-ForControl { Find-NamedElement $window '6 件' } 'restored mixed folder' | Out-Null
+        if ((Get-OfflineState) -ne 'On') { throw 'Lost offline profile' }
+        Start-Sleep -Milliseconds 300
+        Save-PanelPicture 'columns-offline' (Get-FilePanel '動画を開く')
+        Switch-PanelColumn '投稿日'
+        Switch-PanelColumn '動画ID'
+        $panel = Get-FilePanel '動画を開く'
+        [TrialDrop]::Pointer($app.Id, $panel.Right, $panel.Top + 120, $panel.Right - 250, $panel.Top + 120)
+        $narrow = Wait-ForControl {
+            $r = (Find-NamedElement $window 'ファイル一覧').Current.BoundingRectangle
+            if ($r.Width -gt 150 -and $r.Width -lt $panel.Width - 100) { $r }
+        } 'narrow panel'
+        Save-PanelPicture 'columns-narrow' $narrow
+        Switch-PanelColumn 'サムネイル'
+    }
+    if (([IO.File]::ReadAllText($path) | ConvertFrom-Json).thumbnails) { throw 'Thumbnail switch did not turn off' }
+}
+
+Test-PackagedPanelColumns

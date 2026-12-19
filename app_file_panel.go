@@ -17,6 +17,7 @@ type filePanel struct {
 	region        ui.Handle
 	menuOpen      bool
 	columnToggles fileColumns
+	thumbnails    panelThumbnails
 	memory        panelMemory
 	place         folderPlace // last published folder, even during a new read
 
@@ -48,6 +49,7 @@ type folderJob struct {
 }
 
 func (b *filePanel) cancel() {
+	b.thumbnails.stop()
 	if b.pending != nil {
 		b.pending.cancel()
 		b.pending = nil
@@ -210,6 +212,7 @@ func (a *application) drawPanes(c *ui.Context, showPanel bool, player func(ui.El
 		l.restoreFocus = true
 	}
 	if !layout.panel {
+		a.panel.thumbnails.stop()
 		root.Children(func() { player(root) })
 		return
 	}
@@ -274,6 +277,7 @@ func (a *application) drawFilePanel(c *ui.Context) {
 		rows := b.rows
 		status := fmt.Sprintf("%d 件", len(rows))
 		if len(rows) == 0 {
+			b.thumbnails.stop()
 			ui.Spacer(c)
 			if b.pending != nil {
 				status = "読み込み中…"
@@ -338,9 +342,20 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 			a.playListed(rows[i].path)
 		}
 	}
+	thumbs := &a.panel.thumbnails
+	if thumbs.enabled {
+		first, last := s.Visible()
+		if last >= first && first >= 0 && last < len(rows) {
+			thumbs.show(rows[first:last+1], a.settings.values.Offline, a.post)
+		} else {
+			// Sorting briefly clears Visible. Cancel work until the next
+			// layout but keep completed IDs for that reconciliation.
+			thumbs.pause()
+		}
+	}
 	list.Rows(func(r ui.ListRow) {
 		entry := &rows[r.Index]
-		row, open := drawFolderEntry(r, entry, r.Index == l.cursor, defaultColumns^a.panel.columnToggles)
+		row, open := drawFolderEntry(r, entry, r.Index == l.cursor, defaultColumns^a.panel.columnToggles, thumbs)
 		// A double click is reported on the second press. Use the
 		// actual row, never the cursor left by a previous selection.
 		if row.RowDoubleClicked() && c.Modifiers() == 0 && !a.picking && entry.video() &&
@@ -416,7 +431,7 @@ func (a *application) playListed(path string) {
 	a.post(func() { a.open(path, routePanel) })
 }
 
-func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileColumns) (ui.Element, bool) {
+func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileColumns, thumbs *panelThumbnails) (ui.Element, bool) {
 	c := r.Context
 	t := c.Theme()
 	detail := t.TextMuted
@@ -437,14 +452,18 @@ func drawFolderEntry(r ui.ListRow, entry *folderEntry, current bool, cols fileCo
 		})
 	}
 	row.Children(func() {
+		if thumbs.enabled && entry.video() {
+			thumbs.draw(c, entry)
+		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			if fields, ok := splitFileName(entry.name); ok && !entry.dir && cols != 0 {
 				ui.Row(c).FillWidth().Gap(4).Children(func() { cols.draw(c, fields, false) })
 			} else {
 				// The list item already exposes the complete name.
-				name := ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle().AccessHidden(true)
 				if entry.dir {
-					name.Bold()
+					ui.Text(c, entry.name).FillWidth().SingleLine().TruncateMiddle().AccessHidden(true).Bold()
+				} else {
+					fileTitle(c, entry.name).FillWidth()
 				}
 			}
 			ui.Row(c).FillWidth().Gap(4).FontSize(11).TextColor(detail).Children(func() {
