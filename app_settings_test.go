@@ -61,7 +61,7 @@ func TestSettingsNoticeDuringPlayback(t *testing.T) {
 	click(t, view, "再生")
 	view.Advance(time.Second)
 	view.Frame()
-	if !p.stream.Playing() || p.stream.Position() < time.Second || len(p.danmaku.active) == 0 {
+	if !p.stream.Playing() || p.stream.Position() < time.Second || len(p.danmaku.Active) == 0 {
 		t.Fatal("video or overlay stopped")
 	}
 	checkSettingsFile(t, path, body)
@@ -120,7 +120,7 @@ func TestDanmakuRestartWhileSaving(t *testing.T) {
 	}
 	view = ui.NewTester(b.draw, 1060, 720)
 	box, ok := view.Access("弾幕")
-	if !ok || box.Checked || p.danmaku.width != 0 || p.stream.Rate() != 1.15 || p.stream.Volume() != 0.37 ||
+	if !ok || box.Checked || p.danmaku.Width != 0 || p.stream.Rate() != 1.15 || p.stream.Volume() != 0.37 ||
 		!slices.Equal(b.settings.values.RatePresets, writes[1].RatePresets) || b.settings.queue != nil {
 		t.Fatalf("first frame: visible=%t, settings=%+v", box.Checked, b.settings.values)
 	}
@@ -241,7 +241,7 @@ func TestRateSaveWhileClosing(t *testing.T) {
 	click(t, view, "再生")
 	view.Advance(time.Second)
 	view.Frame()
-	if b.current.stream.Position() != 1500*time.Millisecond || b.current.danmaku.last != 1500 {
+	if b.current.stream.Position() != 1500*time.Millisecond || b.current.danmaku.Last != 1500 {
 		t.Fatal("restored rate did not reach both clocks")
 	}
 	b.replace(testStream(t), "C.mp4", true)

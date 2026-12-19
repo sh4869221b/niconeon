@@ -103,13 +103,13 @@ func TestSettingsWindowSharedChanges(t *testing.T) {
 	editor.Key(0, ui.KeyM)
 	player.Advance(time.Second)
 	player.Frame()
-	if a.muted || !p.stream.Playing() || p.stream.Position() != 2*time.Second || p.danmaku.last != 2000 {
+	if a.muted || !p.stream.Playing() || p.stream.Position() != 2*time.Second || p.danmaku.Last != 2000 {
 		t.Fatal("settings keys reached the player or interrupted 2× playback")
 	}
 	click(t, editor, "適用")
 	waitFor(t, updates)()
 	player.Frame()
-	if p.danmaku.fontSize != 39 || p.stream.Rate() != 2 || !p.visible || !a.settings.values.Offline {
+	if p.danmaku.FontSize != 39 || p.stream.Rate() != 2 || !p.visible || !a.settings.values.Offline {
 		t.Fatal("applying a draft overwrote a newer player setting")
 	}
 	click(t, editor, "適用")

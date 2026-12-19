@@ -14,12 +14,12 @@ func checkSeekRows(t *testing.T, p *playback, at time.Duration, want ...uint16) 
 	t.Helper()
 	d := &p.danmaku
 	var rows []uint16
-	for _, item := range d.active {
-		rows = append(rows, item.row)
+	for _, item := range d.Active {
+		rows = append(rows, item.Row)
 	}
-	t.Logf("media=%v overlay=%d ms source rows=%v", at, d.last, rows)
-	if !p.visible || d.last != at.Milliseconds() || !slices.Equal(rows, want) {
-		t.Fatalf("media=%v overlay=%d ms visible=%t rows=%v, want %v", at, d.last, p.visible, rows, want)
+	t.Logf("media=%v overlay=%d ms source rows=%v", at, d.Last, rows)
+	if !p.visible || d.Last != at.Milliseconds() || !slices.Equal(rows, want) {
+		t.Fatalf("media=%v overlay=%d ms visible=%t rows=%v, want %v", at, d.Last, p.visible, rows, want)
 	}
 }
 
@@ -45,16 +45,16 @@ func TestDanmakuToggleAtMediaTime(t *testing.T) {
 	// the first one cannot briefly show the pre-toggle rows.
 	view := ui.NewTester(func(c *ui.Context) {
 		a.draw(c)
-		if !p.visible || p.danmaku.width == 0 {
+		if !p.visible || p.danmaku.Width == 0 {
 			return
 		}
 		ms := p.stream.Position().Milliseconds()
-		if p.danmaku.last != ms {
-			t.Errorf("visible overlay at %d ms, media at %d ms", p.danmaku.last, ms)
+		if p.danmaku.Last != ms {
+			t.Errorf("visible overlay at %d ms, media at %d ms", p.danmaku.Last, ms)
 		}
-		for _, item := range p.danmaku.active {
-			if item.start > ms || item.end <= ms {
-				t.Errorf("stale row %d at %d ms", item.row, ms)
+		for _, item := range p.danmaku.Active {
+			if item.Start > ms || item.End <= ms {
+				t.Errorf("stale row %d at %d ms", item.Row, ms)
 			}
 		}
 	}, 900, 540)

@@ -93,8 +93,8 @@ func TestWindowsRateSwitch(t *testing.T) {
 				if p != app.current {
 					return
 				}
-				if pos, ok := s.ConfirmedPosition(); ok && p.danmaku.width > 0 {
-					latest.wall, latest.media, latest.overlay = time.Now(), pos, p.danmaku.last
+				if pos, ok := s.ConfirmedPosition(); ok && p.danmaku.Width > 0 {
+					latest.wall, latest.media, latest.overlay = time.Now(), pos, p.danmaku.Last
 					latest.rate, latest.paused, latest.notice = s.Rate(), s.Paused(), p.rateNotice
 				}
 			}

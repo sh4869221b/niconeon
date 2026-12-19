@@ -23,7 +23,7 @@ func (d *commentDensity) update(cues []danmakuCue, duration time.Duration, width
 	}
 	// Never pile comments outside the local movie onto its ends.
 	d.Histogram = density.Count(duration, step, density.ExcludeEnd, len(cues), func(i int) time.Duration {
-		return cues[i].commentTime()
+		return cues[i].CommentTime()
 	})
 }
 

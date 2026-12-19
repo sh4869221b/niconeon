@@ -92,7 +92,7 @@ nextCue:
 			if ctx.Err() != nil {
 				return nil
 			}
-			if rule.MatchString(bodies[cue.row]) {
+			if rule.MatchString(bodies[cue.Row]) {
 				continue nextCue
 			}
 		}

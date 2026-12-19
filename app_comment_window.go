@@ -164,12 +164,12 @@ func newCommentList(p *playback) commentList {
 	for i := range order {
 		order[i] = i
 	}
-	slices.SortFunc(order, func(i, j int) int { return cmp.Compare(p.cues[i].row, p.cues[j].row) })
+	slices.SortFunc(order, func(i, j int) int { return cmp.Compare(p.cues[i].Row, p.cues[j].Row) })
 	selected := -1
 	list := ui.ListState{Selected: &selected}
 	if p.stream != nil {
 		i, _ := slices.BinarySearchFunc(order, p.stream.Position(), func(i int, at time.Duration) int {
-			return cmp.Compare(p.cues[i].commentTime(), at)
+			return cmp.Compare(p.cues[i].CommentTime(), at)
 		})
 		list.ScrollTo(max(0, i-1), ui.Center)
 	}
@@ -184,11 +184,11 @@ func (a *application) drawCommentRows(c *ui.Context, p *playback) {
 	panel.Children(func() {
 		ui.List(c, &rows.list, len(rows.order), func(i int) {
 			cue := p.cues[rows.order[i]]
-			body := cue.body
-			if int(cue.row) < len(p.bodies) {
-				body = p.bodies[cue.row] // before the smaller overlay limits
+			body := cue.Body
+			if int(cue.Row) < len(p.bodies) {
+				body = p.bodies[cue.Row] // before the smaller overlay limits
 			}
-			stamp := formatCommentTime(cue.commentTime())
+			stamp := formatCommentTime(cue.CommentTime())
 			ui.Row(c).FillWidth().Padding(6, 12).Gap(10).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, stamp).Width(90).SingleLine()
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -202,7 +202,7 @@ func (a *application) drawCommentRows(c *ui.Context, p *playback) {
 					}
 				})
 				if !p.demo {
-					label := fmt.Sprintf("コメント %d の投稿者を登録", int(cue.row)+1)
+					label := fmt.Sprintf("コメント %d の投稿者を登録", int(cue.Row)+1)
 					disabled := a.posters.save == nil || a.posters.writing || cue.poster == "" || len(a.posters.entries) >= maxBlockedPosters
 					if ui.Button(c.Key(cue.poster), "登録").Label(label).Tooltip("この投稿者をNGユーザーに登録").Disabled(disabled).Clicked() {
 						a.changePoster(cue.poster, true)
@@ -222,7 +222,7 @@ func (a *application) drawRegisteredPosters(c *ui.Context, p *playback) {
 		if p != nil {
 			for _, cue := range p.textCues {
 				if cue.poster == token {
-					text += "  ·  " + strings.ReplaceAll(cue.body, "\n", " ")
+					text += "  ·  " + strings.ReplaceAll(cue.Body, "\n", " ")
 					break
 				}
 			}

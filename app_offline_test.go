@@ -56,11 +56,11 @@ func TestOfflineCacheOnly(t *testing.T) {
 		}
 		view.Key(0, ui.KeyEscape)
 		if cue == "" {
-			if len(p.cues) != 0 || len(p.danmaku.active) != 0 {
+			if len(p.cues) != 0 || len(p.danmaku.Active) != 0 {
 				t.Fatal("stale or invalid cue")
 			}
-		} else if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != cue || p.notice != "オフライン" {
-			t.Fatalf("expected only %q, got %+v", cue, p.danmaku.active)
+		} else if len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != cue || p.notice != "オフライン" {
+			t.Fatalf("expected only %q, got %+v", cue, p.danmaku.Active)
 		}
 	}
 	a.replace(testStream(t), "試験 [SM9].mp4", false)
@@ -129,7 +129,7 @@ func TestOfflineToggleRejectsStaleResults(t *testing.T) {
 	online()
 	view.Frame()
 	if a.current != p || p.stream != s || !s.Playing() || s.Position() != 1500*time.Millisecond || s.Rate() != 1.5 ||
-		!p.visible || a.cache.queue != nil || len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "SAVED" {
+		!p.visible || a.cache.queue != nil || len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != "SAVED" {
 		t.Fatalf("toggling while playing changed the clock, overlay or cache: %q, %v", view.Texts(), s.Position())
 	}
 	click(t, view, "一時停止")
@@ -166,7 +166,7 @@ func TestOfflineToggleRejectsStaleResults(t *testing.T) {
 	staleRead()
 	online() // same mode and ID as the original queued result
 	view.Frame()
-	if a.cache.queue != nil || p.savedNotice != "" || len(p.cues) != 1 || p.cues[0].body != "LIVE" ||
+	if a.cache.queue != nil || p.savedNotice != "" || len(p.cues) != 1 || p.cues[0].Body != "LIVE" ||
 		!s.Paused() || s.Position() != 1500*time.Millisecond || p.stream != s {
 		t.Fatal("a stale result won after a round trip or the video was reopened")
 	}
@@ -229,7 +229,7 @@ func TestOfflineRetiresPendingSaves(t *testing.T) {
 	}
 	a.current.request("sm9", a)
 	waitFor(t, updates)()
-	if len(a.current.cues) != 1 || a.current.cues[0].body != "saved" {
+	if len(a.current.cues) != 1 || a.current.cues[0].Body != "saved" {
 		t.Fatal("offline lookup used the pending write")
 	}
 	a.current.request("so9", a)

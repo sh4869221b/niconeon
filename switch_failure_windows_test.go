@@ -107,7 +107,7 @@ func TestWindowsSwitchFailure(t *testing.T) {
 			var old *playback
 			wait("demo", func() bool {
 				old = app.current
-				return old.danmaku.last > 100 && len(old.danmaku.active) > 0
+				return old.danmaku.Last > 100 && len(old.danmaku.Active) > 0
 			})
 			change(func() { app.selectRate(1.5) })
 
@@ -154,7 +154,7 @@ func TestWindowsSwitchFailure(t *testing.T) {
 					if !ok || s.Paused() != paused || s.Rate() != 1.5 || app.muted != muted || app.volume != 0.25 ||
 						s.Muted() != (muted && !app.reduceMotion) || s.Volume() != volume ||
 						paused && at != before || !paused && at <= before || !old.visible || len(old.cues) != 12 ||
-						len(old.danmaku.active) == 0 || (time.Duration(old.danmaku.last)*time.Millisecond-at).Abs() > 150*time.Millisecond ||
+						len(old.danmaku.Active) == 0 || (time.Duration(old.danmaku.Last)*time.Millisecond-at).Abs() > 150*time.Millisecond ||
 						len(calls) != 0 || app.candidate != nil {
 						t.Errorf("changed playback, overlay or unexpected network request (%d)", len(calls))
 					}
@@ -162,7 +162,7 @@ func TestWindowsSwitchFailure(t *testing.T) {
 						t.Error("failed candidate was not released before producing a picture")
 					}
 					t.Logf("%s paused=%v: %v -> %v, overlay=%d ms, %g×, mute=%v, volume=%g, engine mute=%v volume=%g, ReduceMotion=%v, %s",
-						filepath.Base(path), paused, before, at, old.danmaku.last, s.Rate(), app.muted, app.volume, s.Muted(), s.Volume(), app.reduceMotion, app.message)
+						filepath.Base(path), paused, before, at, old.danmaku.Last, s.Rate(), app.muted, app.volume, s.Muted(), s.Volume(), app.reduceMotion, app.message)
 				})
 			}
 			checkFailures := func(paused bool) {
@@ -183,7 +183,7 @@ func TestWindowsSwitchFailure(t *testing.T) {
 			wait("paused seek", func() bool {
 				at, ok := old.stream.ConfirmedPosition()
 				return ok && (at-4250*time.Millisecond).Abs() < 50*time.Millisecond &&
-					(time.Duration(old.danmaku.last)*time.Millisecond-at).Abs() < 50*time.Millisecond
+					(time.Duration(old.danmaku.Last)*time.Millisecond-at).Abs() < 50*time.Millisecond
 			})
 			checkFailures(true)
 
@@ -220,20 +220,20 @@ func TestWindowsSwitchFailure(t *testing.T) {
 			})
 			change(func() {
 				if target.visible || !target.autoFetch || target.pending != nil || len(calls) != 0 ||
-					len(target.danmaku.active) != 0 || !target.stream.Playing() || target.stream.Rate() != 2 {
+					len(target.danmaku.Active) != 0 || !target.stream.Playing() || target.stream.Rate() != 2 {
 					t.Error("preparing file reverted visibility, fetched comments or changed playback")
 				}
 				t.Logf("toggled off during preparation: %s playing at 2× without fetching", target.file)
 				app.setDanmakuVisible(true)
 			})
 			wait("last drop", func() bool {
-				return app.current == target && len(target.danmaku.active) != 0 && target.danmaku.last > 200
+				return app.current == target && len(target.danmaku.Active) != 0 && target.danmaku.Last > 200
 			})
 			change(func() {
 				s := target.stream
-				if app.candidate != nil || old.stream != nil || len(old.cues) != 0 || len(old.danmaku.active) != 0 ||
+				if app.candidate != nil || old.stream != nil || len(old.cues) != 0 || len(old.danmaku.Active) != 0 ||
 					app.message != "" || !s.Playing() || s.Rate() != 2 || s.Muted() || s.Volume() != 0.4 ||
-					len(target.cues) != 1 || len(target.danmaku.active) != 1 || target.danmaku.active[0].body != "sm12" ||
+					len(target.cues) != 1 || len(target.danmaku.Active) != 1 || target.danmaku.Active[0].Body != "sm12" ||
 					len(calls) != 1 || <-calls != "sm12" {
 					t.Error("switch lost the latest settings, leaked comments or fetched more than once")
 				}
@@ -262,7 +262,7 @@ func TestWindowsSwitchFailure(t *testing.T) {
 			})
 			wait("drop during candidate cleanup", func() bool {
 				p := app.current
-				if p == target || len(p.danmaku.active) == 0 {
+				if p == target || len(p.danmaku.Active) == 0 {
 					return false
 				}
 				at, ok := p.stream.ConfirmedPosition()
@@ -328,11 +328,11 @@ func TestWindowsCandidateLifetime(t *testing.T) {
 	view.Frame() // Evaluate at the exact deadline between native video ticks.
 	if app.candidate != nil || !q.Ended() || !strings.Contains(app.message, "タイムアウト") ||
 		!view.HasText(app.message) || app.current != old || old.viewport != original ||
-		old.danmaku.last != 1250 || !old.stream.Paused() {
+		old.danmaku.Last != 1250 || !old.stream.Paused() {
 		t.Fatal("timeout failed to release only the candidate", app.message)
 	}
 	t.Logf("unpresented frame timed out after %s visible, 1m hidden; original viewport %.0f×%.0f at %d ms",
-		nativeStartTimeout, original.W, original.H, old.danmaku.last)
+		nativeStartTimeout, original.W, original.H, old.danmaku.Last)
 	for _, paths := range [][]string{{"unsupported.txt"}, {"one.mp4", "two.mp4"}} {
 		q = start()
 		app.openSelection(nil)

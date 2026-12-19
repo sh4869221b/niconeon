@@ -84,7 +84,7 @@ func TestPlayerMenuFocusAndPlayback(t *testing.T) {
 	view.Key(0, ui.KeyM)
 	view.Advance(time.Second)
 	view.Frame()
-	if a.muted || !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.last != 1000 {
+	if a.muted || !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.Last != 1000 {
 		t.Fatal("menu leaked a shortcut or stopped playback")
 	}
 	view.Key(0, ui.KeyEscape)

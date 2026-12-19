@@ -57,8 +57,8 @@ func TestWindowsPlayback(t *testing.T) {
 				if err := renderer.Read(pixels, width, height); err != nil {
 					t.Fatal(err)
 				}
-				if s.Ready() && p.visible && p.viewport.W > 0 && p.danmaku.width > 0 && p.danmaku.last != at.Milliseconds() {
-					t.Fatalf("video at %v, overlay at %d", at, p.danmaku.last)
+				if s.Ready() && p.visible && p.viewport.W > 0 && p.danmaku.Width > 0 && p.danmaku.Last != at.Milliseconds() {
+					t.Fatalf("video at %v, overlay at %d", at, p.danmaku.Last)
 				}
 			}
 			poll := func(label string, ready func() bool) {
@@ -73,7 +73,7 @@ func TestWindowsPlayback(t *testing.T) {
 				}
 				t.Fatalf("timed out waiting for %s: media=%v ready=%t viewport=%+v", label, at, s.Ready(), p.viewport)
 			}
-			poll("local picture", func() bool { return s.Ready() && p.danmaku.width > 0 && at > 0 })
+			poll("local picture", func() bool { return s.Ready() && p.danmaku.Width > 0 && at > 0 })
 			if w, h := s.Size(); w != 480 || h != 270 || (s.Duration()-16*time.Second).Abs() > 100*time.Millisecond {
 				t.Fatalf("unexpected media %dx%d %v", w, h, s.Duration())
 			}
@@ -194,7 +194,7 @@ func TestWindowsPlayback(t *testing.T) {
 				pictureElapsed := pictureEnd.wall.Sub(pictureStart.wall)
 				rendered := float64(pictureEnd.media-pictureStart.media) / float64(pictureElapsed)
 				t.Logf("%s: selected %g×, measured %.2f× (%v media / %v elapsed), rendered %.2f× over %v, frame=%d ms, overlay=%d ms, read spans=%v/%v, picture spans=%v/%v (limit %v)",
-					label, s.Rate(), measured, delta, elapsed, rendered, pictureElapsed, at.Milliseconds(), p.danmaku.last, start.span, end.span, pictureStart.spans, pictureEnd.spans, maxPictureSpan)
+					label, s.Rate(), measured, delta, elapsed, rendered, pictureElapsed, at.Milliseconds(), p.danmaku.Last, start.span, end.span, pictureStart.spans, pictureEnd.spans, maxPictureSpan)
 				if measured < rate-0.2 || measured > rate+0.2 {
 					t.Errorf("%s: requested %g×, got %.2f×", label, rate, measured)
 				}
@@ -314,7 +314,7 @@ func TestWindowsPlayback(t *testing.T) {
 				picture := acquirePicture()
 				pos, ok := s.ConfirmedPosition()
 				_, cyan, below, _ := count()
-				t.Logf("rewind %g× paused=%t confirmed=%v draw=%v picture=%v rows=%d cyan=%d", s.Rate(), s.Paused(), pos, at, picture, len(p.danmaku.active), cyan)
+				t.Logf("rewind %g× paused=%t confirmed=%v draw=%v picture=%v rows=%d cyan=%d", s.Rate(), s.Paused(), pos, at, picture, len(p.danmaku.Active), cyan)
 				if !ok || below != 0 || len(rows) == 1 && cyan < 20 || len(rows) == 0 && cyan != 0 {
 					t.Fatal("wrong 1 ms cue or unconfirmed clock")
 				}

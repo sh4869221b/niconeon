@@ -96,10 +96,10 @@ func TestSidecarPriority(t *testing.T) {
 				t.Fatalf("wrong source, status or read count (%d): %q", reads, view.Texts())
 			}
 			if tc.body == "" {
-				if len(p.cues) != 0 || len(p.danmaku.active) != 0 {
+				if len(p.cues) != 0 || len(p.danmaku.Active) != 0 {
 					t.Fatal("unexpected comments")
 				}
-			} else if len(p.cues) != 1 || p.cues[0].body != tc.body || len(p.danmaku.active) != 1 {
+			} else if len(p.cues) != 1 || p.cues[0].Body != tc.body || len(p.danmaku.Active) != 1 {
 				t.Fatalf("wrong overlay: %+v", p.cues)
 			}
 			if tc.stem == "IDなし" && (p.id != "" || p.draft != "" || p.editing) {
@@ -136,14 +136,14 @@ func TestSidecarMissingPreservesGuest(t *testing.T) {
 	click(t, view, "弾幕")
 	waitFor(t, updates)()
 	view.Frame()
-	if !view.HasText("コメント 1 件") || p.savedNotice != "" || len(p.cues) != 1 || p.cues[0].body != "LIVE" {
+	if !view.HasText("コメント 1 件") || p.savedNotice != "" || len(p.cues) != 1 || p.cues[0].Body != "LIVE" {
 		t.Fatalf("ordinary public lookup was replaced: %q", view.Texts())
 	}
 	a.fetch = unexpectedGuest(t)
 	chooseMenu(t, view, offlineControl)
 	waitFor(t, updates)()
 	view.Frame()
-	if !view.HasText("保存済みコメント 1 件") || len(p.cues) != 1 || p.cues[0].body != "CACHE" || a.cache.queue != nil {
+	if !view.HasText("保存済みコメント 1 件") || len(p.cues) != 1 || p.cues[0].Body != "CACHE" || a.cache.queue != nil {
 		t.Fatalf("lost offline cache or saved a partial guest reply: %q", view.Texts())
 	}
 }
@@ -179,7 +179,7 @@ func TestSidecarLateResults(t *testing.T) {
 	manual()
 	reopened()
 	view.Frame()
-	if !view.HasText("ファイル 1 件（動画ID未照合）") || len(p.cues) != 1 || p.cues[0].body != "MANUAL" {
+	if !view.HasText("ファイル 1 件（動画ID未照合）") || len(p.cues) != 1 || p.cues[0].Body != "MANUAL" {
 		t.Fatalf("automatic reply replaced manual selection: %q", view.Texts())
 	}
 
@@ -201,7 +201,7 @@ func TestSidecarLateResults(t *testing.T) {
 	}
 	fresh()
 	view.Frame()
-	if !view.HasText("同名ファイル 1 件（動画ID未照合）") || len(p.cues) != 1 || p.cues[0].body != "FILE" {
+	if !view.HasText("同名ファイル 1 件（動画ID未照合）") || len(p.cues) != 1 || p.cues[0].Body != "FILE" {
 		t.Fatalf("did not accept the current result: %q", view.Texts())
 	}
 	late := open(name)

@@ -43,7 +43,7 @@ func TestWindowsSettingsWriteFailure(t *testing.T) {
 				}
 				pos, ok = p.stream.ConfirmedPosition()
 				ok = ok && p == player && p.stream.Playing() && p.stream.Volume() == 0.37 &&
-					len(p.danmaku.active) > 0 && p.danmaku.last > after.Milliseconds()
+					len(p.danmaku.Active) > 0 && p.danmaku.Last > after.Milliseconds()
 			})
 			if ok && pos > after+150*time.Millisecond {
 				return pos

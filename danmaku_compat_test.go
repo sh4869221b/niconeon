@@ -31,16 +31,16 @@ func TestGuestDanmakuCommandsAndOrder(t *testing.T) {
 	// Row 3 enters before its fixed peers. Rows 6 and 7 enter *with*
 	// them, after the fixed rows, and must survive as two identical cues.
 	want := []danmakuCue{
-		{"直前", 2000, 5000, commentStyle{topComment, 26, 0x000000}, 0, ""},
-		{"TEST", 4000, 8000, commentStyle{scrollComment, 26, 0xff00ff}, 3, ""},
-		{"TEST\nT", 5000, 8000, commentStyle{topComment, 38, 0xffff00}, 1, ""},
-		{"TEST", 5000, 8000, commentStyle{bottomComment, 15, 0x00ff00}, 2, ""},
-		{"TEST", 5000, 8000, commentStyle{topComment, 15, 0xff0000}, 4, author},
-		{"TEST", 5000, 8000, commentStyle{bottomComment, 38, 0x3399ff}, 5, ""},
-		{"同じ♪", 5000, 9000, commentStyle{scrollComment, 26, 0xffffff}, 6, ""},
-		{"同じ♪", 5000, 9000, commentStyle{scrollComment, 26, 0xffffff}, 7, ""},
-		{"長い日本語のコメントが画面の右から左へ流れていきます　★🎵", 9000, 13000, commentStyle{scrollComment, 26, 0xffffff}, 9, ""},
-		{"次の場面", 10000, 13000, commentStyle{topComment, 26, 0x00ffff}, 8, ""},
+		{cueData{Body: "直前", Start: 2000, End: 5000, Style: commentStyle{Position: topComment, Size: 26, RGB: 0x000000}, Row: 0}, ""},
+		{cueData{Body: "TEST", Start: 4000, End: 8000, Style: commentStyle{Position: scrollComment, Size: 26, RGB: 0xff00ff}, Row: 3}, ""},
+		{cueData{Body: "TEST\nT", Start: 5000, End: 8000, Style: commentStyle{Position: topComment, Size: 38, RGB: 0xffff00}, Row: 1}, ""},
+		{cueData{Body: "TEST", Start: 5000, End: 8000, Style: commentStyle{Position: bottomComment, Size: 15, RGB: 0x00ff00}, Row: 2}, ""},
+		{cueData{Body: "TEST", Start: 5000, End: 8000, Style: commentStyle{Position: topComment, Size: 15, RGB: 0xff0000}, Row: 4}, author},
+		{cueData{Body: "TEST", Start: 5000, End: 8000, Style: commentStyle{Position: bottomComment, Size: 38, RGB: 0x3399ff}, Row: 5}, ""},
+		{cueData{Body: "同じ♪", Start: 5000, End: 9000, Style: commentStyle{Position: scrollComment, Size: 26, RGB: 0xffffff}, Row: 6}, ""},
+		{cueData{Body: "同じ♪", Start: 5000, End: 9000, Style: commentStyle{Position: scrollComment, Size: 26, RGB: 0xffffff}, Row: 7}, ""},
+		{cueData{Body: "長い日本語のコメントが画面の右から左へ流れていきます　★🎵", Start: 9000, End: 13000, Style: commentStyle{Position: scrollComment, Size: 26, RGB: 0xffffff}, Row: 9}, ""},
+		{cueData{Body: "次の場面", Start: 10000, End: 13000, Style: commentStyle{Position: topComment, Size: 26, RGB: 0x00ffff}, Row: 8}, ""},
 	}
 	check := func(source string, rows []timedComment) {
 		t.Helper()

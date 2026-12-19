@@ -71,7 +71,7 @@ func TestDanmakuPlacementPlaybackAndSeek(t *testing.T) {
 				view.SetScale(float32(scale))
 				view.SetSize(w, h)
 				play(1)
-				want := slices.Clone(p.danmaku.active)
+				want := slices.Clone(p.danmaku.Active)
 				pixels := sha256.Sum256(view.Image().Pix)
 				rows := []uint16{7, 6, 9, 8, 11, 12}
 				for i := range burst {
@@ -82,8 +82,8 @@ func TestDanmakuPlacementPlaybackAndSeek(t *testing.T) {
 				check := func(stage string) {
 					t.Helper()
 					view.Frame()
-					if p.stream.Position() != target || p.danmaku.last != target.Milliseconds() ||
-						!slices.Equal(want, p.danmaku.active) || sha256.Sum256(view.Image().Pix) != pixels {
+					if p.stream.Position() != target || p.danmaku.Last != target.Milliseconds() ||
+						!slices.Equal(want, p.danmaku.Active) || sha256.Sum256(view.Image().Pix) != pixels {
 						t.Fatalf("%s: time, placement, order or pixels changed at %dx%d scale %d", stage, w, h, scale)
 					}
 				}
@@ -123,14 +123,14 @@ func priorLanePositions(items []drawnComment, width, height float32) []drawnComm
 	}
 	for i := range out {
 		c := &out[i]
-		pos := c.style.position
+		pos := c.Style.Position
 		lane := rows[pos]
-		n := min(len(lane), max(1, int((c.height+2+step-0.001)/step)))
+		n := min(len(lane), max(1, int((c.Height+2+step-0.001)/step)))
 		first, free := 0, 0
 		gap := max(4, height/30)
 		for _, b := range lane {
-			if b.end > c.start && (pos != scrollComment || b.x(c.start, width)+b.width+gap > width ||
-				b.x(b.end, width)+b.width+gap > c.x(b.end, width)) {
+			if b.End > c.Start && (pos != scrollComment || b.X(c.Start, width)+b.Width+gap > width ||
+				b.X(b.End, width)+b.Width+gap > c.X(b.End, width)) {
 				first += free + 1
 				free = 0
 				continue
@@ -144,12 +144,12 @@ func priorLanePositions(items []drawnComment, width, height float32) []drawnComm
 			overflow[pos]++
 		} else {
 			for j := first; j < first+n; j++ {
-				lane[j] = c.commentBox
+				lane[j] = c.Box
 			}
 		}
-		c.y = float32(first) * step
+		c.Y = float32(first) * step
 		if pos == bottomComment {
-			c.y = max(0, height-c.height-c.y)
+			c.Y = max(0, height-c.Height-c.Y)
 		}
 	}
 	return out
@@ -167,13 +167,13 @@ func sampleOverlaps(items []drawnComment, r ui.Rect) (s overlapSample) {
 	const step = 10
 	for i, a := range items {
 		for _, b := range items[:i] {
-			h := min(r.H, a.y+a.height, b.y+b.height) - max(0, a.y, b.y)
+			h := min(r.H, a.Y+a.Height, b.Y+b.Height) - max(0, a.Y, b.Y)
 			if h <= 0 {
 				continue
 			}
 			seen := false
-			for ms := max(a.start, b.start, 0) + step/2; ms < min(a.end, b.end); ms += step {
-				u, v := a.bounds(r, ms), b.bounds(r, ms)
+			for ms := max(a.Start, b.Start, 0) + step/2; ms < min(a.End, b.End); ms += step {
+				u, v := a.Bounds(r, ms), b.Bounds(r, ms)
 				w := min(r.W, u.X+u.W, v.X+v.W) - max(0, u.X, v.X)
 				if w > 0 {
 					seen = true
@@ -183,9 +183,9 @@ func sampleOverlaps(items []drawnComment, r ui.Rect) (s overlapSample) {
 			}
 			if seen {
 				switch {
-				case a.style.position == scrollComment && b.style.position == scrollComment:
+				case a.Style.Position == scrollComment && b.Style.Position == scrollComment:
 					s.moving++
-				case a.style.position != scrollComment && b.style.position != scrollComment:
+				case a.Style.Position != scrollComment && b.Style.Position != scrollComment:
 					s.fixed++
 				default:
 					s.mixed++
@@ -216,17 +216,17 @@ func TestDanmakuPlacementComparison(t *testing.T) {
 			view := ui.NewTester(func(c *ui.Context) { d.draw(c, r, tc.cues, ms) }, 640, 360)
 			var items []drawnComment
 			for len(items) < len(tc.cues) {
-				start := tc.cues[len(items)].start
+				start := tc.cues[len(items)].Start
 				// Scrolling labels are still at the right edge at entrance.
 				// Count only labels that have actually reached the canvas.
 				ms = start + 250
 				view.Frame()
-				for _, c := range d.active {
-					if c.start == start && c.bounds(r, ms).W > 0 && c.y < r.H {
+				for _, c := range d.Active {
+					if c.Start == start && c.Bounds(r, ms).W > 0 && c.Y < r.H {
 						items = append(items, c)
 					}
 				}
-				if len(items) < len(tc.cues) && tc.cues[len(items)].start == start {
+				if len(items) < len(tc.cues) && tc.cues[len(items)].Start == start {
 					t.Fatalf("lost cue at %d ms", ms)
 				}
 			}
@@ -235,7 +235,7 @@ func TestDanmakuPlacementComparison(t *testing.T) {
 			}
 			for i, c := range items {
 				cue := tc.cues[i]
-				if c.row != cue.row || c.body != cue.body || c.style != cue.style || c.start != cue.start || c.end != cue.end {
+				if c.Row != cue.Row || c.Body != cue.Body || c.Style != cue.Style || c.Start != cue.Start || c.End != cue.End {
 					t.Fatalf("changed order or semantics at index %d", i)
 				}
 			}

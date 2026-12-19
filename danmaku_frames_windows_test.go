@@ -78,22 +78,22 @@ func TestWindowsDanmakuFrames(t *testing.T) {
 					// and duplicates. The guest fixture has two identical rows.
 					n := 0
 					for _, cue := range cues {
-						if cue.start <= ms && ms < cue.end {
-							if n >= len(d.active) || d.active[n].row != cue.row {
-								t.Fatalf("%dms: expected row %d at %d", ms, cue.row, n)
+						if cue.Start <= ms && ms < cue.End {
+							if n >= len(d.Active) || d.Active[n].Row != cue.Row {
+								t.Fatalf("%dms: expected row %d at %d", ms, cue.Row, n)
 							}
 							n++
 						}
 					}
-					if len(d.active) != n || n == 0 {
-						t.Fatalf("%dms: active=%d want %d", ms, len(d.active), n)
+					if len(d.Active) != n || n == 0 {
+						t.Fatalf("%dms: active=%d want %d", ms, len(d.Active), n)
 					}
 					if tick%2 != 0 {
 						continue
 					}
 					bounds := make([]ui.Rect, n)
-					for i := range d.active {
-						bounds[i] = d.active[i].bounds(ui.Rect{W: w, H: h}, ms)
+					for i := range d.Active {
+						bounds[i] = d.Active[i].Bounds(ui.Rect{W: w, H: h}, ms)
 					}
 					if rate == 1 {
 						normal[tick/2] = bounds

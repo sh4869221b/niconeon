@@ -91,7 +91,7 @@ func TestFileSelectionAndFocus(t *testing.T) {
 	v.Advance(time.Second)
 	checkSelection(t, v, b, append([]string{folder}, paths...)...)
 	if a.current != p || a.candidate != nil || !p.stream.Playing() || p.stream.Position() != 2*time.Second ||
-		p.stream.Rate() != 2 || p.stream.Volume() != 0.37 || !p.stream.Muted() || p.danmaku.last != 2000 ||
+		p.stream.Rate() != 2 || p.stream.Volume() != 0.37 || !p.stream.Muted() || p.danmaku.Last != 2000 ||
 		b.dir != dir || b.pending != nil || a.settings.queue != nil {
 		t.Fatal("list input changed playback, folder or settings")
 	}

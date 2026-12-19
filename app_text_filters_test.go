@@ -64,7 +64,7 @@ func TestTextFilterEditorAndPausedPicture(t *testing.T) {
 	deliver() // written list
 	deliver() // new visible cues
 	if !view.HasText("式を追加しました。") || len(a.filters.rules) != 1 || !slices.Equal(p.cues, full[1:3]) ||
-		!slices.Equal(p.allCues, full) || len(p.danmaku.active) != 0 || saves != 1 {
+		!slices.Equal(p.allCues, full) || len(p.danmaku.Active) != 0 || saves != 1 {
 		t.Fatalf("added rule did not hide matching known and unknown posters: %q", view.Texts())
 	}
 	original := a.filters.rules[0]
@@ -106,7 +106,7 @@ func TestTextFilterEditorAndPausedPicture(t *testing.T) {
 	deliver()
 	deliver()
 	click(t, view, "閉じる")
-	if !view.HasText("本文で非表示 1 件") || len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "予告12" ||
+	if !view.HasText("本文で非表示 1 件") || len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != "予告12" ||
 		!p.stream.Paused() || p.stream.Position() != 0 || p.stream.Rate() != 1.5 || saves != 2 {
 		t.Fatal("retry failed to restore the paused picture at the same rate")
 	}
@@ -136,7 +136,7 @@ func TestTextFiltersIgnoreStaleResultsAndPreservePosterUndo(t *testing.T) {
 	lateReply()
 	stale := waitFor(t, updates)
 	view.Frame()
-	if len(p.cues) != 0 || len(p.danmaku.active) != 0 || len(p.allCues) != 4 {
+	if len(p.cues) != 0 || len(p.danmaku.Active) != 0 || len(p.allCues) != 4 {
 		t.Fatal("unfiltered frame while matching the in-flight reply")
 	}
 	a.changeTextFilter(1, "^予告[0-9]+$", false)
@@ -149,7 +149,7 @@ func TestTextFiltersIgnoreStaleResultsAndPreservePosterUndo(t *testing.T) {
 	stale()
 	view.Frame()
 	if !view.HasText("本文で非表示 2 件") || !view.HasText("NG非表示 1 件") || !view.HasText("コメント 4 件") ||
-		a.posters.undo != token || len(p.cues) != 1 || p.cues[0].body != "続き" {
+		a.posters.undo != token || len(p.cues) != 1 || p.cues[0].Body != "続き" {
 		t.Fatalf("stale match or duplicate hidden count: %q", view.Texts())
 	}
 	a.changePoster(token, false)

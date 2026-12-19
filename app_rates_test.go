@@ -80,8 +80,8 @@ func TestRateEditorKeyboard(t *testing.T) {
 	click(t, view, "再生")
 	view.Advance(500 * time.Millisecond)
 	view.Frame()
-	if p.stream.Position() != time.Second || p.danmaku.last != 1000 {
-		t.Fatalf("2× resume: media %v, overlay %d", p.stream.Position(), p.danmaku.last)
+	if p.stream.Position() != time.Second || p.danmaku.Last != 1000 {
+		t.Fatalf("2× resume: media %v, overlay %d", p.stream.Position(), p.danmaku.Last)
 	}
 }
 

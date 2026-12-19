@@ -98,7 +98,7 @@ func TestListedPlaybackExplicitOnly(t *testing.T) {
 	}
 	v.Key(0, ui.KeyEscape)
 	if a.current != old || len(updates) != 0 || a.candidate != nil || a.message != "" ||
-		!old.stream.Playing() || !old.stream.Muted() || old.stream.Position() != 2*time.Second || old.danmaku.last != 2000 {
+		!old.stream.Playing() || !old.stream.Muted() || old.stream.Position() != 2*time.Second || old.danmaku.Last != 2000 {
 		t.Fatal("browsing, multi-selection or menu dismissal affected playback")
 	}
 }
@@ -230,9 +230,9 @@ func checkListedComments(t *testing.T, holdFetch bool) {
 	v.Frame()
 	p := a.current
 	if old.stream != nil || old.pending != nil || len(old.cues) > 0 || p.id != "so12" || p.pending != nil || p.notice != "コメント 1 件" ||
-		!slices.Equal(p.bodies, []string{"so12"}) || len(p.danmaku.active) != 1 || p.danmaku.active[0].body != "so12" ||
-		!controlFocused(v, "ファイル B [so12].mp4") || !p.stream.Muted() || !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.last != 1000 {
-		t.Fatalf("out-of-order delivery or focused list affected B: %q, %v, %v", v.Texts(), p.bodies, p.danmaku.active)
+		!slices.Equal(p.bodies, []string{"so12"}) || len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != "so12" ||
+		!controlFocused(v, "ファイル B [so12].mp4") || !p.stream.Muted() || !p.stream.Playing() || p.stream.Position() != time.Second || p.danmaku.Last != 1000 {
+		t.Fatalf("out-of-order delivery or focused list affected B: %q, %v, %v", v.Texts(), p.bodies, p.danmaku.Active)
 	}
 	t.Log("A → B, delivered B then A: only so12 active at 1000 ms after 500 ms, list focused")
 }

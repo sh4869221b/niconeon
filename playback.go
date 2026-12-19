@@ -310,7 +310,7 @@ func (p *playback) finishRewind() {
 func (p *playback) toggle() {
 	p.rewindPending = false
 	p.scrub.Cancel()
-	p.danmaku.prewarm.reset()
+	p.danmaku.Prewarm.Reset()
 	if p.stream.Playing() {
 		p.stream.Pause()
 	} else {
@@ -373,7 +373,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		}
 		canPrepare := s.Playing() && !s.Buffering()
 		if !canPrepare {
-			p.danmaku.prewarm.reset()
+			p.danmaku.Prewarm.Reset()
 		}
 		ms := current.Milliseconds()
 		r := p.viewport
@@ -384,7 +384,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 			p.toggle()
 			c.Invalidate()
 		}
-		revision, frame := p.danmaku.prewarm.revision, c.Now()
+		revision, frame := p.danmaku.Prewarm.Revision, c.Now()
 		view.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			r.X, r.Y = 0, 0
 			if p.viewport != r {
@@ -433,12 +433,6 @@ func playerToggleButton(c *ui.Context, button ui.Element) bool {
 	space := button.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated()
 	enter := button.Shortcut(0, ui.KeyEnter) && !c.ShortcutRepeated()
 	return button.Clicked() || space || enter
-}
-
-// The list and seek bar use the original video time. A scrolling cue
-// enters a second before that time, even for a comment recorded at zero.
-func (cue danmakuCue) commentTime() time.Duration {
-	return (danmaku.Cue{Start: cue.start, Style: danmaku.Style{Position: cue.style.position}}).CommentTime()
 }
 
 func formatCommentTime(at time.Duration) string {

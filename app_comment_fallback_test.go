@@ -70,10 +70,10 @@ func TestCommentFallbackByVideoID(t *testing.T) {
 				t.Fatalf("saved comment status: want %q, got %q", tc.notice, view.Texts())
 			}
 			if tc.cue != "" {
-				if len(p.danmaku.active) != 1 || p.danmaku.active[0].body != tc.cue {
-					t.Fatalf("wrong saved source or cue: %q, %+v", view.Texts(), p.danmaku.active)
+				if len(p.danmaku.Active) != 1 || p.danmaku.Active[0].Body != tc.cue {
+					t.Fatalf("wrong saved source or cue: %q, %+v", view.Texts(), p.danmaku.Active)
 				}
-			} else if len(p.cues) != 0 || len(p.danmaku.active) != 0 {
+			} else if len(p.cues) != 0 || len(p.danmaku.Active) != 0 {
 				t.Fatal("displayed an invalid or unrelated cache")
 			}
 		})
@@ -142,7 +142,7 @@ func TestCommentFallbackEligibility(t *testing.T) {
 			view.Frame()
 			p := a.current
 			if !p.stream.Playing() || a.cache.queue != nil || view.HasText("保存済みコメント 1 件") != tc.hit ||
-				(tc.hit && (len(p.cues) != 1 || p.cues[0].body != "saved")) || (!tc.hit && len(p.cues) != 0) {
+				(tc.hit && (len(p.cues) != 1 || p.cues[0].Body != "saved")) || (!tc.hit && len(p.cues) != 0) {
 				t.Fatalf("unexpected source or cues: %q, %+v", view.Texts(), p.cues)
 			}
 		})
@@ -238,8 +238,8 @@ func TestCommentFallbackLateResults(t *testing.T) {
 	release <- struct{}{}
 	waitFor(t, updates)()
 	view.Frame()
-	if !view.HasText("コメント 1 件") || a.current.savedNotice != "" || len(a.current.danmaku.active) != 1 ||
-		a.current.danmaku.active[0].body != "LIVE" || a.cache.queue != nil {
+	if !view.HasText("コメント 1 件") || a.current.savedNotice != "" || len(a.current.danmaku.Active) != 1 ||
+		a.current.danmaku.Active[0].Body != "LIVE" || a.cache.queue != nil {
 		t.Fatal("a late cache hit replaced a newer live result")
 	}
 	a.fetch = fail

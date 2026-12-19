@@ -182,7 +182,7 @@ func TestHistoryCommentWindow(t *testing.T) {
 	waitFor(t, entered)
 	player.Advance(500 * time.Millisecond)
 	player.Frame()
-	if !p.stream.Playing() || p.stream.Position() != time.Second || len(p.cues) != 1 || p.cues[0].body != "SAME" {
+	if !p.stream.Playing() || p.stream.Position() != time.Second || len(p.cues) != 1 || p.cues[0].Body != "SAME" {
 		t.Fatal("pending refresh interrupted 2x playback")
 	}
 	click(t, player, "一時停止")

@@ -42,7 +42,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	p.seek(5 * time.Second)
 	view.Frame()
 	checkSeekRows(t, p, 5*time.Second, 1, 2)
-	if p.danmaku.active[0].y != p.danmaku.active[1].y || p.danmaku.active[0].height <= p.danmaku.height {
+	if p.danmaku.Active[0].Y != p.danmaku.Active[1].Y || p.danmaku.Active[0].Height <= p.danmaku.Height {
 		t.Fatal("drag must target an actual overlap")
 	}
 	first, second := p.allCues[0].poster, p.allCues[1].poster
@@ -122,7 +122,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	commit()
 	check(first, first)
 	checkSeekRows(t, p, 5*time.Second, 1)
-	if p.danmaku.active[0].poster != second {
+	if p.danmaku.source[p.danmaku.Active[0].Index].poster != second {
 		t.Fatal("blocked the lower moving label instead of the top label")
 	}
 	a.changePoster(first, true)
@@ -194,7 +194,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	view.Press(point(false))
 	view.Advance(2100 * time.Millisecond)
 	view.Frame()
-	if len(p.danmaku.active) != 0 {
+	if len(p.danmaku.Active) != 0 {
 		t.Fatal("expected the selected cue to have left the picture")
 	}
 	view.Move(target())
@@ -208,17 +208,17 @@ func TestPosterDragAndUndo(t *testing.T) {
 
 func TestPosterHitClippingAndUnknownTop(t *testing.T) {
 	token, _ := newPosterKey().identify("sm9", testAccount, nil)
-	box := commentBox{start: 0, end: 4000, width: 100, height: 18, y: 12}
-	d := danmakuOverlay{width: 300, height: 200, last: 500,
-		active: []drawnComment{{commentBox: box, poster: token}}}
+	box := commentBox{Start: 0, End: 4000, Width: 100, Height: 18, Y: 12}
+	d := danmakuOverlay{source: []danmakuCue{{poster: token}, {}}, Overlay: danmaku.Overlay{Width: 300, Height: 200, Last: 500,
+		Active: []drawnComment{{Box: box}}}}
 	if d.posterAt(275, 15) != token || d.posterAt(300, 15) != "" || d.posterAt(240, 15) != "" || d.posterAt(275, 30) != "" {
 		t.Fatal("incorrect hit region at the right clip edge")
 	}
-	d.last = 3500
+	d.Last = 3500
 	if d.posterAt(25, 15) != token || d.posterAt(-1, 15) != "" || d.posterAt(55, 15) != "" {
 		t.Fatal("incorrect hit region at the left clip edge")
 	}
-	d.active = append(d.active, drawnComment{commentBox: box})
+	d.Active = append(d.Active, drawnComment{Box: box, Index: 1})
 	if d.posterAt(25, 15) != "" {
 		t.Fatal("an unidentified foreground comment leaked through to another poster")
 	}
@@ -227,14 +227,14 @@ func TestPosterHitClippingAndUnknownTop(t *testing.T) {
 func TestPosterHitThroughBlankSpace(t *testing.T) {
 	first, _ := newPosterKey().identify("sm9", testAccount, nil)
 	second, _ := newPosterKey().identify("sm9", testAnonymous, nil)
-	top := drawnComment{body: "A　　　B\n\nMMMMM", poster: second, fontSize: 26, style: commentStyle{position: topComment}}
-	top.width, top.height = ui.MeasureTextExtent(top.body, danmaku.Font(top.fontSize), 0, false)
-	d := danmakuOverlay{width: 640, height: 360, active: []drawnComment{
-		{commentBox: top.commentBox, body: "MMMMM", style: top.style, poster: first},
+	top := drawnComment{Body: "A　　　B\n\nMMMMM", Index: 1, FontSize: 26, Style: commentStyle{Position: topComment}}
+	top.Width, top.Height = ui.MeasureTextExtent(top.Body, danmaku.Font(top.FontSize), 0, false)
+	d := danmakuOverlay{source: []danmakuCue{{poster: first}, {poster: second}}, Overlay: danmaku.Overlay{Width: 640, Height: 360, Active: []drawnComment{
+		{Box: top.Box, Body: "MMMMM", Style: top.Style},
 		top,
-	}}
-	if d.posterAt(320, top.height/6) != first || d.posterAt(320, top.height/2) != first ||
-		d.posterAt(320, top.height*5/6) != second {
+	}}}
+	if d.posterAt(320, top.Height/6) != first || d.posterAt(320, top.Height/2) != first ||
+		d.posterAt(320, top.Height*5/6) != second {
 		t.Fatal("a foreground label intercepted a gap or missed its visible text")
 	}
 }

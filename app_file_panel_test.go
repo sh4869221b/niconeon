@@ -41,9 +41,9 @@ func TestFilePanelPlayback(t *testing.T) {
 		v.Frame()
 		if a.current != p || p.stream != s || s.Position() != want || s.Rate() != 2 || s.Playing() != playing ||
 			s.Volume() != 0.37 || s.Muted() != muted || p.visible != visible ||
-			visible && (p.danmaku.last != want.Milliseconds() || len(p.danmaku.active) == 0) {
+			visible && (p.danmaku.Last != want.Milliseconds() || len(p.danmaku.Active) == 0) {
 			t.Fatalf("clock=%v rate=%g playing=%t volume=%g muted=%t visible=%t overlay=%d",
-				s.Position(), s.Rate(), s.Playing(), s.Volume(), s.Muted(), p.visible, p.danmaku.last)
+				s.Position(), s.Rate(), s.Playing(), s.Volume(), s.Muted(), p.visible, p.danmaku.Last)
 		}
 	}
 	check(time.Second, true, true, false)

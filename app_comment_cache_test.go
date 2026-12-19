@@ -158,7 +158,7 @@ func TestCommentCachePartialLiveDisplay(t *testing.T) {
 		waitFor(t, updates)()
 		view.Frame()
 		p := a.current
-		if !p.stream.Playing() || !view.HasText("コメント 1 件") || p.savedNotice != "" || len(p.cues) != 1 || p.cues[0].body != "LIVE" {
+		if !p.stream.Playing() || !view.HasText("コメント 1 件") || p.savedNotice != "" || len(p.cues) != 1 || p.cues[0].Body != "LIVE" {
 			t.Fatalf("lost usable live comment or showed bad data: %s", p.notice)
 		}
 		if (a.cache.queue != nil) != wantSave {
