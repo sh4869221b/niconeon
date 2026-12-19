@@ -24,10 +24,15 @@ func TestPastLoginRestoreSettingRoundTrip(t *testing.T) {
 	}
 	a := newApplication()
 	a.settings.values = reopened
-	if a.loginLabel() != "未ログイン" {
+	if a.loginLabel() != "ログイン未確認" {
 		t.Fatal("a saved preference alone must not establish authentication")
 	}
+	a.setPastGoal(0)
+	if a.settings.values.RestorePastLogin {
+		t.Fatal("explicitly applying zero again must turn off restoration")
+	}
 	a.setPastGoal(300)
+	a.settings.values.RestorePastLogin = true
 	a.setPastGoal(0)
 	if a.settings.values.RestorePastLogin {
 		t.Fatal("turning off automatic history must disable startup verification")

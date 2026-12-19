@@ -20,6 +20,7 @@ type pastComments struct {
 	loadLogin   func(*mygo.Page, string) error
 	sessionName string // empty uses only Niconeon's standard login profile
 	clearing    bool
+	afterLogout func()
 	unknown     bool
 	login       *pastLogin
 	status      string
@@ -45,6 +46,8 @@ func (a *application) loginLabel() string {
 	switch {
 	case s == nil && a.past.unknown:
 		return "ログイン状態不明"
+	case s == nil && a.settings.values.RestorePastLogin && !a.settings.values.Offline:
+		return "ログイン未確認"
 	case s == nil:
 		return "未ログイン"
 	case s.checking != nil || s.resume:
@@ -123,8 +126,11 @@ func (a *application) drawPastSettings(c *ui.Context) {
 			if !a.past.clearing && !a.settings.values.ClearPastLogin && !a.past.guard.isStopped() && ui.Button(c, "ニコニコ公式ログイン").Clicked() && a.win != nil {
 				a.win.Update(a.openPastLogin)
 			}
+			if a.win != nil && a.settings.values.RestorePastLogin && !a.settings.values.ClearPastLogin && !a.past.guard.isStopped() && ui.Button(c, "保存済みログインを確認").Clicked() {
+				a.win.Update(func() { a.startPastLogin(true) })
+			}
 			if a.win != nil && !a.past.clearing && ui.Button(c, "ニコニコからログアウト").Clicked() {
-				a.win.Update(a.logoutPastLogin)
+				a.logoutPastLogin()
 			}
 			return
 		}
@@ -133,7 +139,7 @@ func (a *application) drawPastSettings(c *ui.Context) {
 			a.checkPastLogin(s)
 		}
 		if ui.Button(c, "ニコニコからログアウト").Clicked() && a.win != nil {
-			a.win.Update(a.logoutPastLogin)
+			a.logoutPastLogin()
 			c.Invalidate()
 		}
 	})
@@ -148,6 +154,8 @@ func (a *application) drawPastSettings(c *ui.Context) {
 		state = errPastStopped.Error()
 	case a.settings.values.ClearPastLogin && state == "":
 		state = "前回のログアウトが完了していません。ニコニコからログアウトを押して削除を再試行できます。"
+	case state == "" && a.settings.values.RestorePastLogin:
+		state = "保存済みのログインは未確認です。自動取得がオフの間は起動時に確認しません。"
 	case state == "":
 		state = "未ログイン。公式サイトを Niconeon 専用の WebView2 プロファイルで開きます。"
 	}
@@ -163,7 +171,10 @@ func (a *application) cancelPast() {
 }
 
 func (a *application) setPastGoal(n int) {
-	if a.closed || !validPastGoal(n) || a.settings.values.PastCommentGoal == n {
+	if a.closed || !validPastGoal(n) {
+		return
+	}
+	if a.settings.values.PastCommentGoal == n && (n != 0 || !a.settings.values.RestorePastLogin && a.past.login == nil) {
 		return
 	}
 	a.cancelPast()
@@ -174,6 +185,8 @@ func (a *application) setPastGoal(n int) {
 	if n == 0 {
 		a.settings.values.RestorePastLogin = false
 		a.endPastLogin(nil)
+	} else if a.win != nil && a.settings.values.RestorePastLogin && a.past.login == nil {
+		a.win.Update(a.restorePastLogin)
 	}
 	a.saveSettings(a.settings.values)
 }
@@ -230,7 +243,7 @@ func (a *application) setPastLoginRestore(restore bool) {
 }
 
 func (a *application) restorePastLogin() {
-	if a.settings.values.RestorePastLogin {
+	if a.settings.values.PastCommentGoal > 0 && a.settings.values.RestorePastLogin {
 		a.startPastLogin(true)
 	}
 }
@@ -259,6 +272,26 @@ func unsafeWebViewEnvironment() bool {
 	return false
 }
 
+// WebView2 completes ClearData on the event loop. Keep that loop alive
+// through both a player close and an application quit, then retry once.
+func (a *application) guardLogout() {
+	off := mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if a.past.clearing && !e.SessionEnding {
+			e.PreventDefault()
+			a.past.afterLogout = mygo.App.Quit
+		}
+	})
+	a.win.OnClosed(off)
+	a.win.OnClose(func(e *mygo.CloseEvent) {
+		if a.past.clearing {
+			e.PreventDefault()
+			if a.past.afterLogout == nil {
+				a.past.afterLogout = a.win.Close
+			}
+		}
+	})
+}
+
 func (a *application) logoutPastLogin() {
 	if a.past.clearing || a.closed || a.settings.values.Offline || a.cache.history == nil || !a.cache.history.current() {
 		return
@@ -284,14 +317,19 @@ func (a *application) logoutPastLogin() {
 			if a.closed {
 				return
 			}
-			a.past.clearing = false
+			finish := a.past.afterLogout
+			a.past.clearing, a.past.afterLogout = false, nil
 			if err != nil {
 				a.past.unknown = true
-				a.past.status = "保存済みのログイン情報を削除できませんでした。"
+				a.past.status = "保存済みのログイン情報を削除できませんでした。もう一度ログアウトしてください。"
 			} else {
 				a.settings.values.ClearPastLogin = false
 				a.saveSettings(a.settings.values)
 				a.past.status = "ログアウトしました。"
+				if finish != nil {
+					finish()
+					return
+				}
 			}
 			a.loginChanged()
 		})
@@ -461,7 +499,7 @@ func (a *application) checkPastLogin(s *pastLogin) {
 			if a.past.login != s || a.closed {
 				return
 			}
-			s.checking, s.resume = nil, false
+			s.checking, s.resume, s.startup = nil, false, false
 			if err != nil {
 				if err == errPastLimit {
 					a.past.guard.stop()
@@ -478,7 +516,7 @@ func (a *application) checkPastLogin(s *pastLogin) {
 				return eval.request(ctx, id, before, key)
 			}
 			a.setPastLoginRestore(true)
-			a.past.status = "ログイン済み。次回起動時と取得時にも状態を確認します。"
+			a.past.status = "ログイン済み。自動取得がオンのときは次回オンライン起動時にも確認します。"
 			if s.win != nil {
 				s.win.Hide()
 			}

@@ -64,8 +64,31 @@ func TestWindowsPastLoginFixtureProcess(t *testing.T) {
 	}
 	session := a.pastSession()
 	if stage == "logout" {
-		if err := session.ClearData(mygo.SiteDataAll); err != nil {
-			t.Fatal(err)
+		// Use the real settings action, start the close immediately and check
+		// the profile in a fresh process after the deferred close completes.
+		store := testHistoryStore(t)
+		a.cache.history = &store
+		a.preferences = &settingsWindow{}
+		closed := make(chan struct{})
+		mygo.RunOnMain(func() {
+			a.start(nil)
+			a.win.OnClosed(func() { close(closed) })
+			editor := ui.NewTester(a.drawSettingsWindow, 640, 1000)
+			if err := editor.Click("ニコニコからログアウト"); err != nil {
+				t.Error(err)
+			}
+			a.win.Close()
+			if a.closed || !a.past.clearing || !a.settings.values.ClearPastLogin {
+				t.Error("player closed before WebView2 finished logout")
+			}
+		})
+		select {
+		case <-closed:
+			if a.settings.values.ClearPastLogin || a.past.clearing {
+				t.Fatal("deferred close did not finish logout")
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("player did not finish logout and close")
 		}
 		return
 	}

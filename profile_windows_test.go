@@ -190,3 +190,27 @@ func TestWindowsProfileMovedWhileRunning(t *testing.T) {
 		t.Fatalf("wrote to a replacement profile: %v (%v)", files, err)
 	}
 }
+
+func TestWindowsAlternateLoginProfileIdentity(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	open := func(dir string) string {
+		t.Helper()
+		a := newApplication()
+		if _, err := a.configureProfile([]string{profileOption, dir}); err != nil {
+			t.Fatal(err)
+		}
+		return a.pastSession().Name()
+	}
+	dir := filepath.Join(t.TempDir(), "trial")
+	first := open(dir)
+	if first != open(dir) || first == newApplication().pastSession().Name() || first == open(t.TempDir()) {
+		t.Fatal("alternate login must be stable and separate from other profiles")
+	}
+	if err := os.Rename(dir, dir+"-previous"); err != nil {
+		t.Fatal(err)
+	}
+	if first == open(dir) {
+		t.Fatal("new directory at the same path inherited the previous login")
+	}
+}

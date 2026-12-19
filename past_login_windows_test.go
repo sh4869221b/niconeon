@@ -42,9 +42,12 @@ func TestWindowsPastLoginFromSettings(t *testing.T) {
 		return nil
 	}
 	mygo.RunOnMain(func() {
-		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Login fixture", Width: 800, Height: 600, Content: ui.View(a.draw)})
-		a.win.OnClosed(a.close)
-		a.post = a.win.Update
+		a.settings.values.RestorePastLogin = true
+		a.start(nil)
+		if a.past.login != nil || a.loginLabel() != "ログイン未確認" {
+			t.Error("startup with automatic history off must not start WebView2")
+		}
+		a.setPastGoal(0)
 		editor := ui.NewTester(a.drawSettingsWindow, 640, 1000)
 		if a.past.login != nil {
 			t.Error("settings created a login session")

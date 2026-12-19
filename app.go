@@ -79,6 +79,7 @@ func (a *application) start(args []string) {
 			a.invalidateCommentWindow()
 		})
 	}
+	a.guardLogout()
 	a.win.OnClosed(a.close)
 	a.win.OnFileDrop(a.fileDropped)
 	a.restorePastLogin()
