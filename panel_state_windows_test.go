@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -528,4 +529,38 @@ func TestPanelColumnRestart(t *testing.T) {
 	if defaultColumns^next.panel.columnToggles != videoIDColumn {
 		t.Fatal("single visible column lost")
 	}
+}
+
+func TestWindowsFileColumnRestart(t *testing.T) {
+	base, dir := t.TempDir(), t.TempDir()
+	path := filepath.Join(dir, windowsColumnSample)
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, updates := panelSession(t, base)
+	a.panel.dir, a.panel.width = dir, 510
+	v := ui.NewTester(a.draw, 1060, 720)
+	chooseMenu(t, v, "ファイルパネル")
+	waitFor(t, updates)()
+	v.Frame()
+	click(t, v, "ファイル "+windowsColumnSample)
+	toggleFileColumn(t, v, "投稿日", false)
+	toggleFileColumn(t, v, "動画ID", false)
+	toggleFileColumn(t, v, "投稿者名", true)
+	closePanelSession(t, a)
+
+	a, updates = panelSession(t, base)
+	a.showPanelFolder()
+	waitFor(t, updates)()
+	v = ui.NewTester(a.draw, 1060, 720)
+	checkSelection(t, v, &a.panel, path)
+	checkColumnOrder(t, v.Texts(), "投稿日", "動画ID", "動画名", "動画時間")
+	checkColumnOrder(t, v.Texts(), "20240301", "sm987654321", "雲の旅 Part 12", "4-02")
+	if texts := v.Texts(); slices.Contains(texts, "星空制作部") || !slices.Contains(texts, "4-02") || slices.Contains(texts, windowsColumnSample) {
+		t.Fatalf("hidden author after restart: %v", texts)
+	}
+	toggleFileColumn(t, v, "投稿者名", false)
+	checkColumnOrder(t, v.Texts(), "投稿日", "動画ID", "投稿者名", "動画名", "動画時間")
+	checkColumnOrder(t, v.Texts(), "20240301", "sm987654321", "星空制作部", "雲の旅 Part 12", "4-02")
+	checkSelection(t, v, &a.panel, path)
 }

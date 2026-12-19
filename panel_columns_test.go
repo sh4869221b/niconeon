@@ -32,6 +32,105 @@ func TestSplitFileName(t *testing.T) {
 	}
 }
 
+const windowsColumnSample = "20240301｜sm987654321｜星空制作部｜雲の旅 Part 12｜4-02.mp4"
+
+func TestWindowsFileFields(t *testing.T) {
+	for _, sep := range []string{"｜", "|", "│", "∣", "￨", "¦", "üb", " ｜ ", "　｜　"} {
+		for _, duration := range []string{"7", "59", "4-02", "14-58", "1-04-02", "0:03", "1：05：00"} {
+			name := strings.Join([]string{"20240301", "sm987654321", "星空制作部", "雲の旅 Part 12", duration}, sep) + ".mp4"
+			want := fileFields{"雲の旅 Part 12", "星空制作部", duration, "20240301", "sm987654321"}
+			if f, ok := splitFileName(name); !ok || f != want {
+				t.Errorf("%q: got %+v, want %+v", name, f, want)
+			}
+		}
+	}
+	for _, bad := range []string{"60", "1200", "-4", "4-2", "60-00", "1-60-00", "1-00-60", "1-00：02", "12分", "4--02"} {
+		if f, ok := splitFileName(strings.Replace(windowsColumnSample, "4-02", bad, 1)); ok {
+			t.Errorf("invalid duration %q accepted: %+v", bad, f)
+		}
+	}
+	for _, name := range []string{
+		"20240301｜sm123｜海｜空｜山｜7.mp4",
+		"20240301｜sm123│海｜山｜7.mp4",
+		"20240301｜sm123｜　｜山｜7.mp4",
+		"20240301｜sm123｜海｜ ｜7.mp4",
+		"20240301｜sm123｜海｜7.mp4",
+		"20240230｜sm123｜海｜山｜7.mp4",
+		"20240301｜sm0｜海｜山｜7.mp4",
+		"20240301｜sm123｜海｜山｜7.mp4.bak",
+	} {
+		if f, ok := splitFileName(name); ok {
+			t.Errorf("ambiguous or invalid %q accepted: %+v", name, f)
+		}
+	}
+	if f, ok := splitFileName("20240301｜sm123｜海｜空│山-旅｜7.mp4"); !ok || f.title != "空│山-旅" {
+		t.Fatalf("different punctuation in title: %+v", f)
+	}
+}
+
+func TestWindowsFileColumnMenu(t *testing.T) {
+	ambiguous := strings.Replace(windowsColumnSample, "雲の旅", "雲｜旅", 1)
+	a, v, updates := listedPlayer(t, windowsColumnSample, ambiguous)
+	a.panel.width = 510
+	label := "ファイル " + windowsColumnSample
+	click(t, v, label)
+	check := func(author, duration bool) {
+		t.Helper()
+		texts := v.Texts()
+		if !slices.Contains(texts, ambiguous) || slices.Contains(texts, windowsColumnSample) ||
+			!slices.Contains(texts, "雲の旅 Part 12") || slices.Contains(texts, "星空制作部") != author ||
+			slices.Contains(texts, "4-02") != duration {
+			t.Fatalf("author %t, duration %t: %v", author, duration, texts)
+		}
+		checkSelection(t, v, &a.panel, filepath.Join(a.panel.dir, windowsColumnSample))
+	}
+	check(true, true)
+	toggleFileColumn(t, v, "投稿者名", true)
+	check(false, true)
+	toggleFileColumn(t, v, "動画時間", true)
+	check(false, false)
+	toggleFileColumn(t, v, "投稿者名", false)
+	check(true, false)
+	toggleFileColumn(t, v, "動画時間", false)
+	check(true, true)
+	if len(updates) != 0 {
+		t.Fatal("changing a column started background work")
+	}
+}
+
+func checkColumnOrder(t *testing.T, items []string, want ...string) {
+	t.Helper()
+	start := slices.Index(items, want[0])
+	if start < 0 || start+len(want) > len(items) || !slices.Equal(items[start:start+len(want)], want) {
+		t.Fatalf("want consecutive %q in %q", want, items)
+	}
+}
+
+func TestFileColumnOrder(t *testing.T) {
+	a, v, _ := listedPlayer(t, "20240301｜sm12｜作者A｜空｜7.mp4")
+	a.panel.width = 510
+	v.Frame()
+	v.Frame()
+	checkColumnOrder(t, v.Texts(), "投稿者名", "動画名", "動画時間")
+	checkColumnOrder(t, v.Texts(), "作者A", "空", "7")
+	if err := v.RightClick("ファイル一覧の列"); err != nil {
+		t.Fatal(err)
+	}
+	checkColumnOrder(t, v.Menu(), "投稿日", "動画ID", "投稿者名", "動画名", "動画時間")
+	v.Key(0, ui.KeyEscape)
+	toggleFileColumn(t, v, "動画ID", false)
+	toggleFileColumn(t, v, "投稿日", false)
+	checkColumnOrder(t, v.Texts(), "投稿日", "動画ID", "投稿者名", "動画名", "動画時間")
+	checkColumnOrder(t, v.Texts(), "20240301", "sm12", "作者A", "空", "7")
+	toggleFileColumn(t, v, "投稿者名", true)
+	toggleFileColumn(t, v, "動画時間", true)
+	checkColumnOrder(t, v.Texts(), "投稿日", "動画ID", "動画名")
+	checkColumnOrder(t, v.Texts(), "20240301", "sm12", "空")
+	if a.panel.columnToggles != 2|4|8|16 {
+		t.Fatalf("saved column bits changed: %b", a.panel.columnToggles)
+	}
+}
+
 func toggleFileColumn(t *testing.T, v *ui.Tester, name string, wasOn bool) {
 	t.Helper()
 	if err := v.RightClick("ファイル一覧の列"); err != nil {
