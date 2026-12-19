@@ -31,8 +31,9 @@ func (clock *localClock) draw(c *ui.Context, full bool) ui.Element {
 	}
 	text, delay := clock.read(c.Now().Local())
 	c.After(delay)
-	theme := c.Theme()
-	// Keep a fixed slot on the opaque header, outside the video canvas.
+	// Keep the fixed header slot. A dark translucent backing stays legible
+	// in either theme without turning white when the theme changes.
 	return ui.Text(c, text).Label(clock.label).SingleLine().FontSize(14).Width(150).TextAlign(ui.Center).
-		Padding(4, 6).Radius(theme.Radius).Background(theme.Text).TextColor(theme.Background).IgnoreInput(true)
+		Padding(4, 6).Radius(c.Theme().Radius).Background(ui.RGBA(15, 20, 28, 0.85)).
+		TextColor(ui.RGB(248, 250, 252)).IgnoreInput(true)
 }

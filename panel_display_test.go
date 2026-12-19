@@ -13,9 +13,7 @@ import (
 
 func selectFileSize(t *testing.T, v *ui.Tester, label string) {
 	t.Helper()
-	if err := v.RightClick("ファイル一覧の列"); err != nil {
-		t.Fatal(err)
-	}
+	openColumnMenu(t, v)
 	if err := v.ChooseMenuItem("サムネイルとファイル名のサイズ", label); err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +172,63 @@ func TestFileSizesWithFiveColumns(t *testing.T) {
 		}
 		t.Logf("%s: author %v date %v", label, author, date)
 		previous = date.X
+	}
+}
+
+func TestFileThumbnailPreview(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	draw.Draw(img, img.Rect, image.NewUniform(color.RGBA{0, 255, 0, 255}), image.Point{}, draw.Src)
+	bitmap := ui.NewBitmap(img)
+	a := newApplication()
+	defer a.close()
+	a.setOffline(true)
+	b := &a.panel
+	b.open, b.width = true, 340
+	b.rows = []folderEntry{{path: "sm9.mp4", name: "sm9.mp4"}, {path: "other.mp4", name: "other.mp4"}}
+	b.rows = append(b.rows, selectionRows(30)...)
+	b.thumbnails.enabled = true
+	b.thumbnails.byID = map[string]*thumbnail{"sm9": {bitmap: bitmap, done: true}}
+	v := ui.NewTester(a.draw, 840, 450)
+	v.Frame()
+	row, _ := v.Access("ファイル sm9.mp4")
+	x, y := row.Bounds.X+30, row.Bounds.Y+row.Bounds.H/2
+	preview := func(want bool) {
+		t.Helper()
+		v.Advance(time.Second)
+		tip, ok := v.AccessByRole(ui.RoleTooltip, "サムネイル拡大")
+		if ok != want || ok && (tip.Focusable || tip.Bounds.W < 200 || tip.Bounds.W*9 != tip.Bounds.H*16) {
+			t.Fatalf("preview=%t want %t: %+v, row %+v, texts %q", ok, want, tip, row, v.Texts())
+		}
+		if b.thumbnails.active != 0 || b.thumbnails.byID["sm9"].bitmap != bitmap {
+			t.Fatal("hover started new work or replaced the bitmap")
+		}
+		if now, _ := v.Access("ファイル sm9.mp4"); now.Bounds != row.Bounds {
+			t.Fatal("hover changed row layout")
+		}
+	}
+	v.Move(x, y-14)
+	preview(false)
+	v.Move(x, y)
+	preview(true)
+	v.Move(x+80, y)
+	preview(false)
+	v.Move(x, y+row.Bounds.H)
+	preview(false)
+	v.Move(x, y)
+	preview(true)
+	v.Press(x, y)
+	v.Release(x, y)
+	checkSelection(t, v, b, "sm9.mp4")
+	v.Move(x+80, y)
+	v.Move(x, y)
+	preview(true)
+	b.list.state.ScrollTo(15, ui.Start)
+	v.Frame()
+	if _, ok := v.AccessByRole(ui.RoleTooltip, "サムネイル拡大"); ok {
+		t.Fatal("preview after row scrolled away")
+	}
+	click(t, v, "ファイルパネルを隠す")
+	if _, ok := v.AccessByRole(ui.RoleTooltip, "サムネイル拡大"); ok || b.open {
+		t.Fatal("preview after panel close")
 	}
 }

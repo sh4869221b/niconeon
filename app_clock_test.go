@@ -112,3 +112,49 @@ func TestClockPreservesPausedOverlay(t *testing.T) {
 		t.Fatal("minute tick moved media or rebuilt the paused comment")
 	}
 }
+
+func TestClockContrast(t *testing.T) {
+	var clock localClock
+	var backdrop uint8
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Background(ui.RGB(backdrop, backdrop, backdrop)).Children(func() {
+			clock.draw(c, true)
+		})
+	}, 320, 100)
+	for _, dark := range []bool{false, true} {
+		v.SetDark(dark)
+		var onBlack uint8
+		for _, backdrop = range []uint8{0, 255} {
+			v.Frame()
+			stamp, ok := v.Access(clock.label)
+			if !ok || stamp.Focusable || stamp.Bounds.W != 150 {
+				t.Fatalf("unexpected clock: %+v", stamp)
+			}
+			pixels := v.Image()
+			x, y := int(stamp.Bounds.X), int(stamp.Bounds.Y)
+			w, h := int(stamp.Bounds.W), int(stamp.Bounds.H)
+			background := pixels.RGBAAt(x+w/2, y+2)
+			if max(background.R, background.G, background.B) > 120 {
+				t.Fatalf("bright clock background in dark=%t: %v", dark, background)
+			}
+			if backdrop == 0 {
+				onBlack = background.G
+			} else if background.G <= onBlack+10 {
+				t.Fatalf("expected a translucent clock, got green levels %d and %d", onBlack, background.G)
+			}
+			bright := 0
+			for j := y + 4; j < y+h-4; j++ {
+				for i := x + 6; i < x+w-6; i++ {
+					p := pixels.RGBAAt(i, j)
+					if min(p.R, p.G, p.B) > 200 {
+						bright++
+					}
+				}
+			}
+			if bright < 20 {
+				t.Fatalf("missing light text in dark=%t on %d: %d pixels", dark, backdrop, bright)
+			}
+			t.Logf("dark=%t backdrop=%d clock=%v light text pixels=%d", dark, backdrop, background, bright)
+		}
+	}
+}

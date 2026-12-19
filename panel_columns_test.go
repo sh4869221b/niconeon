@@ -100,6 +100,8 @@ func TestWindowsFileColumnMenu(t *testing.T) {
 
 func checkColumnOrder(t *testing.T, items []string, want ...string) {
 	t.Helper()
+	// Named separators now sit between the column headings.
+	items = slices.DeleteFunc(slices.Clone(items), func(s string) bool { return strings.HasSuffix(s, "の列幅") })
 	start := slices.Index(items, want[0])
 	if start < 0 || start+len(want) > len(items) || !slices.Equal(items[start:start+len(want)], want) {
 		t.Fatalf("want consecutive %q in %q", want, items)
@@ -131,11 +133,23 @@ func TestFileColumnOrder(t *testing.T) {
 	}
 }
 
+func openColumnMenu(t *testing.T, v *ui.Tester) {
+	t.Helper()
+	header, ok := v.Find("ファイル一覧の列")
+	if !ok {
+		t.Fatal("missing file header")
+	}
+	// On narrow layouts the centre may belong to a divider. A physical
+	// right click must open the header menu there as well.
+	v.RightClickAt(header.X+header.W/2, header.Y+header.H/2)
+	if len(v.Menu()) == 0 {
+		t.Fatal("header right click did not open the column menu")
+	}
+}
+
 func toggleFileColumn(t *testing.T, v *ui.Tester, name string, wasOn bool) {
 	t.Helper()
-	if err := v.RightClick("ファイル一覧の列"); err != nil {
-		t.Fatal(err)
-	}
+	openColumnMenu(t, v)
 	if item, ok := v.AccessByRole(ui.RoleMenuItemCheckBox, name); !ok || item.Checked != wasOn {
 		t.Fatalf("column %s: %+v %v", name, item, v.Menu())
 	}
@@ -187,5 +201,92 @@ func TestFilePanelColumns(t *testing.T) {
 	v.Frame()
 	if a.current.file != columnSample {
 		t.Fatal(a.current.file)
+	}
+}
+
+func dragFileColumn(t *testing.T, v *ui.Tester, name string, dx float32) {
+	t.Helper()
+	grip, ok := v.AccessByRole(ui.RoleSeparator, name+"の列幅")
+	if !ok || grip.Bounds.W < 8 || grip.Bounds.H < 10 {
+		t.Fatalf("missing resize target: %+v", grip)
+	}
+	x, y := grip.Bounds.X+grip.Bounds.W/2, grip.Bounds.Y+grip.Bounds.H/2
+	v.Press(x, y)
+	v.Move(x+dx, y)
+	v.Release(x+dx, y)
+	v.Frame()
+}
+
+func TestFileColumnDrag(t *testing.T) {
+	for _, scale := range []float32{1, 1.5, 2} {
+		a, v, updates := listedPlayer(t, "20240301｜sm12｜作者A｜空｜7.mp4")
+		v.SetSize(1360, 690)
+		v.SetScale(scale)
+		b := &a.panel
+		b.width = 760
+		v.Frame()
+		click(t, v, "ファイル "+b.rows[0].name)
+		toggleFileColumn(t, v, "投稿日", false)
+		toggleFileColumn(t, v, "動画ID", false)
+		bounds := func(name string) ui.Rect {
+			t.Helper()
+			r, ok := v.Find(name)
+			if !ok {
+				t.Fatalf("missing %q at %gx, %q", name, scale, v.Texts())
+			}
+			return r
+		}
+		labels := fieldHeaders.ordered()
+		fields, _ := splitFileName(b.rows[0].name)
+		check := func() {
+			t.Helper()
+			for i, field := range fields.ordered() {
+				h, r := bounds(labels[i].text), bounds(field.text)
+				if h.X-r.X > 1 || r.X-h.X > 1 || h.W-r.W > 1 || r.W-h.W > 1 {
+					t.Fatalf("%gx: %s heading %+v row %+v", scale, field.text, h, r)
+				}
+			}
+		}
+		check()
+		for i, col := range labels[:4] {
+			before := bounds(col.text)
+			next := bounds(labels[i+1].text)
+			dragFileColumn(t, v, col.text, 21)
+			after := bounds(col.text)
+			if delta := after.W - before.W; delta < 19 || delta > 23 || bounds(labels[i+1].text).W > next.W-19 || !b.columnWidths.valid() {
+				t.Fatalf("%gx %s: before %v after %v next %v widths %v", scale, col.text, before, after, next, b.columnWidths)
+			}
+			check()
+		}
+		dragFileColumn(t, v, "投稿者名", -900)
+		if w := bounds("投稿者名").W; w < 23 || w > 25 {
+			t.Fatalf("column clamp: %v", w)
+		}
+		before := b.columnWidths
+		v.SetSize(630, 380)
+		v.Frame()
+		v.SetSize(1360, 690)
+		v.Frame()
+		check()
+		toggleFileColumn(t, v, "投稿者名", true)
+		if b.columnWidths != before {
+			t.Fatal("narrowing or hiding altered preferences")
+		}
+		dragFileColumn(t, v, "動画ID", -18)
+		if b.columnWidths[2] != before[2] || b.columnWidths[3] <= before[3] {
+			t.Fatal("divider did not skip hidden column")
+		}
+		toggleFileColumn(t, v, "投稿者名", false)
+		check()
+		if err := v.RightClick("ファイル一覧の列"); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.ChooseMenuItem("列幅を初期値に戻す"); err != nil {
+			t.Fatal(err)
+		}
+		v.Frame()
+		if b.columnWidths != (columnWidths{}) || b.list.selected.Len() != 1 || b.order != (folderOrder{}) || len(updates) != 0 {
+			t.Fatalf("reset or selection changed: %v", b.columnWidths)
+		}
 	}
 }

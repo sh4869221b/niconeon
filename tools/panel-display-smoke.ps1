@@ -21,6 +21,32 @@ function Select-PanelDisplay([string]$Name, [switch]$Size) {
     Wait-ForControl { if (!(Find-NamedElement $window '表示する列')) { $true } } 'closed column menu' 5 | Out-Null
 }
 
+# The only cyan/gold pixels in this offline fixture are the cached images.
+# Check for an actual enlarged rendering, independent of the UIA tooltip.
+function Test-PanelPreview([bool]$Visible) {
+    $stage = "columns-$dpi-preview-$Visible"
+    $step = [int](6*$dpi/96)
+    $count = Wait-ForControl {
+        Save-PanelPicture $stage $panel
+        $shot = [Drawing.Bitmap]::new((Join-Path $snapshots "$stage.png"))
+        try {
+            $samples = 0
+            for ($y=0; $y -lt $shot.Height; $y+=$step) {
+                for ($x=0; $x -lt [Math]::Min($shot.Width, 360*$dpi/96); $x+=$step) {
+                    $pixel = $shot.GetPixel($x, $y)
+                    if ($pixel.R -lt 16 -and [Math]::Abs($pixel.G - 139) -lt 12 -and [Math]::Abs($pixel.B - 139) -lt 12) {
+                        $samples++
+                    }
+                }
+            }
+            if ($samples -gt 40 -and ($samples -gt 650) -eq $Visible) { $samples }
+        } finally { $shot.Dispose() }
+    } "cached image preview visible=$Visible" 6
+    $row = (Find-NamedElement $window $fileLabels[0]).Current.BoundingRectangle
+    if ($row.Height -ne $rowHeight) { throw 'Hover changed row height' }
+    Write-Host "$dpi DPI preview visible=$Visible, $count cyan samples, unchanged row $row"
+}
+
 function Read-DisplayPanel {
     Wait-ForControl { Find-NamedElement $window "$($names.Count) 件" } 'mixed folder' 6 | Out-Null
     if ([PlayerDisplay]::GetDpiForWindow($handle) -ne $dpi -or (Get-OfflineState) -ne 'On') {
@@ -59,6 +85,7 @@ Test-DisplayScales {
         $image.Dispose()
     }
     $fileLabels = @("ファイル $($names[0])")
+    $widths = @{}
     Invoke-PanelSession "column display $dpi" {
         $panel = Read-DisplayPanel
         Save-PanelPicture "columns-$dpi-default" $panel
@@ -80,12 +107,29 @@ Test-DisplayScales {
             $rowHeight = $next
             Save-PanelPicture "columns-$dpi-$label" $panel
         }
+        $row = (Find-NamedElement $window $fileLabels[0]).Current.BoundingRectangle
+        [TrialDrop]::Move($app.Id, $row.Left + 50*$dpi/96, $row.Top + $row.Height/2)
+        Test-PanelPreview $true
+        [TrialDrop]::Move($app.Id, $row.Right - 30, $row.Top + $row.Height/2)
+        Test-PanelPreview $false
+        $grip = (Find-NamedElement $window '投稿者名の列幅').Current.BoundingRectangle
+        if (!$grip -or $grip.Height -lt 10) { throw 'Missing column divider' }
+        $delta = 32*$dpi/96
+        $x = $grip.Left + $grip.Width/2
+        $y = $grip.Top + $grip.Height/2
+        [TrialDrop]::Pointer($app.Id, $x, $y, $x+$delta, $y)
+        $widths.after = Wait-ForControl {
+            $edge = (Find-NamedElement $window '投稿者名の列幅').Current.BoundingRectangle
+            if ($edge -and [Math]::Abs($edge.Left-$grip.Left-$delta) -le 2) { $edge.Left }
+        } 'resized author and title columns' 5
+        Write-Host "$dpi DPI column divider moved $($grip.Left) to $($widths.after)"
+        Save-PanelPicture "columns-$dpi-drag" $panel
         Select-PanelDisplay '投稿者名'
         Wait-FileSelection 0 1 -IgnoreFocus
         Save-PanelPicture "columns-$dpi-hidden" $panel
     }
     $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json
-    if (!$saved.thumbnails -or $saved.columnToggles -ne 26 -or $saved.displaySize -ne 2 -or
+    if ($saved.columnWidths.Count -ne 5 -or !$saved.thumbnails -or $saved.columnToggles -ne 26 -or $saved.displaySize -ne 2 -or
         $saved.selected.name -cne $names[0]) { throw 'Lost display settings or selection' }
     Invoke-PanelSession "restored display $dpi" {
         $panel = Read-DisplayPanel
@@ -93,6 +137,11 @@ Test-DisplayScales {
         Wait-FileSelection 0 1 -IgnoreFocus
         Save-PanelPicture "columns-$dpi-restored" $panel
         Select-PanelDisplay '投稿者名'
+        Wait-ForControl {
+            $edge = (Find-NamedElement $window '投稿者名の列幅').Current.BoundingRectangle
+            if ($edge -and [Math]::Abs($edge.Left-$widths.after) -le 2) { $true }
+        } 'column widths restored after restart and unhide' 5 | Out-Null
+        Write-Host "$dpi DPI column widths restored at $($widths.after)"
         $y = $panel.Top + 120
         [TrialDrop]::Pointer($app.Id, $panel.Right, $y, $panel.Left + 260*$dpi/96, $y)
         $narrow = Wait-ForControl {

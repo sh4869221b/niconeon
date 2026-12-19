@@ -64,7 +64,7 @@ func (item panelItem) forDisk(dir string) panelItem {
 }
 
 func (s panelState) valid() bool {
-	if s.Version != 1 || s.ColumnToggles&^allColumns != 0 || s.DisplaySize > fileLarge ||
+	if s.Version != 1 || !s.ColumnWidths.valid() || s.ColumnToggles&^allColumns != 0 || s.DisplaySize > fileLarge ||
 		s.Column < byName || s.Column > bySize || s.Width < minPanelWidth ||
 		s.Width > 32768 || s.Folder != "" && !validFolderPath(s.Folder) {
 		return false
@@ -100,7 +100,7 @@ func decodePanelState(data []byte) (panelState, bool) {
 			return panelState{}, false
 		}
 	}
-	for _, name := range []string{"columnToggles", "thumbnails", "displaySize"} {
+	for _, name := range []string{"columnToggles", "thumbnails", "displaySize", "columnWidths"} {
 		if v := fields[name]; v != nil && v.Kind() == 'n' {
 			return panelState{}, false
 		}
@@ -134,6 +134,7 @@ func (b *filePanel) loadState(base commentCache) {
 		saved = state
 		b.place, b.open, b.width = state.folderPlace, state.Visible, state.Width
 		b.columnToggles = state.ColumnToggles
+		b.columnWidths = state.ColumnWidths
 		b.thumbnails.enabled = state.Thumbnails
 		b.displaySize = state.DisplaySize
 		b.order = folderOrder{column: state.Column, descending: state.Descending}
