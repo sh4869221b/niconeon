@@ -37,7 +37,9 @@ func (d commentDensity) hint(at time.Duration) string {
 // the slider itself leaves pointer capture, focus and key handling intact.
 func (p *playback) drawCommentDensity(c *ui.Context, slider ui.Element, current, duration time.Duration) string {
 	switch {
-	case p.pending != nil:
+	// History updates leave the current filtered cues active until a complete
+	// replacement is ready; keep showing the density for those same cues.
+	case p.pending != nil && (!p.pending.history || len(p.cues) == 0):
 		return "コメント取得中…"
 	case p.filtering != nil:
 		return "コメントを照合中…"
