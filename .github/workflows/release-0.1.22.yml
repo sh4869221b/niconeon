@@ -1,0 +1,215 @@
+name: Publish verified Niconeon v0.1.22 and check the public Windows ZIPs
+on:
+  push:
+    branches: ['release/verify-0.1.22-50575750474']
+permissions: {}
+jobs:
+  publish:
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/release/verify-0.1.22-50575750474' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check the main workflow, attach its exact ZIPs and verify before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: sh4869221b/niconeon
+          source: ffc568c07a713a057daae49c52e141012ec384fa
+          outer: 0f119ba5a25ab2aa9a0eb526386d928c34d89d717ae0d0050f912c18044bccb9
+          inner: fb19ea793dd15012aec83dd7c9511f8ac23dd0c911cbdea83e5ba9d71dc5a4c3
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          api="repos/$GH_REPO"
+          tag=v0.1.22
+          fixed=NiconeonMyGo-win-x64.zip
+          named=NiconeonMyGo-0.1.22-win-x64.zip
+          check_target() {
+            test "$(gh api "$api/branches/main" --jq .commit.sha)" = "$source"
+            test "$(gh api "$api/releases/latest" --jq .tag_name)" = v0.1.21
+            gh api "$api/git/matching-refs/tags/$tag" | jq -e 'length == 0'
+          }
+          check_target
+          gh api "$api/releases?per_page=100" --paginate --slurp | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
+          test "$(gh api "$api/contents/VERSION?ref=$source" --jq .content | base64 --decode | tr -d '\r')" = 0.1.22
+          gh api "$api/contents/go.mod?ref=$source" --jq .content | base64 --decode > module.txt
+          grep -Fx 'require github.com/sh4869221b/niconico-mygo-shared v0.2.7' module.txt
+          if grep -Eq '^[[:space:]]*replace[[:space:]]' module.txt; then exit 1; fi
+          gh api "$api/actions/runs/50575750474" | jq -e --arg sha "$source" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push" and
+            .conclusion == "success" and .run_attempt == 1 and .path == ".github/workflows/windows.yml"'
+          gh api "$api/actions/runs/50575750474/jobs" | jq -e '.jobs | length == 12 and all(.[]; .conclusion == "success")'
+          gh api "$api/actions/artifacts/17345398875" | jq -e --arg sha "$source" --arg digest "sha256:$outer" '
+            .workflow_run.id == 50575750474 and .workflow_run.head_sha == $sha and
+            .name == "NiconeonMyGo-win-x64" and .digest == $digest and .expired == false'
+          gh api "$api/actions/artifacts/17345398875/zip" > ci.zip
+          echo "$outer  ci.zip" | sha256sum --check --strict -
+          unzip -p ci.zip "$fixed" > "$fixed"
+          echo "$inner  $fixed" | sha256sum --check --strict -
+          test "$(unzip -p ci.zip SHA256SUMS.txt | tr -d '\r')" = "$inner  $fixed"
+          test "$(unzip -p "$fixed" SOURCE.txt | tr -d '\r')" = "$source"
+          test "$(unzip -p "$fixed" NiconeonMyGo.exe | sha256sum | cut -d' ' -f1)" = 'ac2e1b0bb9de9d470945b827cbbd2407b3d351dda2b9d8dac382cb97a286eeb5'
+          cp "$fixed" "$named"
+          sha256sum "$named" "$fixed" > SHA256SUMS.txt
+          printf '%s  %s\n%s  %s\n' "$inner" "$named" "$inner" "$fixed" | cmp - SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## ファイル一覧とコメント表示の修正
+
+          - 動画名の途中に全角の「｜」があるファイルでも、動画名を途中で分割せず、投稿者名や動画時間をそれぞれの列に表示します。末尾の `4-02`（分-秒）や `1-04-02`（時-分-秒）にも対応します。ファイル名は変更しません。([#136](https://github.com/sh4869221b/niconeon/pull/136))
+          - 通常コメントの読み込み後、過去コメントを取得している間も、シークバーに通常コメントのヒートマップが表示されます。取得して統合できたときは件数を更新し、取得に失敗したときは通常コメントの分布を残します。NG 設定の照合中は「コメントを照合中…」と表示されることがあります。([#137](https://github.com/sh4869221b/niconeon/pull/137))
+          - 画像処理ライブラリ `golang.org/x/image` を v0.49.0 に更新し、チェックサムと同梱のライセンス表示を合わせました。共有ライブラリは v0.2.7 のままです。([#131](https://github.com/sh4869221b/niconeon/pull/131))
+
+          ## Windows x64 版
+
+          `NiconeonMyGo-0.1.22-win-x64.zip` と `NiconeonMyGo-win-x64.zip` は同じ内容です。どちらか一つと `SHA256SUMS.txt` をダウンロードし、[README の手順](https://github.com/sh4869221b/niconeon/blob/v0.1.22/README.md)で照合してから展開してください。EXE は未署名です。Windows 11 ARM64 では x64 エミュレーションを使用します。
+
+          - ZIP の SHA-256 は `fb19ea793dd15012aec83dd7c9511f8ac23dd0c911cbdea83e5ba9d71dc5a4c3` です。
+          - 「バージョン情報」と `SOURCE.txt` のコミットは `ffc568c07a713a057daae49c52e141012ec384fa` です。
+
+          [Windows CI](https://github.com/sh4869221b/niconeon/actions/runs/50575750474) では合成データで動画名の表示と過去コメント取得中・統合後・失敗時のヒートマップを確認しました。実際のニコニコアカウントは使用していません。
+
+          [前版との差分](https://github.com/sh4869221b/niconeon/compare/v0.1.21...v0.1.22)
+          NOTES
+          jq -n --arg tag "$tag" --arg source "$source" --rawfile body notes.md '
+            {tag_name:$tag,target_commitish:$source,name:"Niconeon MyGo v0.1.22",draft:true,prerelease:false,body:$body}' > draft.json
+          check_target
+          draft=$(gh api --method POST "$api/releases" --input draft.json --jq .id)
+          echo "Created draft $draft for $source"
+          gh api "$api/releases/$draft" | jq -e --arg sha "$source" '
+            .draft and .prerelease == false and .tag_name == "v0.1.22" and
+            .target_commitish == $sha and .assets == []'
+          test "$(gh release view "$tag" --json apiUrl --jq .apiUrl)" = "https://api.github.com/$api/releases/$draft"
+          gh release upload "$tag" "$named" "$fixed" SHA256SUMS.txt
+          gh api "$api/releases/$draft" > assets.json
+          jq -e --arg sha "$source" '.draft and .target_commitish == $sha and .tag_name == "v0.1.22" and (.assets | length) == 3' assets.json
+          for file in "$named" "$fixed" SHA256SUMS.txt; do
+            id=$(jq -er --arg name "$file" '.assets[] | select(.name==$name and .state=="uploaded") | .id' assets.json)
+            gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > "check-$file"
+            cmp "$file" "check-$file"
+            sha256sum "$file"
+          done
+          check_target
+          gh api --method PATCH "$api/releases/$draft" -F draft=false -f make_latest=true --jq .html_url
+          test "$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)" = "$source"
+          gh api "$api/releases/tags/$tag" | jq -e --argjson id "$draft" '.id==$id and .draft==false and .prerelease==false and (.assets | length)==3'
+  public:
+    needs: publish
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {suite: startup, image: windows-latest}
+          - {suite: startup, image: windows-11-arm}
+          - {suite: playback, image: windows-latest}
+          - {suite: controls, image: windows-latest}
+          - {suite: files, image: windows-latest}
+          - {suite: comments, image: windows-latest}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ffc568c07a713a057daae49c52e141012ec384fa
+      - name: Download the public ZIPs and verify the release manifest and executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne 'ffc568c07a713a057daae49c52e141012ec384fa' -or (Get-Content VERSION) -cne '0.1.22') { throw 'Wrong source' }
+          $base = 'https://github.com/sh4869221b/niconeon/releases/download/v0.1.22'
+          New-Item -ItemType Directory dist | Out-Null
+          $fixed = 'NiconeonMyGo-win-x64.zip'
+          $named = 'NiconeonMyGo-0.1.22-win-x64.zip'
+          foreach ($name in $fixed,$named,'SHA256SUMS.txt') {
+            curl.exe -q --fail --silent --show-error --location --retry 3 --retry-all-errors --proto '=https' --max-time 60 -o "dist/$name" "$base/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $zipHash = 'fb19ea793dd15012aec83dd7c9511f8ac23dd0c911cbdea83e5ba9d71dc5a4c3'
+          $expectedSum = "$zipHash  $named`n$zipHash  $fixed`n"
+          $sumHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($expectedSum)))
+          if ((Get-FileHash dist/SHA256SUMS.txt).Hash -ne $sumHash) { throw 'Wrong manifest' }
+          foreach ($name in $fixed,$named) {
+            if ((Get-FileHash "dist/$name").Hash -ne 'fb19ea793dd15012aec83dd7c9511f8ac23dd0c911cbdea83e5ba9d71dc5a4c3') { throw 'Unexpected release ZIP' }
+          }
+          Expand-Archive -Path "dist/$named" -DestinationPath dist/check
+          if ((Get-Content dist/check/SOURCE.txt) -cne 'ffc568c07a713a057daae49c52e141012ec384fa') { throw 'Unexpected source' }
+          if ((Get-FileHash dist/check/NiconeonMyGo.exe).Hash -ne 'ac2e1b0bb9de9d470945b827cbbd2407b3d351dda2b9d8dac382cb97a286eeb5') { throw 'Wrong EXE' }
+          Write-Host "Public ZIP $((Get-FileHash dist/$fixed).Hash) / EXE $((Get-FileHash dist/check/NiconeonMyGo.exe).Hash) / $env:RUNNER_ARCH"
+      - if: matrix.suite == 'startup' && matrix.image == 'windows-latest'
+        name: Launch downloaded player and check settings persistence after restart
+        run: ./tools/settings-smoke.ps1
+      - if: matrix.suite == 'startup'
+        name: Test first playback through command line and file dialog
+        run: |
+          ./tools/startup-probe.ps1 -Passes 1 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
+      - if: matrix.suite == 'controls'
+        run: ./tools/player-icons-smoke.ps1
+      - if: matrix.suite == 'files'
+        run: ./tools/smoke.ps1 -Suite Files
+      - if: matrix.suite == 'playback'
+        name: Verify fullwidth video titles, duration columns, thumbnails and restart in the public player
+        run: |
+          # Use two synthetic title delimiters in the isolated panel test only.
+          $fixture = (Resolve-Path ./tools/panel-display-smoke.ps1).Path
+          $original = [IO.File]::ReadAllText($fixture)
+          $test = $original.Replace('星空制作部｜雲の旅｜14-58.mp4','星空制作部｜雲｜旅｜4-02.mp4').Replace('波の会 ｜ 海辺の散歩 ｜ 7.mp4','波の会 ｜ 海辺｜散歩 ｜ 1-04-02.mp4')
+          $anchor = '        Save-PanelPicture "columns-$dpi-default" $panel'
+          $extra = @'
+                  $divider = (Find-NamedElement $window '動画名の列幅').Current.BoundingRectangle
+                  if (!$divider -or $divider.Height -lt 1) { throw 'Duration column boundary missing' }
+                  foreach ($sampleName in $names[0..1]) {
+                      $line = (Find-NamedElement $window "ファイル $sampleName").Current.BoundingRectangle
+                      if (!$line -or $line.Height -lt 1 -or !(Test-Path -LiteralPath (Join-Path $dir $sampleName))) { throw 'Missing original fixture' }
+                      $x0 = [int]($divider.Left + $divider.Width/2 - $panel.Left + 2*$dpi/96)
+                      $y0 = [int]($line.Top - $panel.Top + 2)
+                      $y1 = [int]($line.Bottom - $panel.Top - 2)
+                      $ink = Wait-ForControl {
+                          Save-PanelPicture "columns-$dpi-default" $panel
+                          $shot = [Drawing.Bitmap]::new((Join-Path $snapshots "columns-$dpi-default.png"))
+                          try {
+                              $edges = 0
+                              for ($y=$y0; $y -lt $y1; $y++) {
+                                  for ($x=$x0; $x -lt [Math]::Min($shot.Width-18,$x0+72*$dpi/96); $x++) {
+                                      if ([Math]::Abs($shot.GetPixel($x,$y).GetBrightness() - $shot.GetPixel($x+1,$y).GetBrightness()) -gt 0.12) { $edges++ }
+                                  }
+                              }
+                              if ($edges -gt 20) { $edges }
+                          } finally { $shot.Dispose() }
+                      } "duration pixels for $sampleName" 6
+                      Write-Host "$dpi DPI fullwidth title, original file $sampleName, duration column edges $ink"
+                  }
+          '@
+          if (!$test.Contains($anchor) -or !$test.Contains('雲｜旅｜4-02.mp4') -or !$test.Contains('海辺｜散歩 ｜ 1-04-02.mp4')) { throw 'Unexpected panel fixtures' }
+          [IO.File]::WriteAllText($fixture, $test.Replace($anchor, $anchor + "`n" + $extra))
+          try { ./tools/smoke.ps1 -Suite Playback } finally { [IO.File]::WriteAllText($fixture, $original) }
+      - if: matrix.suite == 'comments'
+        name: Fetch the tested comment driver separately from the public ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50575750474
+          artifact-ids: 17345169068
+          digest-mismatch: error
+          path: ci-driver
+      - if: matrix.suite == 'comments'
+        name: Exercise the public player with synthetic comments, heatmap and local history
+        run: |
+          if ((Get-FileHash ci-driver/package.test.exe).Hash -ne '8ca4c0b9734f52c5b4e45bdbb6112fd873e8ae949f8126c8b65da71350a74359') { throw 'Wrong driver' }
+          if ((Get-FileHash ci-driver/NiconeonMyGo-win-x64.zip).Hash -ne (Get-FileHash dist/NiconeonMyGo-win-x64.zip).Hash) { throw 'Wrong test artifact' }
+          Copy-Item ci-driver/package.test.exe dist/package.test.exe
+          ./tools/test-package.ps1 -Tests CommentFiles,CommentCache
+      - if: matrix.suite == 'controls' || matrix.suite == 'playback'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Public-v0.1.22-${{ matrix.suite }}
+          path: |
+            dist/panel-restore/columns-*.png
+            dist/player-controls/icons-*.png
+          if-no-files-found: error
+          retention-days: 14
