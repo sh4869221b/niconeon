@@ -39,10 +39,26 @@ func splitFileName(name string) (fileFields, bool) {
 	var fields []string
 	rest := strings.TrimSpace(stem[len(dateLayout):])
 	for _, sep := range [...]string{"｜", "|", "üb", "│", "∣", "￨", "¦"} {
-		if strings.HasPrefix(rest, sep) {
-			fields = strings.SplitN(stem, sep, 6)
-			break
+		if !strings.HasPrefix(rest, sep) {
+			continue
 		}
+		if sep == "｜" {
+			// The yt-dlp format reserves the first three separators for
+			// date, ID, and author, and the last for duration. Keep all
+			// intervening separators as part of the title.
+			fields = strings.SplitN(stem, sep, 4)
+			if len(fields) == 4 {
+				if i := strings.LastIndex(fields[3], sep); i >= 0 {
+					title, duration := fields[3][:i], fields[3][i+len(sep):]
+					fields[3] = title
+					fields = append(fields, duration)
+				}
+			}
+		} else {
+			// Continue rejecting extra legacy delimiters as ambiguous.
+			fields = strings.SplitN(stem, sep, 6)
+		}
+		break
 	}
 	if len(fields) != 5 {
 		return fileFields{}, false
