@@ -92,6 +92,10 @@ func TestPastSettingsToPlayback(t *testing.T) {
 	waitFor(t, entered)
 	player.Advance(time.Second)
 	player.Frame()
+	checkDensityHint(t, player, "0:01～0:02　コメント 1 件")
+	if p.density.Peak != 1 {
+		t.Fatal("seek slider did not plot the ordinary comment while history was pending")
+	}
 	chooseMenu(t, player, commentMenu)
 	list := commentView(t, a, player)
 	if !p.stream.Playing() || p.stream.Position() != time.Second || len(p.cues) != 1 || !list.HasText("SECOND") || !list.HasText("更新をキャンセル") {
@@ -104,10 +108,45 @@ func TestPastSettingsToPlayback(t *testing.T) {
 		!strings.Contains(p.history.message, "過去分 2 / 目標 2 件") {
 		t.Fatalf("merge or target display: %q", list.Texts())
 	}
+	p.seek(2 * time.Second)
+	checkDensityHint(t, player, "0:02～0:03　コメント 2 件")
+	if p.density.Peak != 2 {
+		t.Fatal("seek slider did not refresh the histogram after the merge")
+	}
 	data := historyBytes(t, s)
 	if bytes.Contains(data, []byte("private-")) || bytes.Contains(data, []byte("threadKey")) {
 		t.Fatal("unnecessary metadata")
 	}
+}
+
+func TestPastDensityRetainsOrdinaryCommentsAfterFailure(t *testing.T) {
+	a, updates, _ := pastPlayer(t)
+	a.setPastGoal(1)
+	entered, release := make(chan struct{}), make(chan struct{})
+	a.past.login = &pastLogin{fetch: func(ctx context.Context, _ string, _ int64) (fetchedComments, error) {
+		close(entered)
+		select {
+		case <-release:
+			return fetchedComments{}, errPastRefused
+		case <-ctx.Done():
+			return fetchedComments{}, ctx.Err()
+		}
+	}}
+	p := a.replace(testStream(t), "sm9.mp4", false)
+	player := ui.NewTester(a.draw, 800, 500)
+	checkDensityHint(t, player, "コメント取得中")
+	waitFor(t, updates)()
+	waitFor(t, entered)
+	p.seek(time.Second)
+	checkDensityHint(t, player, "0:01～0:02　コメント 1 件")
+	close(release)
+	waitFor(t, updates)()
+	checkDensityHint(t, player, "0:01～0:02　コメント 1 件")
+	if p.pending != nil || p.density.Peak != 1 {
+		t.Fatal("failed history request suppressed density for the loaded source")
+	}
+	a.replace(testStream(t), "next.mp4", false)
+	checkDensityHint(t, player, "コメント未取得")
 }
 
 func TestPastNoAutomaticRequest(t *testing.T) {
