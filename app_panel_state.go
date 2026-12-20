@@ -31,6 +31,7 @@ type folderPlace struct {
 
 type panelState struct {
 	// Store differences from the defaults so older profiles and all-off are distinct.
+	ColumnWidths  columnWidths    `json:"columnWidths,omitzero"`
 	ColumnToggles fileColumns     `json:"columnToggles,omitzero"`
 	Thumbnails    bool            `json:"thumbnails,omitzero"`
 	DisplaySize   fileDisplaySize `json:"displaySize,omitzero"`
@@ -118,7 +119,7 @@ func (b *filePanel) snapshot() panelState {
 	// a narrow window change only the layout, never these preferences.
 	return panelState{Version: 1, Visible: b.open, Width: b.width, Column: b.order.column,
 		Descending: b.order.descending, ColumnToggles: b.columnToggles, Thumbnails: b.thumbnails.enabled,
-		DisplaySize: b.displaySize, folderPlace: b.place}
+		DisplaySize: b.displaySize, ColumnWidths: b.columnWidths, folderPlace: b.place}
 }
 
 // Coalesce dragging, scrolling and key repeats. Closing the window takes

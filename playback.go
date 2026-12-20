@@ -337,10 +337,6 @@ func (p *playback) setRate(rate float64) bool {
 		p.rateNotice = fmt.Sprintf("この動画では Windows が %g× を受け付けませんでした。現在は %g× です。", rate, p.stream.Rate())
 		return false
 	}
-	// Media Foundation resumes at the engine's default rate. In this
-	// MyGo version TrySetRate checks and changes only the current rate.
-	// SetRate also sets the default, but must only see accepted values.
-	p.stream.SetRate(rate)
 	p.rateNotice = ""
 	return true
 }

@@ -120,7 +120,28 @@ func (t *panelThumbnails) show(rows []folderEntry, offline bool, post func(func(
 
 func (t *panelThumbnails) draw(c *ui.Context, entry *folderEntry, width, height float32) {
 	if item := t.byRow[entry]; item != nil && item.bitmap != nil {
-		ui.Image(c, item.bitmap).Size(width, height).Fit(ui.Contain).AccessHidden(true)
+		// Anchor only to the contained pixels, excluding the letterbox.
+		// TooltipBase ignores input and is removed with its virtual row.
+		image := item.bitmap
+		w, h := image.Size()
+		fit := func(maxW, maxH float32) (float32, float32) {
+			scale := min(maxW/float32(w), maxH/float32(h))
+			return float32(w) * scale, float32(h) * scale
+		}
+		ui.Box(c).Size(width, height).Center().AccessHidden(true).Children(func() {
+			anchor := ui.Image(c, image).Size(fit(width, height)).Fit(ui.Contain).AccessHidden(true)
+			if !c.WindowActive() {
+				return
+			}
+			ui.TooltipBase(c, anchor, func(tip ui.Element) {
+				windowW, windowH := c.Size()
+				pw, ph := fit(min(320, windowW-24), min(240, windowH*0.4))
+				tip.Label("サムネイル拡大").Size(pw, ph).Background(c.Theme().Surface).
+					Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.3)).Children(func() {
+					ui.Image(c, image).Size(pw, ph).Fit(ui.Contain).AccessHidden(true)
+				})
+			})
+		})
 	} else {
 		ui.Box(c).Size(width, height).Center().AccessHidden(true).Children(func() {
 			icon := min(width, height*0.6)
