@@ -50,7 +50,7 @@ func TestWindowsFileFields(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"20240301｜sm123｜海｜空｜山｜7.mp4",
+		"20240301｜sm123｜海｜空｜山｜4-2.mp4",
 		"20240301｜sm123│海｜山｜7.mp4",
 		"20240301｜sm123｜　｜山｜7.mp4",
 		"20240301｜sm123｜海｜ ｜7.mp4",
@@ -68,21 +68,34 @@ func TestWindowsFileFields(t *testing.T) {
 	}
 }
 
+func TestFullwidthTitleDelimiters(t *testing.T) {
+	for _, title := range []string{"空｜山", "｜空｜", "空 ｜ 山｜海", "空｜12-43", "空｜｜海"} {
+		for _, duration := range []string{"12-43", "1-12-43"} {
+			name := strings.Join([]string{"20240301", "sm123", "架空の投稿者", title, duration}, " ｜ ") + ".mp4"
+			want := fileFields{title, "架空の投稿者", duration, "20240301", "sm123"}
+			if f, ok := splitFileName(name); !ok || f != want {
+				t.Errorf("%q: got %+v, want %+v", name, f, want)
+			}
+		}
+	}
+}
+
 func TestWindowsFileColumnMenu(t *testing.T) {
-	ambiguous := strings.Replace(windowsColumnSample, "雲の旅", "雲｜旅", 1)
-	a, v, updates := listedPlayer(t, windowsColumnSample, ambiguous)
+	withPipe := strings.Replace(windowsColumnSample, "雲の旅", "雲｜旅", 1)
+	unparseable := strings.Replace(windowsColumnSample, "4-02", "4-2", 1)
+	a, v, updates := listedPlayer(t, withPipe, unparseable)
 	a.panel.width = 510
-	label := "ファイル " + windowsColumnSample
+	label := "ファイル " + withPipe
 	click(t, v, label)
 	check := func(author, duration bool) {
 		t.Helper()
 		texts := v.Texts()
-		if !slices.Contains(texts, ambiguous) || slices.Contains(texts, windowsColumnSample) ||
-			!slices.Contains(texts, "雲の旅 Part 12") || slices.Contains(texts, "星空制作部") != author ||
+		if !slices.Contains(texts, unparseable) || slices.Contains(texts, withPipe) ||
+			!slices.Contains(texts, "雲｜旅 Part 12") || slices.Contains(texts, "星空制作部") != author ||
 			slices.Contains(texts, "4-02") != duration {
 			t.Fatalf("author %t, duration %t: %v", author, duration, texts)
 		}
-		checkSelection(t, v, &a.panel, filepath.Join(a.panel.dir, windowsColumnSample))
+		checkSelection(t, v, &a.panel, filepath.Join(a.panel.dir, withPipe))
 	}
 	check(true, true)
 	toggleFileColumn(t, v, "投稿者名", true)
