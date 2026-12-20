@@ -4,7 +4,7 @@ Windows x64 のローカル動画に、ニコニコ動画の公開コメント�
 
 ## Windows ZIP の確認
 
-- **公開版** は [Releases](https://github.com/sh4869221b/niconeon/releases) で同じ版の ZIP と `SHA256SUMS.txt` を入手します。v0.1.21 の `NiconeonMyGo-0.1.21-win-x64.zip` と `NiconeonMyGo-win-x64.zip` は同じ x64 版です。Windows 11 ARM64 では x64 エミュレーションで実行します。
+- **公開版** は [Releases](https://github.com/sh4869221b/niconeon/releases) で同じ版の ZIP と `SHA256SUMS.txt` を入手します。v0.1.22 の `NiconeonMyGo-0.1.22-win-x64.zip` と `NiconeonMyGo-win-x64.zip` は同じ x64 版です。Windows 11 ARM64 では x64 エミュレーションで実行します。
 - **試用版** は [Windows x64 prototype の成功した実行](https://github.com/sh4869221b/niconeon/actions/workflows/windows.yml) で対象コミットを確認し、Artifacts の **NiconeonMyGo-win-x64** をダウンロードします。GitHub へのサインインが必要で、保存期間は 14 日です。外側の ZIP を展開し、中の `NiconeonMyGo-win-x64.zip` と `SHA256SUMS.txt` を使います。
 
 確認する ZIP を 1 つと照合ファイルだけを同じ場所に置き、そこで PowerShell を開きます。以下の操作で照合し、未使用のフォルダーに展開します。
