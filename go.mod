@@ -2,7 +2,7 @@ module github.com/sh4869221b/niconeon-mygo
 
 go 1.27.5
 
-require github.com/sh4869221b/niconico-mygo-shared v0.2.8-0.20261221082447-78cffdd86be8
+require github.com/sh4869221b/niconico-mygo-shared v0.2.8-0.20261221083810-bb5ac30345a7
 
 require (
 	github.com/ebitengine/purego v0.11.3 // indirect

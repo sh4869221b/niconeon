@@ -366,9 +366,9 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		view := ui.Video(c, s).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))
 		p.applyPendingRate()
 		p.finishRewind()
-		current = s.Position()
 		vw, vh := s.Size()
 		if !s.Ready() || s.Preparing() || s.Err() != nil || vw <= 0 || vh <= 0 {
+			current = s.Position()
 			p.danmaku.StopVideo()
 			return
 		}
@@ -381,6 +381,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 			c.Invalidate()
 		}
 		if !p.visible || len(p.cues) == 0 {
+			current = s.Position()
 			p.danmaku.StopVideo()
 			return
 		}
@@ -391,7 +392,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		picture := media.VideoBounds(r, vw, vh)
 		canvas := danmaku.Bounds(r, picture)
 		p.danmaku.syncSource(p.cues)
-		p.danmaku.DrawVideo(c, canvas, p.danmaku.cues, s, p.danmakuFPS, nil)
+		current = p.danmaku.DrawVideo(c, canvas, p.danmaku.cues, s, p.danmakuFPS, nil)
 		if p.allCues != nil && p.danmaku.dragSource(c, canvas, picture) {
 			p.toggle()
 			c.Invalidate()
