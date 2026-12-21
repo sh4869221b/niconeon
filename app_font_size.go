@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,8 @@ type fontSizeEditor struct {
 	field   ui.Handle
 }
 
+var danmakuRates = []int{0, 30, 60, 120}
+
 func parseFontSize(raw string) (danmakuFontSize, bool) {
 	n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 8)
 	size := danmakuFontSize(n)
@@ -21,6 +24,16 @@ func parseFontSize(raw string) (danmakuFontSize, bool) {
 }
 
 func (a *application) drawFontSize(c *ui.Context, e *fontSizeEditor) {
+	ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "弾幕の描画上限")
+		labels := []string{"ディスプレイ同期", "30 fps", "60 fps", "120 fps"}
+		label := labels[max(0, slices.Index(danmakuRates, a.settings.values.DanmakuFPS))]
+		if ui.Select(c, &label, labels).Label("弾幕の描画上限").Width(210).Changed() {
+			a.settings.values.DanmakuFPS = danmakuRates[slices.Index(labels, label)]
+			a.saveSettings(a.settings.values)
+			c.Invalidate()
+		}
+	})
 	apply := func(size danmakuFontSize) {
 		if size != a.settings.values.DanmakuFontSize {
 			a.settings.values.DanmakuFontSize = size

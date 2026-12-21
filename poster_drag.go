@@ -30,7 +30,7 @@ func (d *danmakuOverlay) posterAt(x, y float32) posterToken {
 // and misses without dragging a copy of the video or exporting any data.
 func (d *danmakuOverlay) dragSource(c *ui.Context, canvas, picture ui.Rect) (clicked bool) {
 	drag := &d.drag
-	if canvas.W < 10 || canvas.H < 30 || len(d.Active) == 0 && !drag.held {
+	if canvas.W < 10 || canvas.H < 30 || len(d.cues) == 0 && len(d.Active) == 0 && !drag.held {
 		return false
 	}
 	picture.X -= canvas.X

@@ -24,6 +24,7 @@ type playerSettings struct {
 	RatePresets          []int           `json:"playbackRatePresetsPercent,omitempty"`
 	DanmakuHidden        bool            `json:"danmakuHidden,omitempty"`
 	CommentDensityHidden bool            `json:"commentDensityHidden,omitempty"`
+	DanmakuFPS           int             `json:"danmakuFPS,omitempty"`
 	DanmakuFontSize      danmakuFontSize `json:"danmakuFontSize,omitempty"`
 	ClosePanelOnStart    bool            `json:"closePanelOnStart,omitempty"`
 	OpenPanelOnEnd       bool            `json:"openPanelOnEnd,omitempty"`
@@ -53,7 +54,7 @@ func (s playerSettings) valid() bool {
 	}
 	return validPastGoal(s.PastCommentGoal) && !(s.AutoFullScreen && (s.ClosePanelOnStart || s.OpenPanelOnEnd)) &&
 		s.Version == settingsVersion && s.VolumePercent >= 0 && s.VolumePercent <= 100 &&
-		slices.Contains(s.RatePresets, s.PlaybackRatePercent) && s.DanmakuFontSize.valid()
+		slices.Contains(s.RatePresets, s.PlaybackRatePercent) && s.DanmakuFontSize.valid() && slices.Contains(danmakuRates, s.DanmakuFPS)
 }
 
 var (
@@ -137,7 +138,7 @@ func decodeSettings(data []byte) (playerSettings, error) {
 		return s, errInvalidSettings
 	}
 	s = defaultSettings()
-	var haveVersion, haveVolume, haveRate, haveFontSize, haveGoal bool
+	var haveVersion, haveVolume, haveRate, haveFontSize, haveGoal, haveFPS bool
 	var presets []int
 	flags := map[string]*bool{
 		"restorePastLogin": &s.RestorePastLogin, "clearPastLogin": &s.ClearPastLogin,
@@ -175,6 +176,8 @@ func decodeSettings(data []byte) (playerSettings, error) {
 			s.PlaybackRatePercent, haveRate = *n, true
 		case key == "pastCommentGoal" && !haveGoal:
 			s.PastCommentGoal, haveGoal = *n, true
+		case key == "danmakuFPS" && !haveFPS:
+			s.DanmakuFPS, haveFPS = *n, true
 		case key == "danmakuFontSize" && !haveFontSize:
 			s.DanmakuFontSize, haveFontSize = danmakuFontSize(*n), true
 		default:
