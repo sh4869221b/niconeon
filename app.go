@@ -511,6 +511,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		// A new file or comment request replaces the overlay. Use the
 		// current preference even on the first frame after a reply.
 		p.danmaku.setFontSize(a.settings.values.DanmakuFontSize)
+		p.danmakuFPS = a.settings.values.DanmakuFPS
 		at = p.drawVideo(c)
 	}
 	if s.Err() != nil {

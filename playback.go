@@ -37,6 +37,7 @@ type playback struct {
 	density                       commentDensity
 	viewport                      ui.Rect
 	danmaku                       danmakuOverlay
+	danmakuFPS                    int
 	cues, textCues, allCues       []danmakuCue
 	bodies                        []string
 	filtering                     context.CancelFunc
@@ -86,6 +87,7 @@ func (p *playback) close() {
 }
 
 func (p *playback) closeStream() {
+	p.danmaku.StopVideo()
 	if p.stream != nil {
 		p.stream.Close()
 		p.stream = nil
@@ -364,9 +366,10 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		view := ui.Video(c, s).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))
 		p.applyPendingRate()
 		p.finishRewind()
-		current = s.Position()
 		vw, vh := s.Size()
 		if !s.Ready() || s.Preparing() || s.Err() != nil || vw <= 0 || vh <= 0 {
+			current = s.Position()
+			p.danmaku.StopVideo()
 			return
 		}
 		view.HitTest(func(x, y float32, r ui.Rect) bool {
@@ -378,30 +381,27 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 			c.Invalidate()
 		}
 		if !p.visible || len(p.cues) == 0 {
+			current = s.Position()
+			p.danmaku.StopVideo()
 			return
 		}
-		canPrepare := s.Playing() && !s.Buffering()
-		if !canPrepare {
+		if !s.Playing() || s.Buffering() {
 			p.danmaku.Prewarm.Reset()
 		}
-		ms := current.Milliseconds()
 		r := p.viewport
 		picture := media.VideoBounds(r, vw, vh)
 		canvas := danmaku.Bounds(r, picture)
-		p.danmaku.draw(c, canvas, p.cues, ms)
+		p.danmaku.syncSource(p.cues)
+		current = p.danmaku.DrawVideo(c, canvas, p.danmaku.cues, s, p.danmakuFPS, nil)
 		if p.allCues != nil && p.danmaku.dragSource(c, canvas, picture) {
 			p.toggle()
 			c.Invalidate()
 		}
-		revision, frame := p.danmaku.Prewarm.Revision, c.Now()
-		view.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		view.DrawOver(func(_ *ui.Painter, r ui.Rect) {
 			r.X, r.Y = 0, 0
 			if p.viewport != r {
 				p.viewport = r
 				c.Invalidate()
-			}
-			if canPrepare && p.stream == s && p.visible && s.Playing() && !s.Preparing() && !s.Buffering() {
-				p.danmaku.prepareFrame(danmaku.Bounds(r, media.VideoBounds(r, vw, vh)), painter.Scale(), p.cues, ms, frame, revision)
 			}
 		})
 	})

@@ -67,12 +67,16 @@ func (d *danmakuOverlay) setFontSize(size danmakuFontSize) {
 
 // The filtered list is immutable. Keep poster tokens in the player,
 // indexed in exactly the same order as the shared drawing input.
-func (d *danmakuOverlay) draw(c *ui.Context, r ui.Rect, cues []danmakuCue, ms int64) {
+func (d *danmakuOverlay) syncSource(cues []danmakuCue) {
 	if !d.sameSource(cues) {
 		d.invalidateLayout()
 		d.source = cues
 		d.cues = overlayCues(cues)
 	}
+}
+
+func (d *danmakuOverlay) draw(c *ui.Context, r ui.Rect, cues []danmakuCue, ms int64) {
+	d.syncSource(cues)
 	d.Draw(c, r, d.cues, ms, nil)
 }
 

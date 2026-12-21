@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	media "github.com/sh4869221b/niconico-mygo-shared/playback"
 )
 
 // Consecutive fixed comments overlap in time for longer than the old
@@ -35,6 +37,15 @@ func placementCues(burst int) []danmakuCue {
 }
 
 func TestDanmakuPlacementPlaybackAndSeek(t *testing.T) {
+	// Keep the cross-timeline pixel comparison at a supported fixed rate.
+	// At display refresh, also check every target against a static draw in
+	// the same glyph cache. DirectWrite can change edge coverage between
+	// cold and warm rasterizations of the same ClearType glyph.
+	t.Run("display", func(t *testing.T) { checkPlacementClock(t, 0) })
+	t.Run("30fps", func(t *testing.T) { checkPlacementClock(t, 30) })
+}
+
+func checkPlacementClock(t *testing.T, fps int) {
 	for _, burst := range []int{0, 18} {
 		t.Run(fmt.Sprintf("burst-%d", burst), func(t *testing.T) {
 			a := newApplication()
@@ -42,10 +53,24 @@ func TestDanmakuPlacementPlaybackAndSeek(t *testing.T) {
 			a.replace(testStream(t), "配置.mp4", false)
 			p := a.current
 			p.cues = placementCues(burst)
-			view := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Children(func() { p.drawVideo(c) })
-			}, 640, 360)
+			p.danmakuFPS = fps
 			const target = 13 * time.Second
+			static := false
+			var reference danmakuOverlay
+			view := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() {
+					if !static {
+						p.drawVideo(c)
+						return
+					}
+					ui.Box(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
+						ui.Video(c, p.stream).Fill().Fit(ui.Contain).Background(ui.RGB(0, 0, 0))
+						vw, vh := p.stream.Size()
+						r := p.viewport
+						reference.draw(c, danmaku.Bounds(r, media.VideoBounds(r, vw, vh)), p.cues, target.Milliseconds())
+					})
+				})
+			}, 640, 360)
 			play := func(rate int) {
 				t.Helper()
 				p.seek(0)
@@ -83,10 +108,21 @@ func TestDanmakuPlacementPlaybackAndSeek(t *testing.T) {
 					t.Helper()
 					view.Frame()
 					if p.stream.Position() != target || p.danmaku.Last != target.Milliseconds() ||
-						!slices.Equal(want, p.danmaku.Active) || sha256.Sum256(view.Image().Pix) != pixels {
+						!slices.Equal(want, p.danmaku.Active) || fps > 0 && sha256.Sum256(view.Image().Pix) != pixels {
 						t.Fatalf("%s: time, placement, order or pixels changed at %dx%d scale %d", stage, w, h, scale)
 					}
+					if fps == 0 {
+						live := sha256.Sum256(view.Image().Pix)
+						static = true
+						view.Frame()
+						if !slices.Equal(want, reference.Active) || sha256.Sum256(view.Image().Pix) != live {
+							t.Fatalf("%s: display-synced frame differs from static target at %dx%d scale %d", stage, w, h, scale)
+						}
+						static = false
+						view.Frame()
+					}
 				}
+				check("1x playback")
 				p.seek(20 * time.Second)
 				view.Frame()
 				p.seek(target)
