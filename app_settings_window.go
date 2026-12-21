@@ -122,6 +122,7 @@ func (a *application) drawSettingsWindow(c *ui.Context) {
 			}
 			ui.Divider(c)
 			ui.Text(c, "再生時の表示").Bold().FontSize(18)
+			a.drawDanmakuFPS(c)
 			v := &a.settings.values
 			option := func(value *bool, label string, disabled bool) {
 				if ui.Checkbox(c, value, label).Disabled(disabled).Changed() {
