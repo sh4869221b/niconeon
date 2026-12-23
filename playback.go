@@ -59,6 +59,7 @@ func (p *playback) ready() bool {
 }
 
 func (p *playback) cancel() {
+	p.danmaku.cancelOpening()
 	if p.filtering != nil {
 		p.filtering()
 		p.filtering = nil
@@ -378,6 +379,21 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		if !s.Ready() || s.Preparing() || s.Err() != nil || vw <= 0 || vh <= 0 {
 			current = s.Position()
 			p.danmaku.StopVideo()
+			if s.Err() == nil && p.visible && len(p.cues) > 0 && (s.Preparing() || !s.Ready()) {
+				view.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+					if p.stream != s || !p.visible || s.Err() != nil || s.Ready() && !s.Preparing() {
+						return
+					}
+					w, h := vw, vh
+					if w <= 0 || h <= 0 {
+						w, h = 16, 9
+					}
+					p.danmaku.syncSource(p.cues)
+					p.danmaku.prepareOpening(danmaku.Bounds(r, media.VideoBounds(r, w, h)), painter.Scale())
+				})
+			} else {
+				p.danmaku.cancelOpening()
+			}
 			return
 		}
 		view.HitTest(func(x, y float32, r ui.Rect) bool {
@@ -400,7 +416,7 @@ func (p *playback) drawVideo(c *ui.Context) time.Duration {
 		picture := media.VideoBounds(r, vw, vh)
 		canvas := danmaku.Bounds(r, picture)
 		p.danmaku.syncSource(p.cues)
-		current = p.danmaku.DrawVideo(c, canvas, p.danmaku.cues, s, p.danmakuFPS, nil)
+		current = p.danmaku.DrawVideo(c, canvas, p.danmaku.cues, s, p.danmakuFPS, p.danmaku.openingBatch(canvas, c.RenderScale()))
 		if p.allCues != nil && p.danmaku.dragSource(c, canvas, picture) {
 			p.toggle()
 			c.Invalidate()

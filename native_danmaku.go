@@ -46,22 +46,26 @@ func makeDanmakuCues(comments []timedComment) []danmakuCue {
 type danmakuOverlay struct {
 	danmaku.Overlay
 	drag    posterDrag
+	opening *openingWork
 	posters posterByRow
 	cues    []danmaku.Cue
 }
 
 func (d *danmakuOverlay) invalidateLayout() {
+	d.cancelOpening()
 	d.drag = posterDrag{}
 	d.InvalidateLayout()
 }
 
 func (d *danmakuOverlay) rebuildActive() {
+	d.cancelOpening()
 	d.drag = posterDrag{}
 	d.RebuildActive()
 }
 
 func (d *danmakuOverlay) setFontSize(size danmakuFontSize) {
 	if danmaku.EffectiveFontSize(d.FontSize) != int(size.effective()) {
+		d.cancelOpening()
 		d.drag = posterDrag{}
 	}
 	d.SetFontSize(int(size))
@@ -78,7 +82,7 @@ func (d *danmakuOverlay) syncSource(cues []danmakuCue) {
 
 func (d *danmakuOverlay) draw(c *ui.Context, r ui.Rect, cues []danmakuCue, ms int64) {
 	d.syncSource(cues)
-	d.Draw(c, r, d.cues, ms, nil)
+	d.Draw(c, r, d.cues, ms, d.openingBatch(r, c.RenderScale()))
 }
 
 func (d *danmakuOverlay) sameSource(cues []danmakuCue) bool {
@@ -87,6 +91,6 @@ func (d *danmakuOverlay) sameSource(cues []danmakuCue) bool {
 
 func (d *danmakuOverlay) prepareFrame(r ui.Rect, scale float32, cues []danmakuCue, ms int64, frame time.Time, rev uint64) {
 	if d.sameSource(cues) {
-		d.PrepareFrame(r, scale, d.cues, ms, frame, rev, nil)
+		d.PrepareFrame(r, scale, d.cues, ms, frame, rev, d.openingBatch(r, scale))
 	}
 }
