@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -418,6 +419,53 @@ func TestWindowsPlayback(t *testing.T) {
 			poll("live change at six seconds", func() bool { return at >= 6*time.Second })
 			p.setRate(1.5)
 			measure("same file after live 2x to 1.5x change", 1.5)
+		})
+	}
+}
+
+func TestWindowsLocalCommentsDuringPreparation(t *testing.T) {
+	for _, mode := range []string{"visible", "hidden", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			dir := t.TempDir()
+			if mode != "missing" {
+				data := []byte(`[{"vposMs":1000,"body":"先頭のコメント"}]`)
+				if err := os.WriteFile(filepath.Join(dir, "sm9.comments.json"), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := video.Open(filepath.Join("testdata", "silent.mp4"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := newApplication()
+			defer a.close()
+			a.settings.values.DanmakuHidden = mode == "hidden"
+			a.files = commentFileSource{os.Open, newPosterKey()}
+			updates := make(chan func(), 1)
+			a.post = func(update func()) { updates <- update }
+			p := a.replace(s, filepath.Join(dir, "sm9.mp4"), false)
+			if !s.Preparing() {
+				t.Fatal("expected native first-picture preparation")
+			}
+			if mode == "hidden" {
+				if p.pending != nil || !p.autoFetch {
+					t.Fatal("hidden player started an early read")
+				}
+				return
+			}
+			if p.pending == nil || p.autoFetch || len(p.cues) != 0 {
+				t.Fatal("local read must be asynchronous and run only once")
+			}
+			waitFor(t, updates)()
+			if mode == "missing" {
+				if p.pending != nil || !p.autoFetch || p.sidecar != "" {
+					t.Fatal("missing sibling must leave ID lookup for the ready player")
+				}
+			} else if len(p.cues) != 1 || p.cues[0].Body != "先頭のコメント" || p.autoFetch {
+				t.Fatal("local comments unavailable during preparation")
+			}
 		})
 	}
 }
