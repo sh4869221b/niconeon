@@ -90,7 +90,7 @@ func (d *danmakuOverlay) sameSource(cues []danmakuCue) bool {
 }
 
 func (d *danmakuOverlay) prepareFrame(r ui.Rect, scale float32, cues []danmakuCue, ms int64, frame time.Time, rev uint64) {
-	if d.sameSource(cues) {
+	if d.sameSource(cues) && rev == d.Prewarm.Revision && d.Prewarm.Frame != frame {
 		d.PrepareFrame(r, scale, d.cues, ms, frame, rev, d.openingBatch(r, scale))
 	}
 }

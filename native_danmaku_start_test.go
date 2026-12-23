@@ -148,3 +148,17 @@ func BenchmarkOpeningAvailable(b *testing.B) {
 		}
 	}
 }
+
+func TestStaleLookaheadCannotConsumeOpening(t *testing.T) {
+	var d danmakuOverlay
+	cues := openingCues(32)
+	d.syncSource(cues)
+	rev := d.Prewarm.Revision
+	d.rebuildActive()
+	w := &openingWork{}
+	d.opening = w
+	d.prepareFrame(ui.Rect{W: 640, H: 360}, 1, cues, 0, time.Now(), rev)
+	if d.opening != w || w.canceled.Load() {
+		t.Fatal("stale paint discarded the new batch")
+	}
+}
