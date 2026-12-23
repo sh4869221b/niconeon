@@ -277,6 +277,12 @@ func (a *application) activate(p *playback) {
 		a.invalidateCommentWindow()
 	}
 	a.applyAudio(p.stream)
+	// Only the active movie may open its local sibling. Start the existing
+	// asynchronous read now so an early reply can overlap video preparation.
+	// A missing file leaves the ID lookup to drawComments after readiness.
+	if p.visible && p.autoFetch && p.sidecar != "" && p.stream.Err() == nil && (!p.stream.Ready() || p.stream.Preparing()) {
+		p.readCommentFile(a, p.sidecar, true)
+	}
 }
 
 func (a *application) setDanmakuVisible(visible bool) {

@@ -4,8 +4,8 @@ github.com/go-text/typesetting v0.3.5 h1:XZPUooClHY0Vf/rFyUyuPRNEkawARaFzLMQcXLS
 github.com/go-text/typesetting v0.3.5/go.mod h1:XZO1hD+nQVyvVa5IicQk7FsCa4PFQaJ2soWAP1f//68=
 github.com/go-text/typesetting-utils v0.0.0-20260419141703-4ffe8874dabc h1:8FGo2It5K75XkavhTiCKExUfVaVDS1feBnLCru5qeoY=
 github.com/go-text/typesetting-utils v0.0.0-20260419141703-4ffe8874dabc/go.mod h1:3/62I4La/HBRX9TcTpBj4eipLiwzf+vhI+7whTc9V7o=
-github.com/sh4869221b/niconico-mygo-shared v0.3.1 h1:KFBzLytinCLjqpwpIz5JaXWgRZnKaN5SHt/Qr1rS2wc=
-github.com/sh4869221b/niconico-mygo-shared v0.3.1/go.mod h1:gu/ahCjb1jcDoBWsknDjr1Y7bTmizZ106NGTH/p2/WI=
+github.com/sh4869221b/niconico-mygo-shared v0.3.2 h1:6IgyUfGmIpeh0p47STm0NzBuHOhztByeVVmlEtjrlGE=
+github.com/sh4869221b/niconico-mygo-shared v0.3.2/go.mod h1:gu/ahCjb1jcDoBWsknDjr1Y7bTmizZ106NGTH/p2/WI=
 golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=
 golang.org/x/image v0.49.0/go.mod h1:Z/n6QWDp5NMaE+pq/cGnoSYXTDNMrrvXbw32qa2azgM=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
