@@ -211,19 +211,18 @@ const (
 type commentStyle = danmaku.Style
 type commentMeasure = danmaku.Metrics
 type commentMeasureKey = danmaku.MeasureKey
-type cueData = danmaku.Cue
 
 const labelWidthAllowance = danmaku.LabelWidthAllowance
 
 func (d *danmakuOverlay) prepareUpcoming(cues []danmakuCue, ms int64, budget func() bool) {
-	d.PrepareUpcoming(overlayCues(cues), ms, budget, nil)
+	d.PrepareUpcoming(cues, ms, budget, nil)
 }
 
 func (d *danmakuOverlay) reserveBurst(cues []danmakuCue, ms int64) int {
-	return d.ReserveBurst(overlayCues(cues), ms)
+	return d.ReserveBurst(cues, ms)
 }
 
-func (d *danmakuOverlay) measure(c danmakuCue) commentMeasure { return d.MeasureCue(c.Cue) }
+func (d *danmakuOverlay) measure(c danmakuCue) commentMeasure { return d.MeasureCue(c) }
 
 func sharedDanmakuExtent(body string, font ui.Font, width float32, centered bool) (float32, float32) {
 	return ui.MeasureTextExtent(body, font, width, centered)

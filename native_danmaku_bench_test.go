@@ -125,3 +125,35 @@ func checkDanmakuSequence(t *testing.T, scale float32) {
 		t.Logf("scale=%v %dms %.0fx%.0f active=%d image=%x", scale, ms, r.W, r.H, want, hash)
 	}
 }
+
+func BenchmarkCuePublication(b *testing.B) {
+	rows := make([]timedComment, 15000)
+	for i := range rows {
+		rows[i] = timedComment{Body: "弾幕", VposMs: int64(i/5) * 30, poster: posterToken(fmt.Sprint(i % 20))}
+	}
+	block := []posterToken{"1", "5"}
+	for _, mode := range []string{"load", "filter", "reuse"} {
+		b.Run(mode, func(b *testing.B) {
+			p := playback{}
+			p.allCues, p.bodies, p.posters = prepareComments(rows)
+			p.textCues = p.allCues
+			p.filterPosters(nil)
+			p.danmaku.syncSource(p.cues)
+			b.ReportAllocs()
+			for b.Loop() {
+				switch mode {
+				case "load":
+					p.allCues, p.bodies, p.posters = prepareComments(rows)
+					p.textCues = p.allCues
+					p.filterPosters(nil)
+				case "filter":
+					p.filterPosters(block)
+				}
+				p.danmaku.syncSource(p.cues)
+			}
+			if len(p.danmaku.cues) != len(p.cues) {
+				b.Fatal("wrong source")
+			}
+		})
+	}
+}

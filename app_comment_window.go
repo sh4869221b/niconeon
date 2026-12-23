@@ -185,6 +185,7 @@ func (a *application) drawCommentRows(c *ui.Context, p *playback) {
 		ui.List(c, &rows.list, len(rows.order), func(i int) {
 			cue := p.cues[rows.order[i]]
 			body := cue.Body
+			poster := p.posters.forCue(cue)
 			if int(cue.Row) < len(p.bodies) {
 				body = p.bodies[cue.Row] // before the smaller overlay limits
 			}
@@ -198,14 +199,14 @@ func (a *application) drawCommentRows(c *ui.Context, p *playback) {
 						if *rows.list.Selected == i && rows.list.Emphasized(c) {
 							color = c.Theme().AccentText
 						}
-						ui.Text(c, cue.poster.label()).FontSize(12).TextColor(color)
+						ui.Text(c, poster.label()).FontSize(12).TextColor(color)
 					}
 				})
 				if !p.demo {
 					label := fmt.Sprintf("コメント %d の投稿者を登録", int(cue.Row)+1)
-					disabled := a.posters.save == nil || a.posters.writing || cue.poster == "" || len(a.posters.entries) >= maxBlockedPosters
-					if ui.Button(c.Key(cue.poster), "登録").Label(label).Tooltip("この投稿者をNGユーザーに登録").Disabled(disabled).Clicked() {
-						a.changePoster(cue.poster, true)
+					disabled := a.posters.save == nil || a.posters.writing || poster == "" || len(a.posters.entries) >= maxBlockedPosters
+					if ui.Button(c.Key(poster), "登録").Label(label).Tooltip("この投稿者をNGユーザーに登録").Disabled(disabled).Clicked() {
+						a.changePoster(poster, true)
 						c.Invalidate()
 					}
 				}
@@ -221,7 +222,7 @@ func (a *application) drawRegisteredPosters(c *ui.Context, p *playback) {
 		text := token.label()
 		if p != nil {
 			for _, cue := range p.textCues {
-				if cue.poster == token {
+				if p.posters.forCue(cue) == token {
 					text += "  ·  " + strings.ReplaceAll(cue.Body, "\n", " ")
 					break
 				}

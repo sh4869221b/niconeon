@@ -60,7 +60,7 @@ func (p *playback) readCommentFile(a *application, path string, automatic bool) 
 		if ctx.Err() != nil {
 			return
 		}
-		cues, bodies := prepareComments(rows)
+		cues, bodies, posters := prepareComments(rows)
 		if err == nil && (len(cues) == 0 || len(cues) != len(rows)) {
 			err = errCommentFileRow
 		}
@@ -87,7 +87,7 @@ func (p *playback) readCommentFile(a *application, path string, automatic bool) 
 			if automatic {
 				p.fileSource = "同名" + p.fileSource
 			}
-			p.allCues, p.bodies = cues, bodies
+			p.allCues, p.bodies, p.posters = cues, bodies, posters
 			p.filterText(a)
 		})
 	}()

@@ -45,11 +45,11 @@ func TestCommentFileMatchesGuest(t *testing.T) {
 	if err != nil || !matched || !reflect.DeepEqual(rows, guest.rows) {
 		t.Fatalf("rows differ from guest, matched=%t err=%v: %+v", matched, err, rows)
 	}
-	cues := makeDanmakuCues(rows)
+	cues, _, posters := prepareComments(rows)
 	if len(cues) != 4 || cues[0].Start != 0 || cues[0].Style != (commentStyle{Position: topComment, Size: 38, RGB: 0xffff00}) ||
-		cues[1].Start != 3000 || cues[1].End != 7000 || cues[1].Body != "予告12" || cues[1].poster != "" ||
+		cues[1].Start != 3000 || cues[1].End != 7000 || cues[1].Body != "予告12" || posters.forCue(cues[1]) != "" ||
 		cues[1].Style != (commentStyle{Position: scrollComment, Size: 38, RGB: 0x00ffff}) || cues[2].Start != 10000 ||
-		cues[2].poster == "" || cues[3].poster == "" || cues[3].poster != cues[0].poster {
+		posters.forCue(cues[2]) == "" || posters.forCue(cues[3]) == "" || posters.forCue(cues[3]) != posters.forCue(cues[0]) {
 		t.Fatalf("wrong timing, commands or identity: %+v", cues)
 	}
 	for _, tc := range []struct{ path, id string }{{ytComments, "sm9"}, {path, ""}, {ytComments, ""}} {

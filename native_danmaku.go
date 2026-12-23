@@ -24,28 +24,30 @@ func (s danmakuFontSize) effective() danmakuFontSize {
 
 func parseCommentStyle(commands []string) danmaku.Style { return danmaku.ParseStyle(commands) }
 
-type danmakuCue struct {
-	danmaku.Cue
-	poster posterToken
+type danmakuCue = danmaku.Cue
+
+// Tokens are private to this playback. Row is unchanged by entrance
+// ordering, skipped blank rows and either filter. Demos have no tokens.
+type posterByRow []posterToken
+
+func (rows posterByRow) forCue(c danmakuCue) posterToken {
+	if int(c.Row) >= len(rows) {
+		return ""
+	}
+	return rows[c.Row]
 }
 
-// Row is the original index, even when scrolling cues enter early.
 func makeDanmakuCues(comments []timedComment) []danmakuCue {
-	shared := danmaku.Cues(comments, func(r *timedComment) (string, int64, []string) {
+	return danmaku.Cues(comments, func(r *timedComment) (string, int64, []string) {
 		return r.Body, r.VposMs, r.Commands
 	})
-	cues := make([]danmakuCue, len(shared))
-	for i, c := range shared {
-		cues[i] = danmakuCue{c, comments[c.Row].poster}
-	}
-	return cues
 }
 
 type danmakuOverlay struct {
 	danmaku.Overlay
-	drag   posterDrag
-	source []danmakuCue
-	cues   []danmaku.Cue
+	drag    posterDrag
+	posters posterByRow
+	cues    []danmaku.Cue
 }
 
 func (d *danmakuOverlay) invalidateLayout() {
@@ -65,13 +67,12 @@ func (d *danmakuOverlay) setFontSize(size danmakuFontSize) {
 	d.SetFontSize(int(size))
 }
 
-// The filtered list is immutable. Keep poster tokens in the player,
-// indexed in exactly the same order as the shared drawing input.
+// The filtered slice is immutable. Share its backing array with the
+// painter and use the original row for a hit on a filtered index.
 func (d *danmakuOverlay) syncSource(cues []danmakuCue) {
 	if !d.sameSource(cues) {
 		d.invalidateLayout()
-		d.source = cues
-		d.cues = overlayCues(cues)
+		d.cues = cues
 	}
 }
 
@@ -81,15 +82,7 @@ func (d *danmakuOverlay) draw(c *ui.Context, r ui.Rect, cues []danmakuCue, ms in
 }
 
 func (d *danmakuOverlay) sameSource(cues []danmakuCue) bool {
-	return len(cues) == len(d.source) && (len(cues) == 0 || &cues[0] == &d.source[0])
-}
-
-func overlayCues(cues []danmakuCue) []danmaku.Cue {
-	out := make([]danmaku.Cue, len(cues))
-	for i := range cues {
-		out[i] = cues[i].Cue
-	}
-	return out
+	return len(cues) == len(d.cues) && (len(cues) == 0 || &cues[0] == &d.cues[0])
 }
 
 func (d *danmakuOverlay) prepareFrame(r ui.Rect, scale float32, cues []danmakuCue, ms int64, frame time.Time, rev uint64) {

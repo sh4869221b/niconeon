@@ -83,7 +83,7 @@ func pendingDanmaku(t *testing.T, n *playback) ([]danmakuCue, ui.Rect, uint64) {
 		cues[i].Start += 1100
 	}
 	rect := ui.Rect{W: 320, H: 180}
-	n.danmaku.source, n.danmaku.cues = cues, overlayCues(cues)
+	n.danmaku.cues = cues
 	n.danmaku.Width, n.danmaku.Height = rect.W, rect.H
 	n.danmaku.Prewarm.SetScale(1)
 	n.danmaku.prepareUpcoming(cues, 0, func() bool { return true })
