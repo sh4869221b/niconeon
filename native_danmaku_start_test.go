@@ -162,3 +162,22 @@ func TestStaleLookaheadCannotConsumeOpening(t *testing.T) {
 		t.Fatal("stale paint discarded the new batch")
 	}
 }
+
+func TestOpeningCandidateUsesAppearanceTime(t *testing.T) {
+	cs := openingCues(4200)
+	if openingCandidate(cs) || !openingCandidate(cs[:openingLimit]) || openingCandidate(cs[:7]) {
+		t.Fatal("unexpected first-picture batch size")
+	}
+	for i := range cs {
+		cs[i].Start = int64(i * 4)
+	}
+	if !openingCandidate(cs) {
+		t.Fatal("continuous load mistaken for a simultaneous burst")
+	}
+	for i := range cs {
+		cs[i].Start += openingWindowMS
+	}
+	if openingCandidate(cs) {
+		t.Fatal("started a shaper for a sparse opening")
+	}
+}
