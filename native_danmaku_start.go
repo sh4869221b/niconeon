@@ -46,12 +46,20 @@ func (d *danmakuOverlay) cancelOpening() {
 	}
 }
 
+// The cues are sorted by appearance, including the scrolling lead.
+// A partial batch for a larger first picture left the expensive part
+// on the UI thread and increased startup work in the native burst trial.
+func openingCandidate(cues []danmakuCue) bool {
+	return len(cues) >= 8 && cues[7].Start <= openingWindowMS &&
+		(len(cues) <= openingLimit || cues[openingLimit].Start > 0)
+}
+
 func (d *danmakuOverlay) prepareOpening(r ui.Rect, scale float32) {
 	v := d.openingView(r, scale)
 	if d.opening != nil && d.opening.view != v {
 		d.cancelOpening()
 	}
-	if d.opening != nil || len(d.cues) < 8 || d.cues[7].Start > openingWindowMS || v.width < 10 || v.height < 30 || !ui.CanMeasureSystemTextApart() {
+	if d.opening != nil || !openingCandidate(d.cues) || v.width < 10 || v.height < 30 || !ui.CanMeasureSystemTextApart() {
 		return
 	}
 	select {
