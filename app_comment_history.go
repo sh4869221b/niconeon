@@ -140,9 +140,10 @@ func (p *playback) startHistory(a *application, action historyAction) {
 		}
 		var cues []danmakuCue
 		var bodies []string
+		var posters posterByRow
 		var period string
 		if err == nil {
-			cues, bodies = prepareComments(rows)
+			cues, bodies, posters = prepareComments(rows)
 			period = historyRange(rows)
 		}
 		post(func() {
@@ -178,7 +179,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 				p.history.message = fmt.Sprintf("新規 %d 件を追加", added)
 			}
 			p.notice = fmt.Sprintf("コメント履歴 %d 件", len(rows))
-			p.allCues, p.bodies = cues, bodies
+			p.allCues, p.bodies, p.posters = cues, bodies, posters
 			p.filterText(a)
 		})
 	}()

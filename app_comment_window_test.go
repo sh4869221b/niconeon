@@ -175,7 +175,7 @@ func TestCommentWindowTimesTextAndFiltering(t *testing.T) {
 		{Body: "同じ時刻", VposMs: 3200, Commands: []string{"shita"}},
 		{Body: long, VposMs: 3600123},
 	}
-	p.allCues, p.bodies = prepareComments(rows)
+	p.allCues, p.bodies, p.posters = prepareComments(rows)
 	p.filterText(a)
 	p.autoFetch = false
 	p.fileSource = "同名ファイル 4 件（動画ID一致）"
@@ -240,7 +240,7 @@ func TestCommentWindowLargeListReplacement(t *testing.T) {
 	for i := range rows {
 		rows[i] = timedComment{Body: fmt.Sprintf("row-%d", i), VposMs: int64(i * 2)}
 	}
-	p.allCues, p.bodies = prepareComments(rows)
+	p.allCues, p.bodies, p.posters = prepareComments(rows)
 	p.filterText(a)
 	player := ui.NewTester(a.draw, 640, 400)
 	chooseMenu(t, player, commentMenu)
@@ -249,7 +249,7 @@ func TestCommentWindowLargeListReplacement(t *testing.T) {
 	if !list.HasText("row-14999") || len(list.Texts()) > 200 {
 		t.Fatal("the list did not virtualize or reach the final item")
 	}
-	p.allCues, p.bodies = prepareComments([]timedComment{{Body: "replacement"}})
+	p.allCues, p.bodies, p.posters = prepareComments([]timedComment{{Body: "replacement"}})
 	p.filterText(a)
 	list.Frame()
 	if !list.HasText("replacement") || list.HasText("row-") {

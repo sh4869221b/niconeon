@@ -40,6 +40,7 @@ type playback struct {
 	danmakuFPS                    int
 	cues, textCues, allCues       []danmakuCue
 	bodies                        []string
+	posters                       posterByRow
 	filtering                     context.CancelFunc
 	pending, saving               *commentJob
 	history                       commentHistory
@@ -62,7 +63,7 @@ func (p *playback) cancel() {
 		p.filtering()
 		p.filtering = nil
 	}
-	p.bodies, p.textCues = nil, nil
+	p.bodies, p.textCues, p.posters = nil, nil, nil
 	p.density = commentDensity{}
 	p.saving = nil // Ignore notifications from a previous request.
 	p.cancelLookup()
@@ -173,7 +174,7 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 	go func() {
 		defer cancel()
 		result := cache.lookup(ctx, id, cacheOnly, fetch)
-		cues, bodies := prepareComments(result.rows)
+		cues, bodies, posters := prepareComments(result.rows)
 		var seed []timedComment
 		if canImport && result.snapshot != nil {
 			seed = historySeed(result.rows)
@@ -186,7 +187,7 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 			}
 			p.pending = nil
 			if result.rows != nil {
-				p.allCues, p.bodies = cues, bodies
+				p.allCues, p.bodies, p.posters = cues, bodies, posters
 				p.filterText(a)
 			}
 			if err := result.err; cacheOnly || err != nil {
@@ -246,14 +247,21 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 	}()
 }
 
-// Hold just the original text for future edits, without retaining
+// Hold the original text and poster tokens for future edits without retaining
 // the commands, metadata or the whole queued cache snapshot.
-func prepareComments(rows []timedComment) ([]danmakuCue, []string) {
+func prepareComments(rows []timedComment) ([]danmakuCue, []string, posterByRow) {
 	bodies := make([]string, len(rows))
+	var posters posterByRow
 	for i := range rows {
 		bodies[i] = rows[i].Body
+		if rows[i].poster != "" {
+			if posters == nil {
+				posters = make(posterByRow, len(rows))
+			}
+			posters[i] = rows[i].poster
+		}
 	}
-	return makeDanmakuCues(rows), bodies
+	return makeDanmakuCues(rows), bodies, posters
 }
 
 // All sources and successful edits use the same path. Keep the last

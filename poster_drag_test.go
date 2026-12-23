@@ -45,7 +45,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	if p.danmaku.Active[0].Y != p.danmaku.Active[1].Y || p.danmaku.Active[0].Height <= p.danmaku.Height {
 		t.Fatal("drag must target an actual overlap")
 	}
-	first, second := p.allCues[0].poster, p.allCues[1].poster
+	first, second := p.posters.forCue(p.allCues[0]), p.posters.forCue(p.allCues[1])
 
 	// Drive the actual player from the rendered color, independent of the
 	// label geometry and the height of the controls and error banner.
@@ -122,7 +122,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 	commit()
 	check(first, first)
 	checkSeekRows(t, p, 5*time.Second, 1)
-	if p.danmaku.source[p.danmaku.Active[0].Index].poster != second {
+	if p.danmaku.posters.forCue(p.danmaku.cues[p.danmaku.Active[0].Index]) != second {
 		t.Fatal("blocked the lower moving label instead of the top label")
 	}
 	a.changePoster(first, true)
@@ -209,7 +209,7 @@ func TestPosterDragAndUndo(t *testing.T) {
 func TestPosterHitClippingAndUnknownTop(t *testing.T) {
 	token, _ := newPosterKey().identify("sm9", testAccount, nil)
 	box := commentBox{Start: 0, End: 4000, Width: 100, Height: 18, Y: 12}
-	d := danmakuOverlay{source: []danmakuCue{{poster: token}, {}}, Overlay: danmaku.Overlay{Width: 300, Height: 200, Last: 500,
+	d := danmakuOverlay{posters: posterByRow{token, ""}, cues: []danmakuCue{{}, {Row: 1}}, Overlay: danmaku.Overlay{Width: 300, Height: 200, Last: 500,
 		Active: []drawnComment{{Box: box}}}}
 	if d.posterAt(275, 15) != token || d.posterAt(300, 15) != "" || d.posterAt(240, 15) != "" || d.posterAt(275, 30) != "" {
 		t.Fatal("incorrect hit region at the right clip edge")
@@ -229,7 +229,7 @@ func TestPosterHitThroughBlankSpace(t *testing.T) {
 	second, _ := newPosterKey().identify("sm9", testAnonymous, nil)
 	top := drawnComment{Body: "A　　　B\n\nMMMMM", Index: 1, FontSize: 26, Style: commentStyle{Position: topComment}}
 	top.Width, top.Height = ui.MeasureTextExtent(top.Body, danmaku.Font(top.FontSize), 0, false)
-	d := danmakuOverlay{source: []danmakuCue{{poster: first}, {poster: second}}, Overlay: danmaku.Overlay{Width: 640, Height: 360, Active: []drawnComment{
+	d := danmakuOverlay{posters: posterByRow{first, second}, cues: []danmakuCue{{}, {Row: 1}}, Overlay: danmaku.Overlay{Width: 640, Height: 360, Active: []drawnComment{
 		{Box: top.Box, Body: "MMMMM", Style: top.Style},
 		top,
 	}}}

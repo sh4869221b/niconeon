@@ -160,7 +160,7 @@ func TestLocalCommentsFilterAtDelivery(t *testing.T) {
 	a.filters.rules = testFilters(t, "^予告")
 	second()
 	matched := waitFor(t, updates)
-	a.posters.entries = []posterToken{p.allCues[0].poster}
+	a.posters.entries = []posterToken{p.posters.forCue(p.allCues[0])}
 	matched()
 	stale()
 	if len(p.allCues) != 4 || len(p.textCues) != 3 || len(p.cues) != 1 || p.cues[0].Body != "THIRD" {

@@ -212,7 +212,7 @@ func TestCommentDensitySourcesAndLateReplies(t *testing.T) {
 	check("コメントを照合中")
 	waitFor(t, updates)()
 	check("0:04～0:05　コメント 0 件")
-	p.filterPosters([]posterToken{p.allCues[0].poster})
+	p.filterPosters([]posterToken{p.posters.forCue(p.allCues[0])})
 	check("フィルター後のコメント 0 件")
 	a.filters.rules = nil
 	p.filterText(a)

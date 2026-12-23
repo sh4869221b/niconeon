@@ -56,7 +56,7 @@ func TestPosterEditorAndPlayback(t *testing.T) {
 	commit()
 	view.Frame()
 	editor.Frame()
-	if !editor.HasText("NGユーザーを登録しました。") || editor.HasText("SECOND") || !editor.HasText("NG非表示 2 件") || len(a.posters.entries) != 1 || a.posters.undo != full[0].poster ||
+	if !editor.HasText("NGユーザーを登録しました。") || editor.HasText("SECOND") || !editor.HasText("NG非表示 2 件") || len(a.posters.entries) != 1 || a.posters.undo != p.posters.forCue(full[0]) ||
 		!slices.Equal(p.cues, full[2:]) || !slices.Equal(p.allCues, full) || len(p.danmaku.Active) != 0 {
 		t.Fatal("the edit did not filter exactly one poster on the paused picture")
 	}
@@ -168,5 +168,46 @@ func TestPosterPartialHiddenDoesNotFallback(t *testing.T) {
 	if !view.HasText("コメント 1 件") || !view.HasText("NG非表示 1 件") || hasMenuItem(t, view, "再取得") ||
 		len(p.cues) != 0 || len(p.allCues) != 1 || p.savedNotice != "" || a.cache.queue != nil {
 		t.Fatal("treated filtered live data as a failure or authoritative zero")
+	}
+}
+
+func TestPosterRowsSurviveFilterUndoAndHistory(t *testing.T) {
+	rows := []timedComment{
+		{Body: " ", poster: "skip"},
+		{Body: "same", VposMs: 1000, Commands: []string{"ue"}, poster: "fixed"},
+		{Body: "same", VposMs: 1000, poster: "moving"},
+		{Body: "same", VposMs: 1000, poster: "other"},
+	}
+	p := playback{}
+	for round := 0; round < 2; round++ {
+		p.clearComments()
+		p.allCues, p.bodies, p.posters = prepareComments(rows)
+		p.textCues = p.allCues
+		original := slices.Clone(p.allCues)
+		for _, blocked := range [][]posterToken{nil, {"moving"}, nil} {
+			p.filterPosters(blocked)
+			d := &p.danmaku
+			d.syncSource(p.cues)
+			rev := d.Prewarm.Revision
+			d.syncSource(p.cues)
+			if &d.cues[0] != &p.cues[0] || d.Prewarm.Revision != rev || !slices.Equal(original, p.allCues) {
+				t.Fatal("copied or mutated immutable input")
+			}
+			var got []posterToken
+			for _, c := range d.cues {
+				got = append(got, d.posters.forCue(c))
+			}
+			want := []posterToken{"moving", "other", "fixed"}
+			if len(blocked) != 0 {
+				want = want[1:]
+			}
+			if round == 1 {
+				want = append([]posterToken{"history"}, want...)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatal(round, got, want)
+			}
+		}
+		rows = append([]timedComment{{Body: "earlier", poster: "history"}}, rows...)
 	}
 }

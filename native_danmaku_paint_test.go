@@ -54,7 +54,7 @@ func TestDanmakuHeldLayoutsExpireWithLabels(t *testing.T) {
 func TestDanmakuBurstGrowsForAdmittedLabelsOnly(t *testing.T) {
 	cues := make([]danmakuCue, 200)
 	for i := range cues {
-		cues[i] = danmakuCue{Cue: cueData{Body: "123弾", Start: int64(i), End: int64(i + 70)}}
+		cues[i] = danmakuCue{Body: "123弾", Start: int64(i), End: int64(i + 70)}
 	}
 	var d danmakuOverlay
 	hint := d.reserveBurst(cues, 99)

@@ -23,10 +23,10 @@ func (p *playback) filterPosters(entries []posterToken) {
 	if p.textCues == nil {
 		return // local file, pending request or text filter, or demo
 	}
-	p.danmaku = danmakuOverlay{}
+	p.danmaku = danmakuOverlay{posters: p.posters}
 	p.density = commentDensity{}
 	p.cues = p.textCues
-	if len(entries) == 0 {
+	if len(entries) == 0 || len(p.posters) == 0 {
 		return
 	}
 	blocked := make(map[posterToken]bool, len(entries))
@@ -36,7 +36,7 @@ func (p *playback) filterPosters(entries []posterToken) {
 		}
 	}
 	p.cues = slices.DeleteFunc(slices.Clone(p.textCues), func(c danmakuCue) bool {
-		return blocked[c.poster]
+		return blocked[p.posters.forCue(c)]
 	})
 }
 

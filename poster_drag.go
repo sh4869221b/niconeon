@@ -19,7 +19,7 @@ func (d *danmakuOverlay) posterAt(x, y float32) posterToken {
 	for i := len(d.Active) - 1; i >= 0; i-- {
 		item := &d.Active[i]
 		if y >= item.Y && y < item.Y+item.Height && item.Hit(item.Bounds(canvas, d.Last), x, y) {
-			return d.source[item.Index].poster
+			return d.posters.forCue(d.cues[item.Index])
 		}
 	}
 	return ""

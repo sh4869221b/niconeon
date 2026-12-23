@@ -142,7 +142,7 @@ func TestTextFiltersIgnoreStaleResultsAndPreservePosterUndo(t *testing.T) {
 	a.changeTextFilter(1, "^予告[0-9]+$", false)
 	waitFor(t, updates)()
 	match := waitFor(t, updates)
-	token := p.allCues[0].poster
+	token := p.posters.forCue(p.allCues[0])
 	a.changePoster(token, true)
 	waitFor(t, updates)()
 	match()
