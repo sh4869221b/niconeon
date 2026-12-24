@@ -154,6 +154,11 @@ func (p *playback) loadComments(a *application) {
 // All ID-based entry points select the source here, including manual IDs and retry.
 // A mode change invalidates the job even on an offline → online round trip
 // for the same ID. Workers never consult mutable player or settings state.
+// acceptsLookup is the owner-thread commit gate for a completed request.
+func (p *playback) acceptsLookup(a *application, job *commentJob, id string, offline bool) bool {
+	return !a.closed && a.current == p && p.pending == job && p.id == id && a.settings.values.Offline == offline
+}
+
 func (p *playback) lookupID(a *application, localFallback bool) {
 	login, goal := a.past.login, a.settings.values.PastCommentGoal
 	automatic := p.autoFetch && (login == nil || login.startup || login.fetch != nil && login.checking == nil)
@@ -183,7 +188,7 @@ func (p *playback) lookupID(a *application, localFallback bool) {
 		post(func() {
 			// A decoder can pump queued UI updates during shutdown, after
 			// the save queue closes but before the current file is released.
-			if a.closed || a.current != p || p.pending != job || p.id != id || a.settings.values.Offline != offline {
+			if !p.acceptsLookup(a, job, id, offline) {
 				return
 			}
 			p.pending = nil
