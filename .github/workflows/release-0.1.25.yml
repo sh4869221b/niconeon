@@ -1,0 +1,147 @@
+name: Publish verified Niconeon v0.1.25 and check the public Windows ZIPs
+on:
+  push:
+    branches: ['release/verify-0.1.25-51561847410']
+permissions: {}
+jobs:
+  publish:
+    if: github.repository_id == '1496335049' && github.ref == 'refs/heads/release/verify-0.1.25-51561847410' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check the main workflow, attach its exact ZIPs and verify before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: sh4869221b/niconeon
+          source: 9b3723deb8d24b27a42277713578a2205491f18f
+          outer: e48f4cf1c3537744ab666f01705ff5497f56f89caa3614489fbb9073dd15a3ec
+          inner: 2fcffff79bcef6ef3fee344f3f2227e4b4ed8ae50319b30ff5626a0549c3c10c
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          api="repos/$GH_REPO"
+          tag=v0.1.25
+          fixed=NiconeonMyGo-win-x64.zip
+          named=NiconeonMyGo-0.1.25-win-x64.zip
+          check_target() {
+            test "$(gh api "$api/branches/main" --jq .commit.sha)" = "$source"
+            test "$(gh api "$api/releases/latest" --jq .tag_name)" = v0.1.24
+            gh api "$api/git/matching-refs/tags/$tag" | jq -e 'length == 0'
+          }
+          check_target
+          gh api "$api/releases?per_page=100" --paginate --slurp | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
+          test "$(gh api "$api/contents/VERSION?ref=$source" --jq .content | base64 --decode | tr -d '\r')" = 0.1.25
+          gh api "$api/contents/go.mod?ref=$source" --jq .content | base64 --decode > module.txt
+          grep -Fx 'require github.com/sh4869221b/niconico-mygo-shared v0.3.4' module.txt
+          if grep -Eq '^[[:space:]]*replace[[:space:]]' module.txt; then exit 1; fi
+          gh api "$api/actions/runs/51561847410" | jq -e --arg sha "$source" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push" and
+            .conclusion == "success" and .run_attempt == 1 and .path == ".github/workflows/windows.yml"'
+          gh api "$api/actions/runs/51561847410/jobs" | jq -e '.jobs | length == 12 and all(.[]; .conclusion == "success")'
+          gh api "$api/actions/artifacts/17758302831" | jq -e --arg sha "$source" --arg digest "sha256:$outer" '
+            .workflow_run.id == 51561847410 and .workflow_run.head_sha == $sha and
+            .name == "NiconeonMyGo-win-x64" and .digest == $digest and .expired == false'
+          gh api "$api/actions/artifacts/17758302831/zip" > ci.zip
+          echo "$outer  ci.zip" | sha256sum --check --strict -
+          unzip -p ci.zip "$fixed" > "$fixed"
+          echo "$inner  $fixed" | sha256sum --check --strict -
+          test "$(unzip -p ci.zip SHA256SUMS.txt | tr -d '\r')" = "$inner  $fixed"
+          test "$(unzip -p "$fixed" SOURCE.txt | tr -d '\r')" = "$source"
+          unzip -p "$fixed" NiconeonMyGo.exe > player.exe
+          test -s player.exe
+          echo "5b6562c7c0c77f9aac71449f98fdededad6cee8cefe618bb6fd8279f4d36fbd6  player.exe" | sha256sum --check --strict -
+          cp "$fixed" "$named"
+          sha256sum "$named" "$fixed" > SHA256SUMS.txt
+          printf '%s  %s\n%s  %s\n' "$inner" "$named" "$inner" "$fixed" | cmp - SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## 弾幕を描く処理の負荷を軽減
+
+          [共有ライブラリ v0.3.4](https://github.com/sh4869221b/niconico-mygo-shared/releases/tag/v0.3.4) の字形検索と配置用メモリの再利用を取り込みました。同時に入るコメントの準備済み寸法も活用します。
+
+          Intel N150 の Windows 実機で 720 コメント、960×540、各 1,536 フレームを交互に 10 組測定しました。共有 v0.3.3 から候補への描画時間の中央値は通常 132.594 → 125.485 µs、異なる文字列 238.027 → 226.185 µs、長文 276.246 → 258.870 µs でした。これは動画と GPU を除いた描画ベンチマークです。1080p60 実再生の CPU 使用率は別計測です。
+
+          [画質検証・制限事項](https://github.com/sh4869221b/niconico-mygo-shared/pull/65) に初回の画像差と再試験を記録しています。停止中の 0 秒シークで映像が先頭でも確認位置が約 33 ms になる既存事象は未解決です。
+
+          ## Windows x64 配布物
+
+          NiconeonMyGo-0.1.25-win-x64.zip と NiconeonMyGo-win-x64.zip は同じ未署名の Windows x64 版です。片方の ZIP と SHA256SUMS.txt を取得して照合してください。Windows 11 ARM64 は x64 エミュレーションを使用します。
+
+          [前の公開版からの変更](https://github.com/sh4869221b/niconeon/compare/v0.1.24...v0.1.25)
+
+          ZIP SHA-256 は `2fcffff79bcef6ef3fee344f3f2227e4b4ed8ae50319b30ff5626a0549c3c10c`、ソースは `9b3723deb8d24b27a42277713578a2205491f18f` です。[Windows CI の結果](https://github.com/sh4869221b/niconeon/actions/runs/51561847410)
+          NOTES
+          jq -n --arg tag "$tag" --arg source "$source" --rawfile body notes.md '
+            {tag_name:$tag,target_commitish:$source,name:"Niconeon MyGo v0.1.25",draft:true,prerelease:false,body:$body}' > draft.json
+          check_target
+          draft=$(gh api --method POST "$api/releases" --input draft.json --jq .id)
+          echo "Created draft $draft for $source"
+          gh api "$api/releases/$draft" | jq -e --arg sha "$source" '
+            .draft and .prerelease == false and .tag_name == "v0.1.25" and
+            .target_commitish == $sha and .assets == []'
+          test "$(gh release view "$tag" --json apiUrl --jq .apiUrl)" = "https://api.github.com/$api/releases/$draft"
+          gh release upload "$tag" "$named" "$fixed" SHA256SUMS.txt
+          gh api "$api/releases/$draft" > assets.json
+          jq -e --arg sha "$source" '.draft and .target_commitish == $sha and .tag_name == "v0.1.25" and (.assets | length) == 3' assets.json
+          for file in "$named" "$fixed" SHA256SUMS.txt; do
+            id=$(jq -er --arg name "$file" '.assets[] | select(.name==$name and .state=="uploaded") | .id' assets.json)
+            gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > "check-$file"
+            cmp "$file" "check-$file"
+            sha256sum "$file"
+          done
+          check_target
+          gh api --method PATCH "$api/releases/$draft" -F draft=false -f make_latest=true --jq .html_url
+          test "$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)" = "$source"
+          gh api "$api/releases/tags/$tag" | jq -e --argjson id "$draft" '.id==$id and .draft==false and .prerelease==false and (.assets | length)==3'
+  public:
+    needs: publish
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {suite: startup, image: windows-latest}
+          - {suite: startup, image: windows-11-arm}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 9b3723deb8d24b27a42277713578a2205491f18f
+      - name: Download the public ZIPs and verify the release manifest and executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne '9b3723deb8d24b27a42277713578a2205491f18f' -or (Get-Content VERSION) -cne '0.1.25') { throw 'Wrong source' }
+          $base = 'https://github.com/sh4869221b/niconeon/releases/download/v0.1.25'
+          New-Item -ItemType Directory dist | Out-Null
+          $fixed = 'NiconeonMyGo-win-x64.zip'
+          $named = 'NiconeonMyGo-0.1.25-win-x64.zip'
+          foreach ($name in $fixed,$named,'SHA256SUMS.txt') {
+            curl.exe -q --fail --silent --show-error --location --retry 3 --retry-all-errors --proto '=https' --max-time 60 -o "dist/$name" "$base/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $zipHash = '2fcffff79bcef6ef3fee344f3f2227e4b4ed8ae50319b30ff5626a0549c3c10c'
+          $expectedSum = "$zipHash  $named`n$zipHash  $fixed`n"
+          $sumHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($expectedSum)))
+          if ((Get-FileHash dist/SHA256SUMS.txt).Hash -ne $sumHash) { throw 'Wrong manifest' }
+          foreach ($name in $fixed,$named) {
+            if ((Get-FileHash "dist/$name").Hash -ne '2fcffff79bcef6ef3fee344f3f2227e4b4ed8ae50319b30ff5626a0549c3c10c') { throw 'Unexpected release ZIP' }
+          }
+          Expand-Archive -Path "dist/$named" -DestinationPath dist/check
+          if ((Get-Content dist/check/SOURCE.txt) -cne '9b3723deb8d24b27a42277713578a2205491f18f') { throw 'Unexpected source' }
+          if ((Get-Item dist/check/NiconeonMyGo.exe).Length -eq 0) { throw 'Empty EXE' }
+          Write-Host "Public ZIP $((Get-FileHash dist/$fixed).Hash) / EXE $((Get-FileHash dist/check/NiconeonMyGo.exe).Hash) / $env:RUNNER_ARCH"
+      - if: matrix.suite == 'startup' && matrix.image == 'windows-latest'
+        name: Launch downloaded player and check settings persistence after restart
+        run: ./tools/settings-smoke.ps1
+      - if: matrix.suite == 'startup'
+        name: Test first playback through command line and file dialog
+        run: |
+          ./tools/startup-probe.ps1 -Passes 1 6>&1 | Tee-Object -Variable log
+          if ($log -match '"result":"recovered"') { throw 'Initial playback failed' }
