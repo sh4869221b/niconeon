@@ -18,6 +18,10 @@ New-Item -ItemType Directory -Path dist -Force | Out-Null
 $tags = 'mygo_noinspector'
 $shared = 'github.com/sh4869221b/niconico-mygo-shared'
 $engine = "$shared/mygo"
+$expected = go list -mod=readonly -m -json $shared | ConvertFrom-Json
+if ($LASTEXITCODE -or $expected.Replace -or !$expected.Sum -or $expected.Version -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+    throw 'Expected a pinned shared module with a checksum'
+}
 $modules = go list -mod=readonly -m all
 if ($LASTEXITCODE -or ($modules -match ' => |^github\.com/(egoist/mygo|sh4869221b/niconico-desktop-mygo)(/| )') -or
     !($modules -cmatch ('^' + [regex]::Escape($shared) + ' v[0-9]+\.[0-9]+\.[0-9]+$'))) {
@@ -37,6 +41,13 @@ go test -mod=readonly -trimpath -buildvcs=false -tags "$tags,niconeon_production
 if ($LASTEXITCODE) { throw 'MyGo production check failed' }
 go build -mod=readonly -trimpath -buildvcs=false -tags $tags -ldflags $flags -o "$staging/NiconeonMyGo.exe" .
 if ($LASTEXITCODE) { throw "Windows build failed" }
+$info = go version -m -json "$staging/NiconeonMyGo.exe" | ConvertFrom-Json
+if ($LASTEXITCODE -or ($info.Deps | Where-Object { $_.Replace })) { throw 'Unexpected build dependency replacement' }
+$dependency = @($info.Deps | Where-Object { $_.Path -ceq $shared })
+if ($dependency.Count -ne 1 -or $dependency[0].Version -cne $expected.Version -or $dependency[0].Sum -cne $expected.Sum) {
+    throw 'Packaged executable does not use the pinned shared module'
+}
+Write-Output "Packaged shared module: $($dependency[0].Version) $($dependency[0].Sum)"
 if ((Get-AuthenticodeSignature -LiteralPath "$staging/NiconeonMyGo.exe").Status -ne 'NotSigned') {
     throw 'The package information expects an unsigned EXE'
 }
