@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/xml"
-	"image"
 	"net/http"
 	"os"
 	"regexp"
@@ -12,6 +10,7 @@ import (
 
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
+	thumbnailcheck "github.com/sh4869221b/niconico-mygo-shared/thumbnail"
 )
 
 const thumbnailLimit = 1 << 20
@@ -24,9 +23,8 @@ type thumbnailSource struct {
 }
 
 func decodeThumbnail(data []byte) *ui.Bitmap {
-	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || (kind != "jpeg" && kind != "png" && kind != "webp") ||
-		cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 2048 || cfg.Height > 2048 || cfg.Width*cfg.Height > 2<<20 {
+	limits := thumbnailcheck.Limits{MaxDimension: 2048, MaxPixels: 2 << 20, Formats: []string{"jpeg", "png", "webp"}}
+	if !limits.Validate(data) {
 		return nil
 	}
 	// One bitmap covers every preset through 200% scaling. Changing
