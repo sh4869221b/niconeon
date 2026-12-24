@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -185,103 +184,6 @@ func (a *application) openFrom(paths []string, route playbackRoute) {
 		a.discardCandidate()
 		a.failedOpen(route, time.Now(), issueInput)
 		a.message = "動画を 1 本だけ選んでください"
-	}
-}
-
-func (a *application) open(path string, route playbackRoute) {
-	if a.closed || a.panel.recycle != nil {
-		return
-	}
-	// Even a rejected selection supersedes an earlier, still loading file.
-	a.discardCandidate()
-	start := time.Now()
-	source, err := openLocalVideo(path)
-	if err != nil {
-		code := issueInput
-		if errors.Is(err, errUnreadable) {
-			code = issueRead
-		}
-		a.failedOpen(route, start, code)
-		a.message = err.Error()
-		return
-	}
-	stream, err := a.openVideo(source.Name())
-	if err != nil {
-		source.Close()
-		a.failedOpen(route, start, mediaIssue(err))
-		a.message = "Windows の動画再生機能で開けませんでした"
-		return
-	}
-	p := a.replace(stream, source.Name(), route == routeDemo)
-	p.source, p.opened, p.route = source, start, route
-}
-
-func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) *playback {
-	a.lastFailure = playbackSample{}
-	p := &playback{file: filepath.Base(path), stream: stream, demo: demo, opened: time.Now()}
-	if filepath.IsAbs(path) {
-		p.folder = filepath.Dir(path)
-	}
-	if rate := a.settings.values.rate(); rate != stream.Rate() {
-		p.pendingRate = rate
-	}
-	if demo {
-		p.route = routeDemo
-		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
-	} else {
-		id, conflict := fileVideoID(p.file)
-		p.id, p.draft = id, id
-		if conflict {
-			p.notice = "動画IDが複数あるため、動画のみ再生します"
-		} else if id == "" {
-			p.notice = "ID なし・ローカル再生"
-		}
-		// Derive just one sibling from the validated absolute video path.
-		// Don't open it until the candidate becomes the active player.
-		ext := filepath.Ext(path)
-		if !conflict && p.file != ext && a.files.open != nil && filepath.IsAbs(path) {
-			p.sidecar = strings.TrimSuffix(path, ext) + ".comments.json"
-		}
-		p.autoFetch = id != "" || p.sidecar != ""
-	}
-	stream.PrepareStart(0)
-	if a.current != nil && a.current.stream != nil && !stream.Ready() {
-		stream.Pause()
-		stream.SetMuted(true)
-		a.candidate, a.message = p, ""
-		return p
-	}
-	a.activate(p)
-	return p
-}
-
-func (a *application) discardCandidate() {
-	if a.candidate != nil {
-		a.candidate.close()
-		a.candidate = nil
-	}
-}
-
-func (a *application) activate(p *playback) {
-	if a.current != nil {
-		a.current.close()
-	}
-	// A candidate stays hidden through its prepared still. Read the latest
-	// preference here, including any toggle made while it was loading.
-	p.visible = !a.settings.values.DanmakuHidden
-	a.current, a.message, a.title = p, "", ""
-	a.lastFailure = playbackSample{}
-	if w := a.comments; w != nil {
-		w.registered = false
-		a.posters.message = ""
-		a.invalidateCommentWindow()
-	}
-	a.applyAudio(p.stream)
-	// Only the active movie may open its local sibling. Start the existing
-	// asynchronous read now so an early reply can overlap video preparation.
-	// A missing file leaves the ID lookup to drawComments after readiness.
-	if p.visible && p.autoFetch && p.sidecar != "" && p.stream.Err() == nil && (!p.stream.Ready() || p.stream.Preparing()) {
-		p.readCommentFile(a, p.sidecar, true)
 	}
 }
 

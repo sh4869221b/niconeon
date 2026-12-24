@@ -11,6 +11,33 @@ func (a *application) leaveAutoFullScreen() {
 	}
 }
 
+type playbackVisibilityEvent uint8
+
+const (
+	playbackVisibilityUnchanged playbackVisibilityEvent = iota
+	playbackVisibilityStarted
+	playbackVisibilityEnded
+	playbackVisibilityFailed
+)
+
+// Classify a decoder snapshot without the window or panel. Session ownership
+// survives pause and buffer stalls; an ended session is reported once.
+func nextPlaybackVisibility(session, failed, ready, ended, playing, buffering bool) (playbackVisibilityEvent, bool) {
+	if failed {
+		return playbackVisibilityFailed, session
+	}
+	if !ready {
+		return playbackVisibilityUnchanged, session
+	}
+	if ended && session {
+		return playbackVisibilityEnded, false
+	}
+	if !ended && playing && !buffering && !session {
+		return playbackVisibilityStarted, true
+	}
+	return playbackVisibilityUnchanged, session
+}
+
 // Observe only the active decoder after Video has processed this frame.
 // Preparing a candidate, pausing and resuming are not new starts.
 func (a *application) updatePlaybackVisibility(c *ui.Context) {
@@ -18,29 +45,23 @@ func (a *application) updatePlaybackVisibility(c *ui.Context) {
 	if p == nil || a.closed {
 		return
 	}
-	if p.failure != "" {
+	ready := p.ready()
+	var ended, playing, buffering bool
+	if ready && p.failure == "" {
+		ended, playing, buffering = p.stream.Ended(), p.stream.Playing(), p.stream.Buffering()
+	}
+	event, session := nextPlaybackVisibility(p.playingSession, p.failure != "", ready, ended, playing, buffering)
+	p.playingSession = session
+	prefs := a.settings.values
+	switch event {
+	case playbackVisibilityFailed:
 		a.leaveAutoFullScreen()
-		return
-	}
-	if !p.ready() {
-		return
-	}
-	s, prefs := p.stream, a.settings.values
-	switch {
-	case s.Ended():
-		if !p.playingSession {
-			return
-		}
-		p.playingSession = false
+	case playbackVisibilityEnded:
 		a.leaveAutoFullScreen()
 		if prefs.OpenPanelOnEnd && !p.seekToEnd && a.candidate == nil && !a.fullScreen() && !a.panel.open {
 			a.toggleFilePanel(c)
 		}
-	case s.Playing() && !s.Buffering():
-		if p.playingSession {
-			return
-		}
-		p.playingSession = true
+	case playbackVisibilityStarted:
 		if a.autoFullScreen && !prefs.AutoFullScreen {
 			a.leaveAutoFullScreen()
 		}
