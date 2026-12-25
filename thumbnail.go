@@ -83,7 +83,7 @@ func (s thumbnailSource) save(ctx context.Context, id string, data []byte) {
 // The guest client sends no cookies and refuses redirects. Only the public
 // identifier goes into the request, never a file path or a watch session.
 func (s thumbnailSource) get(ctx context.Context, target string, limit int64) []byte {
-	res, err := (commentSource{transport: s.transport}).request(ctx, target, nil)
+	res, err := openGuestResponse(ctx, s.transport, target, nil)
 	if err != nil {
 		return nil
 	}
@@ -100,6 +100,28 @@ func (s thumbnailSource) get(ctx context.Context, target string, limit int64) []
 
 var thumbnailKey = regexp.MustCompile(`^[0-9]+(?:\.[A-Za-z0-9_-]+)*$`)
 
+func publicThumbnailURL(id string, meta []byte) string {
+	if !mediafile.ValidID(id) {
+		return ""
+	}
+	var info struct {
+		Status string `xml:"status,attr"`
+		ID     string `xml:"thumb>video_id"`
+		URL    string `xml:"thumb>thumbnail_url"`
+	}
+	if xml.Unmarshal(meta, &info) != nil || info.Status != "ok" || info.ID != id {
+		return ""
+	}
+	// Accept only the public CDN directory for this video, with an
+	// optional revision suffix. Never follow an arbitrary metadata URL.
+	prefix := "https://nicovideo.cdn.nimg.jp/thumbnails/" + id[2:] + "/"
+	key, ok := strings.CutPrefix(info.URL, prefix)
+	if !ok || !thumbnailKey.MatchString(key) {
+		return ""
+	}
+	return prefix + key
+}
+
 func (s thumbnailSource) load(ctx context.Context, id string, offline bool) *ui.Bitmap {
 	if !mediafile.ValidID(id) || ctx.Err() != nil || s.current != nil && !s.current() {
 		return nil
@@ -107,23 +129,12 @@ func (s thumbnailSource) load(ctx context.Context, id string, offline bool) *ui.
 	if img := s.cached(id); img != nil || offline || ctx.Err() != nil {
 		return img
 	}
-	var info struct {
-		Status string `xml:"status,attr"`
-		ID     string `xml:"thumb>video_id"`
-		URL    string `xml:"thumb>thumbnail_url"`
-	}
 	meta := s.get(ctx, "https://ext.nicovideo.jp/api/getthumbinfo/"+id, 128<<10)
-	if xml.Unmarshal(meta, &info) != nil || info.Status != "ok" || info.ID != id {
+	target := publicThumbnailURL(id, meta)
+	if target == "" {
 		return nil
 	}
-	// Accept only the public CDN directory for this video, with an
-	// optional revision suffix. Never follow an arbitrary metadata URL.
-	prefix := "https://nicovideo.cdn.nimg.jp/thumbnails/" + id[2:] + "/"
-	key, ok := strings.CutPrefix(info.URL, prefix)
-	if !ok || !thumbnailKey.MatchString(key) {
-		return nil
-	}
-	data := s.get(ctx, prefix+key, thumbnailLimit)
+	data := s.get(ctx, target, thumbnailLimit)
 	img := decodeThumbnail(data)
 	if img != nil && ctx.Err() == nil {
 		s.save(ctx, id, data)
