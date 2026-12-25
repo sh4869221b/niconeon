@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/transfer"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
@@ -155,7 +156,7 @@ func drawPackageInfo(c *ui.Context) {
 		ui.Divider(c)
 		ui.Text(c, "ローカル再生").Bold().FontSize(18)
 		ui.Text(c, playbackBackend).Wrap()
-		ui.Text(c, "選択できる形式\u3000"+strings.ToUpper(strings.Join(videoExtensions, " / "))).Wrap()
+		ui.Text(c, "選択できる形式\u3000"+strings.ToUpper(strings.Join(mediafile.Extensions(), " / "))).Wrap()
 		ui.Text(c, "基準は H.264 / AAC の MP4 です。再生可否は Windows のデコーダーに依存します。").Wrap()
 	})
 }

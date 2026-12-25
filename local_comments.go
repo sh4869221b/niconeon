@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 )
 
@@ -45,7 +46,7 @@ func (s commentFileSource) read(ctx context.Context, path, videoID string) ([]ti
 	if s.open == nil || !strings.EqualFold(filepath.Ext(path), ".json") {
 		return nil, false, errCommentFilePath
 	}
-	id, conflict := fileVideoID(path)
+	id, conflict := mediafile.VideoID(path)
 	if conflict || videoID != "" && id != "" && id != videoID {
 		return nil, false, errCommentFileID
 	}
@@ -149,7 +150,7 @@ func decodeCommentFile(ctx context.Context, data []byte, videoID, fileID string,
 			return errCommentFileFormat
 		}
 		if id := strings.ToLower(strings.TrimSpace(c.VideoID)); id != "" {
-			if !validID.MatchString(id) {
+			if !mediafile.ValidID(id) {
 				return errCommentFileFormat
 			}
 			if fileID != "" && fileID != id || videoID != "" && videoID != id {

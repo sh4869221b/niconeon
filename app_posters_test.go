@@ -181,7 +181,7 @@ func TestPosterRowsSurviveFilterUndoAndHistory(t *testing.T) {
 	p := playback{}
 	for round := 0; round < 2; round++ {
 		p.clearComments()
-		p.allCues, p.bodies, p.posters = prepareComments(rows)
+		p.preparedComments = prepareComments(rows)
 		p.textCues = p.allCues
 		original := slices.Clone(p.allCues)
 		for _, blocked := range [][]posterToken{nil, {"moving"}, nil} {

@@ -2,100 +2,16 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
-	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui/video"
 	media "github.com/sh4869221b/niconico-mygo-shared/playback"
 )
-
-const appName = "NiconeonMyGo"
-
-type application struct {
-	win                *mygo.Window
-	current, candidate *playback
-	closed, picking    bool
-	message, title     string
-	settings           appSettings
-	cache              appCommentCache
-	past               pastComments
-	files              commentFileSource
-	posters            appPosters
-	filters            appTextFilters
-	preferences        *settingsWindow
-	comments           *commentWindow
-	about              *aboutWindow
-	shortcuts          *shortcutWindow
-	lastFailure        playbackSample
-	systemInfo         func() diagnosticSystem
-	panel              filePanel
-	menuButton         ui.Handle
-	fullScreenButton   ui.Handle
-	autoFullScreen     bool
-	clock              localClock
-	demoPath           string
-	volume             float64
-	muted              bool
-	reduceMotion       bool
-	openVideo          func(string) (*ui.VideoPlayer, error)
-	fetch              fetchComments
-	post               func(func())
-}
-
-func newApplication() *application {
-	values := defaultSettings()
-	return &application{
-		settings: appSettings{values: values}, volume: values.volume(),
-		openVideo: video.Open, fetch: commentSource{}.fetch,
-		panel: filePanel{width: defaultPanelWidth},
-		past:  pastComments{loadLogin: (*mygo.Page).LoadURL},
-	}
-}
-
-func (a *application) start(args []string) {
-	if exe, err := os.Executable(); err == nil {
-		sample := filepath.Join(filepath.Dir(exe), "sync.mp4")
-		if info, err := os.Stat(sample); err == nil && info.Mode().IsRegular() {
-			a.demoPath = sample
-		}
-	}
-	a.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: appName, Width: 1060, Height: 720, MinWidth: 640, MinHeight: 400,
-		Content: ui.View(a.draw),
-	})
-	setAppIcon(a.win)
-	// Publish worker results on the player thread. A separate window
-	// showing the same comments needs a frame even while paused.
-	a.post = func(update func()) {
-		a.win.Update(func() {
-			update()
-			a.invalidateCommentWindow()
-		})
-	}
-	a.guardLogout()
-	a.win.OnClosed(a.close)
-	a.win.OnFileDrop(a.fileDropped)
-	a.restorePastLogin()
-	switch {
-	case len(args) == 0:
-	case len(args) == 1 && args[0] == "--demo":
-		a.open(a.demoPath, routeDemo)
-	case len(args) == 2 && args[0] == "--demo":
-		a.open(args[1], routeDemo)
-	default:
-		a.openFrom(args, routeStartup)
-	}
-	if a.panel.open {
-		a.showPanelFolder()
-	}
-	a.win.Invalidate()
-}
 
 func (a *application) fileDropped(ev *mygo.FileDropEvent) {
 	// Media Foundation can dispatch an OLE drop while closing a failed
@@ -108,34 +24,9 @@ func (a *application) fileDropped(ev *mygo.FileDropEvent) {
 	})
 }
 
-func (a *application) close() {
-	if a.closed {
-		return
-	}
-	a.finishPanelSave()
-	a.closed = true
-	a.endPastLogin(nil)
-	a.panel.cancel()
-	if b := a.panel.recycle; b != nil && b.cancel != nil {
-		b.cancel()
-	}
-	a.preferences, a.comments, a.about, a.shortcuts = nil, nil, nil, nil
-	if a.cache.queue != nil {
-		close(a.cache.queue)
-	}
-	if a.settings.queue != nil {
-		close(a.settings.queue)
-	}
-	a.discardCandidate()
-	if a.current != nil {
-		a.current.close()
-		a.current = nil
-	}
-}
-
 func (a *application) choose() {
 	start := time.Now()
-	a.pickFile("動画を開く", mygo.FileFilter{Name: "動画ファイル", Extensions: videoExtensions}, func(paths []string, err error) {
+	a.pickFile("動画を開く", mygo.FileFilter{Name: "動画ファイル", Extensions: mediafile.Extensions()}, func(paths []string, err error) {
 		if err != nil {
 			a.discardCandidate()
 			a.failedOpen(routePicker, start, issuePicker)
@@ -229,54 +120,11 @@ func (a *application) setOffline(offline bool) {
 	a.saveSettings(a.settings.values)
 }
 
-// Video advances the native decoder even when hidden. drawPlayer will submit
-// the first decoded picture for Present. Keep the candidate paused and muted
-// until the frame after that acknowledgement. Late decoder wakes only request
-// a redraw, so they can never commit an earlier selection.
-func (a *application) prepareSwitch(c *ui.Context, p *playback) {
-	s := p.stream
-	ui.Video(c, s).Hidden(true)
-	if failure := a.startFailure(c, p); failure != "" {
-		a.discardCandidate()
-		a.message = failure
-		return
-	}
-	p.applyPendingRate()
-	if !s.Ready() || s.Preparing() {
-		return
-	}
-	a.candidate = nil
-	a.activate(p)
-	s.Play()
-}
-
 func (a *application) setTitle(state string) {
 	if a.win != nil && a.title != state {
 		a.title = state
 		a.win.SetTitle(a.current.file + "  ・  " + state + "  |  " + appName)
 	}
-}
-
-func (a *application) startFailure(c *ui.Context, p *playback) string {
-	if err := p.stream.Err(); err != nil {
-		code := mediaIssue(err)
-		a.lastFailure = p.sample(a.candidate == p, code)
-		if code == issueAudio {
-			return "音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）"
-		}
-		return "動画を再生できません。ファイルの破損や対応形式を確認してください。"
-	}
-	if !p.stream.Ready() || p.stream.Preparing() {
-		if p.stream.Ended() {
-			a.lastFailure = p.sample(a.candidate == p, issueNoFrame)
-			return "動画の最初のフレームを読み取れません"
-		}
-		if p.startExpired(c) {
-			a.lastFailure = p.sample(a.candidate == p, issueTimeout)
-			return "動画の準備がタイムアウトしました。別の動画を開いてください。"
-		}
-	}
-	return ""
 }
 
 func (a *application) draw(c *ui.Context) {
@@ -389,17 +237,16 @@ func (a *application) setFullScreen(on bool) {
 	a.win.Update(func() { a.win.SetFullScreen(on) })
 }
 
-func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel bool) {
+// Use a single media sample for the picture, density graph and clock.
+// A switch preview still controls the active movie, with its graph hidden.
+type playbackFrame struct {
+	at, duration time.Duration
+	previewing   bool
+}
+
+func (a *application) presentPlayback(c *ui.Context, p *playback) (playbackFrame, bool) {
+	a.checkCurrent(c, p)
 	s := p.stream
-	if p.failure == "" {
-		p.failure = a.startFailure(c, p)
-		if p.failure != "" {
-			p.cancel()
-			p.closeStream()
-			p.cues, p.allCues, p.danmaku = nil, nil, danmakuOverlay{}
-			a.invalidateCommentWindow()
-		}
-	}
 	// A completely covered image is culled by D3D11 and never gets a
 	// Present. Use the normal video slot for the prepared still, without
 	// painting the previous video's comments over it.
@@ -408,13 +255,13 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 	if previewing {
 		a.candidate.drawVideo(c)
 		if p.failure != "" {
-			return
+			return playbackFrame{}, false
 		}
 		at = s.Position()
 	} else if p.failure != "" {
 		a.setTitle("再生エラー")
 		a.drawPlayerStatus(c, p.failure)
-		return
+		return playbackFrame{}, false
 	} else {
 		// A new file or comment request replaces the overlay. Use the
 		// current preference even on the first frame after a reply.
@@ -425,12 +272,12 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 	if s.Err() != nil {
 		// Release the failed player before submitting another picture.
 		c.Invalidate()
-		return
+		return playbackFrame{}, false
 	}
 	if !s.Ready() || s.Preparing() {
 		a.setTitle("準備中")
 		a.drawPlayerStatus(c, "動画を準備中…")
-		return
+		return playbackFrame{}, false
 	}
 	switch {
 	case s.Ended():
@@ -440,7 +287,40 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 	default:
 		a.setTitle("一時停止")
 	}
-	duration := s.Duration()
+	return playbackFrame{at: at, duration: s.Duration(), previewing: previewing}, true
+}
+
+func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel bool) {
+	frame, ok := a.presentPlayback(c, p)
+	if !ok {
+		return
+	}
+	a.drawTransport(c, p, frame, showPanel)
+	s := p.stream
+	if p.rateNotice != "" {
+		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()
+	}
+	a.drawComments(c, p)
+	if !menuOpen && a.panel.recycle == nil && !c.FocusTakesText() && !a.panel.region.FocusWithin(c) {
+		if playerToggleShortcut(c, ui.KeySpace) {
+			p.toggle()
+			c.Invalidate()
+		}
+		if playerToggleShortcut(c, ui.KeyM) {
+			a.toggleMute(s)
+			c.Invalidate()
+		}
+	}
+	if !c.WindowActive() {
+		p.scrub.Cancel()
+	} else if seconds, released := p.scrub.Commit(); released && frame.duration > 0 {
+		p.seek(time.Duration(seconds * float64(time.Second)))
+		c.Invalidate()
+	}
+}
+
+func (a *application) drawTransport(c *ui.Context, p *playback, frame playbackFrame, showPanel bool) {
+	s, at, duration := p.stream, frame.at, frame.duration
 	ui.Row(c).FillWidth().Padding(5, 12, 3, 12).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 		// Keep play, track and elapsed time together. Prefer a long track
 		// for pointer seeking, letting this group shrink in a split pane.
@@ -457,7 +337,7 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 				p.toggle()
 				c.Invalidate()
 			}
-			showDensity := !previewing && !a.settings.values.CommentDensityHidden
+			showDensity := !frame.previewing && !a.settings.values.CommentDensityHidden
 			// Keep enough track for the density graph even without a split.
 			const minSeek = 96
 			if target, changed := p.drawSeekSlider(c, at, duration, s.Preparing(), showDensity, minSeek); changed {
@@ -491,42 +371,6 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 		// Wrap the whole group below the seek bar and clock in a narrow pane.
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(drawControls)
 	})
-	if p.rateNotice != "" {
-		ui.Text(c, p.rateNotice).Role(ui.RoleStatus).Padding(2, 12).Wrap()
-	}
-	a.drawComments(c, p)
-	if !menuOpen && a.panel.recycle == nil && !c.FocusTakesText() && !a.panel.region.FocusWithin(c) {
-		if playerToggleShortcut(c, ui.KeySpace) {
-			p.toggle()
-			c.Invalidate()
-		}
-		if playerToggleShortcut(c, ui.KeyM) {
-			a.toggleMute(s)
-			c.Invalidate()
-		}
-	}
-	if !c.WindowActive() {
-		p.scrub.Cancel()
-	} else if seconds, released := p.scrub.Commit(); released && duration > 0 {
-		p.seek(time.Duration(seconds * float64(time.Second)))
-		c.Invalidate()
-	}
-}
-
-func (a *application) toggleMute(s *ui.VideoPlayer) {
-	a.muted = !a.muted
-	a.applyAudio(s)
-}
-
-// MyGo holds muted videos still when Windows animation effects are off.
-// For a user-started movie silence only the output in that mode. Always
-// apply the new mute before raising the volume, or zero it before unmuting.
-func (a *application) applyAudio(s *ui.VideoPlayer) {
-	if a.muted && a.reduceMotion {
-		s.SetVolume(0).SetMuted(false)
-	} else {
-		s.SetMuted(a.muted).SetVolume(a.volume)
-	}
 }
 
 func (a *application) drawPlayerStatus(c *ui.Context, notice string) {

@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"unicode/utf8"
 	"unsafe"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 )
 
 const profileOption = "--profile-dir"
@@ -53,7 +56,7 @@ func profileArgs(args []string) (dir string, rest []string, err error) {
 		if len(files) > 0 && files[0] == "--demo" {
 			files = files[1:]
 		}
-		if len(files) > 1 || len(files) == 1 && !videoExtension(files[0]) {
+		if len(files) > 1 || len(files) == 1 && !mediafile.Supported(files[0]) {
 			return "", nil, errProfileArgs
 		}
 	}
@@ -152,25 +155,21 @@ func prepareProfile(dir string) error {
 // Both stores first publish a synced temporary file with a hard link.
 // Test those operations without creating or replacing any user document.
 func probeProfileDir(dir string) error {
-	f, err := os.CreateTemp(dir, ".profile-*.tmp")
+	root, err := profilefs.Open(dir, false)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	if _, err = f.WriteString("1"); err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
+	defer root.Close()
+	tmp, err := profilefs.Stage(root, []byte("1"))
 	if err != nil {
 		return err
 	}
-	link := f.Name() + ".link"
-	if err := os.Link(f.Name(), link); err != nil {
+	defer root.Remove(tmp)
+	link := tmp + ".link"
+	if err := profilefs.Publish(root, tmp, link, true); err != nil {
 		return err
 	}
-	return os.Remove(link)
+	return root.Remove(link)
 }
 
 // Lstat alone cannot distinguish a regular file from a hard link to
@@ -200,7 +199,7 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 	if dir == "" {
 		a.loadSettings()
 		dir, _ = os.UserCacheDir()
-		a.configureComments(commentCache(dir), func() bool { return true })
+		a.configureProfileStores(dir, func() bool { return true })
 		return rest, nil
 	}
 	if err := prepareProfile(dir); err != nil {
@@ -253,15 +252,19 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 		}
 		return store.save(values)
 	}, values)
-	a.configureComments(commentCache(dir), current)
+	a.configureProfileStores(dir, current)
 	return rest, nil
 }
 
+func (a *application) configureProfileStores(dir string, current func() bool) {
+	a.panel.loadState(dir)
+	a.panel.thumbnails.source = thumbnailSource{base: dir, current: current, allowed: singleProfileFile}
+	a.loadTextFilters(dir)
+	a.configureComments(commentCache(dir), current)
+}
+
 func (a *application) configureComments(cache commentCache, current func() bool) {
-	a.panel.loadState(cache)
-	a.panel.thumbnails.source = thumbnailSource{base: cache, current: current, allowed: singleProfileFile}
-	a.loadTextFilters(cache)
-	store, users, err := openPosterStore(cache)
+	store, users, err := openPosterStore(string(cache))
 	access := cacheAccess{allowed: singleProfileFile}
 	if err != nil {
 		a.posters.notice = posterLoadNotice

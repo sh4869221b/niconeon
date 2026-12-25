@@ -7,17 +7,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
 const columnSample = "20240229übsm987654321üb星空制作部üb架空の空 Part 12üb1：07：25.mp4"
 
 func TestSplitFileName(t *testing.T) {
-	want := fileFields{"架空の空 Part 12", "星空制作部", "1：07：25", "20240229", "sm987654321"}
-	if f, ok := splitFileName(columnSample); !ok || f != want {
+	want := mediafile.Fields{Title: "架空の空 Part 12", Author: "星空制作部", Duration: "1：07：25", Date: "20240229", ID: "sm987654321"}
+	if f, ok := mediafile.Parse(columnSample); !ok || f != want {
 		t.Fatalf("fields %+v", f)
 	}
-	if f, ok := splitFileName("20241231übnm12üb架空の投稿者übA.Büb0:09.MOV"); !ok || f.title != "A.B" || f.duration != "0:09" {
+	if f, ok := mediafile.Parse("20241231übnm12üb架空の投稿者übA.Büb0:09.MOV"); !ok || f.Title != "A.B" || f.Duration != "0:09" {
 		t.Fatalf("fields %+v", f)
 	}
 	for _, pair := range [][2]string{
@@ -26,7 +27,7 @@ func TestSplitFileName(t *testing.T) {
 		{"1：07：25", "1：60：00"}, {"1：07：25", "3:6"}, {"1：07：25", "12:60"}, {"1：07：25", ""}, {"mp4", "txt"}, {"üb", "ub"},
 	} {
 		name := strings.Replace(columnSample, pair[0], pair[1], 1)
-		if f, ok := splitFileName(name); ok {
+		if f, ok := mediafile.Parse(name); ok {
 			t.Errorf("split ambiguous %q: %+v", name, f)
 		}
 	}
@@ -38,14 +39,14 @@ func TestWindowsFileFields(t *testing.T) {
 	for _, sep := range []string{"｜", "|", "│", "∣", "￨", "¦", "üb", " ｜ ", "　｜　"} {
 		for _, duration := range []string{"7", "59", "4-02", "14-58", "1-04-02", "0:03", "1：05：00"} {
 			name := strings.Join([]string{"20240301", "sm987654321", "星空制作部", "雲の旅 Part 12", duration}, sep) + ".mp4"
-			want := fileFields{"雲の旅 Part 12", "星空制作部", duration, "20240301", "sm987654321"}
-			if f, ok := splitFileName(name); !ok || f != want {
+			want := mediafile.Fields{Title: "雲の旅 Part 12", Author: "星空制作部", Duration: duration, Date: "20240301", ID: "sm987654321"}
+			if f, ok := mediafile.Parse(name); !ok || f != want {
 				t.Errorf("%q: got %+v, want %+v", name, f, want)
 			}
 		}
 	}
 	for _, bad := range []string{"60", "1200", "-4", "4-2", "60-00", "1-60-00", "1-00-60", "1-00：02", "12分", "4--02"} {
-		if f, ok := splitFileName(strings.Replace(windowsColumnSample, "4-02", bad, 1)); ok {
+		if f, ok := mediafile.Parse(strings.Replace(windowsColumnSample, "4-02", bad, 1)); ok {
 			t.Errorf("invalid duration %q accepted: %+v", bad, f)
 		}
 	}
@@ -59,11 +60,11 @@ func TestWindowsFileFields(t *testing.T) {
 		"20240301｜sm0｜海｜山｜7.mp4",
 		"20240301｜sm123｜海｜山｜7.mp4.bak",
 	} {
-		if f, ok := splitFileName(name); ok {
+		if f, ok := mediafile.Parse(name); ok {
 			t.Errorf("ambiguous or invalid %q accepted: %+v", name, f)
 		}
 	}
-	if f, ok := splitFileName("20240301｜sm123｜海｜空│山-旅｜7.mp4"); !ok || f.title != "空│山-旅" {
+	if f, ok := mediafile.Parse("20240301｜sm123｜海｜空│山-旅｜7.mp4"); !ok || f.Title != "空│山-旅" {
 		t.Fatalf("different punctuation in title: %+v", f)
 	}
 }
@@ -72,8 +73,8 @@ func TestFullwidthTitleDelimiters(t *testing.T) {
 	for _, title := range []string{"空｜山", "｜空｜", "空 ｜ 山｜海", "空｜12-43", "空｜｜海"} {
 		for _, duration := range []string{"12-43", "1-12-43"} {
 			name := strings.Join([]string{"20240301", "sm123", "架空の投稿者", title, duration}, " ｜ ") + ".mp4"
-			want := fileFields{title, "架空の投稿者", duration, "20240301", "sm123"}
-			if f, ok := splitFileName(name); !ok || f != want {
+			want := mediafile.Fields{Title: title, Author: "架空の投稿者", Duration: duration, Date: "20240301", ID: "sm123"}
+			if f, ok := mediafile.Parse(name); !ok || f != want {
 				t.Errorf("%q: got %+v, want %+v", name, f, want)
 			}
 		}
@@ -249,11 +250,11 @@ func TestFileColumnDrag(t *testing.T) {
 			}
 			return r
 		}
-		labels := fieldHeaders.ordered()
-		fields, _ := splitFileName(b.rows[0].name)
+		labels := orderedColumns(fieldHeaders)
+		fields, _ := mediafile.Parse(b.rows[0].name)
 		check := func() {
 			t.Helper()
-			for i, field := range fields.ordered() {
+			for i, field := range orderedColumns(fields) {
 				h, r := bounds(labels[i].text), bounds(field.text)
 				if h.X-r.X > 1 || r.X-h.X > 1 || h.W-r.W > 1 || r.W-h.W > 1 {
 					t.Fatalf("%gx: %s heading %+v row %+v", scale, field.text, h, r)

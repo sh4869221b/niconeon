@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 )
 
 func TestDetectID(t *testing.T) {
@@ -14,8 +16,8 @@ func TestDetectID(t *testing.T) {
 		"sm001.mp4": "", "sm0.mov": "", "nm123456789012345678901.mp4": "", "sm1sm2.mp4": "",
 		"sm.9.mp4": "", "lv123.mp4": "", "ſm123.mp4": "", "sm９.mp4": "",
 	} {
-		if got := detectID(name); got != want {
-			t.Errorf("detectID(%q) = %q, want %q", name, got, want)
+		if got, _ := mediafile.VideoID(name); got != want {
+			t.Errorf("VideoID(%q) = %q, want %q", name, got, want)
 		}
 	}
 }

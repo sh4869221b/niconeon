@@ -15,6 +15,42 @@ type commentHistory struct {
 	period, message string
 }
 
+// A guest response can start an automatic history update only for the
+// login and goal that selected it. Manual ID edits do not opt in.
+type historyPlan struct {
+	login *pastLogin
+	goal  int
+}
+
+func (p *playback) planHistory(a *application) historyPlan {
+	login := a.past.login
+	if !p.autoFetch || login != nil && !login.startup && (login.fetch == nil || login.checking != nil) {
+		return historyPlan{}
+	}
+	return historyPlan{login, a.settings.values.PastCommentGoal}
+}
+
+func (plan historyPlan) resume(a *application, p *playback, job *commentJob) {
+	if plan.goal == 0 || plan.login != a.past.login || plan.goal != a.settings.values.PastCommentGoal {
+		return
+	}
+	login := plan.login
+	if login == nil || !login.startup || login.fetch != nil {
+		p.startHistory(a, automaticHistory)
+		return
+	}
+	// Guest comments are already visible. Wait for startup verification
+	// without another lookup or poll. A replacement invalidates the token.
+	id := p.id
+	p.history.restore = job
+	login.afterRestore = func() {
+		if !a.closed && a.current == p && p.id == id && p.history.restore == job && plan.goal == a.settings.values.PastCommentGoal {
+			p.history.restore = nil
+			p.startHistory(a, automaticHistory)
+		}
+	}
+}
+
 type historyAction uint8
 
 const (
@@ -113,9 +149,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 	job := &commentJob{history: true, past: action == automaticHistory, cancel: func() {
 		cancel()
 		// Synchronize only with the final link or rename, like offline mode.
-		session.mu.Lock()
-		session.stopped = true
-		session.mu.Unlock()
+		session.stop()
 	}}
 	p.pending = job
 	go func() {
@@ -126,7 +160,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 		if action == automaticHistory {
 			past.progress = func(message string) {
 				post(func() {
-					if !a.closed && a.current == p && p.pending == job && p.id == id {
+					if p.ownsCommentJob(a, job, id) {
 						p.history.message = message
 					}
 				})
@@ -138,16 +172,14 @@ func (p *playback) startHistory(a *application, action historyAction) {
 		if ctx.Err() != nil {
 			return
 		}
-		var cues []danmakuCue
-		var bodies []string
-		var posters posterByRow
+		var prepared preparedComments
 		var period string
 		if err == nil {
-			cues, bodies, posters = prepareComments(rows)
+			prepared = prepareComments(rows)
 			period = historyRange(rows)
 		}
 		post(func() {
-			if a.closed || a.current != p || p.pending != job || p.id != id {
+			if !p.ownsCommentJob(a, job, id) {
 				return
 			}
 			p.pending = nil
@@ -179,8 +211,7 @@ func (p *playback) startHistory(a *application, action historyAction) {
 				p.history.message = fmt.Sprintf("新規 %d 件を追加", added)
 			}
 			p.notice = fmt.Sprintf("コメント履歴 %d 件", len(rows))
-			p.allCues, p.bodies, p.posters = cues, bodies, posters
-			p.filterText(a)
+			p.installComments(a, prepared)
 		})
 	}()
 }

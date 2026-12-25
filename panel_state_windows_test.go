@@ -23,7 +23,7 @@ func panelSession(t *testing.T, base string) (*application, <-chan func()) {
 	updates := make(chan func(), 16)
 	a.post = func(f func()) { updates <- f }
 	a.panel.openDir = openLocalFolder
-	a.panel.loadState(commentCache(base))
+	a.panel.loadState(base)
 	if a.panel.memory.notice != "" {
 		t.Fatal(a.panel.memory.notice)
 	}
@@ -431,7 +431,7 @@ func TestPanelRejectDamagedState(t *testing.T) {
 		path := filepath.Join(base, appName, "file-panel.json")
 		writeSettingsFixture(t, path, body)
 		a := newApplication()
-		a.panel.loadState(commentCache(base))
+		a.panel.loadState(base)
 		v := ui.NewTester(a.draw, 1060, 720)
 		if !v.HasText(panelLoadNotice) || !v.HasText("動画を開く") || a.panel.open ||
 			a.panel.width != defaultPanelWidth || a.panel.memory.save != nil {

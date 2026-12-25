@@ -55,7 +55,7 @@ func TestWindowsTextFilterProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared := newApplication()
-	shared.loadTextFilters(local)
+	shared.loadTextFilters(string(local))
 	if shared.filters.save != nil || shared.filters.notice == "" || again.filters.save(testFilters(t, "更新")) == nil {
 		t.Fatal("accepted a shared settings file")
 	}
@@ -83,7 +83,7 @@ func TestWindowsTextFilterInvalidDocument(t *testing.T) {
 	} {
 		writeSettingsFixture(t, path, raw)
 		a := newApplication()
-		a.configureComments(base, func() bool { return true })
+		a.configureProfileStores(string(base), func() bool { return true })
 		if a.filters.save != nil || len(a.filters.rules) != 0 || !strings.HasPrefix(a.filters.notice, filterLoadNotice) ||
 			a.posters.save == nil || a.cache.load == nil || string(readPosterFixture(t, path)) != raw {
 			t.Fatal("invalid document was partially applied, overwritten, or disabled another store")

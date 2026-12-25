@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 	"image"
 	"image/color"
@@ -44,7 +45,7 @@ func TestThumbnailID(t *testing.T) {
 		"本編 [SM9].mp4": "sm9", "別名 [sm9] sm9.mp4": "sm9", "sm9 so10.mov": "", "名前のみ.mp4": "", "xsm9.mp4": "",
 		columnSample: "sm987654321", strings.Replace(columnSample, "の空", "の空 [sm9]", 1): "",
 	} {
-		if got := thumbnailID(name); got != want {
+		if got := mediafile.ThumbnailID(name); got != want {
 			t.Errorf("%s: %s", name, got)
 		}
 	}
@@ -54,7 +55,7 @@ func TestThumbnailCache(t *testing.T) {
 	base := t.TempDir()
 	data := testThumbnail(t, 224)
 	var calls int
-	s := thumbnailSource{base: commentCache(base), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	s := thumbnailSource{base: base, transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.Method != "GET" {
 			t.Fatal("not a public GET")
@@ -107,7 +108,7 @@ func TestThumbnailReject(t *testing.T) {
 		}
 	}
 	for _, body := range []string{"broken", testThumbnail(t, 2049), strings.Repeat("x", thumbnailLimit+1)} {
-		s := thumbnailSource{base: commentCache(t.TempDir()), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		s := thumbnailSource{base: t.TempDir(), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 			if r.URL.String() == target {
 				return response(200, body), nil
 			}
@@ -116,7 +117,7 @@ func TestThumbnailReject(t *testing.T) {
 		if s.load(t.Context(), "sm9", false) != nil {
 			t.Fatal("accepted invalid image")
 		}
-		if _, err := os.Stat(filepath.Join(string(s.base), appName)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(s.base, appName)); !os.IsNotExist(err) {
 			t.Fatal("cached broken data")
 		}
 	}
@@ -128,7 +129,7 @@ func TestFilePanelThumbnails(t *testing.T) {
 	data := testThumbnail(t, 64)
 	thumbs := &b.thumbnails
 	var calls atomic.Int32
-	thumbs.source = thumbnailSource{base: commentCache(t.TempDir()), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	thumbs.source = thumbnailSource{base: t.TempDir(), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		switch r.URL.String() {
 		case thumbAPI + "sm9":
@@ -164,7 +165,7 @@ func TestFilePanelThumbnails(t *testing.T) {
 			t.Fatalf("IDs %v rows %d calls %d selected %d", thumbs.byID, len(thumbs.byRow), calls.Load(), b.list.selected.Len())
 		}
 		for row, item := range thumbs.byRow {
-			if (item.bitmap != nil) != (thumbnailID(row.name) == "sm9") {
+			if (item.bitmap != nil) != (mediafile.ThumbnailID(row.name) == "sm9") {
 				t.Fatalf("misbound thumbnail %s", row.name)
 			}
 		}
@@ -211,7 +212,7 @@ func TestThumbnailCancellation(t *testing.T) {
 		first, last := b.list.state.Visible()
 		visible := map[string]bool{}
 		for _, row := range b.rows[first : last+1] {
-			visible[thumbAPI+thumbnailID(row.name)] = true
+			visible[thumbAPI+mediafile.ThumbnailID(row.name)] = true
 		}
 		if len(thumbs.byID) != len(visible) || len(visible) >= len(names) || thumbs.active != thumbnailWorkers {
 			t.Fatalf("visible %d..%d, workers %d, IDs %d", first, last, thumbs.active, len(thumbs.byID))

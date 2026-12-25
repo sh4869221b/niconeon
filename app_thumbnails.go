@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
@@ -40,22 +41,6 @@ func (t *panelThumbnails) stop() {
 	// Even a cancelled worker occupies a slot until its callback runs.
 }
 
-func thumbnailID(name string) string {
-	id, conflict := fileVideoID(name)
-	if conflict {
-		return ""
-	}
-	// The template's separator ends with an ASCII letter. Only use
-	// the embedded ID for an unambiguous, fully validated template.
-	if fields, ok := splitFileName(name); ok {
-		if id != "" && fields.id != id {
-			return ""
-		}
-		return fields.id
-	}
-	return id
-}
-
 // ListState.Visible excludes virtual rows built only for measurement or
 // overscan. Folder snapshots are immutable, including across a reorder.
 func (t *panelThumbnails) show(rows []folderEntry, offline bool, post func(func())) {
@@ -74,7 +59,7 @@ func (t *panelThumbnails) show(rows []folderEntry, offline bool, post func(func(
 			if !entry.video() {
 				continue
 			}
-			id := thumbnailID(entry.name)
+			id := mediafile.ThumbnailID(entry.name)
 			if id == "" {
 				continue
 			}

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 	thumbnailcheck "github.com/sh4869221b/niconico-mygo-shared/thumbnail"
@@ -16,7 +18,7 @@ import (
 const thumbnailLimit = 1 << 20
 
 type thumbnailSource struct {
-	base      commentCache
+	base      string
 	current   func() bool
 	allowed   func(*os.File) bool
 	transport http.RoundTripper
@@ -34,7 +36,7 @@ func decodeThumbnail(data []byte) *ui.Bitmap {
 }
 
 func (s thumbnailSource) cached(id string) *ui.Bitmap {
-	root, err := s.base.openDirs(false, appName, "thumbnails")
+	root, err := profilefs.Open(s.base, false, appName, "thumbnails")
 	if err != nil {
 		return nil
 	}
@@ -63,25 +65,25 @@ func (s thumbnailSource) save(ctx context.Context, id string, data []byte) {
 	if s.current != nil && !s.current() {
 		return
 	}
-	root, err := s.base.openDirs(true, appName, "thumbnails")
+	root, err := profilefs.Open(s.base, true, appName, "thumbnails")
 	if err != nil {
 		return
 	}
 	defer root.Close()
-	tmp, err := stageProfileFile(root, data)
+	tmp, err := profilefs.Stage(root, data)
 	if err != nil {
 		return
 	}
 	defer root.Remove(tmp)
 	if ctx.Err() == nil {
-		_ = root.Rename(tmp, id+".img")
+		_ = profilefs.Publish(root, tmp, id+".img", false)
 	}
 }
 
 // The guest client sends no cookies and refuses redirects. Only the public
 // identifier goes into the request, never a file path or a watch session.
 func (s thumbnailSource) get(ctx context.Context, target string, limit int64) []byte {
-	res, err := (commentSource{transport: s.transport}).request(ctx, target, nil)
+	res, err := openGuestResponse(ctx, s.transport, target, nil)
 	if err != nil {
 		return nil
 	}
@@ -98,30 +100,41 @@ func (s thumbnailSource) get(ctx context.Context, target string, limit int64) []
 
 var thumbnailKey = regexp.MustCompile(`^[0-9]+(?:\.[A-Za-z0-9_-]+)*$`)
 
-func (s thumbnailSource) load(ctx context.Context, id string, offline bool) *ui.Bitmap {
-	if !validID.MatchString(id) || ctx.Err() != nil || s.current != nil && !s.current() {
-		return nil
-	}
-	if img := s.cached(id); img != nil || offline || ctx.Err() != nil {
-		return img
+func publicThumbnailURL(id string, meta []byte) string {
+	if !mediafile.ValidID(id) {
+		return ""
 	}
 	var info struct {
 		Status string `xml:"status,attr"`
 		ID     string `xml:"thumb>video_id"`
 		URL    string `xml:"thumb>thumbnail_url"`
 	}
-	meta := s.get(ctx, "https://ext.nicovideo.jp/api/getthumbinfo/"+id, 128<<10)
 	if xml.Unmarshal(meta, &info) != nil || info.Status != "ok" || info.ID != id {
-		return nil
+		return ""
 	}
 	// Accept only the public CDN directory for this video, with an
 	// optional revision suffix. Never follow an arbitrary metadata URL.
 	prefix := "https://nicovideo.cdn.nimg.jp/thumbnails/" + id[2:] + "/"
 	key, ok := strings.CutPrefix(info.URL, prefix)
 	if !ok || !thumbnailKey.MatchString(key) {
+		return ""
+	}
+	return prefix + key
+}
+
+func (s thumbnailSource) load(ctx context.Context, id string, offline bool) *ui.Bitmap {
+	if !mediafile.ValidID(id) || ctx.Err() != nil || s.current != nil && !s.current() {
 		return nil
 	}
-	data := s.get(ctx, prefix+key, thumbnailLimit)
+	if img := s.cached(id); img != nil || offline || ctx.Err() != nil {
+		return img
+	}
+	meta := s.get(ctx, "https://ext.nicovideo.jp/api/getthumbinfo/"+id, 128<<10)
+	target := publicThumbnailURL(id, meta)
+	if target == "" {
+		return nil
+	}
+	data := s.get(ctx, target, thumbnailLimit)
 	img := decodeThumbnail(data)
 	if img != nil && ctx.Err() == nil {
 		s.save(ctx, id, data)

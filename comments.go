@@ -8,22 +8,17 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/comment"
 )
 
-// Adapted from Niconico Desktop MyGo's guest watch and comment requests.
-// This client has no cookie jar, media session or redirect path.
-const (
-	watchHome           = "https://www.nicovideo.jp/"
-	streamResponseLimit = comment.ResponseLimit
-)
+const streamResponseLimit = comment.ResponseLimit
 
 var (
 	errInvalidStreamJSON = errors.New("コメント情報の形式が正しくありません")
@@ -61,67 +56,25 @@ type commentSource struct {
 	key       posterKey
 }
 
-func (s commentSource) request(ctx context.Context, target string, payload any) (*http.Response, error) {
-	method := http.MethodGet
-	var body io.Reader
-	if payload != nil {
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return nil, errInvalidStreamJSON
-		}
-		method, body = http.MethodPost, bytes.NewReader(raw)
+// Keep the player notices and the invalid-document classification specific
+// to comments. Thumbnail requests share just the guest HTTP policy.
+func (s commentSource) open(ctx context.Context, target string, payload []byte) (*http.Response, error) {
+	res, err := openGuestResponse(ctx, s.transport, target, payload)
+	if status, ok := err.(guestStatusError); ok {
+		return nil, fmt.Errorf("コメントを取得できませんでした（%s）", status)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
+	if errors.Is(err, errInvalidGuestExchange) {
 		return nil, errInvalidStreamJSON
 	}
-	req.Header.Set("Accept", "*/*")
-	req.Header.Set("Accept-Language", "ja-JP,ja;q=0.9")
-	req.Header.Set("X-Niconico-Language", "ja-jp")
-	req.Header.Set("X-Frontend-ID", "6")
-	req.Header.Set("X-Frontend-Version", "0")
-	req.Header.Set("Referer", watchHome)
-	req.Header.Set("Origin", "https://www.nicovideo.jp")
-	req.Header.Set("User-Agent", "NiconeonMyGo/local-player")
-	if body != nil {
-		req.Header.Set("Content-Type", "text/plain;charset=UTF-8")
-		req.Header.Set("X-Client-Os-Type", "others")
-	}
-	client := &http.Client{
-		Transport:     s.transport,
-		Timeout:       15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, context.Canceled) {
-			return nil, context.Canceled
-		}
-		return nil, errors.New("ニコニコと通信できませんでした")
-	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		return nil, fmt.Errorf("コメントを取得できませんでした（HTTP %d）", res.StatusCode)
-	}
-	if res.Header.Get("Content-Range") != "" {
-		res.Body.Close()
-		return nil, errInvalidStreamJSON
-	}
-	return res, nil
+	return res, err
 }
 
 func (s commentSource) watch(ctx context.Context, id string) (watchData, error) {
-	if !validID.MatchString(id) {
+	if !mediafile.ValidID(id) {
 		return watchData{}, errInvalidID
 	}
 	q := url.Values{"actionTrackId": {"AAAAAAAAAA_" + strconv.FormatInt(time.Now().UnixMilli(), 10)}}
-	res, err := s.request(ctx, watchHome+"api/watch/v3_guest/"+id+"?"+q.Encode(), nil)
+	res, err := s.open(ctx, watchHome+"api/watch/v3_guest/"+id+"?"+q.Encode(), nil)
 	if err != nil {
 		return watchData{}, err
 	}
@@ -197,7 +150,11 @@ func (s commentSource) fetch(ctx context.Context, id string) (fetchedComments, e
 	if ctx.Err() != nil {
 		return fetchedComments{}, ctx.Err()
 	}
-	res, err := s.request(ctx, u.String(), payload)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fetchedComments{}, errInvalidStreamJSON
+	}
+	res, err := s.open(ctx, u.String(), raw)
 	if err != nil {
 		return fetchedComments{}, err
 	}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 )
 
 //go:embed past_page.js
@@ -15,7 +17,7 @@ var pastPageScript string
 type pastEval func(context.Context, string) (any, error)
 
 func (eval pastEval) request(ctx context.Context, id string, before int64, key posterKey) (fetchedComments, error) {
-	if id != "" && (!validID.MatchString(id) || before <= 0) {
+	if id != "" && (!mediafile.ValidID(id) || before <= 0) {
 		return fetchedComments{}, errInvalidID
 	}
 	if err := ctx.Err(); err != nil {

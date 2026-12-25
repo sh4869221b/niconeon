@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
-	"sync"
 	"time"
 )
-
-const cacheSaveNotice = "（コメントを保存できませんでした）"
 
 // A fast retry must not resurrect older comments while a newer snapshot
 // (including a successful zero) of the same ID is being published.
@@ -50,8 +47,8 @@ type commentLookup struct {
 
 // Only a complete online result may supply a new snapshot. A network
 // timeout can still use the cache, but cancellation invalidates both paths.
-func (r commentReader) lookup(ctx context.Context, id string, offline bool, fetch fetchComments) commentLookup {
-	if offline {
+func (r commentReader) lookup(ctx context.Context, id string, cacheOnly bool, fetch fetchComments) commentLookup {
+	if cacheOnly {
 		rows, err := r.read(ctx, id)
 		return commentLookup{rows: rows, err: err}
 	}
@@ -79,21 +76,6 @@ func (r commentReader) lookup(ctx context.Context, id string, offline bool, fetc
 	return commentLookup{rows: result.rows, snapshot: snapshot}
 }
 
-// Accepted saves normally drain even across video changes and shutdown.
-// Entering offline mode retires the entire previous online session, even
-// if the user immediately goes online again. Only the final link/rename
-// contends with the toggle, never encoding, file sync or lock retries.
-type commentWrites struct {
-	mu      sync.Mutex
-	stopped bool
-}
-
-func (s *commentWrites) active() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.stopped
-}
-
 // Only the UI may enqueue a completed, still-current guest request. Slow
 // storage must not hold up playback, or retain unbounded response data.
 type appCommentCache struct {
@@ -108,9 +90,7 @@ type appCommentCache struct {
 
 func (w *appCommentCache) stopWrites() {
 	if s := w.session; s != nil {
-		s.mu.Lock()
-		s.stopped = true
-		s.mu.Unlock()
+		s.stop()
 		w.session = nil
 		clear(w.writing)
 	}
@@ -121,10 +101,9 @@ func (w *appCommentCache) reader(id string) commentReader {
 	return commentReader{w.load, w.writing[id]}
 }
 
-func (w *appCommentCache) enqueue(s commentSnapshot, p *playback, job *commentJob, post func(func())) {
-	if w.save == nil {
-		return
-	}
+// enqueue reports immediate queue saturation to the caller. For an accepted
+// save, failed runs on the writer goroutine only while the session is active.
+func (w *appCommentCache) enqueue(s commentSnapshot, failed func()) bool {
 	if w.queue == nil {
 		w.writing = make(map[string]<-chan struct{})
 		w.queue = make(chan func(), 2)
@@ -136,7 +115,6 @@ func (w *appCommentCache) enqueue(s commentSnapshot, p *playback, job *commentJo
 			}
 		}()
 	}
-	p.saving = job
 	if w.session == nil {
 		w.session = &commentWrites{}
 	}
@@ -151,11 +129,7 @@ func (w *appCommentCache) enqueue(s commentSnapshot, p *playback, job *commentJo
 		err := w.save(s, session)
 		close(written)
 		if err != nil && session.active() {
-			post(func() {
-				if p.saving == job {
-					p.notice += cacheSaveNotice
-				}
-			})
+			failed()
 		}
 	}:
 		// Keep only outstanding writes plus this one, bounded by the queue.
@@ -167,8 +141,9 @@ func (w *appCommentCache) enqueue(s commentSnapshot, p *playback, job *commentJo
 			}
 		}
 		w.writing[s.id] = written
+		return true
 	default:
-		p.notice += cacheSaveNotice
+		return false
 	}
 }
 

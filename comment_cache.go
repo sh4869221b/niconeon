@@ -3,18 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
+	"sync"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/commenttext"
 )
@@ -104,7 +103,7 @@ func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
 }
 
 func (s commentSnapshot) encodeFor(key posterKey, history bool) ([]byte, error) {
-	if !validID.MatchString(s.id) || s.fetchedAt.Unix() <= 0 || s.fetchedAt.After(time.Now()) ||
+	if !mediafile.ValidID(s.id) || s.fetchedAt.Unix() <= 0 || s.fetchedAt.After(time.Now()) ||
 		s.rows == nil || len(s.rows) > nativeCommentLimit {
 		return nil, errInvalidCommentCache
 	}
@@ -209,45 +208,10 @@ type cacheAccess struct {
 }
 
 func (base commentCache) open(id string, create bool) (*os.Root, error) {
-	if !validID.MatchString(id) {
+	if !mediafile.ValidID(id) {
 		return nil, errInvalidID
 	}
-	return base.openDirs(create, appName, "comments")
-}
-
-func (base commentCache) openDirs(create bool, dirs ...string) (*os.Root, error) {
-	path := string(base)
-	if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") ||
-		strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
-		return nil, os.ErrInvalid
-	}
-	root, err := os.OpenRoot(path)
-	if err != nil {
-		return nil, err
-	}
-	for _, dir := range dirs {
-		if create {
-			if err := root.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-				root.Close()
-				return nil, err
-			}
-		}
-		info, err := root.Lstat(dir)
-		if err != nil || !info.IsDir() {
-			root.Close()
-			if err == nil {
-				err = os.ErrInvalid
-			}
-			return nil, err
-		}
-		next, err := root.OpenRoot(dir)
-		root.Close()
-		if err != nil {
-			return nil, err
-		}
-		root = next
-	}
-	return root, nil
+	return profilefs.Open(string(base), create, appName, "comments")
 }
 
 func (base commentCache) load(id string) (commentSnapshot, error) {
@@ -300,36 +264,34 @@ func readCommentCache(root *os.Root, id string, access cacheAccess) (commentSnap
 	return decodeCacheFor(id, data, access.key, access.history)
 }
 
-func openCommentCacheLock(root *os.Root, name string) (*os.File, error) {
-	flags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
-	if runtime.GOOS == "windows" {
-		// Go 1.27 supports this on Root.OpenFile (TestRootOpenFileDeleteOnClose).
-		// The kernel can release the lock even if the process is terminated.
-		const fileFlagDeleteOnClose = 0x04000000
-		flags |= fileFlagDeleteOnClose
-	}
-	return root.OpenFile(name, flags, 0600)
+// Accepted saves normally drain even across video changes and shutdown.
+// Entering offline mode retires the entire previous online session, even
+// if the user immediately goes online again. Only the final link/rename
+// contends with the toggle, never encoding, file sync or lock retries.
+type commentWrites struct {
+	mu      sync.Mutex
+	stopped bool
 }
 
-// Stage in the destination directory and sync before publication.
-func stageProfileFile(root *os.Root, data []byte) (string, error) {
-	tmp := "." + rand.Text() + ".tmp"
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return "", err
+func (s *commentWrites) active() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.stopped
+}
+
+func (s *commentWrites) stop() {
+	s.mu.Lock()
+	s.stopped = true
+	s.mu.Unlock()
+}
+
+func (s *commentWrites) publish(root *os.Root, tmp, name string, missing bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return context.Canceled
 	}
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		root.Remove(tmp)
-		return "", err
-	}
-	return tmp, nil
+	return profilefs.Publish(root, tmp, name, missing)
 }
 
 func (base commentCache) write(s commentSnapshot, session *commentWrites) error {
@@ -351,7 +313,7 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 	defer root.Close()
 
 	name := access.filename(s.id)
-	tmp, err := stageProfileFile(root, data)
+	tmp, err := profilefs.Stage(root, data)
 	if err != nil {
 		return err
 	}
@@ -364,7 +326,7 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 		if !session.active() {
 			return context.Canceled
 		}
-		lock, err = openCommentCacheLock(root, lockName)
+		lock, err = profilefs.Lock(root, lockName)
 		if !errors.Is(err, os.ErrExist) {
 			break
 		}
@@ -398,13 +360,5 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 			return err
 		}
 	}
-	session.mu.Lock()
-	defer session.mu.Unlock()
-	if session.stopped {
-		return context.Canceled
-	}
-	if missing {
-		return root.Link(tmp, name) // Never clobber a file that just appeared.
-	}
-	return root.Rename(tmp, name)
+	return session.publish(root, tmp, name, missing)
 }
