@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/danmaku"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 	media "github.com/sh4869221b/niconico-mygo-shared/playback"
@@ -125,7 +126,7 @@ func (p *playback) request(raw string, a *application) {
 	id := strings.ToLower(strings.TrimSpace(raw))
 	// Validation belongs to the editor. Keep the active source/status intact
 	// if the viewer cancels an invalid edit.
-	p.invalidID = !validID.MatchString(id)
+	p.invalidID = !mediafile.ValidID(id)
 	if p.invalidID {
 		return
 	}

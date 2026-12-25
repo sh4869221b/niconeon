@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/commenttext"
 )
@@ -104,7 +105,7 @@ func (s commentSnapshot) encode(key posterKey) ([]byte, error) {
 }
 
 func (s commentSnapshot) encodeFor(key posterKey, history bool) ([]byte, error) {
-	if !validID.MatchString(s.id) || s.fetchedAt.Unix() <= 0 || s.fetchedAt.After(time.Now()) ||
+	if !mediafile.ValidID(s.id) || s.fetchedAt.Unix() <= 0 || s.fetchedAt.After(time.Now()) ||
 		s.rows == nil || len(s.rows) > nativeCommentLimit {
 		return nil, errInvalidCommentCache
 	}
@@ -209,7 +210,7 @@ type cacheAccess struct {
 }
 
 func (base commentCache) open(id string, create bool) (*os.Root, error) {
-	if !validID.MatchString(id) {
+	if !mediafile.ValidID(id) {
 		return nil, errInvalidID
 	}
 	return base.openDirs(create, appName, "comments")

@@ -2,11 +2,10 @@ package main
 
 import (
 	"math/bits"
-	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
@@ -22,61 +21,7 @@ const (
 	allColumns     = defaultColumns | dateColumn | videoIDColumn
 )
 
-type fileFields struct{ title, author, duration, date, id string }
-
-// yt-dlp may emit just seconds, or replace colons with a Windows-safe
-// character. Keep the original spelling for display.
-var fileDuration = regexp.MustCompile(`^(?:[0-5]?[0-9]|(?:[0-9]+:)?[0-5]?[0-9]:[0-5][0-9]|(?:[0-9]+-)?[0-5]?[0-9]-[0-5][0-9])$`)
-
-func splitFileName(name string) (fileFields, bool) {
-	const dateLayout = "20060102"
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	if len(stem) <= len(dateLayout) || !videoExtension(name) {
-		return fileFields{}, false
-	}
-	// Select one literal delimiter after the date. Normalizing every
-	// vertical line would also split unrelated punctuation inside a title.
-	var fields []string
-	rest := strings.TrimSpace(stem[len(dateLayout):])
-	for _, sep := range [...]string{"｜", "|", "üb", "│", "∣", "￨", "¦"} {
-		if !strings.HasPrefix(rest, sep) {
-			continue
-		}
-		if sep == "｜" {
-			// The yt-dlp format reserves the first three separators for
-			// date, ID, and author, and the last for duration. Keep all
-			// intervening separators as part of the title.
-			fields = strings.SplitN(stem, sep, 4)
-			if len(fields) == 4 {
-				if i := strings.LastIndex(fields[3], sep); i >= 0 {
-					title, duration := fields[3][:i], fields[3][i+len(sep):]
-					fields[3] = title
-					fields = append(fields, duration)
-				}
-			}
-		} else {
-			// Continue rejecting extra legacy delimiters as ambiguous.
-			fields = strings.SplitN(stem, sep, 6)
-		}
-		break
-	}
-	if len(fields) != 5 {
-		return fileFields{}, false
-	}
-	for i, s := range fields {
-		fields[i] = strings.TrimSpace(s)
-	}
-	date, id, author, title, duration := fields[0], fields[1], fields[2], fields[3], fields[4]
-	if !validID.MatchString(id) || author == "" || title == "" || !fileDuration.MatchString(strings.ReplaceAll(duration, "：", ":")) {
-		return fileFields{}, false
-	}
-	if day, err := time.Parse(dateLayout, date); err != nil || day.Year() == 0 {
-		return fileFields{}, false
-	}
-	return fileFields{title, author, duration, date, id}, true
-}
-
-var fieldHeaders = fileFields{"動画名", "投稿者名", "動画時間", "投稿日", "動画ID"}
+var fieldHeaders = mediafile.Fields{Title: "動画名", Author: "投稿者名", Duration: "動画時間", Date: "投稿日", ID: "動画ID"}
 
 type panelColumn struct {
 	bit    fileColumns
@@ -86,13 +31,13 @@ type panelColumn struct {
 
 // Headers, values and menu items follow the filename. The saved bit
 // positions predate this order and must stay independent of it.
-func (f fileFields) ordered() [5]panelColumn {
+func orderedColumns(f mediafile.Fields) [5]panelColumn {
 	return [5]panelColumn{
-		{dateColumn, f.date, 3},
-		{videoIDColumn, f.id, 3},
-		{authorColumn, f.author, 3},
-		{titleColumn, f.title, 5},
-		{durationColumn, f.duration, 2.5},
+		{dateColumn, f.Date, 3},
+		{videoIDColumn, f.ID, 3},
+		{authorColumn, f.Author, 3},
+		{titleColumn, f.Title, 5},
+		{durationColumn, f.Duration, 2.5},
 	}
 }
 
@@ -120,12 +65,12 @@ func (w columnWidths) layout(cols fileColumns, space float32) (widths columnWidt
 	n := float32(bits.OnesCount8(uint8(cols)))
 	space -= 4 * (n - 1)
 	if w == (columnWidths{}) {
-		for i, col := range fieldHeaders.ordered() {
+		for i, col := range orderedColumns(fieldHeaders) {
 			w[i] = col.weight
 		}
 	}
 	var total float32
-	for i, col := range fieldHeaders.ordered() {
+	for i, col := range orderedColumns(fieldHeaders) {
 		if cols&col.bit != 0 {
 			widths[i] = w[i]
 			total += w[i]
@@ -155,11 +100,11 @@ func (w columnWidths) layout(cols fileColumns, space float32) (widths columnWidt
 	return widths, minimum, scale
 }
 
-func (b *filePanel) drawColumns(c *ui.Context, f fileFields, header bool, titleSize, space float32) {
+func (b *filePanel) drawColumns(c *ui.Context, f mediafile.Fields, header bool, titleSize, space float32) {
 	cols := defaultColumns ^ b.columnToggles
 	widths, minimum, scale := b.columnWidths.layout(cols, space)
 	previous := -1
-	for i, col := range f.ordered() {
+	for i, col := range orderedColumns(f) {
 		if cols&col.bit == 0 {
 			continue
 		}
@@ -185,7 +130,7 @@ func (b *filePanel) drawColumnDivider(c *ui.Context, left, right int, widths col
 	// accepts drags, so the list keeps its normal selection behaviour.
 	ui.Box(c.Key(left)).Width(4).Shrink(0).AlignSelf(ui.Stretch).Children(func() {
 		grip := ui.Box(c).Absolute().Left(-3).Width(10).Top(0).Bottom(0).
-			Cursor(ui.CursorResizeColumn).Role(ui.RoleSeparator).Label(fieldHeaders.ordered()[left].text + "の列幅")
+			Cursor(ui.CursorResizeColumn).Role(ui.RoleSeparator).Label(orderedColumns(fieldHeaders)[left].text + "の列幅")
 		dx, _, held := grip.Dragged()
 		color := c.Theme().TextMuted
 		if grip.Hovered() || held {
@@ -203,7 +148,7 @@ func (b *filePanel) drawColumnDivider(c *ui.Context, left, right int, widths col
 		}
 		widths[left] += dx
 		widths[right] -= dx
-		for i, col := range fieldHeaders.ordered() {
+		for i, col := range orderedColumns(fieldHeaders) {
 			if widths[i] > 0 {
 				b.columnWidths[i] = widths[i] / scale
 			} else if b.columnWidths[i] == 0 {
@@ -229,9 +174,9 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 		} else {
 			labels := fieldHeaders
 			if n := float32(bits.OnesCount8(uint8(cols))); space > 0 && space < 74*n {
-				labels = fileFields{"動画名", "作者", "時間", "日付", "ID"}
+				labels = mediafile.Fields{Title: "動画名", Author: "作者", Duration: "時間", Date: "日付", ID: "ID"}
 				if space < 42*n {
-					labels = fileFields{"題", "作", "長", "日", "ID"}
+					labels = mediafile.Fields{Title: "題", Author: "作", Duration: "長", Date: "日", ID: "ID"}
 				}
 			}
 			b.drawColumns(c, labels, true, 0, space)
@@ -264,7 +209,7 @@ func (b *filePanel) drawColumnHeader(c *ui.Context) {
 			c.Invalidate()
 		}
 		m.Separator()
-		for _, col := range fieldHeaders.ordered() {
+		for _, col := range orderedColumns(fieldHeaders) {
 			if m.Item(col.text).Checked(cols&col.bit != 0).Chosen() {
 				b.columnToggles ^= col.bit
 				c.Invalidate()

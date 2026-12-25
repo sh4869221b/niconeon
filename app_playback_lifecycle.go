@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
 
@@ -50,7 +51,7 @@ func (a *application) replace(stream *ui.VideoPlayer, path string, demo bool) *p
 		p.route = routeDemo
 		p.cues, p.notice = demoCues(), "同期デモ（合成コメント・通信なし）"
 	} else {
-		id, conflict := fileVideoID(p.file)
+		id, conflict := mediafile.VideoID(p.file)
 		p.id, p.draft = id, id
 		if conflict {
 			p.notice = "動画IDが複数あるため、動画のみ再生します"
@@ -105,4 +106,3 @@ func (a *application) activate(p *playback) {
 		p.readCommentFile(a, p.sidecar, true)
 	}
 }
-

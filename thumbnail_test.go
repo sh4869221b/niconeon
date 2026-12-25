@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 	"image"
 	"image/color"
@@ -44,7 +45,7 @@ func TestThumbnailID(t *testing.T) {
 		"本編 [SM9].mp4": "sm9", "別名 [sm9] sm9.mp4": "sm9", "sm9 so10.mov": "", "名前のみ.mp4": "", "xsm9.mp4": "",
 		columnSample: "sm987654321", strings.Replace(columnSample, "の空", "の空 [sm9]", 1): "",
 	} {
-		if got := thumbnailID(name); got != want {
+		if got := mediafile.ThumbnailID(name); got != want {
 			t.Errorf("%s: %s", name, got)
 		}
 	}
@@ -164,7 +165,7 @@ func TestFilePanelThumbnails(t *testing.T) {
 			t.Fatalf("IDs %v rows %d calls %d selected %d", thumbs.byID, len(thumbs.byRow), calls.Load(), b.list.selected.Len())
 		}
 		for row, item := range thumbs.byRow {
-			if (item.bitmap != nil) != (thumbnailID(row.name) == "sm9") {
+			if (item.bitmap != nil) != (mediafile.ThumbnailID(row.name) == "sm9") {
 				t.Fatalf("misbound thumbnail %s", row.name)
 			}
 		}
@@ -211,7 +212,7 @@ func TestThumbnailCancellation(t *testing.T) {
 		first, last := b.list.state.Visible()
 		visible := map[string]bool{}
 		for _, row := range b.rows[first : last+1] {
-			visible[thumbAPI+thumbnailID(row.name)] = true
+			visible[thumbAPI+mediafile.ThumbnailID(row.name)] = true
 		}
 		if len(thumbs.byID) != len(visible) || len(visible) >= len(names) || thumbs.active != thumbnailWorkers {
 			t.Fatalf("visible %d..%d, workers %d, IDs %d", first, last, thumbs.active, len(thumbs.byID))

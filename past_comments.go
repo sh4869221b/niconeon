@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 )
 
 // These are application budgets, not advertised server limits.
@@ -219,7 +221,7 @@ func pastIncrement(page []timedComment, seen map[string]bool, before int64, need
 }
 
 func (r *pastRequest) collect(ctx context.Context, s historyStore, id string, seed []timedComment, session *commentWrites) ([]timedComment, error) {
-	if r.goal <= 0 || !validPastGoal(r.goal) || !validID.MatchString(id) || r.fetch == nil {
+	if r.goal <= 0 || !validPastGoal(r.goal) || !mediafile.ValidID(id) || r.fetch == nil {
 		return nil, errHistoryIncomplete
 	}
 	seen := make(map[string]bool, len(seed))

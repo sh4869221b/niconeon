@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"unicode/utf8"
 	"unsafe"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 )
 
 const profileOption = "--profile-dir"
@@ -53,7 +55,7 @@ func profileArgs(args []string) (dir string, rest []string, err error) {
 		if len(files) > 0 && files[0] == "--demo" {
 			files = files[1:]
 		}
-		if len(files) > 1 || len(files) == 1 && !videoExtension(files[0]) {
+		if len(files) > 1 || len(files) == 1 && !mediafile.Supported(files[0]) {
 			return "", nil, errProfileArgs
 		}
 	}

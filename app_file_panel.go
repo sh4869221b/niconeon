@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 )
@@ -424,7 +425,7 @@ func (a *application) drawFolderList(c *ui.Context, rows []folderEntry) {
 }
 
 func (e *folderEntry) video() bool {
-	return !e.dir && videoExtension(e.name)
+	return !e.dir && mediafile.Supported(e.name)
 }
 
 func (a *application) playListed(path string) {
@@ -461,11 +462,11 @@ func (b *filePanel) drawFolderEntry(r ui.ListRow, entry *folderEntry, current bo
 			b.thumbnails.draw(c, entry, size.thumbnailWidth(row.Bounds().W, cols), size.height())
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			fields := ui.Local(row, entry.name, func() fileFields {
-				f, _ := splitFileName(entry.name)
+			fields := ui.Local(row, entry.name, func() mediafile.Fields {
+				f, _ := mediafile.Parse(entry.name)
 				return f
 			})
-			if fields.id != "" && !entry.dir && cols != 0 {
+			if fields.ID != "" && !entry.dir && cols != 0 {
 				cells := ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center)
 				cells.Children(func() { b.drawColumns(c, *fields, false, titleSize, cells.Bounds().W) })
 			} else {

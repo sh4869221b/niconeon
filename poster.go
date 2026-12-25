@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 )
 
 const maxBlockedPosters = 2048
@@ -45,7 +47,7 @@ func (key posterKey) identify(video, id string, commands []string) (posterToken,
 	}
 	scope := "u"
 	if strings.HasPrefix(id, "nvc:") || slices.Contains(commands, "184") {
-		if !validID.MatchString(video) || !anonymousPosterID.MatchString(id) {
+		if !mediafile.ValidID(video) || !anonymousPosterID.MatchString(id) {
 			return "", nil
 		}
 		scope = "v" + video

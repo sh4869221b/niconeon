@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo"
 )
 
@@ -36,7 +37,7 @@ func (p *playback) selectComments(a *application, paths []string, err error) {
 	}
 
 	if p.id == "" {
-		if _, conflict := fileVideoID(p.file); conflict {
+		if _, conflict := mediafile.VideoID(p.file); conflict {
 			p.fileStatus = "動画のファイル名に複数の動画IDがあります。動画IDを指定してください"
 			return
 		}

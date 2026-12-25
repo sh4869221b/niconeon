@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui/video"
@@ -135,7 +136,7 @@ func (a *application) close() {
 
 func (a *application) choose() {
 	start := time.Now()
-	a.pickFile("動画を開く", mygo.FileFilter{Name: "動画ファイル", Extensions: videoExtensions}, func(paths []string, err error) {
+	a.pickFile("動画を開く", mygo.FileFilter{Name: "動画ファイル", Extensions: mediafile.Extensions()}, func(paths []string, err error) {
 		if err != nil {
 			a.discardCandidate()
 			a.failedOpen(routePicker, start, issuePicker)

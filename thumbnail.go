@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 	thumbnailcheck "github.com/sh4869221b/niconico-mygo-shared/thumbnail"
@@ -99,7 +100,7 @@ func (s thumbnailSource) get(ctx context.Context, target string, limit int64) []
 var thumbnailKey = regexp.MustCompile(`^[0-9]+(?:\.[A-Za-z0-9_-]+)*$`)
 
 func (s thumbnailSource) load(ctx context.Context, id string, offline bool) *ui.Bitmap {
-	if !validID.MatchString(id) || ctx.Err() != nil || s.current != nil && !s.current() {
+	if !mediafile.ValidID(id) || ctx.Err() != nil || s.current != nil && !s.current() {
 		return nil
 	}
 	if img := s.cached(id); img != nil || offline || ctx.Err() != nil {

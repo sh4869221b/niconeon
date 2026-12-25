@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/comment"
 )
@@ -117,7 +118,7 @@ func (s commentSource) request(ctx context.Context, target string, payload any) 
 }
 
 func (s commentSource) watch(ctx context.Context, id string) (watchData, error) {
-	if !validID.MatchString(id) {
+	if !mediafile.ValidID(id) {
 		return watchData{}, errInvalidID
 	}
 	q := url.Values{"actionTrackId": {"AAAAAAAAAA_" + strconv.FormatInt(time.Now().UnixMilli(), 10)}}
