@@ -106,3 +106,78 @@ func (a *application) activate(p *playback) {
 		p.readCommentFile(a, p.sidecar, true)
 	}
 }
+
+// Video advances the native decoder even when hidden. drawPlayer will submit
+// the first decoded picture for Present. Keep the candidate paused and muted
+// until the frame after that acknowledgement. Late decoder wakes only request
+// a redraw, so they can never commit an earlier selection.
+func (a *application) prepareSwitch(c *ui.Context, p *playback) {
+	s := p.stream
+	ui.Video(c, s).Hidden(true)
+	if failure := a.startFailure(c, p); failure != "" {
+		a.discardCandidate()
+		a.message = failure
+		return
+	}
+	p.applyPendingRate()
+	if !s.Ready() || s.Preparing() {
+		return
+	}
+	a.candidate = nil
+	a.activate(p)
+	s.Play()
+}
+
+func (a *application) startFailure(c *ui.Context, p *playback) string {
+	if err := p.stream.Err(); err != nil {
+		code := mediaIssue(err)
+		a.lastFailure = p.sample(a.candidate == p, code)
+		if code == issueAudio {
+			return "音声出力先がありません。Windows の音声設定を確認してください（0xC00D36FA）"
+		}
+		return "動画を再生できません。ファイルの破損や対応形式を確認してください。"
+	}
+	if !p.stream.Ready() || p.stream.Preparing() {
+		if p.stream.Ended() {
+			a.lastFailure = p.sample(a.candidate == p, issueNoFrame)
+			return "動画の最初のフレームを読み取れません"
+		}
+		if p.startExpired(c) {
+			a.lastFailure = p.sample(a.candidate == p, issueTimeout)
+			return "動画の準備がタイムアウトしました。別の動画を開いてください。"
+		}
+	}
+	return ""
+}
+
+// A failed replacement is discarded without touching the playing movie.
+// A failure on the active decoder releases its file and comment work once.
+func (a *application) checkCurrent(c *ui.Context, p *playback) {
+	if p.failure != "" {
+		return
+	}
+	p.failure = a.startFailure(c, p)
+	if p.failure == "" {
+		return
+	}
+	p.cancelComments()
+	p.closeStream()
+	p.cues, p.danmaku = nil, danmakuOverlay{}
+	a.invalidateCommentWindow()
+}
+
+func (a *application) toggleMute(s *ui.VideoPlayer) {
+	a.muted = !a.muted
+	a.applyAudio(s)
+}
+
+// MyGo holds muted videos still when Windows animation effects are off.
+// For a user-started movie silence only the output in that mode. Always
+// apply the new mute before raising the volume, or zero it before unmuting.
+func (a *application) applyAudio(s *ui.VideoPlayer) {
+	if a.muted && a.reduceMotion {
+		s.SetVolume(0).SetMuted(false)
+	} else {
+		s.SetMuted(a.muted).SetVolume(a.volume)
+	}
+}

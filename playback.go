@@ -70,19 +70,22 @@ const nativeStartTimeout = 20 * time.Second
 // it on that frame, after any visibility change, so an old deadline cannot
 // close a replacement stream.
 func (p *playback) startExpired(c *ui.Context) bool {
-	elapsed, hidden := c.WindowVisibleTime()
+	remaining, expired := p.startWait(c.WindowVisibleTime())
+	if remaining > 0 {
+		c.After(remaining)
+	}
+	return expired
+}
+
+func (p *playback) startWait(elapsed time.Duration, hidden bool) (remaining time.Duration, expired bool) {
 	if p.startDeadline == 0 {
 		p.startDeadline = elapsed + nativeStartTimeout
 	}
 	if hidden {
-		return false
+		return 0, false
 	}
-	remaining := p.startDeadline - elapsed
-	if remaining <= 0 {
-		return true
-	}
-	c.After(remaining)
-	return false
+	remaining = p.startDeadline - elapsed
+	return max(0, remaining), remaining <= 0
 }
 
 func (p *playback) seek(at time.Duration) {

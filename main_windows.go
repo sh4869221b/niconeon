@@ -10,6 +10,10 @@ import (
 )
 
 func main() {
+	os.Exit(runPlayer(os.Args[1:]))
+}
+
+func runPlayer(arguments []string) int {
 	mygo.App.SetName(appName)
 	a := newApplication()
 	a.systemInfo = windowsDiagnosticSystem
@@ -18,7 +22,7 @@ func main() {
 	a.panel.deleteFile = deletePermanently
 	var profileErr error
 	mygo.App.WhenReady(func() {
-		args, err := a.configureProfile(os.Args[1:])
+		args, err := a.configureProfile(arguments)
 		if err != nil {
 			profileErr = err
 			go func() {
@@ -34,25 +38,10 @@ func main() {
 		a.start(args)
 	})
 	if err := mygo.App.Run(); err != nil {
-		os.Exit(1)
+		return 1
 	}
 	if profileErr != nil {
-		os.Exit(2)
+		return 2
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	settingsErr := a.settings.waitForSave(time.Until(deadline))
-	for _, done := range []<-chan error{a.panel.memory.done, a.posters.done, a.filters.done} {
-		if err := waitForSave(done, time.Until(deadline)); settingsErr == nil || err == errSettingsTimeout {
-			settingsErr = err
-		}
-	}
-	a.cache.wait(time.Until(deadline))
-	switch settingsErr {
-	case nil:
-		return
-	case errSettingsTimeout:
-		os.Exit(3)
-	default:
-		os.Exit(2)
-	}
+	return a.finishSaves(time.Now().Add(3 * time.Second))
 }
