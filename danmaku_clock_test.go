@@ -17,7 +17,7 @@ func TestIndependentDanmakuClock(t *testing.T) {
 	v.SetRate(2)
 	cues := makeDanmakuCues([]timedComment{{Body: "時計テスト", VposMs: 1000}})
 	builds := 0
-	p := &playback{stream: v, visible: true, cues: cues, allCues: cues}
+	p := &playback{stream: v, visible: true, cues: cues, preparedComments: preparedComments{allCues: cues}}
 	w := ui.NewTester(func(c *ui.Context) {
 		builds++
 		ui.Column(c).Fill().Children(func() { p.drawVideo(c) })

@@ -44,7 +44,8 @@ func TestGuestDanmakuCommandsAndOrder(t *testing.T) {
 	}
 	check := func(source string, rows []timedComment) {
 		t.Helper()
-		got, _, posters := prepareComments(rows)
+		prepared := prepareComments(rows)
+		got, posters := prepared.allCues, prepared.posters
 		if len(got) != len(want) {
 			t.Fatalf("%s: %d cues, want %d", source, len(got), len(want))
 		}

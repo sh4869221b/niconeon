@@ -135,7 +135,7 @@ func BenchmarkCuePublication(b *testing.B) {
 	for _, mode := range []string{"load", "filter", "reuse"} {
 		b.Run(mode, func(b *testing.B) {
 			p := playback{}
-			p.allCues, p.bodies, p.posters = prepareComments(rows)
+			p.preparedComments = prepareComments(rows)
 			p.textCues = p.allCues
 			p.filterPosters(nil)
 			p.danmaku.syncSource(p.cues)
@@ -143,7 +143,7 @@ func BenchmarkCuePublication(b *testing.B) {
 			for b.Loop() {
 				switch mode {
 				case "load":
-					p.allCues, p.bodies, p.posters = prepareComments(rows)
+					p.preparedComments = prepareComments(rows)
 					p.textCues = p.allCues
 					p.filterPosters(nil)
 				case "filter":

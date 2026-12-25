@@ -395,9 +395,9 @@ func (a *application) drawPlayer(c *ui.Context, p *playback, menuOpen, showPanel
 	if p.failure == "" {
 		p.failure = a.startFailure(c, p)
 		if p.failure != "" {
-			p.cancel()
+			p.cancelComments()
 			p.closeStream()
-			p.cues, p.allCues, p.danmaku = nil, nil, danmakuOverlay{}
+			p.cues, p.danmaku = nil, danmakuOverlay{}
 			a.invalidateCommentWindow()
 		}
 	}

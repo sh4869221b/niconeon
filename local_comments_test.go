@@ -45,7 +45,8 @@ func TestCommentFileMatchesGuest(t *testing.T) {
 	if err != nil || !matched || !reflect.DeepEqual(rows, guest.rows) {
 		t.Fatalf("rows differ from guest, matched=%t err=%v: %+v", matched, err, rows)
 	}
-	cues, _, posters := prepareComments(rows)
+	prepared := prepareComments(rows)
+	cues, posters := prepared.allCues, prepared.posters
 	if len(cues) != 4 || cues[0].Start != 0 || cues[0].Style != (commentStyle{Position: topComment, Size: 38, RGB: 0xffff00}) ||
 		cues[1].Start != 3000 || cues[1].End != 7000 || cues[1].Body != "予告12" || posters.forCue(cues[1]) != "" ||
 		cues[1].Style != (commentStyle{Position: scrollComment, Size: 38, RGB: 0x00ffff}) || cues[2].Start != 10000 ||

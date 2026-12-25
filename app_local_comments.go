@@ -61,12 +61,12 @@ func (p *playback) readCommentFile(a *application, path string, automatic bool) 
 		if ctx.Err() != nil {
 			return
 		}
-		cues, bodies, posters := prepareComments(rows)
-		if err == nil && (len(cues) == 0 || len(cues) != len(rows)) {
+		prepared := prepareComments(rows)
+		if err == nil && (len(prepared.allCues) == 0 || len(prepared.allCues) != len(rows)) {
 			err = errCommentFileRow
 		}
 		post(func() {
-			if a.closed || a.current != p || p.pending != job || p.id != id {
+			if !p.ownsCommentJob(a, job, id) {
 				return
 			}
 			p.pending = nil
@@ -84,12 +84,11 @@ func (p *playback) readCommentFile(a *application, path string, automatic bool) 
 			if matched {
 				check = "動画ID一致"
 			}
-			p.fileSource = fmt.Sprintf("ファイル %d 件（%s）", len(cues), check)
+			p.fileSource = fmt.Sprintf("ファイル %d 件（%s）", len(prepared.allCues), check)
 			if automatic {
 				p.fileSource = "同名" + p.fileSource
 			}
-			p.allCues, p.bodies, p.posters = cues, bodies, posters
-			p.filterText(a)
+			p.installComments(a, prepared)
 		})
 	}()
 }

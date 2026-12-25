@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
@@ -263,6 +264,36 @@ func readCommentCache(root *os.Root, id string, access cacheAccess) (commentSnap
 	return decodeCacheFor(id, data, access.key, access.history)
 }
 
+// Accepted saves normally drain even across video changes and shutdown.
+// Entering offline mode retires the entire previous online session, even
+// if the user immediately goes online again. Only the final link/rename
+// contends with the toggle, never encoding, file sync or lock retries.
+type commentWrites struct {
+	mu      sync.Mutex
+	stopped bool
+}
+
+func (s *commentWrites) active() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.stopped
+}
+
+func (s *commentWrites) stop() {
+	s.mu.Lock()
+	s.stopped = true
+	s.mu.Unlock()
+}
+
+func (s *commentWrites) publish(root *os.Root, tmp, name string, missing bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return context.Canceled
+	}
+	return profilefs.Publish(root, tmp, name, missing)
+}
+
 func (base commentCache) write(s commentSnapshot, session *commentWrites) error {
 	return base.writeChecked(s, session, cacheAccess{})
 }
@@ -329,10 +360,5 @@ func (base commentCache) writeChecked(s commentSnapshot, session *commentWrites,
 			return err
 		}
 	}
-	session.mu.Lock()
-	defer session.mu.Unlock()
-	if session.stopped {
-		return context.Canceled
-	}
-	return profilefs.Publish(root, tmp, name, missing)
+	return session.publish(root, tmp, name, missing)
 }
