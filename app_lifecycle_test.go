@@ -49,11 +49,16 @@ func TestStartupRoutesAndPlayerShutdown(t *testing.T) {
 				t.Fatalf("route=%v player=%v calls=%d", tc.route, p, calls)
 			}
 			source := p.source
+			if _, err := source.Stat(); err != nil {
+				t.Fatalf("source unavailable during playback: %v", err)
+			}
 			a.close()
 			if !a.closed || a.current != nil || p.stream != nil {
 				t.Fatal("decoder retained after shutdown")
 			}
-			if _, err := source.Stat(); !errors.Is(err, os.ErrClosed) {
+			// A second Close reports os.ErrClosed on both Windows and Unix.
+			// Stat on Windows instead returns an invalid-handle error.
+			if err := source.Close(); !errors.Is(err, os.ErrClosed) {
 				t.Fatalf("source still open: %v", err)
 			}
 		})
