@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 	"github.com/sh4869221b/niconico-mygo-shared/mygo/ui"
 	thumbnailcheck "github.com/sh4869221b/niconico-mygo-shared/thumbnail"
@@ -17,7 +18,7 @@ import (
 const thumbnailLimit = 1 << 20
 
 type thumbnailSource struct {
-	base      commentCache
+	base      string
 	current   func() bool
 	allowed   func(*os.File) bool
 	transport http.RoundTripper
@@ -35,7 +36,7 @@ func decodeThumbnail(data []byte) *ui.Bitmap {
 }
 
 func (s thumbnailSource) cached(id string) *ui.Bitmap {
-	root, err := s.base.openDirs(false, appName, "thumbnails")
+	root, err := profilefs.Open(s.base, false, appName, "thumbnails")
 	if err != nil {
 		return nil
 	}
@@ -64,12 +65,12 @@ func (s thumbnailSource) save(ctx context.Context, id string, data []byte) {
 	if s.current != nil && !s.current() {
 		return
 	}
-	root, err := s.base.openDirs(true, appName, "thumbnails")
+	root, err := profilefs.Open(s.base, true, appName, "thumbnails")
 	if err != nil {
 		return
 	}
 	defer root.Close()
-	tmp, err := stageProfileFile(root, data)
+	tmp, err := profilefs.Stage(root, data)
 	if err != nil {
 		return
 	}

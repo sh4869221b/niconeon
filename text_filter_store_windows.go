@@ -19,7 +19,7 @@ type textFilterDocument struct {
 
 // Filter settings have their own commit boundary. A queued volume, speed or
 // mode preference can neither publish an uncommitted edit nor undo one.
-func (a *application) loadTextFilters(base commentCache) {
+func (a *application) loadTextFilters(base string) {
 	file, err := openProfileList(base, textFilterFile, maxFilterFileSize)
 	if err != nil {
 		a.filters.notice = filterLoadNotice

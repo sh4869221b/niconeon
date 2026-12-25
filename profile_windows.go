@@ -202,7 +202,7 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 	if dir == "" {
 		a.loadSettings()
 		dir, _ = os.UserCacheDir()
-		a.configureComments(commentCache(dir), func() bool { return true })
+		a.configureProfileStores(dir, func() bool { return true })
 		return rest, nil
 	}
 	if err := prepareProfile(dir); err != nil {
@@ -255,15 +255,19 @@ func (a *application) configureProfile(args []string) ([]string, error) {
 		}
 		return store.save(values)
 	}, values)
-	a.configureComments(commentCache(dir), current)
+	a.configureProfileStores(dir, current)
 	return rest, nil
 }
 
+func (a *application) configureProfileStores(dir string, current func() bool) {
+	a.panel.loadState(dir)
+	a.panel.thumbnails.source = thumbnailSource{base: dir, current: current, allowed: singleProfileFile}
+	a.loadTextFilters(dir)
+	a.configureComments(commentCache(dir), current)
+}
+
 func (a *application) configureComments(cache commentCache, current func() bool) {
-	a.panel.loadState(cache)
-	a.panel.thumbnails.source = thumbnailSource{base: cache, current: current, allowed: singleProfileFile}
-	a.loadTextFilters(cache)
-	store, users, err := openPosterStore(cache)
+	store, users, err := openPosterStore(string(cache))
 	access := cacheAccess{allowed: singleProfileFile}
 	if err != nil {
 		a.posters.notice = posterLoadNotice

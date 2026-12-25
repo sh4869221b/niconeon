@@ -117,7 +117,7 @@ func decodePanelState(data []byte) (panelState, bool) {
 
 // Folder paths are local to this PC. Keep them with the other local
 // profile documents, independent of roaming settings and rate changes.
-func (b *filePanel) loadState(base commentCache) {
+func (b *filePanel) loadState(base string) {
 	m := &b.memory
 	file, err := openProfileList(base, "file-panel.json", maxSettingsSize)
 	if err != nil {

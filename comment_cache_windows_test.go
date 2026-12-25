@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"testing"
+
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 )
 
 func TestCommentCacheWindowsLockClose(t *testing.T) {
@@ -15,7 +17,7 @@ func TestCommentCacheWindowsLockClose(t *testing.T) {
 	const name = "sm9.lock"
 	// Exercise the kernel's close behavior without the ordinary Remove.
 	for range 2 {
-		lock, err := openCommentCacheLock(root, name)
+		lock, err := profilefs.Lock(root, name)
 		if err != nil {
 			t.Fatal(err)
 		}

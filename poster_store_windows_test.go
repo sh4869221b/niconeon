@@ -27,7 +27,7 @@ func readPosterFixture(t *testing.T, path string) []byte {
 
 func TestWindowsPosterPersistence(t *testing.T) {
 	a, b := commentCache(t.TempDir()), commentCache(t.TempDir())
-	store, users, err := openPosterStore(a)
+	store, users, err := openPosterStore(string(a))
 	if err != nil || len(users) != 0 {
 		t.Fatal("first run failed")
 	}
@@ -59,7 +59,7 @@ func TestWindowsPosterPersistence(t *testing.T) {
 	if bytes.Contains(keyOnly, []byte(next.rows[0].Body)) || bytes.Contains(keyOnly, []byte(next.rows[0].poster)) {
 		t.Fatal("the initial key file collected comment data")
 	}
-	other, users, err := openPosterStore(a)
+	other, users, err := openPosterStore(string(a))
 	if err != nil || len(users) != 0 || other.key != store.key {
 		t.Fatal("first cache publication did not preserve its key")
 	}
@@ -70,7 +70,7 @@ func TestWindowsPosterPersistence(t *testing.T) {
 	if err := other.save(nil); err == nil {
 		t.Fatal("stale player overwrote newer changes")
 	}
-	restarted, users, err := openPosterStore(a)
+	restarted, users, err := openPosterStore(string(a))
 	if err != nil || !slices.Equal(users, blocked) || restarted.key != store.key {
 		t.Fatal("entry or key lost on restart")
 	}
@@ -81,7 +81,7 @@ func TestWindowsPosterPersistence(t *testing.T) {
 		!bytes.Equal(before, readPosterFixture(t, cacheFile(a, first.id))) {
 		t.Fatal("removal changed the key or snapshot")
 	}
-	separate, _, err := openPosterStore(b)
+	separate, _, err := openPosterStore(string(b))
 	if err != nil || separate.key == store.key {
 		t.Fatal("profiles shared a key")
 	}
@@ -91,7 +91,7 @@ func TestWindowsPosterPersistence(t *testing.T) {
 	if err := os.WriteFile(posterPath(b), keyOnly, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := openPosterStore(b); err == nil || separate.save(blocked) == nil {
+	if _, _, err := openPosterStore(string(b)); err == nil || separate.save(blocked) == nil {
 		t.Fatal("accepted or replaced a copied key document")
 	}
 	if err := os.Remove(posterPath(b)); err != nil {
@@ -101,7 +101,7 @@ func TestWindowsPosterPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dir := range []commentCache{a, b} {
-		if _, _, err := openPosterStore(dir); err == nil {
+		if _, _, err := openPosterStore(string(dir)); err == nil {
 			t.Fatal("read a hard-linked key document")
 		}
 	}
@@ -112,7 +112,7 @@ func TestWindowsPosterPersistence(t *testing.T) {
 
 func TestWindowsPosterFailuresProtectSnapshots(t *testing.T) {
 	base := commentCache(t.TempDir())
-	store, _, err := openPosterStore(base)
+	store, _, err := openPosterStore(string(base))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestWindowsPosterFailuresProtectSnapshots(t *testing.T) {
 			}
 			a := newApplication()
 			defer a.close()
-			a.configureComments(base, func() bool { return true })
+			a.configureProfileStores(string(base), func() bool { return true })
 			if data != nil && (a.posters.save != nil || a.posters.notice != posterLoadNotice) {
 				t.Fatal("unusable key was not reported")
 			}
@@ -184,7 +184,7 @@ func TestWindowsPosterStoreMoved(t *testing.T) {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	s, _, err := openPosterStore(commentCache(dir))
+	s, _, err := openPosterStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

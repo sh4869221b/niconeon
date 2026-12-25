@@ -55,7 +55,7 @@ func TestThumbnailCache(t *testing.T) {
 	base := t.TempDir()
 	data := testThumbnail(t, 224)
 	var calls int
-	s := thumbnailSource{base: commentCache(base), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	s := thumbnailSource{base: base, transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.Method != "GET" {
 			t.Fatal("not a public GET")
@@ -108,7 +108,7 @@ func TestThumbnailReject(t *testing.T) {
 		}
 	}
 	for _, body := range []string{"broken", testThumbnail(t, 2049), strings.Repeat("x", thumbnailLimit+1)} {
-		s := thumbnailSource{base: commentCache(t.TempDir()), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		s := thumbnailSource{base: t.TempDir(), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 			if r.URL.String() == target {
 				return response(200, body), nil
 			}
@@ -117,7 +117,7 @@ func TestThumbnailReject(t *testing.T) {
 		if s.load(t.Context(), "sm9", false) != nil {
 			t.Fatal("accepted invalid image")
 		}
-		if _, err := os.Stat(filepath.Join(string(s.base), appName)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(s.base, appName)); !os.IsNotExist(err) {
 			t.Fatal("cached broken data")
 		}
 	}
@@ -129,7 +129,7 @@ func TestFilePanelThumbnails(t *testing.T) {
 	data := testThumbnail(t, 64)
 	thumbs := &b.thumbnails
 	var calls atomic.Int32
-	thumbs.source = thumbnailSource{base: commentCache(t.TempDir()), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	thumbs.source = thumbnailSource{base: t.TempDir(), transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		switch r.URL.String() {
 		case thumbAPI + "sm9":

@@ -10,13 +10,14 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 )
 
 // Both local lists use the same profile checks and atomic file publication.
 // Their documents, locks and writers are independent.
 type profileListFile struct {
-	base        commentCache
+	base        string
 	scope, name string
 	limit       int64
 	original    []byte
@@ -65,13 +66,13 @@ func (s *profileListFile) read(root *os.Root) ([]byte, error) {
 	return data, nil
 }
 
-func openProfileList(base commentCache, name string, limit int64) (*profileListFile, error) {
-	scope, err := profileScope(string(base))
+func openProfileList(base string, name string, limit int64) (*profileListFile, error) {
+	scope, err := profileScope(base)
 	if err != nil {
 		return nil, err
 	}
 	s := &profileListFile{base: base, scope: scope, name: name, limit: limit}
-	root, err := base.openDirs(false, appName)
+	root, err := profilefs.Open(base, false, appName)
 	if err == nil {
 		defer root.Close()
 		s.original, err = s.read(root)
@@ -90,10 +91,10 @@ func (s *profileListFile) commit(create bool, data []byte) error {
 	if data != nil && (len(data) == 0 || int64(len(data)) > s.limit) {
 		return os.ErrInvalid
 	}
-	if scope, err := profileScope(string(s.base)); err != nil || scope != s.scope {
+	if scope, err := profileScope(s.base); err != nil || scope != s.scope {
 		return errProfileDir
 	}
-	root, err := s.base.openDirs(create, appName)
+	root, err := profilefs.Open(s.base, create, appName)
 	if err != nil {
 		return err
 	}
@@ -101,7 +102,7 @@ func (s *profileListFile) commit(create bool, data []byte) error {
 	write := data != nil
 	if write {
 		name := strings.TrimSuffix(s.name, ".json") + ".lock"
-		lock, err := openCommentCacheLock(root, name)
+		lock, err := profilefs.Lock(root, name)
 		if err != nil {
 			return err
 		}
@@ -115,16 +116,12 @@ func (s *profileListFile) commit(create bool, data []byte) error {
 	if !write {
 		return nil
 	}
-	tmp, err := stageProfileFile(root, data)
+	tmp, err := profilefs.Stage(root, data)
 	if err != nil {
 		return err
 	}
 	defer root.Remove(tmp)
-	if s.original == nil {
-		err = root.Link(tmp, s.name)
-	} else {
-		err = root.Rename(tmp, s.name)
-	}
+	err = profilefs.Publish(root, tmp, s.name, s.original == nil)
 	if err == nil {
 		s.original = data
 	}

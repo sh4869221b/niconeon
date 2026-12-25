@@ -41,7 +41,7 @@ func (s *posterStore) encode(entries []posterToken) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
-func openPosterStore(base commentCache) (*posterStore, []posterToken, error) {
+func openPosterStore(base string) (*posterStore, []posterToken, error) {
 	file, err := openProfileList(base, posterFile, maxPosterFileSize)
 	if err != nil {
 		return nil, nil, err

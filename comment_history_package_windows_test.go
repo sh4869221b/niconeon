@@ -13,7 +13,7 @@ import (
 // ordinary guest row, then reloads the complete separate history from disk.
 func testPackagedCommentHistory(t *testing.T) {
 	base := commentCache(t.TempDir())
-	store, _, err := openPosterStore(base)
+	store, _, err := openPosterStore(string(base))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,7 +53,7 @@ func TestWindowsPackagedTextFilters(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkPosterDefaults(t, config, local)
-		store, users, err := openPosterStore(base)
+		store, users, err := openPosterStore(string(base))
 		if err != nil || len(users) != 0 {
 			t.Fatal("unexpected poster settings")
 		}
@@ -88,7 +88,7 @@ func TestWindowsPackagedTextFilters(t *testing.T) {
 		t.Fatal("fallback or offline edits changed cached comments or NG state")
 	}
 	app := newApplication()
-	app.loadTextFilters(a)
+	app.loadTextFilters(string(a))
 	if app.filters.save == nil || len(app.filters.rules) != 0 {
 		t.Fatal("last filter was not removed on disk")
 	}

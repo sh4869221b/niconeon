@@ -88,7 +88,7 @@ func TestWindowsPackagedPosters(t *testing.T) {
 	}
 	check := func(base commentCache, blockedRows ...int) (posterKey, posterToken) {
 		t.Helper()
-		store, users, err := openPosterStore(base)
+		store, users, err := openPosterStore(string(base))
 		if err != nil || len(users) != len(blockedRows) {
 			t.Fatal("unexpected block list on disk")
 		}
@@ -185,7 +185,7 @@ func TestWindowsPackagedPosters(t *testing.T) {
 
 	drag := commentCache(filepath.Join(parent, "弾幕のドラッグ"))
 	run("drag", drag, dragPosterReply(), 2)
-	store, users, err := openPosterStore(drag)
+	store, users, err := openPosterStore(string(drag))
 	if err != nil || len(users) != 1 {
 		t.Fatal("expected only the first registration after undo")
 	}
