@@ -12,6 +12,14 @@ import (
 
 const watchHome = "https://www.nicovideo.jp/"
 
+var errInvalidGuestExchange = errors.New("invalid guest request or partial response")
+
+// A status is useful to the comments UI. The thumbnail loader only needs
+// to know that there is no complete public response to decode.
+type guestStatusError int
+
+func (status guestStatusError) Error() string { return fmt.Sprintf("HTTP %d", int(status)) }
+
 // The guest comment and thumbnail endpoints share this transport policy.
 // No cookie jar, account session or redirects. Callers select the target,
 // encode any POST body and bound and decode the response themselves.
@@ -23,7 +31,7 @@ func openGuestResponse(ctx context.Context, transport http.RoundTripper, target 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return nil, errInvalidStreamJSON
+		return nil, errInvalidGuestExchange
 	}
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Accept-Language", "ja-JP,ja;q=0.9")
@@ -57,11 +65,11 @@ func openGuestResponse(ctx context.Context, transport http.RoundTripper, target 
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
-		return nil, fmt.Errorf("コメントを取得できませんでした（HTTP %d）", res.StatusCode)
+		return nil, guestStatusError(res.StatusCode)
 	}
 	if res.Header.Get("Content-Range") != "" {
 		res.Body.Close()
-		return nil, errInvalidStreamJSON
+		return nil, errInvalidGuestExchange
 	}
 	return res, nil
 }

@@ -76,7 +76,7 @@ func (s thumbnailSource) save(ctx context.Context, id string, data []byte) {
 	}
 	defer root.Remove(tmp)
 	if ctx.Err() == nil {
-		_ = root.Rename(tmp, id+".img")
+		_ = profilefs.Publish(root, tmp, id+".img", false)
 	}
 }
 

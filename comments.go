@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,12 +56,25 @@ type commentSource struct {
 	key       posterKey
 }
 
+// Keep the player notices and the invalid-document classification specific
+// to comments. Thumbnail requests share just the guest HTTP policy.
+func (s commentSource) open(ctx context.Context, target string, payload []byte) (*http.Response, error) {
+	res, err := openGuestResponse(ctx, s.transport, target, payload)
+	if status, ok := err.(guestStatusError); ok {
+		return nil, fmt.Errorf("コメントを取得できませんでした（%s）", status)
+	}
+	if errors.Is(err, errInvalidGuestExchange) {
+		return nil, errInvalidStreamJSON
+	}
+	return res, err
+}
+
 func (s commentSource) watch(ctx context.Context, id string) (watchData, error) {
 	if !mediafile.ValidID(id) {
 		return watchData{}, errInvalidID
 	}
 	q := url.Values{"actionTrackId": {"AAAAAAAAAA_" + strconv.FormatInt(time.Now().UnixMilli(), 10)}}
-	res, err := openGuestResponse(ctx, s.transport, watchHome+"api/watch/v3_guest/"+id+"?"+q.Encode(), nil)
+	res, err := s.open(ctx, watchHome+"api/watch/v3_guest/"+id+"?"+q.Encode(), nil)
 	if err != nil {
 		return watchData{}, err
 	}
@@ -140,7 +154,7 @@ func (s commentSource) fetch(ctx context.Context, id string) (fetchedComments, e
 	if err != nil {
 		return fetchedComments{}, errInvalidStreamJSON
 	}
-	res, err := openGuestResponse(ctx, s.transport, u.String(), raw)
+	res, err := s.open(ctx, u.String(), raw)
 	if err != nil {
 		return fetchedComments{}, err
 	}
