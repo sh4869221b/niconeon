@@ -2,9 +2,12 @@ package profilefs
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestReadDoesNotCreateProfile(t *testing.T) {
@@ -81,4 +84,20 @@ func TestExclusiveProfileLock(t *testing.T) {
 	}
 	defer other.Close()
 	defer root.Remove("panel.lock")
+}
+
+func TestFailedReadLeavesNoStagingFile(t *testing.T) {
+	dir := t.TempDir()
+	root, err := Open(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	src := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if name, err := StageReader(root, src); name != "" || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("staged %q after failure: %v", name, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("left partial files: %v, %v", entries, err)
+	}
 }

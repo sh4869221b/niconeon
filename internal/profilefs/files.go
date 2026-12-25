@@ -3,8 +3,10 @@
 package profilefs
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -63,12 +65,18 @@ func Lock(root *os.Root, name string) (*os.File, error) {
 // Stage writes and syncs a temporary file next to its destination. The
 // caller removes its temporary name even after successful publication.
 func Stage(root *os.Root, data []byte) (string, error) {
+	return StageReader(root, bytes.NewReader(data))
+}
+
+// StageReader stages a stream with the same write, sync and cleanup
+// guarantees as Stage. A partial read never leaves a publishable name.
+func StageReader(root *os.Root, src io.Reader) (string, error) {
 	tmp := "." + rand.Text() + ".tmp"
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", err
 	}
-	_, err = f.Write(data)
+	_, err = io.Copy(f, src)
 	if err == nil {
 		err = f.Sync()
 	}

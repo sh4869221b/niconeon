@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/sh4869221b/niconeon-mygo/internal/mediafile"
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 )
 
 const profileOption = "--profile-dir"
@@ -154,25 +155,21 @@ func prepareProfile(dir string) error {
 // Both stores first publish a synced temporary file with a hard link.
 // Test those operations without creating or replacing any user document.
 func probeProfileDir(dir string) error {
-	f, err := os.CreateTemp(dir, ".profile-*.tmp")
+	root, err := profilefs.Open(dir, false)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	if _, err = f.WriteString("1"); err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
+	defer root.Close()
+	tmp, err := profilefs.Stage(root, []byte("1"))
 	if err != nil {
 		return err
 	}
-	link := f.Name() + ".link"
-	if err := os.Link(f.Name(), link); err != nil {
+	defer root.Remove(tmp)
+	link := tmp + ".link"
+	if err := profilefs.Publish(root, tmp, link, true); err != nil {
 		return err
 	}
-	return os.Remove(link)
+	return root.Remove(link)
 }
 
 // Lstat alone cannot distinguish a regular file from a hard link to

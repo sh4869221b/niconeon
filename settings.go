@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/sh4869221b/niconeon-mygo/internal/profilefs"
 	"github.com/sh4869221b/niconico-mygo-shared/bounded"
 )
 
@@ -101,7 +102,16 @@ func readSettingsFile(path string) ([]byte, error) {
 	if !dir.IsDir() {
 		return nil, os.ErrInvalid
 	}
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return readSettingsAt(root, filepath.Base(path))
+}
+
+func readSettingsAt(root *os.Root, name string) ([]byte, error) {
+	info, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -111,7 +121,7 @@ func readSettingsFile(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxSettingsSize {
 		return nil, errInvalidSettings
 	}
-	f, err := os.Open(path)
+	f, err := root.Open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -230,33 +240,27 @@ func (s *settingsStore) save(values playerSettings) error {
 }
 
 func (s *settingsStore) replace(src io.Reader) error {
-	temp, err := os.CreateTemp(filepath.Dir(s.path), ".settings-*.tmp")
+	// Settings may use the system config directory, which is separate
+	// from the cache base. Compare and publish through the same handle.
+	root, err := os.OpenRoot(filepath.Dir(s.path))
 	if err != nil {
 		return err
 	}
-	defer os.Remove(temp.Name())
-	_, err = io.Copy(temp, src)
-	if err == nil {
-		err = temp.Sync()
-	}
-	if closeErr := temp.Close(); err == nil {
-		err = closeErr
-	}
+	defer root.Close()
+	tmp, err := profilefs.StageReader(root, src)
 	if err != nil {
 		return err
 	}
-	if s.original == nil {
-		// Creating a link will fail rather than replace a file that
-		// appeared after the first run began.
-		return os.Link(temp.Name(), s.path)
+	defer root.Remove(tmp)
+	name := filepath.Base(s.path)
+	if s.original != nil {
+		current, err := readSettingsAt(root, name)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(current, s.original) {
+			return errSettingsChanged
+		}
 	}
-	current, err := readSettingsFile(s.path)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(current, s.original) {
-		return errSettingsChanged
-	}
-	// Same-directory rename. Never remove or truncate the original on error.
-	return os.Rename(temp.Name(), s.path)
+	return profilefs.Publish(root, tmp, name, s.original == nil)
 }
